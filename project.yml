@@ -8,15 +8,20 @@ targets:
     type: application
     platform: iOS
     sources:
-      - Sources
+      - path: Sources
+      - path: Vendor/ufbx/ufbx.c
     scheme: {}
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.pixelpaint.app
         TARGETED_DEVICE_FAMILY: "2" # iPad only
         SWIFT_VERSION: "5.0"
-        MARKETING_VERSION: "0.0.1"
-        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "2"
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/FBX/Bridging-Header.h
+        HEADER_SEARCH_PATHS:
+          - "$(SRCROOT)/Vendor/ufbx"
+          - "$(SRCROOT)/Sources/FBX"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: PixelPaint
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES

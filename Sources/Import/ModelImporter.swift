@@ -40,7 +40,7 @@ enum ModelImporter {
         case "gltf", "glb":
             mesh = try GLTFLoader.load(data, sidecars: files)
         default:
-            throw ImportError.unsupported("FBX import arrives in the next build. Use .glb or .obj for now.")
+            mesh = try FBXLoader.load(data)
         }
         mesh.computeNormalsIfMissing()
         guard !mesh.indices.isEmpty else {
