@@ -1,0 +1,211 @@
+import MetalKit
+import UIKit
+import simd
+
+struct UVUniforms {
+    var originSize: SIMD4<Float> // origin.xy and size.xy of the texture, in points
+    var viewSize: SIMD4<Float>
+    var fill: SIMD4<Float>
+}
+
+/// 2D view of the active material's texture with its UV wireframe.
+/// Fingers pan and pinch-zoom; Apple Pencil paints texels directly.
+final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
+    private struct FitKey: Equatable {
+        var material: Int
+        var width: Int
+        var height: Int
+        var request: Int
+    }
+
+    private let doc: PaintDocument
+    private let quadPipeline: MTLRenderPipelineState
+    private let linePipeline: MTLRenderPipelineState
+
+    /// Top-left of the texture, in points, and points per texel.
+    private var origin = CGPoint.zero
+    private var scale: CGFloat = 1
+    private var fitKey: FitKey?
+
+    private var strokeActive = false
+    private var lastTexel: SIMD2<Float>?
+
+    init(doc: PaintDocument) {
+        self.doc = doc
+        let gpu = GPU.shared
+        quadPipeline = gpu.makePipeline(vertex: "uv_quad_vertex", fragment: "uv_quad_fragment",
+                                        colorFormats: [.bgra8Unorm])
+        linePipeline = gpu.makePipeline(vertex: "uv_line_vertex", fragment: "uv_line_fragment",
+                                        colorFormats: [.bgra8Unorm], blending: true)
+        super.init(frame: .zero, device: gpu.device)
+
+        colorPixelFormat = .bgra8Unorm
+        clearColor = MTLClearColor(red: 0.09, green: 0.09, blue: 0.10, alpha: 1)
+        isMultipleTouchEnabled = true
+        enableSetNeedsDisplay = true
+        isPaused = true
+        delegate = self
+        doc.register(self)
+
+        let fingers = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        pan.maximumNumberOfTouches = 2
+        pan.allowedTouchTypes = fingers
+        pan.delegate = self
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
+        pinch.allowedTouchTypes = fingers
+        pinch.delegate = self
+        addGestureRecognizer(pan)
+        addGestureRecognizer(pinch)
+    }
+
+    required init(coder: NSCoder) {
+        fatalError("init(coder:) is not used")
+    }
+
+    // MARK: Navigation
+
+    private func fit(_ m: PaintMaterial) {
+        let w = CGFloat(m.width), h = CGFloat(m.height)
+        scale = min(bounds.width / w, bounds.height / h) * 0.9
+        origin = CGPoint(x: (bounds.width - w * scale) / 2, y: (bounds.height - h * scale) / 2)
+    }
+
+    @objc private func handlePan(_ g: UIPanGestureRecognizer) {
+        let t = g.translation(in: self)
+        origin.x += t.x
+        origin.y += t.y
+        g.setTranslation(.zero, in: self)
+        setNeedsDisplay()
+    }
+
+    @objc private func handlePinch(_ g: UIPinchGestureRecognizer) {
+        let loc = g.location(in: self)
+        let factor = max(0.01, g.scale)
+        let newScale = min(400, max(0.05, scale * factor))
+        let applied = newScale / scale
+        origin = CGPoint(x: loc.x - (loc.x - origin.x) * applied, y: loc.y - (loc.y - origin.y) * applied)
+        scale = newScale
+        g.scale = 1
+        setNeedsDisplay()
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        true
+    }
+
+    // MARK: Rendering
+
+    func draw(in view: MTKView) {
+        doc.uploadDirtyTextures()
+        guard !doc.materials.isEmpty, bounds.width > 0, bounds.height > 0 else { return }
+        let mi = min(max(doc.activeMaterial, 0), doc.materials.count - 1)
+        let m = doc.materials[mi]
+        let key = FitKey(material: mi, width: m.width, height: m.height, request: doc.uvFitRequest)
+        if key != fitKey {
+            fit(m)
+            fitKey = key
+        }
+
+        guard let pass = currentRenderPassDescriptor,
+              let drawable = currentDrawable,
+              let commands = GPU.shared.queue.makeCommandBuffer(),
+              let enc = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
+
+        var u = UVUniforms(
+            originSize: SIMD4(Float(origin.x), Float(origin.y),
+                              Float(CGFloat(m.width) * scale), Float(CGFloat(m.height) * scale)),
+            viewSize: SIMD4(Float(bounds.width), Float(bounds.height), 0, 0),
+            fill: m.fillColor)
+
+        enc.setRenderPipelineState(quadPipeline)
+        enc.setVertexBytes(&u, length: MemoryLayout<UVUniforms>.stride, index: 0)
+        enc.setFragmentBytes(&u, length: MemoryLayout<UVUniforms>.stride, index: 0)
+        enc.setFragmentTexture(m.texture, index: 0)
+        enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+
+        let wire = doc.wireframe(for: mi)
+        if let buffer = wire.buffer, wire.count > 0 {
+            enc.setRenderPipelineState(linePipeline)
+            enc.setVertexBytes(&u, length: MemoryLayout<UVUniforms>.stride, index: 0)
+            enc.setVertexBuffer(buffer, offset: 0, index: 1)
+            enc.drawPrimitives(type: .line, vertexStart: 0, vertexCount: wire.count)
+        }
+
+        enc.endEncoding()
+        commands.present(drawable)
+        commands.commit()
+    }
+
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+        fitKey = nil
+        setNeedsDisplay()
+    }
+
+    // MARK: Apple Pencil
+
+    private func texelPoint(_ p: CGPoint) -> SIMD2<Float> {
+        SIMD2(Float((p.x - origin.x) / scale), Float((p.y - origin.y) / scale))
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for touch in touches where touch.type == .pencil {
+            strokeActive = true
+            lastTexel = nil
+            if doc.tool != .eyedropper { doc.painter.beginStroke() }
+            process(touch, event)
+        }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for touch in touches where touch.type == .pencil && strokeActive {
+            process(touch, event)
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        finishStroke(touches)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        finishStroke(touches)
+    }
+
+    private func finishStroke(_ touches: Set<UITouch>) {
+        guard strokeActive, touches.contains(where: { $0.type == .pencil }) else { return }
+        strokeActive = false
+        lastTexel = nil
+        if doc.tool == .eyedropper {
+            doc.tool = .brush
+        } else {
+            doc.painter.endStroke()
+        }
+    }
+
+    private func process(_ touch: UITouch, _ event: UIEvent?) {
+        guard !doc.materials.isEmpty else { return }
+        let mi = min(max(doc.activeMaterial, 0), doc.materials.count - 1)
+        let samples = event?.coalescedTouches(for: touch) ?? [touch]
+        for sample in samples {
+            let t = texelPoint(sample.location(in: self))
+            let pressure: Float = sample.maximumPossibleForce > 0
+                ? Float(sample.force / sample.maximumPossibleForce) : 1
+            if doc.tool == .eyedropper {
+                doc.sampleColor(material: mi, x: Int(t.x.rounded(.down)), y: Int(t.y.rounded(.down)))
+                continue
+            }
+            // Step one texel at a time from the previous sample so lines have no gaps.
+            let from = lastTexel ?? t
+            let d = t - from
+            let steps = max(1, Int(max(abs(d.x), abs(d.y)).rounded(.up)))
+            for k in 1...steps {
+                let q = from + d * (Float(k) / Float(steps))
+                doc.painter.stampUV(material: mi, at: q, pressure: pressure)
+            }
+            lastTexel = t
+        }
+        doc.uploadDirtyTextures()
+        doc.requestRedraw()
+    }
+}
