@@ -1,3 +1,4 @@
+import Foundation
 import simd
 
 /// GPU vertex. Layout matches `Vertex` in Shaders.metal (64-byte stride).

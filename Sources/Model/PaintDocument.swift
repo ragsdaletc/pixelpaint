@@ -614,11 +614,14 @@ final class PaintDocument: ObservableObject {
         }
         let m = activeMaterialObject
         let img = PixelImage(width: m.width, height: m.height)
-        ImportedTextures.resample(src, m.width, m.height) { x, y, p in
+        ImportedTextures.resample(src, m.width, m.height) { (x: Int, y: Int, p: SIMD4<UInt8>) in
             if channel.isColor {
                 img.set(x, y, p)
             } else {
-                let l = UInt8(min(255, (0.2126 * Float(p.x) + 0.7152 * Float(p.y) + 0.0722 * Float(p.z)).rounded()))
+                let r: Float = 0.2126 * Float(p.x)
+                let g: Float = 0.7152 * Float(p.y)
+                let b: Float = 0.0722 * Float(p.z)
+                let l = UInt8(min(Float(255), (r + g + b).rounded()))
                 img.set(x, y, SIMD4(l, l, l, p.w))
             }
         }
