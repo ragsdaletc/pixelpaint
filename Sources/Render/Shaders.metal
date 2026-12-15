@@ -295,3 +295,65 @@ fragment float4 stencil_fragment(UVOut in [[stage_in]],
     float4 t = tex.sample(pixelSampler, in.uv);
     return float4(t.rgb, t.a * u.viewSize.z);
 }
+
+// MARK: - Adjustment layers
+
+struct AdjustParams {
+    float4 a; // opacity, kind (0 hue/sat, 1 levels), has mask, -
+    float4 b; // hue degrees, saturation, lightness, -   |  in black, in white, gamma, -
+    float4 c; // -                                       |  out black, out white, -, -
+};
+
+static float3 rgb2hsv(float3 c) {
+    float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b)), d = mx - mn;
+    float h = 0.0;
+    if (d > 1e-6) {
+        if (mx == c.r) { h = (c.g - c.b) / d; }
+        else if (mx == c.g) { h = (c.b - c.r) / d + 2.0; }
+        else { h = (c.r - c.g) / d + 4.0; }
+        h /= 6.0;
+        if (h < 0.0) { h += 1.0; }
+    }
+    return float3(h, mx > 0.0 ? d / mx : 0.0, mx);
+}
+
+static float3 hsv2rgb(float3 hsv) {
+    float h = hsv.x * 6.0, s = hsv.y, v = hsv.z;
+    int i = int(floor(h)) % 6;
+    float f = h - floor(h);
+    float p = v * (1.0 - s), q = v * (1.0 - s * f), t = v * (1.0 - s * (1.0 - f));
+    switch (i) {
+        case 0: return float3(v, t, p);
+        case 1: return float3(q, v, p);
+        case 2: return float3(p, v, t);
+        case 3: return float3(p, q, v);
+        case 4: return float3(t, p, v);
+        default: return float3(v, p, q);
+    }
+}
+
+// Changes what's already in the target (the layers below), shaped by mask and opacity.
+fragment float4 layer_adjust_fragment(FSOut in [[stage_in]],
+                                      float4 dst [[color(0)]],
+                                      texture2d<float> mask [[texture(1)]],
+                                      constant AdjustParams& p [[buffer(0)]]) {
+    if (dst.a <= 0.0) { return dst; }
+    float3 c = dst.rgb / dst.a;
+    float3 r;
+    if (p.a.y < 0.5) {
+        float3 hsv = rgb2hsv(c);
+        hsv.x = fract(hsv.x + p.b.x / 360.0 + 1.0);
+        hsv.y = clamp(hsv.y * (1.0 + p.b.y), 0.0, 1.0);
+        r = hsv2rgb(hsv);
+        r = p.b.z >= 0.0 ? r + (1.0 - r) * p.b.z : r * (1.0 + p.b.z);
+        r = clamp(r, 0.0, 1.0);
+    } else {
+        float range = max(p.b.y - p.b.x, 1e-4);
+        float3 t = clamp((c - p.b.x) / range, 0.0, 1.0);
+        t = pow(t, float3(1.0 / max(p.b.z, 0.01)));
+        r = p.c.x + t * (p.c.y - p.c.x);
+    }
+    float m = p.a.z > 0.5 ? mask.sample(pixelSampler, in.uv).r : 1.0;
+    float k = p.a.x * m;
+    return float4(mix(c, r, k) * dst.a, dst.a);
+}

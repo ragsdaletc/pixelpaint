@@ -9,6 +9,7 @@ struct ToolbarView: View {
     @State private var showBrush = false
     @State private var showOptions = false
     @State private var showColor = false
+    @AppStorage("quickbar.visible") private var quickVisible = true
 
     static let textureSizes = [16, 32, 64, 128, 256, 512, 1024, 2048]
 
@@ -193,6 +194,7 @@ struct ToolbarView: View {
                         Toggle("On the model", isOn: $doc.show3DWire)
                         Toggle("In the UV view", isOn: $doc.showUVWire)
                     }
+                    Toggle("Quick bar", isOn: $quickVisible)
                 } label: {
                     Label("View: \(doc.viewMode.label)", systemImage: "eye")
                 }
@@ -223,6 +225,8 @@ struct MaterialPanel: View {
     @ObservedObject var doc: PaintDocument
     @State private var width = 256
     @State private var height = 256
+    @AppStorage("targetDensity") private var targetDensity = 32
+    @State private var confirmUV = false
 
     var body: some View {
         let m = doc.activeMaterialObject
@@ -267,6 +271,37 @@ struct MaterialPanel: View {
                 Text("Resizing keeps your pixels hard (nearest neighbor) and clears undo history.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+
+                Divider()
+
+                Text("Texel density").font(.subheadline)
+                let density = doc.texelDensity
+                Text(density > 0 ? String(format: "%.1f px per unit (1 unit = 1 m in most engines)", density)
+                                 : "Needs UVs to measure.")
+                    .foregroundStyle(.secondary)
+                Stepper("Target: \(targetDensity) px/m", value: $targetDensity, in: 4...512, step: 4)
+                if let s = doc.suggestedSize(forDensity: Float(targetDensity)) {
+                    Button("Resize to \(s.0) × \(s.1) for about \(targetDensity) px/m") {
+                        doc.resizeActive(width: s.0, height: s.1)
+                        width = s.0
+                        height = s.1
+                    }
+                    .disabled(s.0 == m.width && s.1 == m.height)
+                }
+                Text("Keep the same density across models so their pixels match in size.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Divider()
+
+                Button("Make UVs automatically (box projection)", systemImage: "cube.transparent") {
+                    if doc.mesh.hasUVs { confirmUV = true } else { doc.generateBoxUVs() }
+                }
+                .confirmationDialog("Replace this model's UVs?", isPresented: $confirmUV, titleVisibility: .visible) {
+                    Button("Replace UVs", role: .destructive) { doc.generateBoxUVs() }
+                } message: {
+                    Text("Paint you've done will land in different places. Undo history is cleared.")
+                }
             }
             .padding()
         }

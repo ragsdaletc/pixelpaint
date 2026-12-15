@@ -88,9 +88,10 @@ final class Painter {
     static func targets(for m: PaintMaterial, brush: BrushMaterial, erasing: Bool) -> [PaintTarget] {
         guard let id = m.activeLayerID, m.layers.isEffectivelyVisible(id),
               let layer = m.activeLayer, !layer.isGroup else { return [] }
-        if m.editingMask {
+        if m.editingMask || layer.isFill || layer.isAdjustment {
             guard let mask = layer.mask else { return [] }
-            return [PaintTarget(image: mask, isMask: true, lockAlpha: false, channel: nil, color: .zero)]
+            return [PaintTarget(image: mask, isMask: true, lockAlpha: false, channel: nil, color: .zero,
+                                revealMask: layer.isFill)]
         }
         var out: [PaintTarget] = []
         if erasing {
@@ -500,7 +501,7 @@ final class Painter {
             var result: SIMD4<UInt8>
             if target.isMask {
                 // On a mask: brush hides (toward black), eraser reveals (toward white).
-                let goal: Float = doc.tool == .eraser ? 255 : 0
+                let goal: Float = (doc.tool == .eraser) != target.revealMask ? 255 : 0
                 let v = Self.byte(Float(base.x) + (goal - Float(base.x)) * amount)
                 result = SIMD4(v, v, v, 255)
             } else if doc.tool == .eraser {

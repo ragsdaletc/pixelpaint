@@ -1,4 +1,5 @@
 import Foundation
+import simd
 
 /// Texture channels a layer can hold. Color channels store RGB; scalar channels store
 /// their value in R=G=B. Alpha is always coverage. Normals are generated from height.
@@ -49,6 +50,68 @@ enum BlendMode: Int, CaseIterable, Identifiable, Hashable {
     }
 }
 
+/// Settings of an adjustment layer. It changes the layers below it (inside its group).
+struct Adjustment: Codable, Equatable {
+    enum Kind: Int, Codable { case hueSaturation = 0, levels = 1 }
+    var kind: Kind
+    // Hue/saturation
+    var hue: Float = 0          // degrees, -180...180
+    var saturation: Float = 0   // -1...1
+    var lightness: Float = 0    // -1...1
+    // Levels
+    var inBlack: Float = 0
+    var inWhite: Float = 1
+    var gamma: Float = 1
+    var outBlack: Float = 0
+    var outWhite: Float = 1
+
+    /// Applies the adjustment to a straight color (0...1). Mirrors `adjust_fragment`.
+    func apply(_ c: SIMD3<Float>) -> SIMD3<Float> {
+        switch kind {
+        case .hueSaturation:
+            var hsv = Adjustment.rgbToHsv(c)
+            hsv.x = (hsv.x + hue / 360).truncatingRemainder(dividingBy: 1)
+            if hsv.x < 0 { hsv.x += 1 }
+            hsv.y = min(max(hsv.y * (1 + saturation), 0), 1)
+            var rgb = Adjustment.hsvToRgb(hsv)
+            rgb = lightness >= 0 ? rgb + (SIMD3(repeating: 1) - rgb) * lightness : rgb * (1 + lightness)
+            return simd_clamp(rgb, SIMD3(repeating: 0), SIMD3(repeating: 1))
+        case .levels:
+            let range = max(inWhite - inBlack, 1e-4)
+            var t = simd_clamp((c - SIMD3(repeating: inBlack)) / range, SIMD3(repeating: 0), SIMD3(repeating: 1))
+            let g = 1 / max(gamma, 0.01)
+            t = SIMD3(pow(t.x, g), pow(t.y, g), pow(t.z, g))
+            return SIMD3(repeating: outBlack) + t * (outWhite - outBlack)
+        }
+    }
+
+    static func rgbToHsv(_ c: SIMD3<Float>) -> SIMD3<Float> {
+        let mx = max(c.x, c.y, c.z), mn = min(c.x, c.y, c.z), d = mx - mn
+        var h: Float = 0
+        if d > 1e-6 {
+            if mx == c.x { h = (c.y - c.z) / d } else if mx == c.y { h = (c.z - c.x) / d + 2 } else { h = (c.x - c.y) / d + 4 }
+            h /= 6
+            if h < 0 { h += 1 }
+        }
+        return SIMD3(h, mx > 0 ? d / mx : 0, mx)
+    }
+
+    static func hsvToRgb(_ hsv: SIMD3<Float>) -> SIMD3<Float> {
+        let h = hsv.x * 6, s = hsv.y, v = hsv.z
+        let i = Int(h.rounded(.down)) % 6
+        let f = h - h.rounded(.down)
+        let p = v * (1 - s), q = v * (1 - s * f), t = v * (1 - s * (1 - f))
+        switch i {
+        case 0: return SIMD3(v, t, p)
+        case 1: return SIMD3(q, v, p)
+        case 2: return SIMD3(p, v, t)
+        case 3: return SIMD3(p, q, v)
+        case 4: return SIMD3(t, p, v)
+        default: return SIMD3(v, p, q)
+        }
+    }
+}
+
 /// A paint layer or a group. Value type, so the whole tree can be snapshotted for undo;
 /// the pixel images inside are shared references.
 struct LayerNode: Identifiable {
@@ -64,6 +127,40 @@ struct LayerNode: Identifiable {
     var lockAlpha = false
     var enabledChannels: Set<Channel> = Set(Channel.allCases)
     var isExpanded = true
+    /// Set for a fill layer: this material everywhere, shown where its mask is painted.
+    var fillMaterial: BrushMaterial?
+    /// Set for an adjustment layer.
+    var adjustment: Adjustment?
+
+    var isFill: Bool { fillMaterial != nil }
+    var isAdjustment: Bool { adjustment != nil }
+
+    /// A fill layer: solid images for the material's channels and a black mask
+    /// (nothing shows until you paint the mask).
+    static func fill(name: String, material: BrushMaterial, width: Int, height: Int) -> LayerNode {
+        var n = LayerNode(id: UUID(), name: name, isGroup: false)
+        n.fillMaterial = material
+        n.images = fillImages(material, width: width, height: height)
+        n.mask = PixelImage(width: width, height: height, fill: SIMD4(0, 0, 0, 255))
+        return n
+    }
+
+    static func fillImages(_ material: BrushMaterial, width: Int, height: Int) -> [Channel: PixelImage] {
+        var out: [Channel: PixelImage] = [:]
+        for ch in material.channels {
+            out[ch] = PixelImage(width: width, height: height, fill: material.sourceColor(ch))
+        }
+        return out
+    }
+
+    /// An adjustment layer with a white mask (applies everywhere until you paint it out).
+    static func adjustment(_ adj: Adjustment, name: String, width: Int, height: Int) -> LayerNode {
+        var n = LayerNode(id: UUID(), name: name, isGroup: false)
+        n.adjustment = adj
+        n.enabledChannels = [.baseColor]
+        n.mask = PixelImage(width: width, height: height, fill: SIMD4(255, 255, 255, 255))
+        return n
+    }
 
     static func paint(name: String, width: Int, height: Int) -> LayerNode {
         LayerNode(id: UUID(), name: name, isGroup: false,
@@ -86,6 +183,8 @@ struct LayerNode: Identifiable {
         c.lockAlpha = lockAlpha
         c.enabledChannels = enabledChannels
         c.isExpanded = isExpanded
+        c.fillMaterial = fillMaterial
+        c.adjustment = adjustment
         return c
     }
 

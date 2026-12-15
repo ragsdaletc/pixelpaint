@@ -42,6 +42,13 @@ struct LayersPanel: View {
             HStack(spacing: 20) {
                 Button { doc.addLayer() } label: { Image(systemName: "plus") }
                 Button { doc.addGroup() } label: { Image(systemName: "folder.badge.plus") }
+                Menu {
+                    Button("Fill layer (current brush)", systemImage: "drop.halffull") { doc.addFillLayer() }
+                    Button("Hue / saturation", systemImage: "paintpalette") { doc.addAdjustment(.hueSaturation) }
+                    Button("Levels", systemImage: "chart.bar") { doc.addAdjustment(.levels) }
+                } label: {
+                    Image(systemName: "square.stack.3d.down.right")
+                }
                 Button { doc.duplicateActive() } label: { Image(systemName: "plus.square.on.square") }
                     .disabled(m.activeLayer == nil)
                 Button { doc.moveActive(up: true) } label: { Image(systemName: "arrow.up") }
@@ -55,8 +62,11 @@ struct LayersPanel: View {
 
             if let layer = m.activeLayer {
                 Divider()
-                LayerSettings(doc: doc, layer: layer, editingMask: m.editingMask)
-                    .padding(12)
+                ScrollView {
+                    LayerSettings(doc: doc, layer: layer, editingMask: m.editingMask)
+                        .padding(12)
+                }
+                .frame(maxHeight: 380)
             }
         }
         .background(Color(uiColor: .secondarySystemBackground))
@@ -96,7 +106,9 @@ private struct LayerRow: View {
                     .foregroundStyle(node.visible ? Color.primary : Color.secondary)
             }
             .buttonStyle(.plain)
-            Image(systemName: node.isGroup ? "folder" : "square.fill")
+            Image(systemName: node.isGroup ? "folder"
+                  : node.isFill ? "drop.halffull"
+                  : node.isAdjustment ? "slider.horizontal.3" : "square.fill")
                 .foregroundStyle(.secondary)
             Text(node.name)
                 .lineLimit(1)
@@ -173,16 +185,36 @@ private struct LayerSettings: View {
                    in: 0...1,
                    onEditingChanged: { editing in if editing { doc.beginLayerPropertyEdit() } })
 
-            HStack {
-                Text("Blend")
-                Spacer()
-                Picker("Blend", selection: Binding(get: { layer.blend }, set: { doc.setLayerBlend($0) })) {
-                    ForEach(BlendMode.allCases) { mode in Text(mode.label).tag(mode) }
+            if !layer.isAdjustment {
+                HStack {
+                    Text("Blend")
+                    Spacer()
+                    Picker("Blend", selection: Binding(get: { layer.blend }, set: { doc.setLayerBlend($0) })) {
+                        ForEach(BlendMode.allCases) { mode in Text(mode.label).tag(mode) }
+                    }
+                    .labelsHidden()
                 }
-                .labelsHidden()
             }
 
-            if !layer.isGroup {
+            if let fill = layer.fillMaterial {
+                FillLayerSettings(doc: doc, fill: fill)
+            } else if let adj = layer.adjustment {
+                AdjustmentSettings(doc: doc, adjustment: adj)
+                Text("Adjusts these channels of the layers below:").font(.caption).foregroundStyle(.secondary)
+                ForEach(Channel.allCases) { ch in
+                    Toggle(ch.label, isOn: Binding(get: { layer.enabledChannels.contains(ch) },
+                                                   set: { doc.setLayerChannel(ch, $0) }))
+                }
+                Divider()
+                Text("The brush hides the adjustment; the eraser brings it back.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                HStack {
+                    Button("Everywhere") { doc.setMaskEverywhere(show: true) }
+                    Button("Nowhere") { doc.setMaskEverywhere(show: false) }
+                }
+                .buttonStyle(.bordered)
+            } else if !layer.isGroup {
                 Toggle("Lock transparent pixels", isOn: Binding(get: { layer.lockAlpha },
                                                                 set: { doc.setLayerLockAlpha($0) }))
                 ForEach(Channel.allCases) { ch in
@@ -191,6 +223,15 @@ private struct LayerSettings: View {
                 }
             }
 
+            if !layer.isFill && !layer.isAdjustment {
+                maskControls
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var maskControls: some View {
+        VStack(alignment: .leading, spacing: 10) {
             Divider()
             if layer.mask != nil {
                 Toggle("Paint on mask", isOn: Binding(get: { editingMask }, set: { doc.setEditingMask($0) }))
@@ -201,6 +242,75 @@ private struct LayerSettings: View {
             } else {
                 Button("Add mask") { doc.addMask() }
             }
+        }
+    }
+}
+
+private struct FillLayerSettings: View {
+    @ObservedObject var doc: PaintDocument
+    let fill: BrushMaterial
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Divider()
+            Text("Fill material").font(.subheadline)
+            Text(Channel.allCases.filter { fill.channels.contains($0) }.map(\.label).joined(separator: ", "))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Button("Use the current brush material", systemImage: "paintbrush") { doc.setFillFromBrush() }
+            Text("Paint to reveal this material; erase to hide it.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            HStack {
+                Button("Show everywhere") { doc.setMaskEverywhere(show: true) }
+                Button("Hide everywhere") { doc.setMaskEverywhere(show: false) }
+            }
+            .buttonStyle(.bordered)
+        }
+    }
+}
+
+private struct AdjustmentSettings: View {
+    @ObservedObject var doc: PaintDocument
+    let adjustment: Adjustment
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Divider()
+            if adjustment.kind == .hueSaturation {
+                row("Hue", \.hue, -180...180, "%.0f°")
+                row("Saturation", \.saturation, -1...1, "%.2f")
+                row("Lightness", \.lightness, -1...1, "%.2f")
+            } else {
+                row("Input black", \.inBlack, 0...1, "%.2f")
+                row("Input white", \.inWhite, 0...1, "%.2f")
+                row("Gamma", \.gamma, 0.1...4, "%.2f")
+                row("Output black", \.outBlack, 0...1, "%.2f")
+                row("Output white", \.outWhite, 0...1, "%.2f")
+            }
+            Button("Reset") {
+                doc.beginLayerPropertyEdit()
+                doc.setAdjustment(Adjustment(kind: adjustment.kind))
+            }
+        }
+    }
+
+    private func row(_ label: String, _ key: WritableKeyPath<Adjustment, Float>,
+                     _ range: ClosedRange<Float>, _ format: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text(label)
+                Spacer()
+                Text(String(format: format, adjustment[keyPath: key])).monospacedDigit().foregroundStyle(.secondary)
+            }
+            Slider(value: Binding(get: { adjustment[keyPath: key] },
+                                  set: { v in
+                                      var a = adjustment
+                                      a[keyPath: key] = v
+                                      doc.setAdjustment(a)
+                                  }),
+                   in: range,
+                   onEditingChanged: { editing in if editing { doc.beginLayerPropertyEdit() } })
         }
     }
 }

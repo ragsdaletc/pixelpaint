@@ -124,6 +124,8 @@ extension ContentView {
 /// collapses the hidden one to zero width.
 struct CanvasArea: View {
     @ObservedObject var doc: PaintDocument
+    @AppStorage("quickbar.visible") private var quickVisible = true
+    @AppStorage("quickbar.trailing") private var quickTrailing = false
 
     var body: some View {
         HStack(spacing: 1) {
@@ -131,8 +133,12 @@ struct CanvasArea: View {
                 .frame(maxWidth: doc.layout == .uv ? 0 : .infinity)
                 .overlay(alignment: .bottomLeading) {
                     if !doc.mesh.hasUVs {
-                        Text("This model has no UVs, so it can't be painted yet. Unwrap it in Blender first.")
-                            .font(.callout)
+                        HStack(spacing: 12) {
+                            Text("This model has no UVs, so it can't be painted yet.")
+                                .font(.callout)
+                            Button("Make UVs automatically") { doc.generateBoxUVs() }
+                                .buttonStyle(.borderedProminent)
+                        }
                             .padding(10)
                             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
                             .padding()
@@ -150,6 +156,11 @@ struct CanvasArea: View {
                     .background(.regularMaterial, in: Capsule())
                     .padding(.top, 12)
                     .transition(.opacity)
+            }
+        }
+        .overlay(alignment: quickTrailing ? .trailing : .leading) {
+            if quickVisible {
+                QuickBar(doc: doc).padding(10)
             }
         }
         .animation(.easeInOut(duration: 0.2), value: doc.toast)

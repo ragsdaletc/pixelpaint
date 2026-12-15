@@ -43,6 +43,8 @@ enum ProjectFile {
         var lockAlpha: Bool
         var enabledChannels: [String]
         var isExpanded: Bool
+        var fill: BrushMaterial?
+        var adjustment: Adjustment?
     }
 
     struct MaterialRec: Codable {
@@ -113,7 +115,7 @@ enum ProjectFile {
                      images: Dictionary(uniqueKeysWithValues: n.images.map { ($0.key.rawValue, addImage($0.value)) }),
                      mask: n.mask.map(addImage), visible: n.visible, opacity: n.opacity, blend: n.blend.rawValue,
                      lockAlpha: n.lockAlpha, enabledChannels: n.enabledChannels.map(\.rawValue).sorted(),
-                     isExpanded: n.isExpanded)
+                     isExpanded: n.isExpanded, fill: n.fillMaterial, adjustment: n.adjustment)
         }
 
         let mesh = doc.mesh
@@ -250,12 +252,15 @@ enum ProjectFile {
                 for (k, v) in r.images {
                     if let ch = Channel(rawValue: k) { imgs[ch] = try image(v) }
                 }
-                return LayerNode(id: r.id, name: r.name, isGroup: r.isGroup, children: try r.children.map(node),
-                                 images: imgs, mask: try r.mask.map(image), visible: r.visible,
-                                 opacity: r.opacity, blend: BlendMode(rawValue: r.blend) ?? .normal,
-                                 lockAlpha: r.lockAlpha,
-                                 enabledChannels: Set(r.enabledChannels.compactMap(Channel.init(rawValue:))),
-                                 isExpanded: r.isExpanded)
+                var n = LayerNode(id: r.id, name: r.name, isGroup: r.isGroup, children: try r.children.map(node),
+                                  images: imgs, mask: try r.mask.map(image), visible: r.visible,
+                                  opacity: r.opacity, blend: BlendMode(rawValue: r.blend) ?? .normal,
+                                  lockAlpha: r.lockAlpha,
+                                  enabledChannels: Set(r.enabledChannels.compactMap(Channel.init(rawValue:))),
+                                  isExpanded: r.isExpanded)
+                n.fillMaterial = r.fill
+                n.adjustment = r.adjustment
+                return n
             }
             let m = PaintMaterial(name: mr.name, width: mr.width, height: mr.height)
             m.layers = try mr.layers.map(node)

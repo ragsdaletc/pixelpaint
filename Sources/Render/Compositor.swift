@@ -9,6 +9,7 @@ final class Compositor {
 
     private let blendPipeline: MTLRenderPipelineState
     private let normalPipeline: MTLRenderPipelineState
+    private let adjustPipeline: MTLRenderPipelineState
     private var temps: [Int: MTLTexture] = [:]
 
     /// 1x1 helpers: white (no mask), transparent (channel unused), flat normal.
@@ -19,6 +20,8 @@ final class Compositor {
     private init() {
         blendPipeline = GPU.shared.makePipeline(vertex: "fullscreen_vertex", fragment: "layer_blend_fragment",
                                                 colorFormats: [.rgba16Float])
+        adjustPipeline = GPU.shared.makePipeline(vertex: "fullscreen_vertex", fragment: "layer_adjust_fragment",
+                                                 colorFormats: [.rgba16Float])
         normalPipeline = GPU.shared.makePipeline(vertex: "fullscreen_vertex", fragment: "height_to_normal_fragment",
                                                  colorFormats: [.rgba8Unorm])
         white = Self.solid([255, 255, 255, 255])
@@ -126,6 +129,19 @@ final class Compositor {
                 enc = beginPass(target, clear: false, commands)
                 draw(enc, layer: groupTex, mask: node.mask?.gpuTexture(), opacity: node.opacity,
                      blend: node.blend, premultiplied: true)
+            } else if let adj = node.adjustment {
+                guard node.enabledChannels.contains(channel), let enc = enc else { continue }
+                struct AdjustParams { var a: SIMD4<Float>; var b: SIMD4<Float>; var c: SIMD4<Float> }
+                var p = AdjustParams(
+                    a: SIMD4(node.opacity, Float(adj.kind.rawValue), node.mask != nil ? 1 : 0, 0),
+                    b: adj.kind == .hueSaturation ? SIMD4(adj.hue, adj.saturation, adj.lightness, 0)
+                                                  : SIMD4(adj.inBlack, adj.inWhite, adj.gamma, 0),
+                    c: SIMD4(adj.outBlack, adj.outWhite, 0, 0))
+                enc.setRenderPipelineState(adjustPipeline)
+                enc.setFragmentTexture(node.mask?.gpuTexture() ?? white, index: 1)
+                enc.setFragmentBytes(&p, length: MemoryLayout<AdjustParams>.stride, index: 0)
+                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+                enc.setRenderPipelineState(blendPipeline)
             } else if node.enabledChannels.contains(channel), let image = node.images[channel] {
                 draw(enc, layer: image.gpuTexture(), mask: node.mask?.gpuTexture(), opacity: node.opacity,
                      blend: node.blend, premultiplied: false)
@@ -142,6 +158,16 @@ final class Compositor {
         for node in nodes.reversed() where node.visible && node.opacity > 0 {
             let src: SIMD4<Float>
             let premul: Bool
+            if let adj = node.adjustment {
+                guard node.enabledChannels.contains(channel), dst.w > 0 else { continue }
+                var m: Float = 1
+                if let mask = node.mask, mask.contains(x, y) { m = Float(mask.get(x, y).x) / 255 }
+                let c = SIMD3<Float>(dst.x, dst.y, dst.z) / dst.w
+                let r = adj.apply(c)
+                let mixed = c + (r - c) * (node.opacity * m)
+                dst = SIMD4(mixed * dst.w, dst.w)
+                continue
+            }
             if node.isGroup {
                 src = cpuSample(node.children, channel, x, y)
                 premul = true

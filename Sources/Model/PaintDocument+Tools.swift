@@ -146,6 +146,108 @@ extension PaintDocument {
         hiddenMaterials = []
     }
 
+    // MARK: Fill and adjustment layers
+
+    /// A layer of the current brush material, shown only where you paint (its mask).
+    func addFillLayer() {
+        let mat = brush
+        guard !mat.channels.isEmpty else { flash("Turn on at least one channel in the brush."); return }
+        editLayers { m in
+            let node = LayerNode.fill(name: "Fill: \(mat.name)", material: mat, width: m.width, height: m.height)
+            m.insertAboveActive(node)
+            m.activeLayerID = node.id
+            m.editingMask = false
+        }
+        flash("Paint to reveal the fill; erase to hide it.")
+    }
+
+    /// Replaces the active fill layer's material with the current brush.
+    func setFillFromBrush() {
+        let mat = brush
+        editLayers { m in
+            guard let id = m.activeLayerID, let layer = m.layers.find(id), layer.isFill else { return }
+            let imgs = LayerNode.fillImages(mat, width: m.width, height: m.height)
+            m.layers.update(id) { n in
+                n.fillMaterial = mat
+                n.images = imgs
+                if n.name.hasPrefix("Fill: ") { n.name = "Fill: \(mat.name)" }
+            }
+        }
+    }
+
+    /// Fills the active layer's mask with white (show) or black (hide).
+    func setMaskEverywhere(show: Bool) {
+        editLayers { m in
+            guard let id = m.activeLayerID else { return }
+            let v: UInt8 = show ? 255 : 0
+            let mask = PixelImage(width: m.width, height: m.height, fill: SIMD4(v, v, v, 255))
+            m.layers.update(id) { n in n.mask = mask }
+        }
+    }
+
+    func addAdjustment(_ kind: Adjustment.Kind) {
+        editLayers { m in
+            let name = kind == .levels ? "Levels" : "Hue/Saturation"
+            let node = LayerNode.adjustment(Adjustment(kind: kind), name: name, width: m.width, height: m.height)
+            m.insertAboveActive(node)
+            m.activeLayerID = node.id
+            m.editingMask = false
+        }
+    }
+
+    /// Live slider changes; call beginLayerPropertyEdit() when a drag starts for undo.
+    func setAdjustment(_ adj: Adjustment) {
+        editLayers(undoable: false) { m in
+            guard let id = m.activeLayerID else { return }
+            m.layers.update(id) { n in n.adjustment = adj }
+        }
+    }
+
+    // MARK: UVs and texel density
+
+    /// Replaces the model's UVs with packed box projection. Existing paint stays in the
+    /// texture but will land in new places, so this clears undo.
+    func generateBoxUVs() {
+        guard !materials.isEmpty else { return }
+        let size = materials.map { max($0.width, $0.height) }.max() ?? 256
+        let src = mesh
+        let mats = materials
+        isLoading = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let newMesh = AutoUV.generate(src, textureSize: size)
+            DispatchQueue.main.async {
+                for m in mats {
+                    m.positionMap = nil
+                    m.wireframe = nil
+                    m.compositeDirty = true
+                }
+                self.load(mesh: newMesh, name: self.modelName, width: size, height: size, materials: mats)
+                self.isLoading = false
+                self.flash("New UVs made with box projection.")
+            }
+        }
+    }
+
+    /// Texels per world unit on the active material (1 unit is usually 1 meter).
+    var texelDensity: Float {
+        guard !materials.isEmpty, mesh.hasUVs else { return 0 }
+        let tws = positionMap(for: activeMaterial).texelWorldSize
+        return tws > 0 ? 1 / tws : 0
+    }
+
+    /// The power-of-two texture size closest to a target density, for the active material.
+    func suggestedSize(forDensity target: Float) -> (Int, Int)? {
+        let d = texelDensity
+        guard d > 0, target > 0 else { return nil }
+        let m = activeMaterialObject
+        func pow2(_ v: Float) -> Int {
+            let e = max(4, min(11, Int(log2(max(v, 1)).rounded())))
+            return 1 << e
+        }
+        let k = target / d
+        return (pow2(Float(m.width) * k), pow2(Float(m.height) * k))
+    }
+
     // MARK: Helpers
 
     func outlineActiveLayer() {

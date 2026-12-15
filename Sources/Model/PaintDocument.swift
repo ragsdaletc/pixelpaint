@@ -340,7 +340,10 @@ final class PaintDocument: ObservableObject {
         if layer.isGroup { return "Select a paint layer, not a group." }
         if !m.layers.isEffectivelyVisible(layer.id) { return "This layer is hidden." }
         if hiddenMaterials.contains(activeMaterial) { return "This material is hidden." }
-        if !m.editingMask && tool != .eraser {
+        if (layer.isFill || layer.isAdjustment) && layer.mask == nil {
+            return "Add a mask to this layer to paint where it applies."
+        }
+        if !m.editingMask && !layer.isFill && !layer.isAdjustment && tool != .eraser {
             let usable = brush.channels.intersection(layer.enabledChannels)
             if brush.channels.isEmpty { return "Turn on at least one channel in the brush." }
             if usable.isEmpty { return "This layer has the brush's channels turned off." }
