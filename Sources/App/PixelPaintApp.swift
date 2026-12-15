@@ -15,11 +15,19 @@ struct ContentView: View {
     @State private var importing = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            ToolbarView(doc: doc, importing: $importing)
-            Divider()
-            CanvasArea(doc: doc)
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                ToolbarView(doc: doc, importing: $importing)
+                Divider()
+                CanvasArea(doc: doc)
+            }
+            if doc.showLayers {
+                Divider()
+                LayersPanel(doc: doc)
+                    .frame(width: 300)
+            }
         }
+        .background(KeyboardShortcuts(doc: doc))
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item],
                       allowsMultipleSelection: true) { result in
             switch result {
@@ -67,7 +75,39 @@ struct CanvasArea: View {
             UVPane(doc: doc)
         }
         .background(Color.black)
+        .overlay(alignment: .top) {
+            if let message = doc.toast {
+                Text(message)
+                    .font(.callout)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(.top, 12)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: doc.toast)
         .ignoresSafeArea(edges: .bottom)
+    }
+}
+
+/// Hardware keyboard shortcuts (invisible buttons).
+private struct KeyboardShortcuts: View {
+    @ObservedObject var doc: PaintDocument
+
+    var body: some View {
+        ZStack {
+            Button("Brush") { doc.tool = .brush }.keyboardShortcut("b", modifiers: [])
+            Button("Eraser") { doc.tool = .eraser }.keyboardShortcut("e", modifiers: [])
+            Button("Eyedropper") { doc.tool = .eyedropper }.keyboardShortcut("i", modifiers: [])
+            Button("Smaller brush") { doc.brushSize = max(1, doc.brushSize - 1) }.keyboardShortcut("[", modifiers: [])
+            Button("Larger brush") { doc.brushSize = min(64, doc.brushSize + 1) }.keyboardShortcut("]", modifiers: [])
+            Button("New layer") { doc.addLayer() }.keyboardShortcut("n", modifiers: [.command, .shift])
+            Button("Toggle layers") { doc.showLayers.toggle() }.keyboardShortcut("l", modifiers: [.command])
+        }
+        .opacity(0)
+        .frame(width: 0, height: 0)
+        .accessibilityHidden(true)
     }
 }
 

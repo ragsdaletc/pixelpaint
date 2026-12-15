@@ -82,8 +82,10 @@ struct ToolbarView: View {
 
                 Button { doc.performUndo() } label: { Image(systemName: "arrow.uturn.backward") }
                     .disabled(!doc.canUndo)
+                    .keyboardShortcut("z", modifiers: .command)
                 Button { doc.performRedo() } label: { Image(systemName: "arrow.uturn.forward") }
                     .disabled(!doc.canRedo)
+                    .keyboardShortcut("z", modifiers: [.command, .shift])
 
                 Divider().frame(height: 28)
 
@@ -100,6 +102,13 @@ struct ToolbarView: View {
                     doc.requestUVFit()
                 } label: {
                     Label("Fit", systemImage: "viewfinder")
+                }
+                .fixedSize()
+
+                Button {
+                    doc.showLayers.toggle()
+                } label: {
+                    Label("Layers", systemImage: "square.3.stack.3d")
                 }
                 .fixedSize()
             }

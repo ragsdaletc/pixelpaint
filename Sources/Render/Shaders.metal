@@ -36,8 +36,8 @@ fragment float4 mesh_fragment(MeshOut in [[stage_in]],
                               texture2d<float> tex [[texture(0)]],
                               constant FrameUniforms& frame [[buffer(1)]],
                               constant MaterialUniforms& mat [[buffer(2)]]) {
-    float4 t = tex.sample(pixelSampler, in.uv);
-    float3 base = pow(mix(mat.fillColor.rgb, t.rgb, t.a), float3(2.2));
+    float4 t = tex.sample(pixelSampler, in.uv); // premultiplied layer composite
+    float3 base = pow(mat.fillColor.rgb * (1.0 - t.a) + t.rgb, float3(2.2));
     float rough = clamp(mat.params.x, 0.04, 1.0);
     float metal = clamp(mat.params.y, 0.0, 1.0);
 
@@ -117,8 +117,8 @@ vertex UVOut uv_quad_vertex(uint vid [[vertex_id]], constant UVUniforms& u [[buf
 fragment float4 uv_quad_fragment(UVOut in [[stage_in]],
                                  texture2d<float> tex [[texture(0)]],
                                  constant UVUniforms& u [[buffer(0)]]) {
-    float4 t = tex.sample(pixelSampler, in.uv);
-    return float4(mix(u.fill.rgb, t.rgb, t.a), 1.0);
+    float4 t = tex.sample(pixelSampler, in.uv); // premultiplied layer composite
+    return float4(u.fill.rgb * (1.0 - t.a) + t.rgb, 1.0);
 }
 
 struct LineOut {
@@ -135,4 +135,59 @@ vertex LineOut uv_line_vertex(uint vid [[vertex_id]],
 
 fragment float4 uv_line_fragment(LineOut in [[stage_in]]) {
     return float4(1.0, 1.0, 1.0, 0.35);
+}
+
+// MARK: - Layer compositing
+
+struct FSOut {
+    float4 position [[position]];
+    float2 uv;
+};
+
+// One triangle covering the whole target; uv.y = 0 at the top row.
+vertex FSOut fullscreen_vertex(uint vid [[vertex_id]]) {
+    float2 p = float2(vid == 1 ? 3.0 : -1.0, vid == 2 ? 3.0 : -1.0);
+    FSOut o;
+    o.position = float4(p, 0.0, 1.0);
+    o.uv = float2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+    return o;
+}
+
+static float3 blendColor(int mode, float3 cb, float3 cs) {
+    switch (mode) {
+        case 1: return cs * cb;                                  // multiply
+        case 2: return min(cs + cb, float3(1.0));                // add
+        case 3: return select(1.0 - 2.0 * (1.0 - cs) * (1.0 - cb), 2.0 * cs * cb, cb <= 0.5); // overlay
+        default: return cs;                                      // normal
+    }
+}
+
+// Blends one layer onto the target, reading the target's current value directly
+// (Apple GPU programmable blending). Target is premultiplied; layer is straight alpha
+// unless params.z says premultiplied (group results).
+// params: x = opacity, y = blend mode, z = source premultiplied, w = has mask
+fragment float4 layer_blend_fragment(FSOut in [[stage_in]],
+                                     float4 dst [[color(0)]],
+                                     texture2d<float> layer [[texture(0)]],
+                                     texture2d<float> mask [[texture(1)]],
+                                     constant float4& params [[buffer(0)]]) {
+    float4 s = layer.sample(pixelSampler, in.uv);
+    float sa = s.a;
+    float3 cs = s.rgb;
+    if (params.z > 0.5) { cs = sa > 0.0 ? s.rgb / sa : float3(0.0); }
+    float m = params.w > 0.5 ? mask.sample(pixelSampler, in.uv).r : 1.0;
+    float k = params.x * m;
+    int mode = int(params.y + 0.5);
+
+    if (mode == 4) { // replace: painted pixels replace what's below, alpha included
+        float cov = (sa > 0.0 ? 1.0 : 0.0) * k;
+        return mix(dst, float4(cs * sa, sa), cov);
+    }
+
+    float a = sa * k;
+    float ab = dst.a;
+    float3 cb = ab > 0.0 ? dst.rgb / ab : float3(0.0);
+    float3 b = blendColor(mode, cb, cs);
+    float3 co = a * (1.0 - ab) * cs + a * ab * b + (1.0 - a) * dst.rgb;
+    return float4(co, a + ab * (1.0 - a));
 }

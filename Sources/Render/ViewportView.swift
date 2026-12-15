@@ -78,7 +78,21 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         addGestureRecognizer(orbit)
         addGestureRecognizer(pan)
         addGestureRecognizer(pinch)
+
+        let undoTap = UITapGestureRecognizer(target: self, action: #selector(handleUndoTap))
+        undoTap.numberOfTouchesRequired = 2
+        undoTap.allowedTouchTypes = fingers
+        undoTap.delegate = self
+        let redoTap = UITapGestureRecognizer(target: self, action: #selector(handleRedoTap))
+        redoTap.numberOfTouchesRequired = 3
+        redoTap.allowedTouchTypes = fingers
+        redoTap.delegate = self
+        addGestureRecognizer(undoTap)
+        addGestureRecognizer(redoTap)
     }
+
+    @objc private func handleUndoTap() { doc.performUndo() }
+    @objc private func handleRedoTap() { doc.performRedo() }
 
     required init(coder: NSCoder) {
         fatalError("init(coder:) is not used")
@@ -164,14 +178,13 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             var mu = MaterialUniforms(fillColor: m.fillColor,
                                       params: SIMD4(m.roughness, m.metallic, Float(sub.materialIndex), 0))
             enc.setFragmentBytes(&mu, length: MemoryLayout<MaterialUniforms>.stride, index: 2)
-            enc.setFragmentTexture(m.texture, index: 0)
+            enc.setFragmentTexture(m.compositeTexture, index: 0)
             enc.drawIndexedPrimitives(type: .triangle, indexCount: sub.indexCount, indexType: .uint32,
                                       indexBuffer: ib, indexBufferOffset: sub.indexStart * 4)
         }
     }
 
     func draw(in view: MTKView) {
-        doc.uploadDirtyTextures()
         if doc.meshRevision != seenMeshRevision || doc.frameRequest != seenFrameRequest {
             seenMeshRevision = doc.meshRevision
             seenFrameRequest = doc.frameRequest
@@ -179,8 +192,9 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         }
         guard let pass = currentRenderPassDescriptor,
               let drawable = currentDrawable,
-              let commands = GPU.shared.queue.makeCommandBuffer(),
-              let enc = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
+              let commands = GPU.shared.queue.makeCommandBuffer() else { return }
+        doc.prepareFrame(commands)
+        guard let enc = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
         encodeMesh(enc, pipeline: mainPipeline)
         enc.endEncoding()
         commands.present(drawable)
@@ -250,6 +264,10 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches where touch.type == .pencil {
+            if doc.tool != .eyedropper, let reason = doc.paintBlockReason() {
+                doc.flash(reason)
+                return
+            }
             strokeActive = true
             lastPoint = nil
             if doc.tool != .eyedropper { doc.painter.beginStroke() }
@@ -311,7 +329,6 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             }
             lastPoint = p
         }
-        doc.uploadDirtyTextures()
         doc.requestRedraw()
     }
 }

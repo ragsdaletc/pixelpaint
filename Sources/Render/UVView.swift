@@ -57,7 +57,21 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         pinch.delegate = self
         addGestureRecognizer(pan)
         addGestureRecognizer(pinch)
+
+        let undoTap = UITapGestureRecognizer(target: self, action: #selector(handleUndoTap))
+        undoTap.numberOfTouchesRequired = 2
+        undoTap.allowedTouchTypes = fingers
+        undoTap.delegate = self
+        let redoTap = UITapGestureRecognizer(target: self, action: #selector(handleRedoTap))
+        redoTap.numberOfTouchesRequired = 3
+        redoTap.allowedTouchTypes = fingers
+        redoTap.delegate = self
+        addGestureRecognizer(undoTap)
+        addGestureRecognizer(redoTap)
     }
+
+    @objc private func handleUndoTap() { doc.performUndo() }
+    @objc private func handleRedoTap() { doc.performRedo() }
 
     required init(coder: NSCoder) {
         fatalError("init(coder:) is not used")
@@ -98,7 +112,6 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     // MARK: Rendering
 
     func draw(in view: MTKView) {
-        doc.uploadDirtyTextures()
         guard !doc.materials.isEmpty, bounds.width > 0, bounds.height > 0 else { return }
         let mi = min(max(doc.activeMaterial, 0), doc.materials.count - 1)
         let m = doc.materials[mi]
@@ -110,8 +123,9 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
 
         guard let pass = currentRenderPassDescriptor,
               let drawable = currentDrawable,
-              let commands = GPU.shared.queue.makeCommandBuffer(),
-              let enc = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
+              let commands = GPU.shared.queue.makeCommandBuffer() else { return }
+        doc.prepareFrame(commands)
+        guard let enc = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
 
         var u = UVUniforms(
             originSize: SIMD4(Float(origin.x), Float(origin.y),
@@ -122,7 +136,7 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         enc.setRenderPipelineState(quadPipeline)
         enc.setVertexBytes(&u, length: MemoryLayout<UVUniforms>.stride, index: 0)
         enc.setFragmentBytes(&u, length: MemoryLayout<UVUniforms>.stride, index: 0)
-        enc.setFragmentTexture(m.texture, index: 0)
+        enc.setFragmentTexture(m.compositeTexture, index: 0)
         enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
 
         let wire = doc.wireframe(for: mi)
@@ -151,6 +165,10 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches where touch.type == .pencil {
+            if doc.tool != .eyedropper, let reason = doc.paintBlockReason() {
+                doc.flash(reason)
+                return
+            }
             strokeActive = true
             lastTexel = nil
             if doc.tool != .eyedropper { doc.painter.beginStroke() }
@@ -205,7 +223,6 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
             }
             lastTexel = t
         }
-        doc.uploadDirtyTextures()
         doc.requestRedraw()
     }
 }

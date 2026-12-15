@@ -36,6 +36,8 @@ final class PaintDocument: ObservableObject {
     @Published private(set) var canRedo = false
     @Published var isLoading = false
     @Published var errorMessage: String?
+    @Published var toast: String?
+    @Published var showLayers = true
 
     let undo = UndoStack()
     private(set) lazy var painter = Painter(doc: self)
@@ -142,35 +144,222 @@ final class PaintDocument: ObservableObject {
         return result
     }
 
-    func uploadDirtyTextures() {
-        for m in materials { m.uploadIfDirty() }
-    }
-
     func sampleColor(material: Int, x: Int, y: Int) {
-        guard material < materials.count, materials[material].image.contains(x, y) else { return }
-        brushColor = materials[material].compositeColor(x, y)
+        guard material < materials.count else { return }
+        let m = materials[material]
+        guard x >= 0, y >= 0, x < m.width, y < m.height else { return }
+        brushColor = m.displayColor(x, y)
     }
 
     func strokeEnded() {
         refreshUndoState()
     }
 
+    /// Why the Pencil can't paint right now, or nil if it can.
+    func paintBlockReason() -> String? {
+        guard !materials.isEmpty else { return "No material to paint on." }
+        let m = activeMaterialObject
+        guard let layer = m.activeLayer else { return "Add a layer to paint on." }
+        if layer.isGroup { return "Select a paint layer, not a group." }
+        if !m.layers.isEffectivelyVisible(layer.id) { return "This layer is hidden." }
+        return nil
+    }
+
+    func flash(_ message: String) {
+        toast = message
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
+            if self?.toast == message { self?.toast = nil }
+        }
+    }
+
+    /// Re-composites any changed materials into `commands`, before views draw with them.
+    func prepareFrame(_ commands: MTLCommandBuffer) {
+        for m in materials where m.compositeDirty {
+            Compositor.shared.encode(m, commands)
+            m.compositeDirty = false
+        }
+    }
+
     // MARK: Undo
 
     func performUndo() {
-        if undo.undo(materials) {
-            uploadDirtyTextures()
-            requestRedraw()
-        }
+        if undo.undo(materials) { afterUndoRedo() }
         refreshUndoState()
     }
 
     func performRedo() {
-        if undo.redo(materials) {
-            uploadDirtyTextures()
-            requestRedraw()
-        }
+        if undo.redo(materials) { afterUndoRedo() }
         refreshUndoState()
+    }
+
+    private func afterUndoRedo() {
+        for m in materials { m.compositeDirty = true }
+        objectWillChange.send()
+        requestRedraw()
+    }
+
+    // MARK: Layers
+
+    private func editLayers(undoable: Bool = true, _ body: (PaintMaterial) -> Void) {
+        guard !materials.isEmpty else { return }
+        let m = activeMaterialObject
+        if undoable {
+            undo.push(LayerSnapshot(material: activeMaterial, layers: m.layers,
+                                    activeLayerID: m.activeLayerID, editingMask: m.editingMask))
+        }
+        body(m)
+        m.compositeDirty = true
+        refreshUndoState()
+        objectWillChange.send()
+        requestRedraw()
+    }
+
+    func selectLayer(_ id: UUID) {
+        editLayers(undoable: false) { m in
+            m.activeLayerID = id
+            if m.layers.find(id)?.mask == nil { m.editingMask = false }
+        }
+    }
+
+    func addLayer() {
+        editLayers { m in
+            let node = LayerNode.paint(name: m.nextLayerName(), width: m.width, height: m.height)
+            m.insertAboveActive(node)
+            m.activeLayerID = node.id
+            m.editingMask = false
+        }
+    }
+
+    func addGroup() {
+        editLayers { m in
+            let node = LayerNode.group(name: m.nextGroupName(), children: [])
+            m.insertAboveActive(node)
+            m.activeLayerID = node.id
+            m.editingMask = false
+        }
+    }
+
+    func duplicateActive() {
+        guard !materials.isEmpty, let layer = activeMaterialObject.activeLayer else { return }
+        editLayers { m in
+            let copy = layer.duplicated()
+            m.insertAboveActive(copy)
+            m.activeLayerID = copy.id
+        }
+    }
+
+    func deleteActive() {
+        guard !materials.isEmpty, let id = activeMaterialObject.activeLayerID else { return }
+        editLayers { m in
+            let loc = m.layers.location(of: id)
+            m.layers.removeNode(id)
+            m.editingMask = false
+            guard let loc = loc else { m.activeLayerID = m.layers.first?.id; return }
+            let sibs = m.layers.siblings(parent: loc.parent)
+            if loc.index < sibs.count {
+                m.activeLayerID = sibs[loc.index].id
+            } else if !sibs.isEmpty {
+                m.activeLayerID = sibs[sibs.count - 1].id
+            } else {
+                m.activeLayerID = loc.parent ?? m.layers.first?.id
+            }
+        }
+    }
+
+    func moveActive(up: Bool) {
+        guard !materials.isEmpty, let id = activeMaterialObject.activeLayerID else { return }
+        editLayers { m in
+            if up { m.layers.moveUp(id) } else { m.layers.moveDown(id) }
+        }
+    }
+
+    func setLayerVisible(_ id: UUID, _ visible: Bool) {
+        editLayers { m in _ = m.layers.update(id) { n in n.visible = visible } }
+    }
+
+    func toggleExpanded(_ id: UUID) {
+        editLayers(undoable: false) { m in _ = m.layers.update(id) { n in n.isExpanded.toggle() } }
+    }
+
+    func renameLayer(_ id: UUID, _ name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        editLayers { m in _ = m.layers.update(id) { n in n.name = trimmed } }
+    }
+
+    func groupLayer(_ id: UUID) {
+        editLayers { m in
+            guard let loc = m.layers.location(of: id), let node = m.layers.removeNode(id) else { return }
+            let group = LayerNode.group(name: m.nextGroupName(), children: [node])
+            m.layers.insertNode(group, parent: loc.parent, at: loc.index)
+        }
+    }
+
+    func ungroup(_ id: UUID) {
+        editLayers { m in
+            guard let loc = m.layers.location(of: id), let group = m.layers.find(id), group.isGroup else { return }
+            m.layers.removeNode(id)
+            for (k, child) in group.children.enumerated() {
+                m.layers.insertNode(child, parent: loc.parent, at: loc.index + k)
+            }
+            if m.activeLayerID == id { m.activeLayerID = group.children.first?.id }
+        }
+    }
+
+    /// Call when a slider drag starts, so the whole drag is one undo step.
+    func beginLayerPropertyEdit() {
+        editLayers { _ in }
+    }
+
+    func setLayerOpacity(_ value: Float) {
+        editLayers(undoable: false) { m in
+            guard let id = m.activeLayerID else { return }
+            m.layers.update(id) { n in n.opacity = value }
+        }
+    }
+
+    func setLayerBlend(_ mode: BlendMode) {
+        editLayers { m in
+            guard let id = m.activeLayerID else { return }
+            m.layers.update(id) { n in n.blend = mode }
+        }
+    }
+
+    func setLayerLockAlpha(_ on: Bool) {
+        editLayers { m in
+            guard let id = m.activeLayerID else { return }
+            m.layers.update(id) { n in n.lockAlpha = on }
+        }
+    }
+
+    func setLayerChannel(_ channel: Channel, _ on: Bool) {
+        editLayers { m in
+            guard let id = m.activeLayerID else { return }
+            m.layers.update(id) { n in
+                if on { n.enabledChannels.insert(channel) } else { n.enabledChannels.remove(channel) }
+            }
+        }
+    }
+
+    func addMask() {
+        editLayers { m in
+            guard let id = m.activeLayerID else { return }
+            let mask = PixelImage(width: m.width, height: m.height, fill: SIMD4<UInt8>(255, 255, 255, 255))
+            m.layers.update(id) { n in n.mask = mask }
+            m.editingMask = true
+        }
+    }
+
+    func removeMask() {
+        editLayers { m in
+            guard let id = m.activeLayerID else { return }
+            m.layers.update(id) { n in n.mask = nil }
+            m.editingMask = false
+        }
+    }
+
+    func setEditingMask(_ on: Bool) {
+        editLayers(undoable: false) { m in m.editingMask = on }
     }
 
     private func refreshUndoState() {

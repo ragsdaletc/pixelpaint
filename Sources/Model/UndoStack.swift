@@ -1,56 +1,88 @@
 import Foundation
 
 struct TileKey: Hashable {
-    let material: Int
+    let surface: ObjectIdentifier
     let tx: Int
     let ty: Int
 }
 
-/// Tile-based undo: before a stroke changes a 32x32 tile, the old tile is saved.
+struct TileData {
+    let image: PixelImage
+    let bytes: [UInt8]
+}
+
+struct LayerSnapshot {
+    let material: Int
+    let layers: [LayerNode]
+    let activeLayerID: UUID?
+    let editingMask: Bool
+}
+
+enum UndoRecord {
+    case pixels([TileKey: TileData])
+    case structure(LayerSnapshot)
+}
+
+/// Undo for strokes (saved 32x32 tiles of the images they touched) and for layer
+/// changes (a snapshot of the material's layer tree).
 final class UndoStack {
     static let tileSize = 32
     static let maxSteps = 200
 
-    private var undoRecords: [[TileKey: [UInt8]]] = []
-    private var redoRecords: [[TileKey: [UInt8]]] = []
-    private var current: [TileKey: [UInt8]]?
+    private var undoRecords: [UndoRecord] = []
+    private var redoRecords: [UndoRecord] = []
+    private var current: [TileKey: TileData]?
     private var lastKey: TileKey?
 
     var canUndo: Bool { !undoRecords.isEmpty }
     var canRedo: Bool { !redoRecords.isEmpty }
+
+    // MARK: Strokes
 
     func begin() {
         current = [:]
         lastKey = nil
     }
 
-    func willModify(material: Int, image: PixelImage, x: Int, y: Int) {
+    func willModify(image: PixelImage, x: Int, y: Int) {
         guard current != nil else { return }
-        let key = TileKey(material: material, tx: x / Self.tileSize, ty: y / Self.tileSize)
+        let key = TileKey(surface: ObjectIdentifier(image), tx: x / Self.tileSize, ty: y / Self.tileSize)
         if key == lastKey { return }
         lastKey = key
         if current![key] == nil {
-            current![key] = Self.copyTile(image, key)
+            current![key] = TileData(image: image, bytes: Self.copyTile(image, key))
         }
     }
 
     func end() {
         defer { current = nil; lastKey = nil }
         guard let record = current, !record.isEmpty else { return }
+        append(.pixels(record))
+    }
+
+    // MARK: Layer changes
+
+    func push(_ snapshot: LayerSnapshot) {
+        append(.structure(snapshot))
+    }
+
+    private func append(_ record: UndoRecord) {
         undoRecords.append(record)
         if undoRecords.count > Self.maxSteps { undoRecords.removeFirst() }
         redoRecords.removeAll()
     }
 
+    // MARK: Undo / redo
+
     func undo(_ materials: [PaintMaterial]) -> Bool {
         guard let record = undoRecords.popLast() else { return false }
-        redoRecords.append(swapIn(record, materials))
+        redoRecords.append(apply(record, materials))
         return true
     }
 
     func redo(_ materials: [PaintMaterial]) -> Bool {
         guard let record = redoRecords.popLast() else { return false }
-        undoRecords.append(swapIn(record, materials))
+        undoRecords.append(apply(record, materials))
         return true
     }
 
@@ -61,16 +93,29 @@ final class UndoStack {
         lastKey = nil
     }
 
-    /// Writes the record's tiles into the images, returning what was there before.
-    private func swapIn(_ record: [TileKey: [UInt8]], _ materials: [PaintMaterial]) -> [TileKey: [UInt8]] {
-        var opposite: [TileKey: [UInt8]] = [:]
-        for (key, bytes) in record where key.material < materials.count {
-            let m = materials[key.material]
-            opposite[key] = Self.copyTile(m.image, key)
-            Self.pasteTile(bytes, into: m, key)
+    /// Restores a record and returns its opposite (for the other stack).
+    private func apply(_ record: UndoRecord, _ materials: [PaintMaterial]) -> UndoRecord {
+        switch record {
+        case .pixels(let tiles):
+            var opposite: [TileKey: TileData] = [:]
+            for (key, data) in tiles {
+                opposite[key] = TileData(image: data.image, bytes: Self.copyTile(data.image, key))
+                Self.pasteTile(data.bytes, into: data.image, key)
+            }
+            return .pixels(opposite)
+        case .structure(let snap):
+            guard snap.material < materials.count else { return record }
+            let m = materials[snap.material]
+            let opposite = LayerSnapshot(material: snap.material, layers: m.layers,
+                                         activeLayerID: m.activeLayerID, editingMask: m.editingMask)
+            m.layers = snap.layers
+            m.activeLayerID = snap.activeLayerID
+            m.editingMask = snap.editingMask
+            return .structure(opposite)
         }
-        return opposite
     }
+
+    // MARK: Tiles
 
     private static func tileRect(_ image: PixelImage, _ key: TileKey) -> (x0: Int, y0: Int, w: Int, h: Int) {
         let x0 = key.tx * tileSize, y0 = key.ty * tileSize
@@ -88,8 +133,7 @@ final class UndoStack {
         return out
     }
 
-    private static func pasteTile(_ bytes: [UInt8], into m: PaintMaterial, _ key: TileKey) {
-        let image = m.image
+    private static func pasteTile(_ bytes: [UInt8], into image: PixelImage, _ key: TileKey) {
         let r = tileRect(image, key)
         guard bytes.count == r.w * r.h * 4, r.w > 0, r.h > 0 else { return }
         for row in 0..<r.h {
@@ -97,6 +141,6 @@ final class UndoStack {
             let src = row * r.w * 4
             image.pixels.replaceSubrange(dst..<(dst + r.w * 4), with: bytes[src..<(src + r.w * 4)])
         }
-        m.markDirtyRect(r.x0, r.y0, r.x0 + r.w - 1, r.y0 + r.h - 1)
+        image.markDirtyRect(r.x0, r.y0, r.x0 + r.w - 1, r.y0 + r.h - 1)
     }
 }
