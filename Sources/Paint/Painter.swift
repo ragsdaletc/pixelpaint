@@ -16,8 +16,19 @@ struct CameraBasis {
 /// Applies brush and eraser stamps to material images. Whole texels only, no anti-aliasing.
 final class Painter {
     unowned let doc: PaintDocument
-    /// Texels already painted this stroke (used in opacity mode so a stroke doesn't build up).
-    private var strokeTouched = Set<Int>()
+
+    /// Per-texel stroke state for opacity mode.
+    /// While the brush stays on a texel, its opacity rises to the strongest pressure seen
+    /// (no runaway build-up from the many stamps per pass). When the brush leaves and comes
+    /// back, that's a new pass, which adds on top of the earlier ones.
+    private struct TexelState {
+        var original: SIMD4<UInt8>
+        var committed: Float
+        var pass: Float
+        var lastStamp: Int
+    }
+    private var strokeTexels: [Int: TexelState] = [:]
+    private var stampID = 0
 
     init(doc: PaintDocument) {
         self.doc = doc
@@ -25,7 +36,8 @@ final class Painter {
 
     func beginStroke() {
         doc.undo.begin()
-        strokeTouched.removeAll(keepingCapacity: true)
+        strokeTexels.removeAll(keepingCapacity: true)
+        stampID = 0
     }
 
     func endStroke() {
@@ -44,6 +56,7 @@ final class Painter {
 
     /// Stamp in texel space (UV view). `texel` is a continuous texel coordinate.
     func stampUV(material m: Int, at texel: SIMD2<Float>, pressure: Float) {
+        stampID += 1
         let (size, opacity) = brushParams(pressure: pressure)
         let half = Float(size) / 2
         let ox = Int((texel.x - half + 0.5).rounded(.down))
@@ -63,6 +76,7 @@ final class Painter {
     /// Stamp on the model (3D view).
     func stampWorld(hit: PickHit, pressure: Float, camera: CameraBasis) {
         guard hit.material < doc.materials.count else { return }
+        stampID += 1
         let (size, opacity) = brushParams(pressure: pressure)
         let hitMat = doc.materials[hit.material]
         let hx = min(hitMat.width - 1, max(0, Int((hit.uv.x * Float(hitMat.width)).rounded(.down))))
@@ -94,19 +108,32 @@ final class Painter {
         let mat = doc.materials[m]
         let image = mat.image
         guard image.contains(x, y) else { return }
-        if opacity < 1 {
-            let key = (m << 44) | (y << 22) | x
-            if !strokeTouched.insert(key).inserted { return }
-        }
         doc.undo.willModify(material: m, image: image, x: x, y: y)
-        let dst = image.get(x, y)
+
+        // Effective opacity for this texel, and the pixel to blend onto.
+        var amount = opacity
+        var base = image.get(x, y)
+        if doc.pressureMode == .opacity {
+            let key = (m << 44) | (y << 22) | x
+            var s = strokeTexels[key] ?? TexelState(original: base, committed: 0, pass: 0, lastStamp: -10)
+            if s.lastStamp >= stampID - 1 {
+                s.pass = max(s.pass, opacity)                    // still on this texel
+            } else {
+                s.committed += s.pass * (1 - s.committed)        // came back: new pass
+                s.pass = opacity
+            }
+            s.lastStamp = stampID
+            strokeTexels[key] = s
+            amount = s.committed + s.pass * (1 - s.committed)
+            base = s.original
+        }
+
         let result: SIMD4<UInt8>
         switch doc.tool {
         case .eraser:
-            let a = Float(dst.w) * (1 - opacity)
-            result = SIMD4(dst.x, dst.y, dst.z, Self.byte(a))
+            result = SIMD4(base.x, base.y, base.z, Self.byte(Float(base.w) * (1 - amount)))
         default:
-            result = Self.blend(src: doc.brushColor, opacity: opacity, dst: dst)
+            result = Self.blend(src: doc.brushColor, opacity: amount, dst: base)
         }
         image.set(x, y, result)
         mat.markDirty(x, y)
