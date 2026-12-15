@@ -32,6 +32,10 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private let mainPipeline: MTLRenderPipelineState
     private let pickPipeline: MTLRenderPipelineState
     private let depthState: MTLDepthStencilState
+    private let wirePipeline: MTLRenderPipelineState
+    private let stencilPipeline: MTLRenderPipelineState
+    private let overlayDepth: MTLDepthStencilState
+    private let wireDepth: MTLDepthStencilState
 
     // Orbit camera
     private var target = SIMD3<Float>(repeating: 0)
@@ -45,6 +49,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private var pickPos: MTLTexture?
     private var pickDepth: MTLTexture?
     private var pickValid = false
+    private var pickHidden: Set<Int> = []
 
     private var seenMeshRevision = -1
     private var seenFrameRequest = -1
@@ -65,6 +70,22 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             fatalError("Depth state creation failed")
         }
         depthState = ds
+        wirePipeline = gpu.makePipeline(vertex: "wire3d_vertex", fragment: "wire3d_fragment",
+                                        colorFormats: [.bgra8Unorm], depth: .depth32Float, blending: true)
+        stencilPipeline = gpu.makePipeline(vertex: "uv_quad_vertex", fragment: "stencil_fragment",
+                                           colorFormats: [.bgra8Unorm], depth: .depth32Float, blending: true)
+        let wd = MTLDepthStencilDescriptor()
+        wd.depthCompareFunction = .lessEqual
+        wd.isDepthWriteEnabled = false
+        let od = MTLDepthStencilDescriptor()
+        od.depthCompareFunction = .always
+        od.isDepthWriteEnabled = false
+        guard let wds = gpu.device.makeDepthStencilState(descriptor: wd),
+              let ods = gpu.device.makeDepthStencilState(descriptor: od) else {
+            fatalError("Depth state creation failed")
+        }
+        wireDepth = wds
+        overlayDepth = ods
         super.init(frame: .zero, device: gpu.device)
 
         colorPixelFormat = .bgra8Unorm
@@ -101,6 +122,14 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         redoTap.delegate = self
         addGestureRecognizer(undoTap)
         addGestureRecognizer(redoTap)
+
+        doc.projectStencilAction = { [weak self] in self?.projectWholeStencil() }
+    }
+
+    /// While moving the stencil, finger gestures move/scale it instead of the camera.
+    private var movingStencil: Stencil? {
+        guard doc.stencilEditing, doc.stencilVisible, let s = doc.stencil else { return nil }
+        return s
     }
 
     @objc private func handleUndoTap() { doc.performUndo() }
@@ -145,6 +174,13 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     @objc private func handleOrbit(_ g: UIPanGestureRecognizer) {
         let t = g.translation(in: self)
+        if let s = movingStencil {
+            s.origin.x += t.x
+            s.origin.y += t.y
+            g.setTranslation(.zero, in: self)
+            setNeedsDisplay()
+            return
+        }
         yaw -= Float(t.x) * 0.008
         pitch = min(1.5, max(-1.5, pitch + Float(t.y) * 0.008))
         g.setTranslation(.zero, in: self)
@@ -153,6 +189,13 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     @objc private func handlePan(_ g: UIPanGestureRecognizer) {
         let t = g.translation(in: self)
+        if let s = movingStencil {
+            s.origin.x += t.x
+            s.origin.y += t.y
+            g.setTranslation(.zero, in: self)
+            setNeedsDisplay()
+            return
+        }
         let worldPerPoint = 2 * distance * tan(fovY * 0.5) / Float(max(bounds.height, 1))
         let b = basis
         target -= b.right * Float(t.x) * worldPerPoint
@@ -162,6 +205,17 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     }
 
     @objc private func handlePinch(_ g: UIPinchGestureRecognizer) {
+        if let s = movingStencil {
+            let loc = g.location(in: self)
+            let f = max(0.2, min(5, g.scale))
+            let newW = max(16, min(8000, s.size.width * f))
+            let k = newW / s.size.width
+            s.origin = CGPoint(x: loc.x - (loc.x - s.origin.x) * k, y: loc.y - (loc.y - s.origin.y) * k)
+            s.size = CGSize(width: s.size.width * k, height: s.size.height * k)
+            g.scale = 1
+            setNeedsDisplay()
+            return
+        }
         distance = max(1e-3, distance / Float(max(g.scale, 0.01)))
         g.scale = 1
         cameraChanged()
@@ -185,7 +239,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         enc.setVertexBuffer(vb, offset: 0, index: 0)
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
         enc.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
-        for sub in doc.mesh.submeshes where sub.indexCount > 0 && sub.materialIndex < doc.materials.count {
+        for sub in doc.mesh.submeshes where sub.indexCount > 0 && sub.materialIndex < doc.materials.count
+            && !doc.hiddenMaterials.contains(sub.materialIndex) {
             let m = doc.materials[sub.materialIndex]
             var mu = MaterialUniforms(material: m, index: sub.materialIndex, viewMode: doc.viewMode)
             enc.setFragmentBytes(&mu, length: MemoryLayout<MaterialUniforms>.stride, index: 2)
@@ -204,6 +259,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     }
 
     func draw(in view: MTKView) {
+        doc.viewportSize = bounds.size
         if doc.meshRevision != seenMeshRevision || doc.frameRequest != seenFrameRequest {
             seenMeshRevision = doc.meshRevision
             seenFrameRequest = doc.frameRequest
@@ -215,9 +271,93 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         doc.prepareFrame(commands)
         guard let enc = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
         encodeMesh(enc, pipeline: mainPipeline)
+        if doc.show3DWire { encodeWireframe(enc) }
+        if doc.stencilVisible, let s = doc.stencil, let tex = s.texture { encodeStencil(enc, s, tex) }
         enc.endEncoding()
         commands.present(drawable)
         commands.commit()
+    }
+
+    private func encodeWireframe(_ enc: MTLRenderCommandEncoder) {
+        var frame = FrameUniforms(viewProj: viewProjection(), cameraPos: SIMD4(eye, 1),
+                                  lightDir: .zero, params: .zero)
+        enc.setRenderPipelineState(wirePipeline)
+        enc.setDepthStencilState(wireDepth)
+        enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+        for mi in doc.materials.indices where !doc.hiddenMaterials.contains(mi) {
+            let w = doc.wireframe3D(for: mi)
+            guard let buf = w.buffer, w.count > 0 else { continue }
+            enc.setVertexBuffer(buf, offset: 0, index: 0)
+            enc.drawPrimitives(type: .line, vertexStart: 0, vertexCount: w.count)
+        }
+    }
+
+    private func encodeStencil(_ enc: MTLRenderCommandEncoder, _ s: Stencil, _ tex: MTLTexture) {
+        let opacity = doc.stencilEditing ? max(0.6, doc.stencilOverlayOpacity) : doc.stencilOverlayOpacity
+        var u = UVUniforms(
+            originSize: SIMD4(Float(s.origin.x), Float(s.origin.y), Float(s.size.width), Float(s.size.height)),
+            viewSize: SIMD4(Float(bounds.width), Float(bounds.height), Float(opacity), 0),
+            fill: .zero)
+        enc.setRenderPipelineState(stencilPipeline)
+        enc.setDepthStencilState(overlayDepth)
+        enc.setVertexBytes(&u, length: MemoryLayout<UVUniforms>.stride, index: 0)
+        enc.setFragmentBytes(&u, length: MemoryLayout<UVUniforms>.stride, index: 0)
+        enc.setFragmentTexture(tex, index: 0)
+        enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+    }
+
+    // MARK: Stencil projection
+
+    /// World position to view point (points), or nil if behind the camera.
+    private func screenPoint(_ p: SIMD3<Float>, _ vp: simd_float4x4) -> CGPoint? {
+        let c = vp * SIMD4<Float>(p, 1)
+        guard c.w > 1e-6 else { return nil }
+        let nx = c.x / c.w, ny = c.y / c.w
+        return CGPoint(x: CGFloat(nx * 0.5 + 0.5) * bounds.width, y: CGFloat(0.5 - ny * 0.5) * bounds.height)
+    }
+
+    private func makeStencilProjector() -> ((SIMD3<Float>) -> SIMD4<UInt8>?)? {
+        guard doc.stencilVisible, let s = doc.stencil else { return nil }
+        let vp = viewProjection()
+        return { [weak self] p in
+            guard let self = self, let q = self.screenPoint(p, vp) else { return nil }
+            return s.sample(at: q)
+        }
+    }
+
+    /// Stamps the whole stencil onto every visible, camera-facing texel under it.
+    private func projectWholeStencil() {
+        guard let s = doc.stencil, doc.stencilVisible else { doc.flash("Add a stencil image first."); return }
+        if doc.tool != .brush { doc.tool = .brush }
+        if let reason = doc.paintBlockReason() { doc.flash(reason); return }
+        ensurePickBuffers()
+        guard pickValid, let posTex = pickPos else { return }
+        let vp = viewProjection()
+        let e = eye
+        let scale = contentScaleFactor
+        doc.painter.beginStroke()
+        doc.painter.stencilProject = makeStencilProjector()
+        var count = 0
+        for mi in doc.materials.indices where !doc.hiddenMaterials.contains(mi) {
+            let pm = doc.positionMap(for: mi)
+            let tolerance = pm.texelWorldSize * 3
+            for idx in 0..<(pm.width * pm.height) where pm.covered[idx] {
+                let p = pm.positions[idx], n = pm.normals[idx]
+                if simd_length_squared(n) > 0 && simd_dot(n, e - p) <= 0 { continue }
+                guard let q = screenPoint(p, vp), s.contains(q) else { continue }
+                // Hidden behind other geometry? Compare with what the pick buffer saw there.
+                let x = Int(q.x * scale), y = Int(q.y * scale)
+                guard x >= 0, y >= 0, x < posTex.width, y < posTex.height else { continue }
+                var wp = SIMD4<Float>(repeating: 0)
+                posTex.getBytes(&wp, bytesPerRow: 16, from: MTLRegionMake2D(x, y, 1, 1), mipmapLevel: 0)
+                guard wp.w > 0.5, simd_length(SIMD3(wp.x, wp.y, wp.z) - p) <= tolerance else { continue }
+                doc.painter.projectTexel(material: mi, x: idx % pm.width, y: idx / pm.width, at: p)
+                count += 1
+            }
+        }
+        doc.painter.endStroke()
+        doc.requestRedraw()
+        doc.flash(count == 0 ? "The stencil isn't over any visible part of the model." : "Stencil projected.")
     }
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
@@ -235,6 +375,10 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     }
 
     private func ensurePickBuffers() {
+        if pickHidden != doc.hiddenMaterials {
+            pickHidden = doc.hiddenMaterials
+            pickValid = false
+        }
         if pickValid { return }
         let w = Int(drawableSize.width), h = Int(drawableSize.height)
         guard w > 0, h > 0 else { return }
@@ -283,15 +427,40 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches where touch.type == .pencil {
-            if doc.tool != .eyedropper, let reason = doc.paintBlockReason() {
+            if doc.tool.uvOnly {
+                doc.flash("Line and rectangle work in the UV view.")
+                return
+            }
+            if doc.tool.paints, let reason = doc.paintBlockReason() {
                 doc.flash(reason)
+                return
+            }
+            if doc.tool == .fill || doc.tool == .islandFill {
+                fillTap(at: touch.location(in: self))
                 return
             }
             strokeActive = true
             lastPoint = nil
-            if doc.tool != .eyedropper { doc.painter.beginStroke() }
+            if doc.tool != .eyedropper {
+                doc.painter.beginStroke()
+                if doc.tool == .brush { doc.painter.stencilProject = makeStencilProjector() }
+            }
             process(touch, event)
         }
+    }
+
+    private func fillTap(at p: CGPoint) {
+        guard let hit = pick(at: p), hit.material < doc.materials.count else { return }
+        let m = doc.materials[hit.material]
+        let x = min(m.width - 1, Int((hit.uv.x * Float(m.width)).rounded(.down)))
+        let y = min(m.height - 1, Int((hit.uv.y * Float(m.height)).rounded(.down)))
+        doc.painter.beginStroke()
+        let ok = doc.tool == .islandFill
+            ? doc.painter.fillIsland(material: hit.material, x: x, y: y)
+            : doc.painter.fill(material: hit.material, x: x, y: y)
+        doc.painter.endStroke()
+        if !ok { doc.flash("Nothing to fill there.") }
+        doc.requestRedraw()
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -313,6 +482,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         strokeActive = false
         lastPoint = nil
         if doc.tool == .eyedropper {
+            doc.noteRecentColor()
             doc.tool = .brush
         } else {
             doc.painter.endStroke()

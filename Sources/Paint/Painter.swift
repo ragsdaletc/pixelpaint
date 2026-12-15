@@ -11,9 +11,19 @@ struct CameraBasis {
     var right: SIMD3<Float>
     var up: SIMD3<Float>
     var forward: SIMD3<Float>
+
+    /// This camera reflected across the mirror planes in `axes` through `center`.
+    func mirrored(_ axes: [Int], center: SIMD3<Float>) -> CameraBasis {
+        CameraBasis(eye: Painter.reflect(eye, axes, center),
+                    right: Painter.reflectDir(right, axes),
+                    up: Painter.reflectDir(up, axes),
+                    forward: Painter.reflectDir(forward, axes))
+    }
 }
 
-/// Applies brush and eraser stamps to material images. Whole texels only, no anti-aliasing.
+enum ShapeKind { case line, rect }
+
+/// Applies brush, eraser, fill and shape strokes to layer images. Whole texels only.
 final class Painter {
     unowned let doc: PaintDocument
 
@@ -27,15 +37,52 @@ final class Painter {
         var lastStamp: Int
     }
     private var strokeTexels: [Int: TexelState] = [:]
-    /// Pixel values from before the stroke, per target image, for opacity mode.
+    /// Pixel values from before the stroke, per target image (opacity mode and shapes).
     private var strokeOriginals: [Int: SIMD4<UInt8>] = [:]
     private var stampID = 0
     /// Each material's paint targets for this stroke: one per brush channel, or the mask.
     private var strokeTargets: [[PaintTarget]] = []
+    /// Shapes repaint from scratch on every move, so every touched texel is remembered.
+    private var recordingShape = false
+    /// Projects a world position onto the stencil; set by the 3D view while a stencil is on.
+    var stencilProject: ((SIMD3<Float>) -> SIMD4<UInt8>?)?
+
+    private var mirrorAxes: [Int] = []
+    private var mirrorSets: [[Int]] = []
+    private var mirrorCenter = SIMD3<Float>(repeating: 0)
 
     init(doc: PaintDocument) {
         self.doc = doc
     }
+
+    // MARK: Mirror math
+
+    static func reflect(_ p: SIMD3<Float>, _ axes: [Int], _ c: SIMD3<Float>) -> SIMD3<Float> {
+        var q = p
+        for a in axes { q[a] = 2 * c[a] - q[a] }
+        return q
+    }
+
+    static func reflectDir(_ v: SIMD3<Float>, _ axes: [Int]) -> SIMD3<Float> {
+        var q = v
+        for a in axes { q[a] = -q[a] }
+        return q
+    }
+
+    /// Every non-empty combination of the active mirror axes (up to 7 extra stamps).
+    private static func subsets(_ axes: [Int]) -> [[Int]] {
+        var out: [[Int]] = []
+        let n = axes.count
+        guard n > 0 else { return out }
+        for mask in 1..<(1 << n) {
+            var s: [Int] = []
+            for i in 0..<n where mask & (1 << i) != 0 { s.append(axes[i]) }
+            out.append(s)
+        }
+        return out
+    }
+
+    // MARK: Stroke lifecycle
 
     /// The targets a stroke would write to in a material right now.
     static func targets(for m: PaintMaterial, brush: BrushMaterial, erasing: Bool) -> [PaintTarget] {
@@ -69,12 +116,20 @@ final class Painter {
         strokeTexels.removeAll(keepingCapacity: true)
         strokeOriginals.removeAll(keepingCapacity: true)
         stampID = 0
+        recordingShape = false
         let brush = doc.brush
         let erasing = doc.tool == .eraser
-        strokeTargets = doc.materials.map { Self.targets(for: $0, brush: brush, erasing: erasing) }
+        strokeTargets = doc.materials.enumerated().map { i, m in
+            doc.hiddenMaterials.contains(i) ? [] : Self.targets(for: m, brush: brush, erasing: erasing)
+        }
+        mirrorAxes = doc.mirrorAxes
+        mirrorSets = Self.subsets(mirrorAxes)
+        mirrorCenter = doc.mirrorCenter
     }
 
     func endStroke() {
+        recordingShape = false
+        stencilProject = nil
         doc.undo.end()
         doc.strokeEnded()
     }
@@ -88,10 +143,31 @@ final class Painter {
         }
     }
 
+    // MARK: Brush stamps
+
     /// Stamp in texel space (UV view). `texel` is a continuous texel coordinate.
     func stampUV(material m: Int, at texel: SIMD2<Float>, pressure: Float) {
         stampID += 1
         let (size, opacity) = brushParams(pressure: pressure)
+        stampSquare(material: m, at: texel, size: size, opacity: opacity)
+        guard !mirrorSets.isEmpty, m < doc.materials.count else { return }
+
+        // Mirror through the model: find this texel's 3D point, reflect it, paint there.
+        let pm = doc.positionMap(for: m)
+        let cx = Int(texel.x.rounded(.down)), cy = Int(texel.y.rounded(.down))
+        guard cx >= 0, cy >= 0, cx < pm.width, cy < pm.height else { return }
+        let idx = cy * pm.width + cx
+        guard pm.covered[idx] else { return }
+        let p = pm.positions[idx], n = pm.normals[idx]
+        let radius = max(Float(size) / 2, 0.5) * pm.texelWorldSize
+        for axes in mirrorSets {
+            stampSphere(center: Self.reflect(p, axes, mirrorCenter), radius: radius,
+                        round: true, camera: nil, normal: Self.reflectDir(n, axes),
+                        opacity: opacity, nearestOnly: size <= 1, mirror: axes)
+        }
+    }
+
+    private func stampSquare(material m: Int, at texel: SIMD2<Float>, size: Int, opacity: Float) {
         let half = Float(size) / 2
         let ox = Int((texel.x - half + 0.5).rounded(.down))
         let oy = Int((texel.y - half + 0.5).rounded(.down))
@@ -102,7 +178,7 @@ final class Painter {
                     let dx = Float(i) + 0.5 - half, dy = Float(j) + 0.5 - half
                     if dx * dx + dy * dy > half * half { continue }
                 }
-                applyTexel(m, ox + i, oy + j, opacity: opacity)
+                applyTexel(m, ox + i, oy + j, opacity: opacity, stencilPos: nil)
             }
         }
     }
@@ -115,37 +191,279 @@ final class Painter {
         let hitMat = doc.materials[hit.material]
         let hx = min(hitMat.width - 1, max(0, Int((hit.uv.x * Float(hitMat.width)).rounded(.down))))
         let hy = min(hitMat.height - 1, max(0, Int((hit.uv.y * Float(hitMat.height)).rounded(.down))))
-        applyTexel(hit.material, hx, hy, opacity: opacity)
-        guard size > 1 else { return }
+        applyTexel(hit.material, hx, hy, opacity: opacity, stencilPos: hit.position)
 
-        let radius = Float(size) / 2 * doc.positionMap(for: hit.material).texelWorldSize
+        let tws = doc.positionMap(for: hit.material).texelWorldSize
+        let radius = Float(size) / 2 * tws
         let round = doc.brushShape == .round
-        for mi in doc.materials.indices {
+        if size > 1 {
+            stampSphere(center: hit.position, radius: radius, round: round, camera: camera,
+                        normal: nil, opacity: opacity, nearestOnly: false, mirror: nil)
+        }
+        for axes in mirrorSets {
+            stampSphere(center: Self.reflect(hit.position, axes, mirrorCenter),
+                        radius: max(radius, 0.5 * tws), round: round,
+                        camera: camera.mirrored(axes, center: mirrorCenter), normal: nil,
+                        opacity: opacity, nearestOnly: size <= 1, mirror: axes)
+        }
+    }
+
+    /// Paints texels near a world point on every visible material. Facing is checked against
+    /// the camera when given, otherwise against a reference normal.
+    private func stampSphere(center: SIMD3<Float>, radius: Float, round: Bool, camera: CameraBasis?,
+                             normal: SIMD3<Float>?, opacity: Float, nearestOnly: Bool, mirror: [Int]?) {
+        let searchRadius = nearestOnly ? radius * 2 : radius
+        var best: (mi: Int, idx: Int, d: Float)?
+        for mi in doc.materials.indices where !doc.hiddenMaterials.contains(mi) {
             let pm = doc.positionMap(for: mi)
-            pm.forEachCandidate(near: hit.position, radius: radius) { idx in
+            pm.forEachCandidate(near: center, radius: searchRadius) { idx in
                 let p = pm.positions[idx]
-                let d = p - hit.position
-                if round {
-                    if simd_length_squared(d) > radius * radius { return }
-                } else {
-                    if abs(simd_dot(d, camera.right)) > radius || abs(simd_dot(d, camera.up)) > radius
-                        || abs(simd_dot(d, camera.forward)) > radius { return }
+                let d = p - center
+                let d2 = simd_length_squared(d)
+                if let cam = camera, !round && !nearestOnly {
+                    if abs(simd_dot(d, cam.right)) > radius || abs(simd_dot(d, cam.up)) > radius
+                        || abs(simd_dot(d, cam.forward)) > radius { return }
+                } else if d2 > searchRadius * searchRadius {
+                    return
                 }
                 let n = pm.normals[idx]
-                if simd_length_squared(n) > 0 && simd_dot(n, camera.eye - p) <= 0 { return }
-                applyTexel(mi, idx % pm.width, idx / pm.width, opacity: opacity)
+                if simd_length_squared(n) > 0 {
+                    if let cam = camera {
+                        if simd_dot(n, cam.eye - p) <= 0 { return }
+                    } else if let ref = normal, simd_dot(n, ref) < 0.3 {
+                        return
+                    }
+                }
+                if nearestOnly {
+                    if best == nil || d2 < best!.d { best = (mi, idx, d2) }
+                    return
+                }
+                let sp = mirror.map { Self.reflect(p, $0, mirrorCenter) } ?? p
+                applyTexel(mi, idx % pm.width, idx / pm.width, opacity: opacity, stencilPos: sp)
+            }
+        }
+        if let b = best {
+            let pm = doc.positionMap(for: b.mi)
+            let p = pm.positions[b.idx]
+            let sp = mirror.map { Self.reflect(p, $0, mirrorCenter) } ?? p
+            applyTexel(b.mi, b.idx % pm.width, b.idx / pm.width, opacity: opacity, stencilPos: sp)
+        }
+    }
+
+    /// Paints one texel at full strength, sampling the stencil at world point `p`.
+    func projectTexel(material m: Int, x: Int, y: Int, at p: SIMD3<Float>) {
+        stampID += 2
+        applyTexel(m, x, y, opacity: 1, stencilPos: p)
+    }
+
+    // MARK: Fill
+
+    /// Bucket fill from a texel. Matches the color of the current view's channel (all layers
+    /// or just the active one), within the tolerance. Returns false if nothing was filled.
+    @discardableResult
+    func fill(material m: Int, x: Int, y: Int) -> Bool {
+        guard m < doc.materials.count else { return false }
+        let mat = doc.materials[m]
+        let w = mat.width, h = mat.height
+        guard x >= 0, y >= 0, x < w, y < h else { return false }
+        let channel = doc.viewMode.channel
+        let allLayers = doc.fillAllLayers
+        let activeImage: PixelImage? = mat.activeLayer?.images[channel]
+        let tol = doc.fillTolerance
+
+        func key(_ x: Int, _ y: Int) -> SIMD4<Int> {
+            if allLayers {
+                let v = mat.displayValue(channel, x, y)
+                return SIMD4(Int((v.x * 255).rounded()), Int((v.y * 255).rounded()), Int((v.z * 255).rounded()), 255)
+            }
+            guard let img = activeImage else { return .zero }
+            let c = img.get(x, y)
+            // Fully transparent pixels all count as the same "empty" color.
+            return c.w == 0 ? .zero : SIMD4(Int(c.x), Int(c.y), Int(c.z), Int(c.w))
+        }
+        let ref = key(x, y)
+        func matches(_ k: SIMD4<Int>) -> Bool {
+            let d = k &- ref
+            return max(max(abs(d.x), abs(d.y)), max(abs(d.z), abs(d.w))) <= tol
+        }
+
+        var picked = [Bool](repeating: false, count: w * h)
+        var list: [Int] = []
+        if doc.fillContiguous {
+            var stack = [y * w + x]
+            picked[y * w + x] = true
+            while let i = stack.popLast() {
+                list.append(i)
+                let px = i % w, py = i / w
+                for (nx, ny) in [(px - 1, py), (px + 1, py), (px, py - 1), (px, py + 1)] {
+                    guard nx >= 0, ny >= 0, nx < w, ny < h else { continue }
+                    let j = ny * w + nx
+                    if picked[j] { continue }
+                    if matches(key(nx, ny)) {
+                        picked[j] = true
+                        stack.append(j)
+                    }
+                }
+            }
+        } else {
+            for j in 0..<(w * h) where matches(key(j % w, j / w)) { list.append(j) }
+        }
+        return paintList(material: m, list, width: w)
+    }
+
+    /// Fills the whole UV island under a texel. Returns false if the texel is on no island.
+    @discardableResult
+    func fillIsland(material m: Int, x: Int, y: Int) -> Bool {
+        guard m < doc.materials.count else { return false }
+        let pm = doc.positionMap(for: m)
+        guard x >= 0, y >= 0, x < pm.width, y < pm.height else { return false }
+        let id = pm.islands[y * pm.width + x]
+        guard id >= 0 else { return false }
+        var list: [Int] = []
+        for (i, v) in pm.islands.enumerated() where v == id { list.append(i) }
+        return paintList(material: m, list, width: pm.width)
+    }
+
+    private func paintList(material m: Int, _ list: [Int], width w: Int) -> Bool {
+        guard !list.isEmpty else { return false }
+        stampID += 2
+        let opacity: Float = 1
+        for i in list { applyTexel(m, i % w, i / w, opacity: opacity, stencilPos: nil) }
+        return true
+    }
+
+    // MARK: Shapes (UV view)
+
+    func beginShape() {
+        beginStroke()
+        recordingShape = true
+    }
+
+    /// Redraws the shape from `a` to `b` (texel coordinates), replacing the previous preview.
+    func updateShape(material m: Int, kind: ShapeKind, from a: SIMD2<Int>, to b: SIMD2<Int>, filled: Bool) {
+        restoreShape()
+        let size = doc.brushSize
+        switch kind {
+        case .line:
+            for p in Self.linePoints(a, b) { stampShapePoint(m, p, size) }
+        case .rect:
+            let x0 = min(a.x, b.x), x1 = max(a.x, b.x), y0 = min(a.y, b.y), y1 = max(a.y, b.y)
+            if filled {
+                stampID += 2
+                for y in y0...y1 {
+                    for x in x0...x1 { applyTexel(m, x, y, opacity: 1, stencilPos: nil) }
+                }
+            } else {
+                let corners = [SIMD2(x0, y0), SIMD2(x1, y0), SIMD2(x1, y1), SIMD2(x0, y1)]
+                for k in 0..<4 {
+                    for p in Self.linePoints(corners[k], corners[(k + 1) % 4]) { stampShapePoint(m, p, size) }
+                }
             }
         }
     }
 
-    private func applyTexel(_ m: Int, _ x: Int, _ y: Int, opacity: Float) {
+    private func stampShapePoint(_ m: Int, _ p: SIMD2<Int>, _ size: Int) {
+        stampID += 2 // each point is its own pass, so overlaps don't stack in opacity mode
+        stampSquare(material: m, at: SIMD2(Float(p.x) + 0.5, Float(p.y) + 0.5), size: size, opacity: 1)
+    }
+
+    /// Puts back every texel the current shape preview changed.
+    private func restoreShape() {
+        guard recordingShape else { return }
+        for (key, value) in strokeOriginals {
+            let t = (key >> 58) & 0x1F
+            let m = (key >> 44) & 0x3FFF
+            let y = (key >> 22) & 0x3FFFFF
+            let x = key & 0x3FFFFF
+            guard m < strokeTargets.count, t < strokeTargets[m].count else { continue }
+            let target = strokeTargets[m][t]
+            target.image.set(x, y, value)
+            target.image.markDirty(x, y)
+            markChanged(m, target)
+        }
+        strokeOriginals.removeAll(keepingCapacity: true)
+        strokeTexels.removeAll(keepingCapacity: true)
+    }
+
+    static func linePoints(_ a: SIMD2<Int>, _ b: SIMD2<Int>) -> [SIMD2<Int>] {
+        var out: [SIMD2<Int>] = []
+        var x = a.x, y = a.y
+        let dx = abs(b.x - a.x), dy = -abs(b.y - a.y)
+        let sx = a.x < b.x ? 1 : -1, sy = a.y < b.y ? 1 : -1
+        var err = dx + dy
+        while true {
+            out.append(SIMD2(x, y))
+            if x == b.x && y == b.y { break }
+            let e2 = 2 * err
+            if e2 >= dy { err += dy; x += sx }
+            if e2 <= dx { err += dx; y += sy }
+        }
+        return out
+    }
+
+    // MARK: Outline helper
+
+    /// Paints a one-texel outline (brush channels) around everything on the active layer.
+    @discardableResult
+    func outlineActiveLayer(material m: Int) -> Int {
+        guard m < doc.materials.count else { return 0 }
+        let mat = doc.materials[m]
+        guard let layer = mat.activeLayer, !layer.isGroup else { return 0 }
+        let images = Array(layer.images.values)
+        guard !images.isEmpty else { return 0 }
+        let w = mat.width, h = mat.height
+        var solid = [Bool](repeating: false, count: w * h)
+        for img in images {
+            for y in 0..<h {
+                for x in 0..<w where img.get(x, y).w > 0 { solid[y * w + x] = true }
+            }
+        }
+        var list: [Int] = []
+        for y in 0..<h {
+            for x in 0..<w where !solid[y * w + x] {
+                if (x > 0 && solid[y * w + x - 1]) || (x < w - 1 && solid[y * w + x + 1])
+                    || (y > 0 && solid[(y - 1) * w + x]) || (y < h - 1 && solid[(y + 1) * w + x]) {
+                    list.append(y * w + x)
+                }
+            }
+        }
+        _ = paintList(material: m, list, width: w)
+        return list.count
+    }
+
+    // MARK: Texel write
+
+    private func markChanged(_ m: Int, _ target: PaintTarget) {
+        let material = doc.materials[m]
+        if let ch = target.channel {
+            material.dirtyChannels.insert(ch)
+        } else {
+            material.compositeDirty = true // a mask affects every channel
+        }
+    }
+
+    private func applyTexel(_ m: Int, _ x: Int, _ y: Int, opacity: Float, stencilPos: SIMD3<Float>?) {
         guard m < strokeTargets.count, !strokeTargets[m].isEmpty,
               x >= 0, y >= 0, x < (1 << 22), y < (1 << 22) else { return }
+
+        // Dither decides per texel, in texture space, before anything else.
+        let dither = doc.dither
+        guard dither.covers(x, y, amount: opacity) else { return }
+        var opacity = dither.usesFullOpacity ? 1 : opacity
+
+        // Stencil: texels outside the image (or on transparent pixels) get nothing.
+        var stencilColor: SIMD4<UInt8>?
+        if let project = stencilProject, doc.tool != .eraser {
+            guard let p = stencilPos, let s = project(p) else { return }
+            stencilColor = s
+            opacity *= Float(s.w) / 255
+        }
+
         let texelKey = (m << 44) | (y << 22) | x
 
         // Effective opacity for this texel (shared by every channel the brush writes).
         var amount = opacity
-        let opacityMode = doc.pressureMode == .opacity
+        let opacityMode = doc.pressureMode == .opacity && !recordingShape
         if opacityMode {
             var s = strokeTexels[texelKey] ?? TexelState(committed: 0, pass: 0, lastStamp: -10)
             if s.lastStamp >= stampID - 1 {
@@ -159,7 +477,7 @@ final class Painter {
             amount = s.committed + s.pass * (1 - s.committed)
         }
 
-        let material = doc.materials[m]
+        let palette = doc.restrictToPalette ? doc.activePalette : nil
         for (t, target) in strokeTargets[m].enumerated() {
             let image = target.image
             guard image.contains(x, y) else { continue }
@@ -168,12 +486,18 @@ final class Painter {
             doc.undo.willModify(image: image, x: x, y: y)
 
             var base = current
-            if opacityMode {
+            if opacityMode || recordingShape {
                 let origKey = texelKey | (t << 58)
                 if let o = strokeOriginals[origKey] { base = o } else { strokeOriginals[origKey] = current }
+                if recordingShape { base = current }
             }
 
-            let result: SIMD4<UInt8>
+            var src = target.color
+            if let s = stencilColor, doc.stencilUseColor, target.channel == .baseColor {
+                src = SIMD4(s.x, s.y, s.z, 255)
+            }
+
+            var result: SIMD4<UInt8>
             if target.isMask {
                 // On a mask: brush hides (toward black), eraser reveals (toward white).
                 let goal: Float = doc.tool == .eraser ? 255 : 0
@@ -183,19 +507,18 @@ final class Painter {
                 result = SIMD4(base.x, base.y, base.z, Self.byte(Float(base.w) * (1 - amount)))
             } else if target.lockAlpha {
                 // Recolor existing pixels only; keep their alpha.
-                let src = target.color
                 func mixc(_ s: UInt8, _ d: UInt8) -> UInt8 { Self.byte(Float(d) + (Float(s) - Float(d)) * amount) }
                 result = SIMD4(mixc(src.x, base.x), mixc(src.y, base.y), mixc(src.z, base.z), base.w)
             } else {
-                result = Self.blend(src: target.color, opacity: amount, dst: base)
+                result = Self.blend(src: src, opacity: amount, dst: base)
+            }
+            if let pal = palette, target.channel == .baseColor, doc.tool != .eraser, result.w > 0 {
+                let snapped = pal.nearest(to: RGB8(result))
+                result = SIMD4(snapped.r, snapped.g, snapped.b, result.w)
             }
             image.set(x, y, result)
             image.markDirty(x, y)
-            if let ch = target.channel {
-                material.dirtyChannels.insert(ch)
-            } else {
-                material.compositeDirty = true // a mask affects every channel
-            }
+            markChanged(m, target)
         }
     }
 

@@ -9,6 +9,8 @@ final class PositionMap {
     private(set) var positions: [SIMD3<Float>]
     private(set) var normals: [SIMD3<Float>]
     private(set) var covered: [Bool]
+    /// UV island id per texel (-1 = no triangle). Triangles sharing a UV point are one island.
+    private(set) var islands: [Int32]
     /// Approximate world-space size of one texel.
     let texelWorldSize: Float
 
@@ -23,6 +25,42 @@ final class PositionMap {
         var pos = [SIMD3<Float>](repeating: .zero, count: n)
         var nor = [SIMD3<Float>](repeating: .zero, count: n)
         var cov = [Bool](repeating: false, count: n)
+        var isl = [Int32](repeating: -1, count: n)
+
+        // Union-find over UV points so every triangle knows its island.
+        var parent: [Int] = []
+        var keyIndex: [SIMD2<Int32>: Int] = [:]
+        func find(_ i: Int) -> Int {
+            var r = i
+            while parent[r] != r { r = parent[r] }
+            var c = i
+            while parent[c] != r { let next = parent[c]; parent[c] = r; c = next }
+            return r
+        }
+        func node(_ uv: SIMD2<Float>) -> Int {
+            let k = SIMD2<Int32>(Int32(clamping: Int((uv.x * Float(width) * 64).rounded())),
+                                 Int32(clamping: Int((uv.y * Float(height) * 64).rounded())))
+            if let i = keyIndex[k] { return i }
+            parent.append(parent.count)
+            keyIndex[k] = parent.count - 1
+            return parent.count - 1
+        }
+        var triRoots: [Int] = []
+        for sub in mesh.submeshes where sub.materialIndex == materialIndex {
+            var t = sub.indexStart
+            while t + 2 < sub.indexStart + sub.indexCount {
+                let a = node(mesh.vertices[Int(mesh.indices[t])].uv)
+                let b = node(mesh.vertices[Int(mesh.indices[t + 1])].uv)
+                let c = node(mesh.vertices[Int(mesh.indices[t + 2])].uv)
+                t += 3
+                let ra = find(a), rb = find(b)
+                if ra != rb { parent[rb] = ra }
+                let ra2 = find(a), rc = find(c)
+                if ra2 != rc { parent[rc] = ra2 }
+                triRoots.append(a)
+            }
+        }
+        var triIndex = 0
         var area: Double = 0
         var coveredCount = 0
         let W = Float(width), H = Float(height)
@@ -35,6 +73,8 @@ final class PositionMap {
                 let b = mesh.vertices[Int(mesh.indices[t + 1])]
                 let c = mesh.vertices[Int(mesh.indices[t + 2])]
                 t += 3
+                let island = Int32(find(triRoots[triIndex]))
+                triIndex += 1
                 area += Double(simd_length(simd_cross(b.position - a.position, c.position - a.position)) * 0.5)
 
                 let p0 = SIMD2<Float>(a.uv.x * W, a.uv.y * H)
@@ -63,6 +103,7 @@ final class PositionMap {
                         let i = y * width + x
                         if !cov[i] { coveredCount += 1 }
                         cov[i] = true
+                        isl[i] = island
                         pos[i] = a.position * w0 + b.position * w1 + c.position * w2
                         let nn = a.normal * w0 + b.normal * w1 + c.normal * w2
                         nor[i] = simd_length_squared(nn) > 1e-20 ? simd_normalize(nn) : .zero
@@ -73,7 +114,7 @@ final class PositionMap {
 
         // Dilate by one texel: edge texels whose centers miss every triangle are still
         // visible on the model (nearest sampling), so give them a neighbor's position.
-        var outPos = pos, outNor = nor, outCov = cov
+        var outPos = pos, outNor = nor, outCov = cov, outIsl = isl
         for y in 0..<height {
             for x in 0..<width {
                 let i = y * width + x
@@ -87,6 +128,7 @@ final class PositionMap {
                             outPos[i] = pos[j]
                             outNor[i] = nor[j]
                             outCov[i] = true
+                            outIsl[i] = isl[j]
                             break search
                         }
                     }
@@ -97,6 +139,7 @@ final class PositionMap {
         positions = outPos
         normals = outNor
         covered = outCov
+        islands = outIsl
         let tws = coveredCount > 0 ? Float((area / Double(coveredCount)).squareRoot()) : 0.01
         texelWorldSize = tws > 0 ? tws : 0.01
         cellSize = max(texelWorldSize * 4, 1e-5)

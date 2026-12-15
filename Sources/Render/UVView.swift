@@ -29,6 +29,8 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
 
     private var strokeActive = false
     private var lastTexel: SIMD2<Float>?
+    /// Start texel of a line/rectangle being drawn.
+    private var shapeStart: SIMD2<Int>?
 
     init(doc: PaintDocument) {
         self.doc = doc
@@ -151,7 +153,7 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
 
         let wire = doc.wireframe(for: mi)
-        if let buffer = wire.buffer, wire.count > 0 {
+        if doc.showUVWire, let buffer = wire.buffer, wire.count > 0 {
             enc.setRenderPipelineState(linePipeline)
             enc.setVertexBytes(&u, length: MemoryLayout<UVUniforms>.stride, index: 0)
             enc.setVertexBuffer(buffer, offset: 0, index: 1)
@@ -174,11 +176,44 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         SIMD2(Float((p.x - origin.x) / scale), Float((p.y - origin.y) / scale))
     }
 
+    private var activeIndex: Int {
+        min(max(doc.activeMaterial, 0), doc.materials.count - 1)
+    }
+
+    private func texelInt(_ p: CGPoint) -> SIMD2<Int> {
+        let t = texelPoint(p)
+        return SIMD2(Int(t.x.rounded(.down)), Int(t.y.rounded(.down)))
+    }
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches where touch.type == .pencil {
-            if doc.tool != .eyedropper, let reason = doc.paintBlockReason() {
+            guard !doc.materials.isEmpty else { return }
+            if doc.tool.paints, let reason = doc.paintBlockReason() {
                 doc.flash(reason)
                 return
+            }
+            let mi = activeIndex
+            let t = texelInt(touch.location(in: self))
+            switch doc.tool {
+            case .fill, .islandFill:
+                doc.painter.beginStroke()
+                let ok = doc.tool == .islandFill
+                    ? doc.painter.fillIsland(material: mi, x: t.x, y: t.y)
+                    : doc.painter.fill(material: mi, x: t.x, y: t.y)
+                doc.painter.endStroke()
+                if !ok { doc.flash(doc.tool == .islandFill ? "No UV island there." : "Nothing to fill there.") }
+                doc.requestRedraw()
+                return
+            case .line, .rect:
+                strokeActive = true
+                shapeStart = t
+                doc.painter.beginShape()
+                doc.painter.updateShape(material: mi, kind: doc.tool == .line ? .line : .rect,
+                                        from: t, to: t, filled: doc.shapeFilled)
+                doc.requestRedraw()
+                return
+            default:
+                break
             }
             strokeActive = true
             lastTexel = nil
@@ -189,6 +224,13 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches where touch.type == .pencil && strokeActive {
+            if let start = shapeStart {
+                let t = texelInt(touch.location(in: self))
+                doc.painter.updateShape(material: activeIndex, kind: doc.tool == .line ? .line : .rect,
+                                        from: start, to: t, filled: doc.shapeFilled)
+                doc.requestRedraw()
+                continue
+            }
             process(touch, event)
         }
     }
@@ -205,7 +247,9 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         guard strokeActive, touches.contains(where: { $0.type == .pencil }) else { return }
         strokeActive = false
         lastTexel = nil
+        shapeStart = nil
         if doc.tool == .eyedropper {
+            doc.noteRecentColor()
             doc.tool = .brush
         } else {
             doc.painter.endStroke()

@@ -5,8 +5,15 @@ struct ToolbarView: View {
     @Binding var importing: Bool
     @State private var showMaterial = false
     @State private var showBrush = false
+    @State private var showOptions = false
+    @State private var showColor = false
 
     static let textureSizes = [16, 32, 64, 128, 256, 512, 1024, 2048]
+
+    /// Highlights the options button while something there changes how strokes behave.
+    private var optionsBadge: Bool {
+        doc.dither != .off || !doc.mirrorAxes.isEmpty || (doc.stencil != nil && doc.stencilVisible)
+    }
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -25,8 +32,27 @@ struct ToolbarView: View {
                 .fixedSize()
 
                 Menu {
-                    ForEach(doc.materials.indices, id: \.self) { i in
-                        Button(doc.materials[i].name) { doc.activeMaterial = i }
+                    Section("Paint on") {
+                        ForEach(doc.materials.indices, id: \.self) { i in
+                            Button {
+                                doc.activeMaterial = i
+                            } label: {
+                                if i == doc.activeMaterial {
+                                    Label(doc.materials[i].name, systemImage: "checkmark")
+                                } else {
+                                    Text(doc.materials[i].name)
+                                }
+                            }
+                        }
+                    }
+                    Section("Show") {
+                        ForEach(doc.materials.indices, id: \.self) { i in
+                            Toggle(doc.materials[i].name, isOn: Binding(
+                                get: { !doc.hiddenMaterials.contains(i) },
+                                set: { doc.setMaterialHidden(i, !$0) }))
+                        }
+                        Button("Isolate current material", systemImage: "scope") { doc.isolateActiveMaterial() }
+                        Button("Show all", systemImage: "eye") { doc.showAllMaterials() }
                     }
                 } label: {
                     Label(doc.materials.isEmpty ? "-" : doc.activeMaterialObject.name,
@@ -51,9 +77,25 @@ struct ToolbarView: View {
                     Image(systemName: "paintbrush.pointed").tag(Tool.brush)
                     Image(systemName: "eraser").tag(Tool.eraser)
                     Image(systemName: "eyedropper").tag(Tool.eyedropper)
+                    Image(systemName: "drop.fill").tag(Tool.fill)
+                    Image(systemName: "puzzlepiece").tag(Tool.islandFill)
+                    Image(systemName: "line.diagonal").tag(Tool.line)
+                    Image(systemName: "rectangle").tag(Tool.rect)
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 150)
+                .frame(width: 320)
+
+                Button {
+                    showOptions = true
+                } label: {
+                    Image(systemName: optionsBadge ? "slider.vertical.3" : "gearshape")
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(optionsBadge ? Color.accentColor : Color.primary)
+                }
+                .popover(isPresented: $showOptions) {
+                    ToolOptionsPanel(doc: doc)
+                        .frame(width: 380, height: 620)
+                }
 
                 Stepper("Size \(doc.brushSize)", value: $doc.brushSize, in: 1...64)
                     .fixedSize()
@@ -76,8 +118,19 @@ struct ToolbarView: View {
                 }
                 .fixedSize()
 
-                ColorPicker("Brush color", selection: doc.brushColorBinding, supportsOpacity: false)
-                    .labelsHidden()
+                Button {
+                    showColor = true
+                } label: {
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(doc.brushColorBinding.wrappedValue)
+                        .frame(width: 28, height: 28)
+                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(.secondary, lineWidth: 1))
+                }
+                .accessibilityLabel("Brush color")
+                .popover(isPresented: $showColor) {
+                    ColorPanel(doc: doc)
+                        .frame(width: 360, height: 600)
+                }
 
                 Button {
                     showBrush = true
@@ -112,6 +165,10 @@ struct ToolbarView: View {
                 Menu {
                     Picker("View", selection: $doc.viewMode) {
                         ForEach(ViewMode.allCases) { Text($0.label).tag($0) }
+                    }
+                    Section("Wireframe") {
+                        Toggle("On the model", isOn: $doc.show3DWire)
+                        Toggle("In the UV view", isOn: $doc.showUVWire)
                     }
                 } label: {
                     Label("View: \(doc.viewMode.label)", systemImage: "eye")

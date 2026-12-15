@@ -3,7 +3,12 @@ import Metal
 import SwiftUI
 import UIKit
 
-enum Tool: Hashable { case brush, eraser, eyedropper }
+enum Tool: Hashable { case brush, eraser, eyedropper, fill, islandFill, line, rect
+
+    /// Tools that paint (and so need a paintable layer).
+    var paints: Bool { self != .eyedropper }
+    var uvOnly: Bool { self == .line || self == .rect }
+}
 enum BrushShape: Hashable { case square, round }
 enum ViewLayout: Hashable { case model, split, uv }
 
@@ -32,10 +37,72 @@ final class PaintDocument: ObservableObject {
     @Published var viewMode: ViewMode = .lit
     @Published private(set) var savedPresets: [BrushMaterial] = BrushPresetStore.load()
 
-    /// Shortcut for the brush's base color (toolbar color picker, eyedropper).
+    // M4 tool settings
+    @Published var dither: DitherPattern = .off
+    @Published var mirrorX = false
+    @Published var mirrorY = false
+    @Published var mirrorZ = false
+    @Published var fillContiguous = true
+    @Published var fillAllLayers = true
+    @Published var fillTolerance = 0
+    @Published var shapeFilled = false
+    @Published var hiddenMaterials: Set<Int> = []
+    @Published var showUVWire = true
+    @Published var show3DWire = false
+
+    // Palettes
+    @Published var userPalettes: [Palette] = PaletteStore.load()
+    @Published var activePaletteID: UUID? = UserDefaults.standard.string(forKey: "activePalette").flatMap(UUID.init) {
+        didSet { UserDefaults.standard.set(activePaletteID?.uuidString, forKey: "activePalette") }
+    }
+    @Published var restrictToPalette = false
+    @Published private(set) var recentColors: [RGB8] = []
+
+    // Stencil
+    @Published var stencil: Stencil?
+    @Published var stencilVisible = true
+    @Published var stencilEditing = false
+    @Published var stencilUseColor = true
+    @Published var stencilOverlayOpacity: Double = 0.5
+    /// Set by the 3D view: projects the whole stencil onto the model.
+    var projectStencilAction: (() -> Void)?
+    /// Size of the 3D view in points (for placing a new stencil).
+    var viewportSize = CGSize(width: 800, height: 600)
+
+    /// Center of the model's bounds; mirror planes pass through it.
+    private(set) var mirrorCenter = SIMD3<Float>(repeating: 0)
+    private var wire3DCache: [Int: (buffer: MTLBuffer?, count: Int)] = [:]
+
+    var mirrorAxes: [Int] {
+        var a: [Int] = []
+        if mirrorX { a.append(0) }
+        if mirrorY { a.append(1) }
+        if mirrorZ { a.append(2) }
+        return a
+    }
+
+    var allPalettes: [Palette] { Palette.builtIns + userPalettes }
+
+    var activePalette: Palette? {
+        guard let id = activePaletteID else { return nil }
+        return allPalettes.first { $0.id == id }
+    }
+
+    /// The brush's base color. Snaps to the palette when painting is restricted to one.
     var brushColor: SIMD4<UInt8> {
         get { brush.color }
-        set { brush.color = newValue }
+        set {
+            var c = RGB8(newValue)
+            if restrictToPalette, let pal = activePalette { c = pal.nearest(to: c) }
+            brush.color = c.simd
+        }
+    }
+
+    func noteRecentColor() {
+        let c = RGB8(brush.color)
+        recentColors.removeAll { $0 == c }
+        recentColors.insert(c, at: 0)
+        if recentColors.count > 16 { recentColors.removeLast() }
     }
     @Published var layout: ViewLayout = .split
     @Published var importTextureSize = 256
@@ -80,6 +147,10 @@ final class PaintDocument: ObservableObject {
         materials = mats
         activeMaterial = 0
         modelName = name
+        hiddenMaterials = []
+        wire3DCache = [:]
+        let b = mesh.bounds()
+        mirrorCenter = (b.min + b.max) * 0.5
 
         let device = GPU.shared.device
         vertexBuffer = mesh.vertices.isEmpty ? nil : device.makeBuffer(
@@ -154,6 +225,42 @@ final class PaintDocument: ObservableObject {
         return result
     }
 
+    /// Model edges of one material as a line list in world space, for the 3D wireframe.
+    func wireframe3D(for index: Int) -> (buffer: MTLBuffer?, count: Int) {
+        if let w = wire3DCache[index] { return w }
+        var seen = Set<UInt64>()
+        var points: [SIMD4<Float>] = []
+        // Weld by position so UV seams don't show as doubled edges.
+        var weld: [SIMD3<Float>: UInt32] = [:]
+        func id(_ i: UInt32) -> UInt32 {
+            let p = mesh.vertices[Int(i)].position
+            if let w = weld[p] { return w }
+            weld[p] = i
+            return i
+        }
+        for sub in mesh.submeshes where sub.materialIndex == index {
+            var t = sub.indexStart
+            while t + 2 < sub.indexStart + sub.indexCount {
+                let tri = [id(mesh.indices[t]), id(mesh.indices[t + 1]), id(mesh.indices[t + 2])]
+                t += 3
+                for e in 0..<3 {
+                    let a = tri[e], b = tri[(e + 1) % 3]
+                    let key = (UInt64(min(a, b)) << 32) | UInt64(max(a, b))
+                    if seen.insert(key).inserted {
+                        points.append(SIMD4(mesh.vertices[Int(a)].position, 1))
+                        points.append(SIMD4(mesh.vertices[Int(b)].position, 1))
+                    }
+                }
+            }
+        }
+        let buffer = points.isEmpty ? nil : GPU.shared.device.makeBuffer(
+            bytes: points, length: points.count * MemoryLayout<SIMD4<Float>>.stride,
+            options: .storageModeShared)
+        let result = (buffer: buffer, count: points.count)
+        wire3DCache[index] = result
+        return result
+    }
+
     func sampleColor(material: Int, x: Int, y: Int) {
         guard material < materials.count else { return }
         let m = materials[material]
@@ -204,7 +311,8 @@ final class PaintDocument: ObservableObject {
         guard let layer = m.activeLayer else { return "Add a layer to paint on." }
         if layer.isGroup { return "Select a paint layer, not a group." }
         if !m.layers.isEffectivelyVisible(layer.id) { return "This layer is hidden." }
-        if !m.editingMask && tool == .brush {
+        if hiddenMaterials.contains(activeMaterial) { return "This material is hidden." }
+        if !m.editingMask && tool != .eraser {
             let usable = brush.channels.intersection(layer.enabledChannels)
             if brush.channels.isEmpty { return "Turn on at least one channel in the brush." }
             if usable.isEmpty { return "This layer has the brush's channels turned off." }
@@ -247,7 +355,7 @@ final class PaintDocument: ObservableObject {
 
     // MARK: Layers
 
-    private func editLayers(undoable: Bool = true, _ body: (PaintMaterial) -> Void) {
+    func editLayers(undoable: Bool = true, _ body: (PaintMaterial) -> Void) {
         guard !materials.isEmpty else { return }
         let m = activeMaterialObject
         if undoable {
@@ -409,7 +517,7 @@ final class PaintDocument: ObservableObject {
         editLayers(undoable: false) { m in m.editingMask = on }
     }
 
-    private func refreshUndoState() {
+    func refreshUndoState() {
         canUndo = undo.canUndo
         canRedo = undo.canRedo
     }

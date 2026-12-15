@@ -268,3 +268,30 @@ fragment float4 height_to_normal_fragment(FSOut in [[stage_in]],
     float3 n = normalize(float3(-dx * params.y, -dy * params.y, 1.0));
     return float4(n * 0.5 + 0.5, 1.0);
 }
+
+// MARK: - 3D wireframe and stencil overlay
+
+// Model edges, nudged toward the camera so they sit on top of the surface.
+vertex LineOut wire3d_vertex(uint vid [[vertex_id]],
+                             const device float4* points [[buffer(0)]],
+                             constant FrameUniforms& frame [[buffer(1)]]) {
+    float3 p = points[vid].xyz;
+    float3 toEye = frame.cameraPos.xyz - p;
+    float dist = length(toEye);
+    p += toEye / max(dist, 1e-6) * dist * 0.002;
+    LineOut o;
+    o.position = frame.viewProj * float4(p, 1.0);
+    return o;
+}
+
+fragment float4 wire3d_fragment(LineOut in [[stage_in]]) {
+    return float4(1.0, 1.0, 1.0, 0.45);
+}
+
+// Stencil image drawn over the 3D view; uv_quad_vertex places it (viewSize.z = opacity).
+fragment float4 stencil_fragment(UVOut in [[stage_in]],
+                                 texture2d<float> tex [[texture(0)]],
+                                 constant UVUniforms& u [[buffer(0)]]) {
+    float4 t = tex.sample(pixelSampler, in.uv);
+    return float4(t.rgb, t.a * u.viewSize.z);
+}

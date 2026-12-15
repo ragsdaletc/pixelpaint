@@ -100,6 +100,16 @@ private struct KeyboardShortcuts: View {
             Button("Brush") { doc.tool = .brush }.keyboardShortcut("b", modifiers: [])
             Button("Eraser") { doc.tool = .eraser }.keyboardShortcut("e", modifiers: [])
             Button("Eyedropper") { doc.tool = .eyedropper }.keyboardShortcut("i", modifiers: [])
+            Button("Fill") { doc.tool = .fill }.keyboardShortcut("g", modifiers: [])
+            Button("Island fill") { doc.tool = .islandFill }.keyboardShortcut("f", modifiers: [])
+            Button("Line") { doc.tool = .line }.keyboardShortcut("l", modifiers: [])
+            Button("Rectangle") { doc.tool = .rect }.keyboardShortcut("r", modifiers: [])
+            Button("Cycle dither") {
+                let all = DitherPattern.allCases
+                doc.dither = all[(all.firstIndex(of: doc.dither)! + 1) % all.count]
+            }.keyboardShortcut("d", modifiers: [])
+            Button("Mirror X") { doc.mirrorX.toggle() }.keyboardShortcut("x", modifiers: [])
+            Button("Wireframe") { doc.show3DWire.toggle() }.keyboardShortcut("w", modifiers: [])
             Button("Smaller brush") { doc.brushSize = max(1, doc.brushSize - 1) }.keyboardShortcut("[", modifiers: [])
             Button("Larger brush") { doc.brushSize = min(64, doc.brushSize + 1) }.keyboardShortcut("]", modifiers: [])
             Button("New layer") { doc.addLayer() }.keyboardShortcut("n", modifiers: [.command, .shift])
