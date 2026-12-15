@@ -3,7 +3,7 @@ import simd
 
 /// Wavefront OBJ: v / vt / vn / f (polygons are fan-triangulated) / usemtl.
 enum OBJLoader {
-    static func load(_ data: Data) throws -> MeshData {
+    static func load(_ data: Data, sidecars: [String: Data] = [:]) throws -> MeshData {
         guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
             throw ImportError.invalid("The OBJ file could not be read as text.")
         }
@@ -18,6 +18,7 @@ enum OBJLoader {
         var materialIndex: [String: Int] = [:]
         var current = 0
         var anyUV = false
+        var mtlLibs: [String] = []
 
         func resolve(_ token: Substring, count: Int) -> Int? {
             guard let i = Int(token), i != 0 else { return nil }
@@ -36,6 +37,8 @@ enum OBJLoader {
                 texcoords.append(SIMD2(Float(parts[1]) ?? 0, 1 - (Float(parts[2]) ?? 0)))
             case "vn" where parts.count >= 4:
                 normals.append(SIMD3(Float(parts[1]) ?? 0, Float(parts[2]) ?? 0, Float(parts[3]) ?? 1))
+            case "mtllib":
+                mtlLibs.append(parts.dropFirst().joined(separator: " "))
             case "usemtl":
                 let name = parts.dropFirst().joined(separator: " ")
                 if let idx = materialIndex[name] {
@@ -77,6 +80,44 @@ enum OBJLoader {
             }
         }
 
-        return MeshData.assemble(vertices: vertices, perMaterial: perMaterial, names: names, hasUVs: anyUV)
+        // Texture maps from the .mtl, if it (and the images) were selected too.
+        var maps: [String: ImportedMaterial] = [:]
+        for lib in mtlLibs {
+            if let mtl = sidecars[fileName(lib)] { maps.merge(parseMTL(mtl, sidecars)) { a, _ in a } }
+        }
+        let imported = names.map { maps[$0] ?? ImportedMaterial() }
+        return MeshData.assemble(vertices: vertices, perMaterial: perMaterial, names: names, hasUVs: anyUV,
+                                 imported: imported)
     }
+
+    private static func fileName(_ path: String) -> String {
+        let last = path.replacingOccurrences(of: "\\", with: "/").split(separator: "/").last.map(String.init) ?? path
+        return last.trimmingCharacters(in: .whitespaces).lowercased()
+    }
+
+    private static func parseMTL(_ data: Data, _ sidecars: [String: Data]) -> [String: ImportedMaterial] {
+        guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else { return [:] }
+        var out: [String: ImportedMaterial] = [:]
+        var current: String?
+        for raw in text.split(whereSeparator: \.isNewline) {
+            let parts = raw.split(whereSeparator: { $0 == " " || $0 == "\t" })
+            guard let head = parts.first?.lowercased(), parts.count >= 2 else { continue }
+            if head == "newmtl" {
+                current = parts.dropFirst().joined(separator: " ")
+                out[current!] = ImportedMaterial()
+                continue
+            }
+            guard let name = current else { continue }
+            // The file name is the last token (options like -bm 1.0 come first).
+            let file = fileName(String(parts.last!))
+            switch head {
+            case "map_kd": out[name]?.textures[.baseColor] = sidecars[file]
+            case "map_ke": out[name]?.textures[.emissive] = sidecars[file]
+            case "map_ao": out[name]?.textures[.occlusion] = sidecars[file]
+            default: break
+            }
+        }
+        return out
+    }
+
 }

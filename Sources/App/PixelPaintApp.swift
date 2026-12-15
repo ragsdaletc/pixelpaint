@@ -10,14 +10,30 @@ struct PixelPaintApp: App {
     }
 }
 
+/// What the shared file picker is choosing.
+enum ImportMode: Equatable {
+    case model, project, imageLayer(Channel)
+
+    var types: [UTType] {
+        switch self {
+        case .model: return [.item]
+        case .project: return [.pixelPaintProject, .data]
+        case .imageLayer: return [.image]
+        }
+    }
+}
+
 struct ContentView: View {
     @StateObject private var doc = PaintDocument()
-    @State private var importing = false
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var importMode: ImportMode?
+    @State private var projectDoc: ProjectDocument?
+    @State private var savingProject = false
 
     var body: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
-                ToolbarView(doc: doc, importing: $importing)
+                ToolbarView(doc: doc, importMode: $importMode, onSaveProject: saveProject)
                 Divider()
                 CanvasArea(doc: doc)
             }
@@ -28,16 +44,45 @@ struct ContentView: View {
             }
         }
         .background(KeyboardShortcuts(doc: doc))
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.item],
-                      allowsMultipleSelection: true) { result in
+        .fileImporter(isPresented: Binding(get: { importMode != nil }, set: { if !$0 { importMode = nil } }),
+                      allowedContentTypes: importMode?.types ?? [.item],
+                      allowsMultipleSelection: importMode == .model) { result in
+            let mode = importMode
+            importMode = nil
             switch result {
             case .success(let urls):
-                if !urls.isEmpty { doc.importFiles(urls) }
+                guard let first = urls.first else { return }
+                switch mode {
+                case .model, .none:
+                    doc.importFiles(urls)
+                case .project:
+                    doc.openProject(url: first)
+                case .imageLayer(let ch):
+                    let scoped = first.startAccessingSecurityScopedResource()
+                    defer { if scoped { first.stopAccessingSecurityScopedResource() } }
+                    if let data = try? Data(contentsOf: first) {
+                        doc.importImageLayer(data: data, name: first.deletingPathExtension().lastPathComponent, channel: ch)
+                    } else {
+                        doc.errorMessage = "That image couldn't be read."
+                    }
+                }
             case .failure(let error):
                 doc.errorMessage = error.localizedDescription
             }
         }
-        .alert("Import failed",
+        .background(
+            Color.clear.fileExporter(isPresented: $savingProject, document: projectDoc,
+                                     contentType: .pixelPaintProject,
+                                     defaultFilename: Exporter.safeName(doc.modelName.isEmpty ? "Project" : doc.modelName)) { result in
+                if case .failure(let error) = result { doc.errorMessage = error.localizedDescription }
+                else { doc.flash("Project saved.") }
+                projectDoc = nil
+            }
+        )
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { doc.autosaveNow() }
+        }
+        .alert("Something went wrong",
                isPresented: Binding(get: { doc.errorMessage != nil },
                                     set: { if !$0 { doc.errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
@@ -46,9 +91,30 @@ struct ContentView: View {
         }
         .overlay {
             if doc.isLoading {
-                ProgressView("Loading model...")
+                ProgressView("Working...")
                     .padding(24)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+            }
+        }
+    }
+}
+
+extension ContentView {
+    /// Encodes the project in the background, then asks where to save it.
+    func saveProject() {
+        let snap = ProjectFile.snapshot(doc)
+        doc.isLoading = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try ProjectFile.encode(snap) }
+            DispatchQueue.main.async {
+                doc.isLoading = false
+                switch result {
+                case .success(let data):
+                    projectDoc = ProjectDocument(data: data)
+                    savingProject = true
+                case .failure(let error):
+                    doc.errorMessage = error.localizedDescription
+                }
             }
         }
     }

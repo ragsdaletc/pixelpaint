@@ -1,0 +1,109 @@
+import SwiftUI
+
+/// Picks an engine preset and options, builds the files, then asks where to save the folder.
+struct ExportSheet: View {
+    @ObservedObject var doc: PaintDocument
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("export.preset") private var presetRaw = ExportPreset.gltf.rawValue
+    @AppStorage("export.scale") private var scale = 1
+    @AppStorage("export.glb") private var includeGLB = true
+    @State private var working = false
+    @State private var folder: FolderDocument?
+    @State private var saving = false
+
+    private var preset: ExportPreset { ExportPreset(rawValue: presetRaw) ?? .gltf }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("Preset", selection: $presetRaw) {
+                        ForEach(ExportPreset.allCases) { Text($0.label).tag($0.rawValue) }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                } header: {
+                    Text("Maps")
+                } footer: {
+                    Text(presetHelp)
+                }
+
+                Section {
+                    Picker("Pixel scale", selection: $scale) {
+                        ForEach([1, 2, 4, 8], id: \.self) { Text("\($0)×").tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                } header: {
+                    Text("Pixel scale")
+                } footer: {
+                    Text("Upscales with hard pixels, for engines or viewers that blur small textures. "
+                         + "1× is best when you can set the engine to point/nearest filtering.")
+                }
+
+                Section {
+                    Toggle("Include model (.glb)", isOn: $includeGLB)
+                } footer: {
+                    Text("A binary glTF with your textures applied and nearest filtering set, at 1× scale. "
+                         + "Opens in Blender, Godot, Unity (with glTFast), Unreal and most viewers.")
+                }
+
+                Section {
+                    Button {
+                        startExport()
+                    } label: {
+                        HStack {
+                            Text(working ? "Preparing…" : "Export…")
+                            if working { Spacer(); ProgressView() }
+                        }
+                    }
+                    .disabled(working)
+                } footer: {
+                    Text("Saves a folder named \"\(Exporter.safeName(doc.modelName.isEmpty ? "Model" : doc.modelName)) textures\" "
+                         + "wherever you choose in Files (iCloud Drive, On My iPad, OneDrive…).")
+                }
+            }
+            .navigationTitle("Export")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+            }
+            .fileExporter(isPresented: $saving, document: folder, contentType: .folder,
+                          defaultFilename: folder?.wrapper.preferredFilename) { result in
+                switch result {
+                case .success:
+                    doc.flash("Export saved.")
+                    dismiss()
+                case .failure(let error):
+                    doc.errorMessage = error.localizedDescription
+                }
+                folder = nil
+            }
+        }
+    }
+
+    private var presetHelp: String {
+        switch preset {
+        case .separate: return "Base color, roughness, metallic, opacity, height, normal (OpenGL), emissive and AO."
+        case .gltf: return "Base color with opacity in alpha; ORM = AO (R), roughness (G), metallic (B); OpenGL normal; emissive."
+        case .unity: return "Albedo with opacity in alpha; metallic with smoothness in alpha; OpenGL normal; occlusion; emission; height."
+        case .unreal: return "Base color; ORM packed; DirectX normal (green flipped); emissive; opacity."
+        case .godot: return "Albedo with opacity in alpha; ORM packed; OpenGL normal; emission; height."
+        case .specGloss: return "Diffuse and specular (glossiness in alpha), converted from metallic/roughness; normal; emissive; AO."
+        }
+    }
+
+    private func startExport() {
+        working = true
+        let options = Exporter.Options(preset: preset, scale: scale, includeGLB: includeGLB)
+        Exporter.export(doc, options: options) { result in
+            working = false
+            switch result {
+            case .success(let wrapper):
+                folder = FolderDocument(wrapper: wrapper)
+                saving = true
+            case .failure(let error):
+                doc.errorMessage = error.localizedDescription
+            }
+        }
+    }
+}

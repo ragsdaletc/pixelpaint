@@ -60,7 +60,24 @@ struct GLTFRoot: Decodable {
     var bufferViews: [GLTFBufferView]?
     var buffers: [GLTFBuffer]?
     var materials: [GLTFMaterial]?
+    var textures: [GLTFTexture]?
+    var images: [GLTFImage]?
     var extensionsRequired: [String]?
+}
+
+struct GLTFTextureRef: Decodable { var index: Int }
+struct GLTFTexture: Decodable { var source: Int? }
+struct GLTFImage: Decodable {
+    var uri: String?
+    var bufferView: Int?
+    var mimeType: String?
+}
+struct GLTFPBR: Decodable {
+    var baseColorFactor: [Float]?
+    var baseColorTexture: GLTFTextureRef?
+    var metallicFactor: Float?
+    var roughnessFactor: Float?
+    var metallicRoughnessTexture: GLTFTextureRef?
 }
 
 struct GLTFScene: Decodable { var nodes: [Int]? }
@@ -104,7 +121,14 @@ struct GLTFBuffer: Decodable {
     var byteLength: Int
 }
 
-struct GLTFMaterial: Decodable { var name: String? }
+struct GLTFMaterial: Decodable {
+    var name: String?
+    var pbrMetallicRoughness: GLTFPBR?
+    var normalTexture: GLTFTextureRef?
+    var occlusionTexture: GLTFTextureRef?
+    var emissiveTexture: GLTFTextureRef?
+    var emissiveFactor: [Float]?
+}
 
 // MARK: - Reader
 
@@ -117,6 +141,7 @@ private final class GLTFReader {
     private var vertices: [Vertex] = []
     private var perMaterial: [[UInt32]] = []
     private var names: [String] = []
+    private var imported: [ImportedMaterial] = []
     private var slotForMaterial: [Int: Int] = [:]
     private var anyUV = false
 
@@ -140,7 +165,50 @@ private final class GLTFReader {
             }
             for r in roots { try visit(r, matrix_identity_float4x4, depth: 0) }
         }
-        return MeshData.assemble(vertices: vertices, perMaterial: perMaterial, names: names, hasUVs: anyUV)
+        return MeshData.assemble(vertices: vertices, perMaterial: perMaterial, names: names, hasUVs: anyUV,
+                                 imported: imported)
+    }
+
+    /// Texture images and base values of a glTF material. Missing images are skipped.
+    private func importedMaterial(_ mi: Int?) -> ImportedMaterial {
+        var out = ImportedMaterial()
+        guard let mi = mi, let mats = root.materials, mi >= 0, mi < mats.count else { return out }
+        let m = mats[mi]
+        if let pbr = m.pbrMetallicRoughness {
+            if let f = pbr.baseColorFactor, f.count >= 4 { out.factors.baseColor = SIMD4(f[0], f[1], f[2], f[3]) }
+            out.factors.metallic = pbr.metallicFactor ?? 1
+            out.factors.roughness = pbr.roughnessFactor ?? 1
+            out.textures[.baseColor] = pbr.baseColorTexture.flatMap { imageData($0.index) }
+            out.textures[.metallicRoughness] = pbr.metallicRoughnessTexture.flatMap { imageData($0.index) }
+        }
+        if let e = m.emissiveFactor, e.count >= 3 { out.factors.emissive = SIMD3(e[0], e[1], e[2]) }
+        out.textures[.normal] = m.normalTexture.flatMap { imageData($0.index) }
+        out.textures[.occlusion] = m.occlusionTexture.flatMap { imageData($0.index) }
+        out.textures[.emissive] = m.emissiveTexture.flatMap { imageData($0.index) }
+        out.factors.hasValues = true
+        return out
+    }
+
+    private func imageData(_ textureIndex: Int) -> Data? {
+        guard let textures = root.textures, textureIndex >= 0, textureIndex < textures.count,
+              let src = textures[textureIndex].source, let images = root.images,
+              src >= 0, src < images.count else { return nil }
+        let img = images[src]
+        if let bv = img.bufferView, let views = root.bufferViews, bv >= 0, bv < views.count {
+            let view = views[bv]
+            guard let buf = try? buffer(view.buffer) else { return nil }
+            let start = view.byteOffset ?? 0
+            guard start >= 0, start + view.byteLength <= buf.count else { return nil }
+            return buf.subdata(in: (buf.startIndex + start)..<(buf.startIndex + start + view.byteLength))
+        }
+        if let uri = img.uri {
+            if uri.hasPrefix("data:"), let comma = uri.firstIndex(of: ",") {
+                return Data(base64Encoded: String(uri[uri.index(after: comma)...]))
+            }
+            let name = (uri.removingPercentEncoding ?? uri).split(separator: "/").last.map(String.init) ?? uri
+            return sidecars[name.lowercased()]
+        }
+        return nil
     }
 
     private func visit(_ index: Int, _ parent: simd_float4x4, depth: Int) throws {
@@ -178,6 +246,7 @@ private final class GLTFReader {
             name = root.materials.flatMap { mi < $0.count ? $0[mi].name : nil } ?? "Material \(mi)"
         }
         names.append(name)
+        imported.append(importedMaterial(material))
         perMaterial.append([])
         slotForMaterial[key] = names.count - 1
         return names.count - 1

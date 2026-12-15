@@ -17,12 +17,34 @@ struct Submesh {
     var materialIndex: Int
 }
 
+/// Texture images a model file brings along for one material.
+enum TextureSlot: String, Codable, CaseIterable {
+    case baseColor, metallicRoughness, normal, emissive, occlusion
+}
+
+/// A material's base values from the model file (used where it has no texture).
+struct MaterialFactors {
+    var baseColor = SIMD4<Float>(1, 1, 1, 1) // linear, as glTF stores it
+    var metallic: Float = 1
+    var roughness: Float = 1
+    var emissive = SIMD3<Float>(0, 0, 0)
+    var hasValues = false
+}
+
+/// What the importer found for one material: image files (encoded) and base values.
+struct ImportedMaterial {
+    var textures: [TextureSlot: Data] = [:]
+    var factors = MaterialFactors()
+}
+
 struct MeshData {
     var vertices: [Vertex] = []
     var indices: [UInt32] = []
     var submeshes: [Submesh] = []
     var materialNames: [String] = []
     var hasUVs = true
+    /// Per material slot, same order as `materialNames`. May be empty.
+    var imported: [ImportedMaterial] = []
 
     func bounds() -> (min: SIMD3<Float>, max: SIMD3<Float>) {
         guard let first = vertices.first else { return (SIMD3(repeating: -0.5), SIMD3(repeating: 0.5)) }
@@ -35,7 +57,8 @@ struct MeshData {
     }
 
     /// Builds a mesh from per-material triangle index lists, dropping unused materials.
-    static func assemble(vertices: [Vertex], perMaterial: [[UInt32]], names: [String], hasUVs: Bool) -> MeshData {
+    static func assemble(vertices: [Vertex], perMaterial: [[UInt32]], names: [String], hasUVs: Bool,
+                         imported: [ImportedMaterial] = []) -> MeshData {
         var mesh = MeshData()
         mesh.vertices = vertices
         mesh.hasUVs = hasUVs
@@ -43,6 +66,7 @@ struct MeshData {
             let tris = Array(list.prefix(list.count - list.count % 3))
             if tris.isEmpty { continue }
             let slot = mesh.materialNames.count
+            mesh.imported.append(i < imported.count ? imported[i] : ImportedMaterial())
             mesh.materialNames.append(i < names.count ? names[i] : "Material \(i)")
             mesh.submeshes.append(Submesh(indexStart: mesh.indices.count, indexCount: tris.count, materialIndex: slot))
             mesh.indices.append(contentsOf: tris)

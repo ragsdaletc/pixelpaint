@@ -40,8 +40,8 @@ final class PaintMaterial {
     var positionMap: PositionMap?
     var wireframe: (buffer: MTLBuffer?, count: Int)?
 
-    private var layerCounter = 1
-    private var groupCounter = 0
+    var layerCounter = 1
+    var groupCounter = 0
 
     init(name: String, width: Int, height: Int) {
         self.name = name

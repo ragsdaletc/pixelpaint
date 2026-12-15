@@ -125,8 +125,15 @@ final class PaintDocument: ObservableObject {
     private let redrawTargets = NSHashTable<UIView>.weakObjects()
     private var cancellables = Set<AnyCancellable>()
 
+    private var autosaveWork: DispatchWorkItem?
+
     init() {
-        load(mesh: .sampleCube(), name: "Sample Cube", width: 32, height: 32)
+        if let saved = AutosaveStore.shared.load() {
+            apply(saved)
+            DispatchQueue.main.async { self.flash("Reopened your last session.") }
+        } else {
+            load(mesh: .sampleCube(), name: "Sample Cube", width: 32, height: 32)
+        }
         objectWillChange
             .sink { [weak self] _ in DispatchQueue.main.async { self?.requestRedraw() } }
             .store(in: &cancellables)
@@ -138,12 +145,33 @@ final class PaintDocument: ObservableObject {
 
     // MARK: Loading
 
-    func load(mesh incoming: MeshData, name: String, width: Int, height: Int) {
+    func load(mesh incoming: MeshData, name: String, width: Int, height: Int, materials prebuilt: [PaintMaterial]? = nil) {
         var mesh = incoming
         mesh.computeTangents()
         self.mesh = mesh
-        var mats = mesh.materialNames.map { PaintMaterial(name: $0, width: width, height: height) }
+        var mats: [PaintMaterial]
+        var skippedNormal = false
+        if let pre = prebuilt {
+            mats = pre
+        } else {
+            // Textures that came with the model become each material's starting layer.
+            mats = mesh.materialNames.enumerated().map { (i, matName) -> PaintMaterial in
+                let imp = i < mesh.imported.count ? mesh.imported[i] : ImportedMaterial()
+                let r = ImportedTextures.makeMaterial(name: matName, imported: imp, defaultSize: (width, height))
+                if r.skippedNormal { skippedNormal = true }
+                return r.material
+            }
+            self.mesh.imported = [] // the encoded images aren't needed any more
+        }
         if mats.isEmpty { mats = [PaintMaterial(name: "Default", width: width, height: height)] }
+        while mats.count < mesh.materialNames.count {
+            mats.append(PaintMaterial(name: mesh.materialNames[mats.count], width: width, height: height))
+        }
+        if skippedNormal {
+            DispatchQueue.main.async {
+                self.flash("Textures imported. Normal maps aren't (paint height instead).")
+            }
+        }
         materials = mats
         activeMaterial = 0
         modelName = name
@@ -520,6 +548,90 @@ final class PaintDocument: ObservableObject {
     func refreshUndoState() {
         canUndo = undo.canUndo
         canRedo = undo.canRedo
+        markEdited()
+    }
+
+    // MARK: Project files and autosave
+
+    /// Schedules an autosave a few seconds after the last change.
+    func markEdited() {
+        autosaveWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.autosaveNow() }
+        autosaveWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
+    }
+
+    func autosaveNow() {
+        autosaveWork?.cancel()
+        autosaveWork = nil
+        guard !materials.isEmpty else { return }
+        AutosaveStore.shared.save(ProjectFile.snapshot(self))
+    }
+
+    /// The whole project as a .pxpaint file.
+    func projectData() throws -> Data {
+        try ProjectFile.encode(ProjectFile.snapshot(self))
+    }
+
+    func openProject(url: URL) {
+        isLoading = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let decoded = try ProjectFile.decode(try Data(contentsOf: url))
+                DispatchQueue.main.async {
+                    self.apply(decoded)
+                    self.isLoading = false
+                    self.flash("Opened \(decoded.modelName).")
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self.isLoading = false
+                    self.errorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func apply(_ d: ProjectFile.Decoded) {
+        load(mesh: d.mesh, name: d.modelName, width: 64, height: 64, materials: d.materials)
+        let st = d.settings
+        brush = st.brush
+        brushSize = max(1, min(64, st.brushSize))
+        brushShape = st.roundBrush ? .round : .square
+        pressureMode = PressureMode(rawValue: st.pressureMode) ?? .size
+        activeMaterial = min(max(0, st.activeMaterial), max(0, materials.count - 1))
+        viewMode = ViewMode(rawValue: st.viewMode) ?? .lit
+    }
+
+    /// Adds an image file as a new layer on one channel of the active material.
+    /// Scalar channels use the image's brightness.
+    func importImageLayer(data: Data, name: String, channel: Channel) {
+        guard !materials.isEmpty, let src = PixelImage.decodeRGBA(data) else {
+            errorMessage = "That image couldn't be read."
+            return
+        }
+        let m = activeMaterialObject
+        let img = PixelImage(width: m.width, height: m.height)
+        ImportedTextures.resample(src, m.width, m.height) { x, y, p in
+            if channel.isColor {
+                img.set(x, y, p)
+            } else {
+                let l = UInt8(min(255, (0.2126 * Float(p.x) + 0.7152 * Float(p.y) + 0.0722 * Float(p.z)).rounded()))
+                img.set(x, y, SIMD4(l, l, l, p.w))
+            }
+        }
+        editLayers { mat in
+            var node = LayerNode.paint(name: name, width: mat.width, height: mat.height)
+            node.images = [channel: img]
+            mat.insertAboveActive(node)
+            mat.activeLayerID = node.id
+            mat.editingMask = false
+        }
+        if src.width != m.width || src.height != m.height {
+            flash("Image resized from \(src.width)×\(src.height) to \(m.width)×\(m.height).")
+        }
     }
 
     // MARK: Materials
@@ -535,6 +647,7 @@ final class PaintDocument: ObservableObject {
     /// Call after changing a material's fill values or strengths.
     func materialChanged() {
         activeMaterialObject.compositeDirty = true
+        markEdited()
         objectWillChange.send()
     }
 

@@ -2,7 +2,9 @@ import SwiftUI
 
 struct ToolbarView: View {
     @ObservedObject var doc: PaintDocument
-    @Binding var importing: Bool
+    @Binding var importMode: ImportMode?
+    var onSaveProject: () -> Void
+    @State private var showExport = false
     @State private var showMaterial = false
     @State private var showBrush = false
     @State private var showOptions = false
@@ -19,17 +21,38 @@ struct ToolbarView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 16) {
                 Menu {
-                    Picker("Texture size for new imports", selection: $doc.importTextureSize) {
-                        ForEach(Self.textureSizes, id: \.self) { s in
-                            Text("\(s) × \(s)").tag(s)
+                    Section {
+                        Button("Import model…", systemImage: "cube") { importMode = .model }
+                        Picker(selection: $doc.importTextureSize) {
+                            ForEach(Self.textureSizes, id: \.self) { s in
+                                Text("\(s) × \(s)").tag(s)
+                            }
+                        } label: {
+                            Label("Texture size for models without textures", systemImage: "square.grid.4x3.fill")
+                        }
+                        .pickerStyle(.menu)
+                    }
+                    Section {
+                        Button("Open project…", systemImage: "folder") { importMode = .project }
+                        Button("Save project…", systemImage: "square.and.arrow.down") { onSaveProject() }
+                    }
+                    Section {
+                        Button("Export textures and model…", systemImage: "square.and.arrow.up") { showExport = true }
+                        Menu {
+                            ForEach(Channel.allCases) { ch in
+                                Button(ch.label) { importMode = .imageLayer(ch) }
+                            }
+                        } label: {
+                            Label("Import image as layer", systemImage: "photo.badge.plus")
                         }
                     }
                 } label: {
-                    Label("Import", systemImage: "square.and.arrow.down")
-                } primaryAction: {
-                    importing = true
+                    Label("File", systemImage: "doc")
                 }
                 .fixedSize()
+                .sheet(isPresented: $showExport) {
+                    ExportSheet(doc: doc)
+                }
 
                 Menu {
                     Section("Paint on") {

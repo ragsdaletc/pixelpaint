@@ -36,7 +36,7 @@ enum ModelImporter {
         var mesh: MeshData
         switch model.pathExtension.lowercased() {
         case "obj":
-            mesh = try OBJLoader.load(data)
+            mesh = try OBJLoader.load(data, sidecars: files)
         case "gltf", "glb":
             mesh = try GLTFLoader.load(data, sidecars: files)
         default:
