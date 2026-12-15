@@ -1,40 +1,88 @@
 import Metal
 import simd
 
-/// Combines a material's layer tree into one premultiplied texture on the GPU.
-/// Groups are composited into a temporary texture first, then blended as one layer.
-/// `cpuSample` mirrors the shader math for the eyedropper.
+/// Combines a material's layer tree into one premultiplied texture per channel on the GPU,
+/// then builds the normal map from height. Groups are composited into a temporary texture
+/// first, then blended as one layer. `cpuSample` mirrors the shader math for the eyedropper.
 final class Compositor {
     static let shared = Compositor()
 
-    private let pipeline: MTLRenderPipelineState
-    private let white: MTLTexture
+    private let blendPipeline: MTLRenderPipelineState
+    private let normalPipeline: MTLRenderPipelineState
     private var temps: [Int: MTLTexture] = [:]
 
+    /// 1x1 helpers: white (no mask), transparent (channel unused), flat normal.
+    let white: MTLTexture
+    let transparent: MTLTexture
+    let flatNormal: MTLTexture
+
     private init() {
-        pipeline = GPU.shared.makePipeline(vertex: "fullscreen_vertex", fragment: "layer_blend_fragment",
-                                           colorFormats: [.rgba16Float])
+        blendPipeline = GPU.shared.makePipeline(vertex: "fullscreen_vertex", fragment: "layer_blend_fragment",
+                                                colorFormats: [.rgba16Float])
+        normalPipeline = GPU.shared.makePipeline(vertex: "fullscreen_vertex", fragment: "height_to_normal_fragment",
+                                                 colorFormats: [.rgba8Unorm])
+        white = Self.solid([255, 255, 255, 255])
+        transparent = Self.solid([0, 0, 0, 0])
+        flatNormal = Self.solid([128, 128, 255, 255])
+    }
+
+    private static func solid(_ bytes: [UInt8]) -> MTLTexture {
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
         desc.usage = [.shaderRead]
         desc.storageMode = .shared
         guard let tex = GPU.shared.device.makeTexture(descriptor: desc) else { fatalError("Texture creation failed") }
-        let bytes: [UInt8] = [255, 255, 255, 255]
         bytes.withUnsafeBytes { raw in
             tex.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: raw.baseAddress!, bytesPerRow: 4)
         }
-        white = tex
+        return tex
     }
 
-    static func makeTarget(width: Int, height: Int) -> MTLTexture {
-        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: width, height: height, mipmapped: false)
+    static func makeTarget(width: Int, height: Int, format: MTLPixelFormat = .rgba16Float) -> MTLTexture {
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
         desc.usage = [.renderTarget, .shaderRead]
         desc.storageMode = .private
         guard let tex = GPU.shared.device.makeTexture(descriptor: desc) else { fatalError("Texture creation failed") }
         return tex
     }
 
+    /// Re-composites the material's dirty channels (and the normal map if height changed).
     func encode(_ material: PaintMaterial, _ commands: MTLCommandBuffer) {
-        compose(material.layers, into: material.compositeTexture, depth: 0, commands)
+        let dirty = material.dirtyChannels
+        for channel in Channel.allCases where dirty.contains(channel) {
+            if material.layers.usesChannel(channel) {
+                let target = material.compositeTexture(for: channel)
+                compose(material.layers, channel: channel, into: target, depth: 0, commands)
+            } else {
+                material.dropComposite(channel)
+            }
+        }
+        if dirty.contains(.height) {
+            encodeNormals(material, commands)
+        }
+        material.dirtyChannels = []
+    }
+
+    func encodeNormals(_ material: PaintMaterial, _ commands: MTLCommandBuffer) {
+        guard let height = material.existingComposite(.height) else {
+            material.normalTexture = nil
+            return
+        }
+        if material.normalTexture == nil || material.normalTexture?.width != height.width
+            || material.normalTexture?.height != height.height {
+            material.normalTexture = Self.makeTarget(width: height.width, height: height.height, format: .rgba8Unorm)
+        }
+        guard let target = material.normalTexture else { return }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = target
+        pass.colorAttachments[0].loadAction = .dontCare
+        pass.colorAttachments[0].storeAction = .store
+        guard let enc = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
+        var params = SIMD4<Float>(material.fillValue(.height).x, material.normalStrength, 0, 0)
+        enc.setRenderPipelineState(normalPipeline)
+        enc.setFragmentTexture(height, index: 0)
+        enc.setFragmentBytes(&params, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
+        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        enc.endEncoding()
     }
 
     private func temp(depth: Int, width: Int, height: Int) -> MTLTexture {
@@ -51,7 +99,7 @@ final class Compositor {
         pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         pass.colorAttachments[0].storeAction = .store
         let enc = commands.makeRenderCommandEncoder(descriptor: pass)
-        enc?.setRenderPipelineState(pipeline)
+        enc?.setRenderPipelineState(blendPipeline)
         return enc
     }
 
@@ -65,18 +113,20 @@ final class Compositor {
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
     }
 
-    private func compose(_ nodes: [LayerNode], into target: MTLTexture, depth: Int, _ commands: MTLCommandBuffer) {
+    private func compose(_ nodes: [LayerNode], channel: Channel, into target: MTLTexture,
+                         depth: Int, _ commands: MTLCommandBuffer) {
         var enc = beginPass(target, clear: true, commands)
         guard depth < 16 else { enc?.endEncoding(); return }
         for node in nodes.reversed() where node.visible && node.opacity > 0 {
             if node.isGroup {
+                guard node.children.usesChannel(channel) else { continue }
                 enc?.endEncoding()
                 let groupTex = temp(depth: depth + 1, width: target.width, height: target.height)
-                compose(node.children, into: groupTex, depth: depth + 1, commands)
+                compose(node.children, channel: channel, into: groupTex, depth: depth + 1, commands)
                 enc = beginPass(target, clear: false, commands)
                 draw(enc, layer: groupTex, mask: node.mask?.gpuTexture(), opacity: node.opacity,
                      blend: node.blend, premultiplied: true)
-            } else if node.enabledChannels.contains(.baseColor), let image = node.images[.baseColor] {
+            } else if node.enabledChannels.contains(channel), let image = node.images[channel] {
                 draw(enc, layer: image.gpuTexture(), mask: node.mask?.gpuTexture(), opacity: node.opacity,
                      blend: node.blend, premultiplied: false)
             }
@@ -86,16 +136,16 @@ final class Compositor {
 
     // MARK: - CPU mirror (eyedropper)
 
-    /// Premultiplied RGBA (0...1) of the composite at one texel.
-    static func cpuSample(_ nodes: [LayerNode], _ x: Int, _ y: Int) -> SIMD4<Float> {
+    /// Premultiplied RGBA (0...1) of a channel's composite at one texel.
+    static func cpuSample(_ nodes: [LayerNode], _ channel: Channel, _ x: Int, _ y: Int) -> SIMD4<Float> {
         var dst = SIMD4<Float>(repeating: 0)
         for node in nodes.reversed() where node.visible && node.opacity > 0 {
             let src: SIMD4<Float>
             let premul: Bool
             if node.isGroup {
-                src = cpuSample(node.children, x, y)
+                src = cpuSample(node.children, channel, x, y)
                 premul = true
-            } else if node.enabledChannels.contains(.baseColor), let image = node.images[.baseColor], image.contains(x, y) {
+            } else if node.enabledChannels.contains(channel), let image = node.images[channel], image.contains(x, y) {
                 let c = image.get(x, y)
                 src = SIMD4<Float>(Float(c.x), Float(c.y), Float(c.z), Float(c.w)) / 255
                 premul = false

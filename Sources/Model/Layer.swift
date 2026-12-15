@@ -1,12 +1,35 @@
 import Foundation
 
-/// Texture channels a layer can hold. M3 adds roughness, metallic, height, etc.
-enum Channel: String, CaseIterable, Identifiable, Hashable {
-    case baseColor
+/// Texture channels a layer can hold. Color channels store RGB; scalar channels store
+/// their value in R=G=B. Alpha is always coverage. Normals are generated from height.
+enum Channel: String, CaseIterable, Identifiable, Hashable, Codable {
+    case baseColor, roughness, metallic, opacity, height, emissive, ao
     var id: Self { self }
+
     var label: String {
         switch self {
         case .baseColor: return "Base color"
+        case .roughness: return "Roughness"
+        case .metallic: return "Metallic"
+        case .opacity: return "Opacity"
+        case .height: return "Height"
+        case .emissive: return "Emissive"
+        case .ao: return "AO"
+        }
+    }
+
+    var isColor: Bool { self == .baseColor || self == .emissive }
+
+    /// Value of a material where nothing is painted.
+    var defaultFill: SIMD4<Float> {
+        switch self {
+        case .baseColor: return SIMD4(0.55, 0.55, 0.55, 1)
+        case .roughness: return SIMD4(repeating: 0.8)
+        case .metallic: return SIMD4(repeating: 0)
+        case .opacity: return SIMD4(repeating: 1)
+        case .height: return SIMD4(repeating: 0.5)
+        case .emissive: return SIMD4(0, 0, 0, 1)
+        case .ao: return SIMD4(repeating: 1)
         }
     }
 }
@@ -197,5 +220,10 @@ extension Array where Element == LayerNode {
 
     func resized(width: Int, height: Int) -> [LayerNode] {
         map { $0.resized(width: width, height: height) }
+    }
+
+    /// True if any layer in the tree has pixels for this channel.
+    func usesChannel(_ channel: Channel) -> Bool {
+        contains { $0.images[channel] != nil || $0.children.usesChannel(channel) }
     }
 }

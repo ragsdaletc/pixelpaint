@@ -1,11 +1,14 @@
 import simd
 
-/// GPU vertex. Layout matches `Vertex` in Shaders.metal (48-byte stride).
+/// GPU vertex. Layout matches `Vertex` in Shaders.metal (64-byte stride).
 struct Vertex {
     var position: SIMD3<Float>
     var normal: SIMD3<Float>
     /// UV with v = 0 at the TOP of the texture (glTF convention, matches texture row 0).
     var uv: SIMD2<Float>
+    /// xyz = direction of increasing u; w = sign so cross(normal, xyz) * w points along
+    /// increasing v (down the texture).
+    var tangent = SIMD4<Float>(1, 0, 0, 1)
 }
 
 struct Submesh {
@@ -63,6 +66,42 @@ struct MeshData {
         for i in missing {
             let n = acc[i]
             vertices[i].normal = simd_length_squared(n) > 1e-20 ? simd_normalize(n) : SIMD3(0, 1, 0)
+        }
+    }
+
+    /// Per-vertex tangents from UV directions, for normal mapping.
+    mutating func computeTangents() {
+        var tan = [SIMD3<Float>](repeating: .zero, count: vertices.count)
+        var bit = [SIMD3<Float>](repeating: .zero, count: vertices.count)
+        var t = 0
+        while t + 2 < indices.count {
+            let i0 = Int(indices[t]), i1 = Int(indices[t + 1]), i2 = Int(indices[t + 2])
+            t += 3
+            let v0 = vertices[i0], v1 = vertices[i1], v2 = vertices[i2]
+            let e1 = v1.position - v0.position, e2 = v2.position - v0.position
+            let du1 = v1.uv.x - v0.uv.x, dv1 = v1.uv.y - v0.uv.y
+            let du2 = v2.uv.x - v0.uv.x, dv2 = v2.uv.y - v0.uv.y
+            let det = du1 * dv2 - du2 * dv1
+            if abs(det) < 1e-12 { continue }
+            let r = 1 / det
+            let sdir = (e1 * dv2 - e2 * dv1) * r   // dP/du
+            let tdir = (e2 * du1 - e1 * du2) * r   // dP/dv
+            for i in [i0, i1, i2] {
+                tan[i] += sdir
+                bit[i] += tdir
+            }
+        }
+        for i in vertices.indices {
+            let n = vertices[i].normal
+            var tv = tan[i] - n * simd_dot(n, tan[i])
+            if simd_length_squared(tv) < 1e-20 {
+                // No usable UV direction: pick any vector perpendicular to the normal.
+                let axis: SIMD3<Float> = abs(n.x) < 0.9 ? SIMD3(1, 0, 0) : SIMD3(0, 1, 0)
+                tv = simd_cross(n, axis)
+            }
+            tv = simd_normalize(tv)
+            let w: Float = simd_dot(simd_cross(n, tv), bit[i]) < 0 ? -1 : 1
+            vertices[i].tangent = SIMD4(tv, w)
         }
     }
 

@@ -10,8 +10,20 @@ struct FrameUniforms {
 }
 
 struct MaterialUniforms {
-    var fillColor: SIMD4<Float>
-    var params: SIMD4<Float> // roughness, metallic, material index, unused
+    var baseFill: SIMD4<Float>
+    var emissiveFill: SIMD4<Float>
+    var scalars: SIMD4<Float> // roughness, metallic, opacity, ao fills
+    var params: SIMD4<Float>  // height fill, normal strength, emissive strength, material index
+    var view: SIMD4<Float>    // view mode, alpha cutoff, -, -
+
+    init(material m: PaintMaterial, index: Int, viewMode: ViewMode) {
+        baseFill = m.fillValue(.baseColor)
+        emissiveFill = m.fillValue(.emissive)
+        scalars = SIMD4(m.fillValue(.roughness).x, m.fillValue(.metallic).x,
+                        m.fillValue(.opacity).x, m.fillValue(.ao).x)
+        params = SIMD4(m.fillValue(.height).x, m.normalStrength, m.emissiveStrength, Float(index))
+        view = SIMD4(Float(viewMode.rawValue), 0.5, 0, 0)
+    }
 }
 
 /// 3D view: PBR preview, finger camera (orbit / pan / pinch), Apple Pencil painting.
@@ -175,10 +187,17 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         enc.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
         for sub in doc.mesh.submeshes where sub.indexCount > 0 && sub.materialIndex < doc.materials.count {
             let m = doc.materials[sub.materialIndex]
-            var mu = MaterialUniforms(fillColor: m.fillColor,
-                                      params: SIMD4(m.roughness, m.metallic, Float(sub.materialIndex), 0))
+            var mu = MaterialUniforms(material: m, index: sub.materialIndex, viewMode: doc.viewMode)
             enc.setFragmentBytes(&mu, length: MemoryLayout<MaterialUniforms>.stride, index: 2)
-            enc.setFragmentTexture(m.compositeTexture, index: 0)
+            let comp = Compositor.shared
+            let order: [Channel] = [.baseColor, .roughness, .metallic, .opacity]
+            for (i, ch) in order.enumerated() {
+                enc.setFragmentTexture(m.existingComposite(ch) ?? comp.transparent, index: i)
+            }
+            enc.setFragmentTexture(m.normalTexture ?? comp.flatNormal, index: 4)
+            enc.setFragmentTexture(m.existingComposite(.emissive) ?? comp.transparent, index: 5)
+            enc.setFragmentTexture(m.existingComposite(.ao) ?? comp.transparent, index: 6)
+            enc.setFragmentTexture(m.existingComposite(.height) ?? comp.transparent, index: 7)
             enc.drawIndexedPrimitives(type: .triangle, indexCount: sub.indexCount, indexType: .uint32,
                                       indexBuffer: ib, indexBufferOffset: sub.indexStart * 4)
         }

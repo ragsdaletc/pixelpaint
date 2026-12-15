@@ -28,7 +28,15 @@ final class PaintDocument: ObservableObject {
     @Published var brushSize = 1
     @Published var brushShape: BrushShape = .square
     @Published var pressureMode: PressureMode = .size
-    @Published var brushColor = SIMD4<UInt8>(139, 46, 46, 255)
+    @Published var brush = BrushMaterial(name: "Custom")
+    @Published var viewMode: ViewMode = .lit
+    @Published private(set) var savedPresets: [BrushMaterial] = BrushPresetStore.load()
+
+    /// Shortcut for the brush's base color (toolbar color picker, eyedropper).
+    var brushColor: SIMD4<UInt8> {
+        get { brush.color }
+        set { brush.color = newValue }
+    }
     @Published var layout: ViewLayout = .split
     @Published var importTextureSize = 256
     @Published private(set) var modelName = ""
@@ -63,7 +71,9 @@ final class PaintDocument: ObservableObject {
 
     // MARK: Loading
 
-    func load(mesh: MeshData, name: String, width: Int, height: Int) {
+    func load(mesh incoming: MeshData, name: String, width: Int, height: Int) {
+        var mesh = incoming
+        mesh.computeTangents()
         self.mesh = mesh
         var mats = mesh.materialNames.map { PaintMaterial(name: $0, width: width, height: height) }
         if mats.isEmpty { mats = [PaintMaterial(name: "Default", width: width, height: height)] }
@@ -148,7 +158,39 @@ final class PaintDocument: ObservableObject {
         guard material < materials.count else { return }
         let m = materials[material]
         guard x >= 0, y >= 0, x < m.width, y < m.height else { return }
-        brushColor = m.displayColor(x, y)
+        // Pick up every channel's value, so the brush reproduces this exact material.
+        var b = brush
+        for ch in Channel.allCases {
+            b.setValue(ch, m.displayValue(ch, x, y))
+        }
+        brush = b
+    }
+
+    // MARK: Brush presets
+
+    func applyPreset(_ preset: BrushMaterial) {
+        var b = preset
+        b.id = brush.id
+        brush = b
+    }
+
+    func savePreset(named name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        var p = brush
+        p.id = UUID()
+        p.name = trimmed
+        savedPresets.append(p)
+        BrushPresetStore.save(savedPresets)
+    }
+
+    func deletePreset(_ id: UUID) {
+        savedPresets.removeAll { $0.id == id }
+        BrushPresetStore.save(savedPresets)
+    }
+
+    func setBrushChannel(_ channel: Channel, _ on: Bool) {
+        if on { brush.channels.insert(channel) } else { brush.channels.remove(channel) }
     }
 
     func strokeEnded() {
@@ -162,6 +204,11 @@ final class PaintDocument: ObservableObject {
         guard let layer = m.activeLayer else { return "Add a layer to paint on." }
         if layer.isGroup { return "Select a paint layer, not a group." }
         if !m.layers.isEffectivelyVisible(layer.id) { return "This layer is hidden." }
+        if !m.editingMask && tool == .brush {
+            let usable = brush.channels.intersection(layer.enabledChannels)
+            if brush.channels.isEmpty { return "Turn on at least one channel in the brush." }
+            if usable.isEmpty { return "This layer has the brush's channels turned off." }
+        }
         return nil
     }
 
@@ -377,8 +424,32 @@ final class PaintDocument: ObservableObject {
         objectWillChange.send()
     }
 
+    /// Call after changing a material's fill values or strengths.
     func materialChanged() {
+        activeMaterialObject.compositeDirty = true
         objectWillChange.send()
+    }
+
+    func fillBinding(_ channel: Channel) -> Binding<Double> {
+        Binding(
+            get: { Double(self.activeMaterialObject.fillValue(channel).x) },
+            set: { v in
+                let f = Float(v)
+                self.activeMaterialObject.fill[channel] = SIMD4(f, f, f, 1)
+                self.materialChanged()
+            })
+    }
+
+    func fillColorBinding(_ channel: Channel) -> Binding<Color> {
+        Binding(
+            get: {
+                let f = self.activeMaterialObject.fillValue(channel)
+                return Color(red: Double(f.x), green: Double(f.y), blue: Double(f.z))
+            },
+            set: { c in
+                self.activeMaterialObject.fill[channel] = Self.rgbaFloat(from: c)
+                self.materialChanged()
+            })
     }
 
     // MARK: Views

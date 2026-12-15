@@ -4,6 +4,7 @@ struct ToolbarView: View {
     @ObservedObject var doc: PaintDocument
     @Binding var importing: Bool
     @State private var showMaterial = false
+    @State private var showBrush = false
 
     static let textureSizes = [16, 32, 64, 128, 256, 512, 1024, 2048]
 
@@ -78,6 +79,17 @@ struct ToolbarView: View {
                 ColorPicker("Brush color", selection: doc.brushColorBinding, supportsOpacity: false)
                     .labelsHidden()
 
+                Button {
+                    showBrush = true
+                } label: {
+                    Label(doc.brush.name, systemImage: "paintpalette")
+                }
+                .fixedSize()
+                .popover(isPresented: $showBrush) {
+                    BrushPanel(doc: doc)
+                        .frame(width: 360, height: 560)
+                }
+
                 Divider().frame(height: 28)
 
                 Button { doc.performUndo() } label: { Image(systemName: "arrow.uturn.backward") }
@@ -96,6 +108,15 @@ struct ToolbarView: View {
                 }
                 .pickerStyle(.segmented)
                 .frame(width: 140)
+
+                Menu {
+                    Picker("View", selection: $doc.viewMode) {
+                        ForEach(ViewMode.allCases) { Text($0.label).tag($0) }
+                    }
+                } label: {
+                    Label("View: \(doc.viewMode.label)", systemImage: "eye")
+                }
+                .fixedSize()
 
                 Button {
                     doc.requestFrame()
@@ -125,51 +146,67 @@ struct MaterialPanel: View {
 
     var body: some View {
         let m = doc.activeMaterialObject
-        VStack(alignment: .leading, spacing: 14) {
-            Text(m.name).font(.headline)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(m.name).font(.headline)
+                Text("Values shown where no layer has paint for that channel.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
 
-            ColorPicker("Base fill (unpainted areas)", selection: Binding(
-                get: { Color(red: Double(m.fillColor.x), green: Double(m.fillColor.y), blue: Double(m.fillColor.z)) },
-                set: { m.fillColor = PaintDocument.rgbaFloat(from: $0); doc.materialChanged() }
-            ), supportsOpacity: false)
-
-            VStack(alignment: .leading) {
-                Text("Roughness \(m.roughness, specifier: "%.2f")")
-                Slider(value: Binding(
-                    get: { Double(m.roughness) },
-                    set: { m.roughness = Float($0); doc.materialChanged() }), in: 0...1)
-            }
-            VStack(alignment: .leading) {
-                Text("Metallic \(m.metallic, specifier: "%.2f")")
-                Slider(value: Binding(
-                    get: { Double(m.metallic) },
-                    set: { m.metallic = Float($0); doc.materialChanged() }), in: 0...1)
-            }
-            Text("Roughness and metallic are whole-material values for now. Painting them comes with full PBR (M3).")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            Divider()
-
-            Text("Texture size: \(m.width) × \(m.height)").font(.subheadline)
-            HStack {
-                Picker("Width", selection: $width) {
-                    ForEach(ToolbarView.textureSizes, id: \.self) { Text("\($0)").tag($0) }
+                ForEach(Channel.allCases) { ch in
+                    if ch.isColor {
+                        ColorPicker(ch.label, selection: doc.fillColorBinding(ch), supportsOpacity: false)
+                    } else {
+                        ValueSlider(label: ch.label, value: doc.fillBinding(ch))
+                    }
                 }
-                Text("×")
-                Picker("Height", selection: $height) {
-                    ForEach(ToolbarView.textureSizes, id: \.self) { Text("\($0)").tag($0) }
+
+                Divider()
+
+                ValueSlider(label: "Normal strength", value: Binding(
+                    get: { Double(m.normalStrength) },
+                    set: { m.normalStrength = Float($0); doc.materialChanged() }), range: 0...10)
+                ValueSlider(label: "Emissive strength", value: Binding(
+                    get: { Double(m.emissiveStrength) },
+                    set: { m.emissiveStrength = Float($0); doc.materialChanged() }), range: 0...8)
+
+                Divider()
+
+                Text("Texture size: \(m.width) × \(m.height)").font(.subheadline)
+                HStack {
+                    Picker("Width", selection: $width) {
+                        ForEach(ToolbarView.textureSizes, id: \.self) { Text("\($0)").tag($0) }
+                    }
+                    Text("×")
+                    Picker("Height", selection: $height) {
+                        ForEach(ToolbarView.textureSizes, id: \.self) { Text("\($0)").tag($0) }
+                    }
+                    Button("Apply") { doc.resizeActive(width: width, height: height) }
+                        .disabled(width == m.width && height == m.height)
                 }
-                Button("Apply") { doc.resizeActive(width: width, height: height) }
-                    .disabled(width == m.width && height == m.height)
+                Text("Resizing keeps your pixels hard (nearest neighbor) and clears undo history.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-            Text("Resizing keeps your pixels hard (nearest neighbor) and clears undo history.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            .padding()
         }
+        .frame(maxHeight: 620)
         .onAppear {
             width = m.width
             height = m.height
+        }
+    }
+}
+
+struct ValueSlider: View {
+    let label: String
+    @Binding var value: Double
+    var range: ClosedRange<Double> = 0...1
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("\(label) \(value, specifier: "%.2f")")
+            Slider(value: $value, in: range)
         }
     }
 }

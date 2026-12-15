@@ -127,16 +127,27 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         doc.prepareFrame(commands)
         guard let enc = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
 
+        // Show the channel the view mode picks; the normal map is shown as-is.
+        let mode = doc.viewMode
+        let showRaw = mode == .normal
+        let channel = mode.channel
+        let comp = Compositor.shared
+        let texture: MTLTexture = showRaw
+            ? (m.normalTexture ?? comp.flatNormal)
+            : (m.existingComposite(channel) ?? comp.transparent)
+        let f = m.fillValue(channel)
+        let fill = channel.isColor ? f : SIMD4<Float>(f.x, f.x, f.x, 1)
+
         var u = UVUniforms(
             originSize: SIMD4(Float(origin.x), Float(origin.y),
                               Float(CGFloat(m.width) * scale), Float(CGFloat(m.height) * scale)),
-            viewSize: SIMD4(Float(bounds.width), Float(bounds.height), 0, 0),
-            fill: m.fillColor)
+            viewSize: SIMD4(Float(bounds.width), Float(bounds.height), showRaw ? 1 : 0, 0),
+            fill: fill)
 
         enc.setRenderPipelineState(quadPipeline)
         enc.setVertexBytes(&u, length: MemoryLayout<UVUniforms>.stride, index: 0)
         enc.setFragmentBytes(&u, length: MemoryLayout<UVUniforms>.stride, index: 0)
-        enc.setFragmentTexture(m.compositeTexture, index: 0)
+        enc.setFragmentTexture(texture, index: 0)
         enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
 
         let wire = doc.wireframe(for: mi)

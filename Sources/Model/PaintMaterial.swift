@@ -1,14 +1,17 @@
 import Metal
 import simd
 
-/// Where a brush stroke writes: a layer's channel image or its mask.
+/// Where a brush stroke writes: one channel image of a layer, or the layer's mask.
 struct PaintTarget {
     let image: PixelImage
     let isMask: Bool
     let lockAlpha: Bool
+    let channel: Channel?
+    let color: SIMD4<UInt8>
 }
 
-/// One material of the model: its layer stack, the GPU composite, and PBR preview values.
+/// One material of the model: its layer stack, per-channel GPU composites, and the
+/// values shown where nothing is painted.
 final class PaintMaterial {
     var name: String
     private(set) var width: Int
@@ -18,14 +21,21 @@ final class PaintMaterial {
     var activeLayerID: UUID?
     var editingMask = false
 
-    /// Color shown where nothing is painted. sRGB, 0...1.
-    var fillColor = SIMD4<Float>(0.55, 0.55, 0.55, 1)
-    var roughness: Float = 0.8
-    var metallic: Float = 0
+    /// Unpainted value per channel (sRGB for colors, 0...1 for scalars).
+    var fill: [Channel: SIMD4<Float>] = Dictionary(uniqueKeysWithValues: Channel.allCases.map { ($0, $0.defaultFill) })
+    var normalStrength: Float = 2
+    var emissiveStrength: Float = 1
 
-    /// Premultiplied composite of all visible layers (base color for now).
-    private(set) var compositeTexture: MTLTexture
-    var compositeDirty = true
+    /// Premultiplied composite per channel. Missing = no layer uses that channel.
+    private(set) var composites: [Channel: MTLTexture] = [:]
+    /// Tangent-space normal map generated from the height composite.
+    var normalTexture: MTLTexture?
+    var dirtyChannels: Set<Channel> = Set(Channel.allCases)
+
+    var compositeDirty: Bool {
+        get { !dirtyChannels.isEmpty }
+        set { dirtyChannels = newValue ? Set(Channel.allCases) : [] }
+    }
 
     var positionMap: PositionMap?
     var wireframe: (buffer: MTLBuffer?, count: Int)?
@@ -40,7 +50,10 @@ final class PaintMaterial {
         let first = LayerNode.paint(name: "Layer 1", width: width, height: height)
         layers = [first]
         activeLayerID = first.id
-        compositeTexture = Compositor.makeTarget(width: width, height: height)
+    }
+
+    func fillValue(_ channel: Channel) -> SIMD4<Float> {
+        fill[channel] ?? channel.defaultFill
     }
 
     func nextLayerName() -> String {
@@ -58,13 +71,13 @@ final class PaintMaterial {
         return layers.find(id)
     }
 
-    func paintTarget() -> PaintTarget? {
-        guard let layer = activeLayer, !layer.isGroup else { return nil }
-        if editingMask, let mask = layer.mask {
-            return PaintTarget(image: mask, isMask: true, lockAlpha: false)
-        }
-        guard let image = layer.images[.baseColor] else { return nil }
-        return PaintTarget(image: image, isMask: false, lockAlpha: layer.lockAlpha)
+    /// The layer's image for a channel, created empty the first time it's painted.
+    func ensureImage(layerID: UUID, channel: Channel) -> PixelImage? {
+        guard let layer = layers.find(layerID), !layer.isGroup else { return nil }
+        if let existing = layer.images[channel] { return existing }
+        let image = PixelImage(width: width, height: height)
+        layers.update(layerID) { n in n.images[channel] = image }
+        return image
     }
 
     func insertAboveActive(_ node: LayerNode) {
@@ -75,13 +88,29 @@ final class PaintMaterial {
         }
     }
 
-    /// The color you see at a texel: all layers composited over the fill color.
-    func displayColor(_ x: Int, _ y: Int) -> SIMD4<UInt8> {
-        let c = Compositor.cpuSample(layers, x, y)
-        func byte(_ layer: Float, _ fill: Float) -> UInt8 {
-            UInt8(max(0, min(255, ((fill * (1 - c.w) + layer) * 255).rounded())))
-        }
-        return SIMD4(byte(c.x, fillColor.x), byte(c.y, fillColor.y), byte(c.z, fillColor.z), 255)
+    // MARK: Composites
+
+    func compositeTexture(for channel: Channel) -> MTLTexture {
+        if let t = composites[channel], t.width == width, t.height == height { return t }
+        let t = Compositor.makeTarget(width: width, height: height)
+        composites[channel] = t
+        return t
+    }
+
+    func dropComposite(_ channel: Channel) {
+        composites[channel] = nil
+        if channel == .height { normalTexture = nil }
+    }
+
+    func existingComposite(_ channel: Channel) -> MTLTexture? {
+        composites[channel]
+    }
+
+    /// The value you see at a texel for a channel: layers over the fill. Straight, 0...1.
+    func displayValue(_ channel: Channel, _ x: Int, _ y: Int) -> SIMD4<Float> {
+        let c = Compositor.cpuSample(layers, channel, x, y)
+        let f = fillValue(channel)
+        return SIMD4(f.x * (1 - c.w) + c.x, f.y * (1 - c.w) + c.y, f.z * (1 - c.w) + c.z, 1)
     }
 
     func resize(width newW: Int, height newH: Int) {
@@ -89,7 +118,8 @@ final class PaintMaterial {
         layers = layers.resized(width: newW, height: newH)
         width = newW
         height = newH
-        compositeTexture = Compositor.makeTarget(width: newW, height: newH)
+        composites.removeAll()
+        normalTexture = nil
         compositeDirty = true
         positionMap = nil
     }

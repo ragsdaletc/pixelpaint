@@ -2,10 +2,16 @@
 using namespace metal;
 
 // Must match the Swift structs (MeshData.swift, ViewportView.swift, UVView.swift).
-struct Vertex { float3 position; float3 normal; float2 uv; };
+struct Vertex { float3 position; float3 normal; float2 uv; float4 tangent; };
 struct FrameUniforms { float4x4 viewProj; float4 cameraPos; float4 lightDir; float4 params; };
-struct MaterialUniforms { float4 fillColor; float4 params; }; // params: roughness, metallic, materialIndex, -
-struct UVUniforms { float4 originSize; float4 viewSize; float4 fill; };
+struct MaterialUniforms {
+    float4 baseFill;
+    float4 emissiveFill;
+    float4 scalars;   // roughness, metallic, opacity, ao fills
+    float4 params;    // height fill, normal strength, emissive strength, material index
+    float4 view;      // view mode, alpha cutoff, -, -
+};
+struct UVUniforms { float4 originSize; float4 viewSize; float4 fill; }; // viewSize.z: 1 = show texture raw
 
 // Hard pixels everywhere: nearest filtering, no mipmaps.
 constexpr sampler pixelSampler(filter::nearest, address::clamp_to_edge);
@@ -16,6 +22,7 @@ struct MeshOut {
     float4 position [[position]];
     float3 worldPos;
     float3 normal;
+    float4 tangent;
     float2 uv;
 };
 
@@ -27,22 +34,68 @@ vertex MeshOut mesh_vertex(uint vid [[vertex_id]],
     o.position = frame.viewProj * float4(v.position, 1.0);
     o.worldPos = v.position;
     o.normal = v.normal;
+    o.tangent = v.tangent;
     o.uv = v.uv;
     return o;
 }
 
+// Layer composites are premultiplied; show the material's fill where unpainted.
+static float4 channelValue(texture2d<float> tex, float2 uv, float4 fill) {
+    float4 t = tex.sample(pixelSampler, uv);
+    return float4(fill.rgb * (1.0 - t.a) + t.rgb, 1.0);
+}
+
 fragment float4 mesh_fragment(MeshOut in [[stage_in]],
                               bool front [[front_facing]],
-                              texture2d<float> tex [[texture(0)]],
+                              texture2d<float> baseTex [[texture(0)]],
+                              texture2d<float> roughTex [[texture(1)]],
+                              texture2d<float> metalTex [[texture(2)]],
+                              texture2d<float> opacityTex [[texture(3)]],
+                              texture2d<float> normalTex [[texture(4)]],
+                              texture2d<float> emissiveTex [[texture(5)]],
+                              texture2d<float> aoTex [[texture(6)]],
+                              texture2d<float> heightTex [[texture(7)]],
                               constant FrameUniforms& frame [[buffer(1)]],
                               constant MaterialUniforms& mat [[buffer(2)]]) {
-    float4 t = tex.sample(pixelSampler, in.uv); // premultiplied layer composite
-    float3 base = pow(mat.fillColor.rgb * (1.0 - t.a) + t.rgb, float3(2.2));
-    float rough = clamp(mat.params.x, 0.04, 1.0);
-    float metal = clamp(mat.params.y, 0.0, 1.0);
+    int mode = int(mat.view.x + 0.5);
+    float3 baseS = channelValue(baseTex, in.uv, mat.baseFill).rgb;
+    float rough = channelValue(roughTex, in.uv, float4(mat.scalars.x)).r;
+    float metal = channelValue(metalTex, in.uv, float4(mat.scalars.y)).r;
+    float opacity = channelValue(opacityTex, in.uv, float4(mat.scalars.z)).r;
+    float ao = channelValue(aoTex, in.uv, float4(mat.scalars.w)).r;
+    float height = channelValue(heightTex, in.uv, float4(mat.params.x)).r;
+    float3 emissiveS = channelValue(emissiveTex, in.uv, mat.emissiveFill).rgb;
+    float3 nTex = normalTex.sample(pixelSampler, in.uv).xyz;
 
+    if ((mode == 0 || mode == 1) && opacity < mat.view.y) { discard_fragment(); }
+
+    switch (mode) {
+        case 1: return float4(baseS, 1.0);
+        case 2: return float4(float3(rough), 1.0);
+        case 3: return float4(float3(metal), 1.0);
+        case 4: return float4(float3(opacity), 1.0);
+        case 5: return float4(float3(height), 1.0);
+        case 6: return float4(nTex, 1.0);
+        case 7: return float4(emissiveS, 1.0);
+        case 8: return float4(float3(ao), 1.0);
+        default: break;
+    }
+
+    float3 base = pow(baseS, float3(2.2));
+    rough = clamp(rough, 0.04, 1.0);
+    metal = clamp(metal, 0.0, 1.0);
+
+    // Normal mapping. Tangent-space normal: x along +u, y along +v (down the texture).
     float3 N = normalize(in.normal);
     if (!front) { N = -N; }
+    float3 T = in.tangent.xyz - N * dot(N, in.tangent.xyz);
+    if (dot(T, T) > 1e-8) {
+        T = normalize(T);
+        float3 B = cross(N, T) * (in.tangent.w < 0.0 ? -1.0 : 1.0);
+        float3 nt = nTex * 2.0 - 1.0;
+        N = normalize(T * nt.x + B * nt.y + N * nt.z);
+    }
+
     float3 V = normalize(frame.cameraPos.xyz - in.worldPos);
     float3 L = normalize(frame.lightDir.xyz);
     float3 H = normalize(V + L);
@@ -65,16 +118,17 @@ fragment float4 mesh_fragment(MeshOut in [[stage_in]],
     float3 lightColor = float3(1.0, 0.96, 0.9) * 2.2;
     float3 direct = (kd * base / M_PI_F + spec) * lightColor * NdotL;
 
-    // Simple sky/ground environment for ambient light and reflections.
+    // Simple sky/ground environment for ambient light and reflections, darkened by AO.
     float3 sky = float3(0.45, 0.50, 0.60);
     float3 ground = float3(0.18, 0.16, 0.14);
     float3 ambDiffuse = mix(ground, sky, N.y * 0.5 + 0.5);
     float3 R = reflect(-V, N);
     float3 env = mix(mix(ground, sky, R.y * 0.5 + 0.5), ambDiffuse, rough);
     float3 Fr = F0 + (max(float3(1.0 - rough), F0) - F0) * pow(1.0 - NdotV, 5.0);
-    float3 ambient = ambDiffuse * base * (1.0 - metal) + env * Fr;
+    float3 ambient = (ambDiffuse * base * (1.0 - metal) + env * Fr) * ao;
 
-    float3 c = direct + ambient;
+    float3 emissive = pow(emissiveS, float3(2.2)) * mat.params.z;
+    float3 c = direct + ambient + emissive;
     c = c / (1.0 + c);
     return float4(pow(c, float3(1.0 / 2.2)), 1.0);
 }
@@ -88,7 +142,7 @@ struct PickOut {
 fragment PickOut pick_fragment(MeshOut in [[stage_in]],
                                constant MaterialUniforms& mat [[buffer(2)]]) {
     PickOut o;
-    o.a = float4(in.uv, mat.params.z, 1.0);
+    o.a = float4(in.uv, mat.params.w, 1.0);
     o.b = float4(in.worldPos, 1.0);
     return o;
 }
@@ -117,7 +171,8 @@ vertex UVOut uv_quad_vertex(uint vid [[vertex_id]], constant UVUniforms& u [[buf
 fragment float4 uv_quad_fragment(UVOut in [[stage_in]],
                                  texture2d<float> tex [[texture(0)]],
                                  constant UVUniforms& u [[buffer(0)]]) {
-    float4 t = tex.sample(pixelSampler, in.uv); // premultiplied layer composite
+    float4 t = tex.sample(pixelSampler, in.uv);
+    if (u.viewSize.z > 0.5) { return float4(t.rgb, 1.0); }
     return float4(u.fill.rgb * (1.0 - t.a) + t.rgb, 1.0);
 }
 
@@ -190,4 +245,26 @@ fragment float4 layer_blend_fragment(FSOut in [[stage_in]],
     float3 b = blendColor(mode, cb, cs);
     float3 co = a * (1.0 - ab) * cs + a * ab * b + (1.0 - a) * dst.rgb;
     return float4(co, a + ab * (1.0 - a));
+}
+
+// MARK: - Height to normal
+
+static float heightAt(texture2d<float> h, int2 q, float fill) {
+    int2 size = int2(h.get_width(), h.get_height());
+    q = clamp(q, int2(0), size - 1);
+    float4 t = h.read(uint2(q));
+    return fill * (1.0 - t.a) + t.r;
+}
+
+// params: x = height fill, y = strength. Output is a tangent-space normal
+// (x along +u, y along +v / down the texture), encoded as n * 0.5 + 0.5.
+fragment float4 height_to_normal_fragment(FSOut in [[stage_in]],
+                                          texture2d<float> h [[texture(0)]],
+                                          constant float4& params [[buffer(0)]]) {
+    int2 c = int2(in.position.xy);
+    float fill = params.x;
+    float dx = heightAt(h, c + int2(1, 0), fill) - heightAt(h, c - int2(1, 0), fill);
+    float dy = heightAt(h, c + int2(0, 1), fill) - heightAt(h, c - int2(0, 1), fill);
+    float3 n = normalize(float3(-dx * params.y, -dy * params.y, 1.0));
+    return float4(n * 0.5 + 0.5, 1.0);
 }

@@ -22,28 +22,56 @@ final class Painter {
     /// (no runaway build-up from the many stamps per pass). When the brush leaves and comes
     /// back, that's a new pass, which adds on top of the earlier ones.
     private struct TexelState {
-        var original: SIMD4<UInt8>
         var committed: Float
         var pass: Float
         var lastStamp: Int
     }
     private var strokeTexels: [Int: TexelState] = [:]
+    /// Pixel values from before the stroke, per target image, for opacity mode.
+    private var strokeOriginals: [Int: SIMD4<UInt8>] = [:]
     private var stampID = 0
-    /// Each material's paint target (active layer or mask), fixed for the stroke.
-    private var strokeTargets: [PaintTarget?] = []
+    /// Each material's paint targets for this stroke: one per brush channel, or the mask.
+    private var strokeTargets: [[PaintTarget]] = []
 
     init(doc: PaintDocument) {
         self.doc = doc
     }
 
+    /// The targets a stroke would write to in a material right now.
+    static func targets(for m: PaintMaterial, brush: BrushMaterial, erasing: Bool) -> [PaintTarget] {
+        guard let id = m.activeLayerID, m.layers.isEffectivelyVisible(id),
+              let layer = m.activeLayer, !layer.isGroup else { return [] }
+        if m.editingMask {
+            guard let mask = layer.mask else { return [] }
+            return [PaintTarget(image: mask, isMask: true, lockAlpha: false, channel: nil, color: .zero)]
+        }
+        var out: [PaintTarget] = []
+        if erasing {
+            // The eraser clears every channel the layer has.
+            for ch in Channel.allCases where layer.enabledChannels.contains(ch) {
+                if let image = layer.images[ch] {
+                    out.append(PaintTarget(image: image, isMask: false, lockAlpha: layer.lockAlpha,
+                                           channel: ch, color: .zero))
+                }
+            }
+            return out
+        }
+        for ch in Channel.allCases where brush.channels.contains(ch) && layer.enabledChannels.contains(ch) {
+            guard let image = m.ensureImage(layerID: id, channel: ch) else { continue }
+            out.append(PaintTarget(image: image, isMask: false, lockAlpha: layer.lockAlpha,
+                                   channel: ch, color: brush.sourceColor(ch)))
+        }
+        return out
+    }
+
     func beginStroke() {
         doc.undo.begin()
         strokeTexels.removeAll(keepingCapacity: true)
+        strokeOriginals.removeAll(keepingCapacity: true)
         stampID = 0
-        strokeTargets = doc.materials.map { m in
-            guard let id = m.activeLayerID, m.layers.isEffectivelyVisible(id) else { return nil }
-            return m.paintTarget()
-        }
+        let brush = doc.brush
+        let erasing = doc.tool == .eraser
+        strokeTargets = doc.materials.map { Self.targets(for: $0, brush: brush, erasing: erasing) }
     }
 
     func endStroke() {
@@ -111,19 +139,15 @@ final class Painter {
     }
 
     private func applyTexel(_ m: Int, _ x: Int, _ y: Int, opacity: Float) {
-        guard m < strokeTargets.count, let target = strokeTargets[m] else { return }
-        let image = target.image
-        guard image.contains(x, y) else { return }
-        let current = image.get(x, y)
-        if target.lockAlpha && (current.w == 0 || doc.tool == .eraser) { return }
-        doc.undo.willModify(image: image, x: x, y: y)
+        guard m < strokeTargets.count, !strokeTargets[m].isEmpty,
+              x >= 0, y >= 0, x < (1 << 22), y < (1 << 22) else { return }
+        let texelKey = (m << 44) | (y << 22) | x
 
-        // Effective opacity for this texel, and the pixel to blend onto.
+        // Effective opacity for this texel (shared by every channel the brush writes).
         var amount = opacity
-        var base = current
-        if doc.pressureMode == .opacity {
-            let key = (m << 44) | (y << 22) | x
-            var s = strokeTexels[key] ?? TexelState(original: base, committed: 0, pass: 0, lastStamp: -10)
+        let opacityMode = doc.pressureMode == .opacity
+        if opacityMode {
+            var s = strokeTexels[texelKey] ?? TexelState(committed: 0, pass: 0, lastStamp: -10)
             if s.lastStamp >= stampID - 1 {
                 s.pass = max(s.pass, opacity)                    // still on this texel
             } else {
@@ -131,30 +155,48 @@ final class Painter {
                 s.pass = opacity
             }
             s.lastStamp = stampID
-            strokeTexels[key] = s
+            strokeTexels[texelKey] = s
             amount = s.committed + s.pass * (1 - s.committed)
-            base = s.original
         }
 
-        let result: SIMD4<UInt8>
-        if target.isMask {
-            // On a mask: brush hides (toward black), eraser reveals (toward white).
-            let goal: Float = doc.tool == .eraser ? 255 : 0
-            let v = Self.byte(Float(base.x) + (goal - Float(base.x)) * amount)
-            result = SIMD4(v, v, v, 255)
-        } else if doc.tool == .eraser {
-            result = SIMD4(base.x, base.y, base.z, Self.byte(Float(base.w) * (1 - amount)))
-        } else if target.lockAlpha {
-            // Recolor existing pixels only; keep their alpha.
-            let src = doc.brushColor
-            func mixc(_ s: UInt8, _ d: UInt8) -> UInt8 { Self.byte(Float(d) + (Float(s) - Float(d)) * amount) }
-            result = SIMD4(mixc(src.x, base.x), mixc(src.y, base.y), mixc(src.z, base.z), base.w)
-        } else {
-            result = Self.blend(src: doc.brushColor, opacity: amount, dst: base)
+        let material = doc.materials[m]
+        for (t, target) in strokeTargets[m].enumerated() {
+            let image = target.image
+            guard image.contains(x, y) else { continue }
+            let current = image.get(x, y)
+            if target.lockAlpha && (current.w == 0 || doc.tool == .eraser) { continue }
+            doc.undo.willModify(image: image, x: x, y: y)
+
+            var base = current
+            if opacityMode {
+                let origKey = texelKey | (t << 58)
+                if let o = strokeOriginals[origKey] { base = o } else { strokeOriginals[origKey] = current }
+            }
+
+            let result: SIMD4<UInt8>
+            if target.isMask {
+                // On a mask: brush hides (toward black), eraser reveals (toward white).
+                let goal: Float = doc.tool == .eraser ? 255 : 0
+                let v = Self.byte(Float(base.x) + (goal - Float(base.x)) * amount)
+                result = SIMD4(v, v, v, 255)
+            } else if doc.tool == .eraser {
+                result = SIMD4(base.x, base.y, base.z, Self.byte(Float(base.w) * (1 - amount)))
+            } else if target.lockAlpha {
+                // Recolor existing pixels only; keep their alpha.
+                let src = target.color
+                func mixc(_ s: UInt8, _ d: UInt8) -> UInt8 { Self.byte(Float(d) + (Float(s) - Float(d)) * amount) }
+                result = SIMD4(mixc(src.x, base.x), mixc(src.y, base.y), mixc(src.z, base.z), base.w)
+            } else {
+                result = Self.blend(src: target.color, opacity: amount, dst: base)
+            }
+            image.set(x, y, result)
+            image.markDirty(x, y)
+            if let ch = target.channel {
+                material.dirtyChannels.insert(ch)
+            } else {
+                material.compositeDirty = true // a mask affects every channel
+            }
         }
-        image.set(x, y, result)
-        image.markDirty(x, y)
-        doc.materials[m].compositeDirty = true
     }
 
     private static func byte(_ v: Float) -> UInt8 {
