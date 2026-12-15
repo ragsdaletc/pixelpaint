@@ -7,7 +7,8 @@ on:
 
 jobs:
   build:
-    runs-on: macos-latest
+    # Intel runner: the arm64 macOS pool has had long capacity queues.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
