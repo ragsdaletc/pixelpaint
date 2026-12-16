@@ -48,6 +48,8 @@ enum ProjectFile {
         var isExpanded: Bool
         var fill: BrushMaterial?
         var adjustment: Adjustment?
+        /// Version 3: the node graph of a node layer.
+        var nodeGraph: NodeGraph?
     }
 
     struct MaterialRec: Codable {
@@ -281,6 +283,7 @@ enum ProjectFile {
                                   isExpanded: r.isExpanded)
                 n.fillMaterial = r.fill
                 n.adjustment = r.adjustment
+                n.nodeGraph = r.nodeGraph
                 return n
             }
             let m = PaintMaterial(name: mr.name, width: mr.width, height: mr.height)
