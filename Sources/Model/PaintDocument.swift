@@ -424,6 +424,10 @@ final class PaintDocument: ObservableObject {
 
     func strokeEnded() {
         strokeInProgress = false
+        // Readbacks during the stroke didn't tell SwiftUI; one change now.
+        if nodes.strokeEnded() { objectWillChange.send() }
+        // The throttled final evaluation needs a frame to run in.
+        if nodes.hasPendingWork { requestRedraw() }
         refreshUndoState()
     }
 
@@ -486,21 +490,21 @@ final class PaintDocument: ObservableObject {
     func performUndo() {
         // The node workspace has its own history; its session becomes one step on close.
         if editingNodeLayer != nil { return }
+        endExposedParamDrag()
         if undo.undo(materials) { afterUndoRedo() }
         refreshUndoState()
     }
 
     func performRedo() {
         if editingNodeLayer != nil { return }
+        endExposedParamDrag()
         if undo.redo(materials) { afterUndoRedo() }
         refreshUndoState()
     }
 
+    /// Node layers that read what changed are found by the per-frame comparison.
     private func afterUndoRedo() {
         for m in materials { m.compositeDirty = true }
-        for (i, m) in materials.enumerated() {
-            nodes.sourcesChanged(material: i, layers: NodeLayerManager.allLayerIDs(m.layers))
-        }
         objectWillChange.send()
         requestRedraw()
     }

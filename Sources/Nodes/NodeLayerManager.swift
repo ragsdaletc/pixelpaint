@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import Metal
 import simd
+import UIKit
 
 /// Which node layers need re-evaluating, in what order, and when. Pure Swift (no GPU), so
 /// the rules are testable; `NodeLayerManager` drives it.
@@ -56,6 +57,21 @@ struct NodeSchedule {
         let readers = Self.readers(of: changed, in: tree)
         for id in readers { mark(material: material, layer: id, Dirt(inputs: true)) }
         return readers
+    }
+
+    /// Layers were shown or hidden: node layers that see them through a composite (Everything
+    /// below, a group's children) re-run their inputs. Directly named layers don't count
+    /// (hiding a source doesn't re-evaluate). Returns the layers marked.
+    @discardableResult
+    mutating func visibilityChanged(material: Int, layers changed: Set<UUID>, in tree: [LayerNode]) -> Set<UUID> {
+        guard !changed.isEmpty else { return [] }
+        var out = Set<UUID>()
+        for id in Self.nodeLayerIDs(tree)
+        where !NodeDependencies.compositeReads(of: id, in: tree).isDisjoint(with: changed) {
+            out.insert(id)
+            mark(material: material, layer: id, Dirt(inputs: true))
+        }
+        return out
     }
 
     /// Every node layer of the material re-runs every node.
@@ -182,6 +198,16 @@ struct NodeSchedule {
         return out
     }
 
+    /// Each layer's own visibility flag.
+    static func visibility(_ tree: [LayerNode]) -> [UUID: Bool] {
+        var out: [UUID: Bool] = [:]
+        for n in tree {
+            out[n.id] = n.visible
+            out.merge(visibility(n.children)) { a, _ in a }
+        }
+        return out
+    }
+
     static func insideHiddenGroup(_ id: UUID, in tree: [LayerNode]) -> Bool {
         var current = tree.location(of: id)?.parent
         while let p = current {
@@ -300,6 +326,7 @@ final class NodeLayerManager {
         var stamps: [UUID: NodeSchedule.LayerStamp]
         var graphs: [UUID: NodeSchedule.GraphStamp]
         var reads: [UUID: Set<UUID>]
+        var visible: [UUID: Bool]
     }
     private var seen: [Int: Seen] = [:]
     private var lastPalette: [RGB8]?
@@ -323,7 +350,12 @@ final class NodeLayerManager {
         let below: Bool
     }
     private var straight: [StraightKey: MTLTexture] = [:]
+    /// Most straightened inputs kept (each can be 2048² half-float).
+    static let straightCacheLimit = 16
     private var dummyOut: MTLTexture?
+    /// A readback arrived during a stroke without telling SwiftUI; told at stroke end.
+    private var changedDuringStroke = false
+    private var memoryObserver: NSObjectProtocol?
     private var loggedForeignDevice = false
     /// Bumped by reset(): readbacks and bakes from before a load are ignored.
     private var epoch = 0
@@ -335,6 +367,18 @@ final class NodeLayerManager {
 
     func attach(_ doc: PaintDocument) {
         self.doc = doc
+        if memoryObserver == nil {
+            memoryObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                self?.releaseMemory()
+                Compositor.shared.releaseInputTargets()
+            }
+        }
+    }
+
+    deinit {
+        if let memoryObserver { NotificationCenter.default.removeObserver(memoryObserver) }
     }
 
     // MARK: - Marking
@@ -392,6 +436,61 @@ final class NodeLayerManager {
         mapsRequested = []
         lastConnected = [:]
         straight = [:]
+        changedDuringStroke = false
+        if let doc {
+            for m in doc.materials { seedConnected(m.layers) }
+        }
+    }
+
+    /// Output channels wired at the layer's last readback (or when it was first seen).
+    func connectedChannels(of layer: UUID) -> Set<Channel>? {
+        lastConnected[layer]
+    }
+
+    /// Node layers with no record yet (loaded, reopened, duplicated) start from the channels
+    /// their graph wires now, so wiring another one later turns its chip on.
+    private func seedConnected(_ tree: [LayerNode]) {
+        for id in NodeSchedule.nodeLayerIDs(tree) where lastConnected[id] == nil {
+            if let g = tree.find(id)?.nodeGraph { lastConnected[id] = LayerNode.wiredChannels(g) }
+        }
+    }
+
+    // MARK: - Memory
+
+    /// After a readback, a layer whose workspace isn't open gives back its evaluator (its GPU
+    /// textures), unless a stroke is running: then it will run again soon.
+    static func dropsEvaluatorAfterReadback(layer: UUID, open: UUID?, strokeInProgress: Bool) -> Bool {
+        layer != open && !strokeInProgress
+    }
+
+    /// The layer's readback was applied: drop its evaluator if the policy says so (the next
+    /// run makes a new one and runs every node).
+    func readbackFinished(_ id: UUID, strokeInProgress: Bool) {
+        if Self.dropsEvaluatorAfterReadback(layer: id, open: openLayer, strokeInProgress: strokeInProgress) {
+            evaluators[id] = nil
+        }
+    }
+
+    /// Drops the evaluator of every layer except the open one.
+    private func dropIdleEvaluators() {
+        evaluators = evaluators.filter { $0.key == openLayer }
+    }
+
+    /// A stroke ended: idle evaluators are dropped. Returns true if a readback changed the
+    /// document during the stroke without telling SwiftUI (the caller sends one change).
+    @discardableResult
+    func strokeEnded() -> Bool {
+        dropIdleEvaluators()
+        let changed = changedDuringStroke
+        changedDuringStroke = false
+        return changed
+    }
+
+    /// Memory warning: drop idle evaluators and cached inputs (the compositor's are dropped
+    /// by the observer).
+    func releaseMemory() {
+        dropIdleEvaluators()
+        straight = [:]
     }
 
     func hasEvaluator(for layer: UUID) -> Bool {
@@ -424,7 +523,8 @@ final class NodeLayerManager {
     var hasPendingWork: Bool {
         if !busy.isEmpty { return true }
         guard let doc else { return false }
-        for (i, m) in doc.materials.enumerated() where !schedule.runnable(material: i, in: m.layers).isEmpty {
+        for (i, m) in doc.materials.enumerated()
+        where !schedule.runnable(material: i, in: m.layers, open: openLayer).isEmpty {
             return true
         }
         return false
@@ -502,7 +602,8 @@ final class NodeLayerManager {
             guard schedule.hasPending(material: i) else { continue }
             guard case .ready(let modelMaps) = mapState(doc, i, m) else { continue }
             let batch = schedule.take(material: i, in: m.layers, now: now,
-                                      strokeInProgress: doc.strokeInProgress, busy: busyLayers)
+                                      strokeInProgress: doc.strokeInProgress, busy: busyLayers,
+                                      open: openLayer)
             if batch.isEmpty { continue }
             var cb = commands
             if !sameDevice {
@@ -519,8 +620,9 @@ final class NodeLayerManager {
     }
 
     /// Marks readers of layers that changed since the last frame, layers whose graph or
-    /// reads changed, and Snap to palette nodes using the active palette when it changed.
-    private func observe(_ doc: PaintDocument) {
+    /// reads changed, composite readers of layers shown or hidden, and Snap to palette nodes
+    /// using the active palette when it changed.
+    func observe(_ doc: PaintDocument) {
         let palette = doc.activePalette?.colors ?? []
         let paletteChanged = lastPalette != nil && lastPalette != palette
         lastPalette = palette
@@ -533,7 +635,9 @@ final class NodeLayerManager {
                 seen[i] = nil
                 continue
             }
+            seedConnected(tree)
             let stamps = NodeSchedule.stamps(tree)
+            let visible = NodeSchedule.visibility(tree)
             var graphs: [UUID: NodeSchedule.GraphStamp] = [:]
             var reads: [UUID: Set<UUID>] = [:]
             for id in nodeLayers {
@@ -544,6 +648,9 @@ final class NodeLayerManager {
             if let old = seen[i] {
                 let changed = NodeSchedule.changedLayers(from: old.stamps, to: stamps)
                 schedule.sourcesChanged(material: i, layers: changed, in: tree)
+                var toggled = Set<UUID>()
+                for (id, v) in visible where old.visible[id] != nil && old.visible[id] != v { toggled.insert(id) }
+                schedule.visibilityChanged(material: i, layers: toggled, in: tree)
                 for (id, g) in graphs {
                     if let og = old.graphs[id], og != g {
                         let full = og.images != g.images
@@ -561,7 +668,7 @@ final class NodeLayerManager {
                     if !snaps.isEmpty { schedule.markGraphChanged(material: i, layer: id, nodes: snaps) }
                 }
             }
-            seen[i] = Seen(stamps: stamps, graphs: graphs, reads: reads)
+            seen[i] = Seen(stamps: stamps, graphs: graphs, reads: reads, visible: visible)
         }
         for i in Array(seen.keys) where i >= doc.materials.count { seen[i] = nil }
         prune(keeping: everyID)
@@ -633,6 +740,7 @@ final class NodeLayerManager {
             guard let doc, let m else { return }
             if self.openLayer == id { doc.nodeThumbnailsChanged() }
             self.apply(channels, layer: id, material: m, doc: doc)
+            self.readbackFinished(id, strokeInProgress: doc.strokeInProgress)
         }
     }
 
@@ -647,8 +755,10 @@ final class NodeLayerManager {
 
     /// Writes a readback into the layer's images. Unwired channels are cleared; newly wired
     /// channels turn their chip on (chips the user turned off stay off).
-    private func apply(_ channels: [Channel: [UInt8]], layer id: UUID, material m: PaintMaterial,
-                       doc: PaintDocument) {
+    /// During a stroke SwiftUI isn't told (the panels would re-render at the evaluation
+    /// rate); `strokeEnded` reports it once.
+    func apply(_ channels: [Channel: [UInt8]], layer id: UUID, material m: PaintMaterial,
+               doc: PaintDocument) {
         guard let layer = m.layers.find(id), layer.isNodeLayer else { return }
         let count = m.width * m.height * 4
         // Resized meanwhile: sizeChanged has queued it again.
@@ -689,7 +799,11 @@ final class NodeLayerManager {
         guard !touched.isEmpty else { return }
         m.dirtyChannels.formUnion(touched)
         doc.markEdited()
-        doc.objectWillChange.send()
+        if doc.strokeInProgress {
+            changedDuringStroke = true
+        } else {
+            doc.objectWillChange.send()
+        }
         doc.requestRedraw()
     }
 
@@ -746,7 +860,7 @@ final class NodeLayerManager {
         if dummyOut == nil { dummyOut = gpu.makeTexture(width: 1, height: 1, format: .rgba16Float) }
         var dst = straight[key]
         if dst == nil || dst?.width != src.width || dst?.height != src.height {
-            if straight.count > 64 { straight.removeAll() }
+            if straight.count >= Self.straightCacheLimit { straight.removeAll() }
             dst = gpu.makeTexture(width: src.width, height: src.height, format: .rgba16Float)
             straight[key] = dst
         }

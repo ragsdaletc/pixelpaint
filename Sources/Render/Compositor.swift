@@ -185,10 +185,17 @@ final class Compositor {
     /// One target per (layer, channel, kind), so several inputs encoded into one command
     /// buffer don't overwrite each other.
     private var inputTargets: [InputKey: MTLTexture] = [:]
+    /// Most node-input targets kept (each can be 2048² half-float).
+    static let inputTargetLimit = 16
+
+    /// Memory warning: the targets are remade on next use.
+    func releaseInputTargets() {
+        inputTargets.removeAll()
+    }
 
     private func inputTarget(_ key: InputKey, width: Int, height: Int) -> MTLTexture {
         if let t = inputTargets[key], t.width == width, t.height == height { return t }
-        if inputTargets.count > 64 { inputTargets.removeAll() }
+        if inputTargets.count >= Self.inputTargetLimit { inputTargets.removeAll() }
         let t = Self.makeTarget(width: width, height: height)
         inputTargets[key] = t
         return t
