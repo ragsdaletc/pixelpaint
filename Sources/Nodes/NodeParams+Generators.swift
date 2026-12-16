@@ -6,7 +6,7 @@ import simd
 /// ints/bools/options to int slots, in spec order; seed to info.w).
 extension NodeParams {
     static func packGenerator(_ node: GraphNode) -> NodeParams {
-        infoOnly(node)
+        packGeneric(node)
     }
 
     /// buffer(1) data for generator kinds; element count goes to i[1].w automatically.
