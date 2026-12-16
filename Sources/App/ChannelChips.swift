@@ -10,9 +10,13 @@ struct ChannelChips: View {
     private var allowsBlend: Bool { !layer.isAdjustment }
 
     var body: some View {
-        HStack(spacing: 4) {
-            ForEach(Channel.allCases) { ch in
-                chip(ch)
+        VStack(spacing: 6) {
+            ForEach(Array(PanelFit.chipRows(Array(Channel.allCases)).enumerated()), id: \.offset) { _, row in
+                HStack(spacing: 6) {
+                    ForEach(row) { ch in chip(ch) }
+                    // Short last row keeps the same chip width as the full ones.
+                    ForEach(0..<(4 - row.count), id: \.self) { _ in Color.clear.frame(maxWidth: .infinity) }
+                }
             }
         }
         .popover(item: $editing) { ch in
@@ -25,21 +29,22 @@ struct ChannelChips: View {
     private func chip(_ ch: Channel) -> some View {
         let on = layer.enabledChannels.contains(ch)
         let b = layer.blend(for: ch)
+        let shape = RoundedRectangle(cornerRadius: 8)
         return VStack(spacing: 2) {
             Text(ch.chipLabel)
                 .font(.caption2.weight(.semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
-                .background(on ? Color.accentColor : Color.clear, in: Capsule())
-                .overlay(Capsule().stroke(on ? Color.clear : Color.secondary.opacity(0.5), lineWidth: 1))
+                .frame(maxWidth: .infinity, minHeight: 34)
+                .background(on ? Color.accentColor : Color.clear, in: shape)
+                .overlay(shape.stroke(on ? Color.clear : Color.secondary.opacity(0.5), lineWidth: 1))
                 .foregroundStyle(on ? Color.white : Color.secondary)
             Text(b.isDefault || !allowsBlend ? " " : "\(b.mode.shortLabel) \(Int((b.opacity * 100).rounded()))")
                 .font(.system(size: 9).monospacedDigit())
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
+        .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
         .onTapGesture { doc.setLayerChannel(ch, !on) }
         .onLongPressGesture(minimumDuration: 0.4) {

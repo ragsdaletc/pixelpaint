@@ -62,6 +62,7 @@ struct ExportSheet: View {
                          + "wherever you choose in Files (iCloud Drive, On My iPad, OneDrive…).")
                 }
             }
+            .scrollBounceBehavior(.basedOnSize)
             .navigationTitle("Export")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

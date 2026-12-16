@@ -44,6 +44,7 @@ struct RadialEditor: View {
                     Button("Reset to defaults") { itemsRaw = RadialAction.encode(RadialAction.defaults) }
                 }
             }
+            .scrollBounceBehavior(.basedOnSize)
             .environment(\.editMode, .constant(.active))
             .navigationTitle("Radial menu")
             .navigationBarTitleDisplayMode(.inline)

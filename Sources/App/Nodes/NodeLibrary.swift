@@ -37,6 +37,7 @@ struct NodeLibrary: View {
                     }
                 }
             }
+            .scrollBounceBehavior(.basedOnSize)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search nodes")
             .navigationTitle("Add node")
             .navigationBarTitleDisplayMode(.inline)

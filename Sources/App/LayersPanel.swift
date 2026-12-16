@@ -77,6 +77,7 @@ struct LayersPanel: View {
                                   onCancel: { cancelLift() })
                 )
             }
+            .scrollBounceBehavior(.basedOnSize)
             .overlay(alignment: .top) { liftedRow(rows, m, channel) }
 
             BaseRow(doc: doc, channel: channel, selected: m.baseSelected)
@@ -108,6 +109,7 @@ struct LayersPanel: View {
                 ScrollView {
                     BaseSettings(doc: doc).padding(12)
                 }
+                .scrollBounceBehavior(.basedOnSize)
                 .frame(maxHeight: 420)
             } else if let layer = m.activeLayer {
                 Divider()
@@ -116,6 +118,7 @@ struct LayersPanel: View {
                                   locked: m.layers.isLocked(layer.id))
                         .padding(12)
                 }
+                .scrollBounceBehavior(.basedOnSize)
                 .frame(maxHeight: 420)
             }
         }

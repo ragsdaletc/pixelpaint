@@ -17,6 +17,7 @@ struct PalettePanel: View {
             paletteSection
         }
         .listStyle(.insetGrouped)
+        .reportsPanelHeight()
         .scrollContentBackground(.hidden)
         .fileImporter(isPresented: $importing, allowedContentTypes: Self.paletteTypes) { result in
             if case .success(let url) = result { doc.importPalette(url: url) }

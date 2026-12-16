@@ -63,6 +63,7 @@ struct BrushPanel: View {
             }
         }
         .listStyle(.insetGrouped)
+        .reportsPanelHeight()
         .alert("Save preset", isPresented: $naming) {
             TextField("Name", text: $newName)
             Button("Save") { doc.savePreset(named: newName) }

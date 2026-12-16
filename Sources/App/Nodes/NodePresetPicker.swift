@@ -35,6 +35,7 @@ struct NodePresetPicker: View {
                     }
                 }
             }
+            .scrollBounceBehavior(.basedOnSize)
             .navigationTitle("New node layer")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
