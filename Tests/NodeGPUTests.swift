@@ -1,0 +1,233 @@
+import XCTest
+import Metal
+import simd
+@testable import PixelPaint
+
+final class NodeGPUTests: XCTestCase {
+    // MARK: - CPU: params packing
+
+    private func node(_ kind: NodeKind, _ params: [String: NodeValue] = [:]) -> GraphNode {
+        GraphNode(id: UUID(), kind: kind, position: .zero, params: params, exposed: [])
+    }
+
+    func testPackMathParams() throws {
+        let n = node(.math, ["op": .option("multiply"), "b": .float(0.25)])
+        let p = NodeParams.pack(n)
+        let index = try XCTUnwrap(NodeCatalog.mathOps.firstIndex(of: "multiply"))
+        XCTAssertEqual(Int(p.i[0].x), index)
+        XCTAssertEqual(p.f[0].x, 0.25)
+    }
+
+    func testPackOutputHasNoParams() {
+        XCTAssertEqual(NodeParams.pack(node(.output)), NodeParams())
+    }
+
+    func testPackUnknownOptionUsesDefault() {
+        let p = NodeParams.pack(node(.math, ["op": .option("fract")]))
+        XCTAssertEqual(Int(p.i[0].x), NodeCatalog.mathOps.firstIndex(of: "add"))
+    }
+
+    func testMathOpsMatchSpec() {
+        XCTAssertEqual(NodeCatalog.mathOps, ["add", "subtract", "multiply", "divide", "min", "max", "power",
+                                             "abs", "floor", "modulo", "step", "smoothstep"])
+    }
+
+    func testBlendPacksRawModeAndSkipsStackOnlyModes() {
+        XCTAssertFalse(NodeCatalog.blendOptions.contains("replace"))
+        XCTAssertFalse(NodeCatalog.blendOptions.contains("passthrough"))
+        let p = NodeParams.pack(node(.blend, ["mode": .option("multiply"), "factor": .float(0.75)]))
+        XCTAssertEqual(Int(p.i[0].x), NodeCatalog.blendOptions.firstIndex(of: "multiply"))
+        XCTAssertEqual(Int(p.i[0].y), BlendMode.multiply.rawValue)
+        XCTAssertEqual(p.f[0].x, 0.75)
+    }
+
+    func testParamsByteLayout() {
+        var p = NodeParams()
+        p.f[1] = SIMD4<Float>(1, 2, 3, 4)
+        p.setInt(5, 7)
+        p.info = SIMD4<UInt32>(10, 20, 3, 9)
+        let b = p.bytes
+        XCTAssertEqual(b.count, NodeParams.byteCount)
+        let f = b.withUnsafeBytes { $0.load(fromByteOffset: 16 + 8, as: Float.self) }
+        XCTAssertEqual(f, 3)
+        let i = b.withUnsafeBytes { $0.load(fromByteOffset: 128 + 16 + 4, as: Int32.self) }
+        XCTAssertEqual(i, 7)
+        let w = b.withUnsafeBytes { $0.load(fromByteOffset: 160 + 12, as: UInt32.self) }
+        XCTAssertEqual(w, 9)
+    }
+
+    func testSeedGoesToInfo() {
+        let p = NodeParams.packGeneric(node(.whiteNoise, ["seed": .int(42)]))
+        XCTAssertEqual(p.info.w, 42)
+        XCTAssertEqual(p.i[0], .zero)
+    }
+
+    func testHalfBits() {
+        XCTAssertEqual(NodeGPU.halfBits(0), 0)
+        XCTAssertEqual(NodeGPU.halfBits(1), 0x3c00)
+        XCTAssertEqual(NodeGPU.halfBits(0.5), 0x3800)
+        XCTAssertEqual(NodeGPU.halfBits(-2), 0xc000)
+        XCTAssertEqual(NodeGPU.halfBits(100_000), 0x7c00)
+    }
+
+    // MARK: - GPU
+
+    private struct Built {
+        var graph = NodeGraph.empty()
+        var outputID: UUID { graph.outputNode!.id }
+
+        mutating func add(_ kind: NodeKind, _ params: [String: NodeValue] = [:]) -> UUID {
+            let id = graph.add(kind, at: .zero)
+            let i = graph.nodes.firstIndex { $0.id == id }!
+            graph.nodes[i].params = params
+            return id
+        }
+
+        mutating func wire(_ from: UUID, _ fromSocket: String, _ to: UUID, _ toSocket: String) throws {
+            try graph.connect(NodeLink(from: from, fromSocket: fromSocket, to: to, toSocket: toSocket))
+        }
+    }
+
+    private func run(_ graph: NodeGraph, inputs: NodeInputs = NodeInputs(), size: Int = 4,
+                     evaluator: NodeEvaluator? = nil) throws -> ([Channel: [UInt8]], [UInt8]) {
+        let gpu = try XCTUnwrap(NodeGPU.shared)
+        let ev = evaluator ?? NodeEvaluator(width: size, height: size)
+        let cb = try XCTUnwrap(gpu.queue.makeCommandBuffer())
+        XCTAssertTrue(ev.evaluate(graph: graph, inputs: inputs, dirty: [], commands: cb))
+        cb.commit()
+        cb.waitUntilCompleted()
+        XCTAssertNil(cb.error)
+        let done = expectation(description: "bytes")
+        var result: ([Channel: [UInt8]], [UInt8]) = ([:], [])
+        ev.outputBytes { channels, coverage in
+            result = (channels, coverage)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 10)
+        return result
+    }
+
+    private func mapData(size: Int, uncovered: Set<Int>) -> ModelMapData {
+        let n = size * size
+        var covered = [Bool](repeating: true, count: n)
+        for i in uncovered { covered[i] = false }
+        return ModelMapData(width: size, height: size,
+                            positionTexels: [SIMD3<Float>](repeating: .zero, count: n),
+                            normals: [SIMD3<Float>](repeating: SIMD3<Float>(0, 0, 1), count: n),
+                            curvature: [Float](repeating: 0.5, count: n),
+                            ao: [Float](repeating: 1, count: n),
+                            island: [Float](repeating: 0, count: n), covered: covered)
+    }
+
+    func testMathMultiplyOnGPU() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        var b = Built()
+        let a = b.add(.value, ["value": .float(0.5)])
+        let c = b.add(.value, ["value": .float(0.5)])
+        let m = b.add(.math, ["op": .option("multiply")])
+        try b.wire(a, "Value", m, "A")
+        try b.wire(c, "Value", m, "B")
+        try b.wire(m, "Value", b.outputID, "Roughness")
+        let (channels, coverage) = try run(b.graph)
+        let rough = try XCTUnwrap(channels[.roughness])
+        XCTAssertEqual(rough.count, 16 * 4)
+        for t in 0..<16 {
+            XCTAssertEqual(Int(rough[t * 4]), 64, accuracy: 1)
+            XCTAssertEqual(rough[t * 4 + 3], 255)
+        }
+        XCTAssertEqual(Set(channels.keys), [.roughness])
+        XCTAssertEqual(coverage, [UInt8](repeating: 255, count: 16))
+    }
+
+    func testOutputPackLeavesUncoveredTransparent() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        let maps = try XCTUnwrap(ModelMaps(data: mapData(size: 4, uncovered: [0])))
+        var b = Built()
+        let col = b.add(.color, ["color": .color(SIMD4<Float>(1, 0, 0, 1))])
+        try b.wire(col, "Color", b.outputID, "Color")
+        let (channels, coverage) = try run(b.graph, inputs: NodeInputs(maps: maps))
+        let color = try XCTUnwrap(channels[.baseColor])
+        XCTAssertEqual(color[3], 0)
+        XCTAssertEqual(coverage[0], 0)
+        for t in 1..<16 {
+            XCTAssertEqual(color[t * 4], 255)
+            XCTAssertEqual(color[t * 4 + 3], 255)
+            XCTAssertEqual(coverage[t], 255)
+        }
+    }
+
+    func testEvaluatorTreatsMissingLayerAsEmpty() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        var b = Built()
+        let layer = b.add(.layerInput, ["layer": .layer(UUID())])
+        try b.wire(layer, "Color", b.outputID, "Color")
+        try b.wire(layer, "Coverage", b.outputID, "Mask")
+        let (channels, coverage) = try run(b.graph, inputs: NodeInputs(layer: { _ in nil }))
+        let color = try XCTUnwrap(channels[.baseColor])
+        for t in 0..<16 { XCTAssertEqual(color[t * 4 + 3], 0) }
+        XCTAssertEqual(coverage, [UInt8](repeating: 0, count: 16))
+    }
+
+    func testMaskSocketSetsCoverageNotOpacityChannel() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        var b = Built()
+        let col = b.add(.color)
+        let half = b.add(.value, ["value": .float(0.5)])
+        try b.wire(col, "Color", b.outputID, "Color")
+        try b.wire(half, "Value", b.outputID, "Mask")
+        let (channels, coverage) = try run(b.graph)
+        let color = try XCTUnwrap(channels[.baseColor])
+        for t in 0..<16 {
+            XCTAssertEqual(Int(color[t * 4 + 3]), 128, accuracy: 1)
+            XCTAssertEqual(Int(coverage[t]), 128, accuracy: 1)
+        }
+        XCTAssertNil(channels[.opacity])
+    }
+
+    func testValueToColorConvertsAndSplitColorPairs() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        var b = Built()
+        let col = b.add(.color, ["color": .color(SIMD4<Float>(0.2, 0.4, 0.6, 1))])
+        let split = b.add(.splitColor)
+        try b.wire(col, "Color", split, "Color")
+        try b.wire(split, "B", b.outputID, "Metal")
+        try b.wire(split, "G", b.outputID, "Emissive")   // value -> color conversion
+        let (channels, _) = try run(b.graph)
+        let metal = try XCTUnwrap(channels[.metallic])
+        let emissive = try XCTUnwrap(channels[.emissive])
+        XCTAssertEqual(Int(metal[0]), 153, accuracy: 1)
+        XCTAssertEqual(Int(emissive[0]), 102, accuracy: 1)
+        XCTAssertEqual(Int(emissive[2]), 102, accuracy: 1)
+        XCTAssertEqual(emissive[3], 255)
+    }
+
+    func testReevaluatesOnlyWhenSomethingChanged() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        let gpu = try XCTUnwrap(NodeGPU.shared)
+        var b = Built()
+        let v = b.add(.value, ["value": .float(0.2)])
+        try b.wire(v, "Value", b.outputID, "Height")
+        let ev = NodeEvaluator(width: 4, height: 4)
+        _ = try run(b.graph, evaluator: ev)
+        let cb = try XCTUnwrap(gpu.queue.makeCommandBuffer())
+        XCTAssertFalse(ev.evaluate(graph: b.graph, inputs: NodeInputs(), dirty: [], commands: cb))
+        cb.commit()
+        let i = b.graph.nodes.firstIndex { $0.id == v }!
+        b.graph.nodes[i].params["value"] = .float(1)
+        let (channels, _) = try run(b.graph, evaluator: ev)
+        XCTAssertEqual(channels[.height]?[0], 255)
+    }
+
+    func testThumbnailIs48() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        var b = Built()
+        let v = b.add(.value)
+        try b.wire(v, "Value", b.outputID, "Height")
+        let ev = NodeEvaluator(width: 4, height: 4)
+        _ = try run(b.graph, evaluator: ev)
+        let img = try XCTUnwrap(ev.thumbnail(for: v))
+        XCTAssertEqual(img.width, 48)
+        XCTAssertEqual(img.height, 48)
+        XCTAssertNil(ev.thumbnail(for: UUID()))
+    }
+}

@@ -41,11 +41,15 @@ struct NodeSpec {
 
 enum NodeCatalog {
     static let outputChannels = ["Color", "Roughness", "Metal", "Opacity", "Height", "Emissive", "AO", "Mask"]
-    static let mathOps = ["add", "subtract", "multiply", "divide", "power", "min", "max",
-                          "abs", "floor", "fract", "step", "smoothstep"]
+    static let mathOps = ["add", "subtract", "multiply", "divide", "min", "max", "power",
+                          "abs", "floor", "modulo", "step", "smoothstep"]
     static let vectorOps = ["add", "multiply", "dot", "length", "normalize"]
     static let shapes = ["square", "circle", "polygon", "star", "ring"]
-    static var blendOptions: [String] { BlendMode.allCases.map { String(describing: $0) } }
+    /// Layer blend modes except replace and passthrough (they only make sense in the stack).
+    /// The Blend node packs the option index in i[0].x and the BlendMode raw value in i[0].y.
+    static var blendOptions: [String] {
+        BlendMode.allCases.filter { $0 != .replace && $0 != .passthrough }.map { String(describing: $0) }
+    }
     static var ditherOptions: [String] { DitherPattern.allCases.map { String(describing: $0) } }
 
     private static func v(_ n: String) -> SocketSpec { SocketSpec(name: n, type: .value) }
