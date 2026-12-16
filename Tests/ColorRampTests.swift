@@ -79,4 +79,23 @@ final class ColorRampTests: XCTestCase {
         p.moveColor(from: 1, to: 9)
         XCTAssertEqual(p.colors, [b, c, a, d])
     }
+
+    func testSameSlotDropOnBuiltInMakesNoCopy() throws {
+        let doc = PaintDocument()
+        doc.userPalettes = []
+        let builtIn = try XCTUnwrap(Palette.builtIns.first { $0.colors.count >= 2 })
+        doc.activePaletteID = builtIn.id
+        doc.movePaletteColor(from: 1, to: 1)
+        doc.movePaletteColor(from: 0, to: builtIn.colors.count) // past the end
+        doc.movePaletteColor(from: -1, to: 0)
+        XCTAssertTrue(doc.userPalettes.isEmpty)
+        XCTAssertEqual(doc.activePaletteID, builtIn.id)
+
+        // A real move still copies the built-in first.
+        doc.movePaletteColor(from: 0, to: 1)
+        XCTAssertEqual(doc.userPalettes.count, 1)
+        XCTAssertEqual(doc.userPalettes.first?.colors.first, builtIn.colors[1])
+        XCTAssertEqual(doc.activePaletteID, doc.userPalettes.first?.id)
+        doc.deleteActivePalette()
+    }
 }

@@ -469,8 +469,10 @@ final class PaintDocument: ObservableObject {
         refreshUndoState()
     }
 
-    /// Why the Pencil can't paint right now, or nil if it can.
-    func paintBlockReason() -> String? {
+    /// Why the Pencil can't paint right now, or nil if it can. `as` checks for another tool
+    /// without switching to it.
+    func paintBlockReason(as checkedTool: Tool? = nil) -> String? {
+        let tool = checkedTool ?? self.tool
         guard !materials.isEmpty else { return "No material to paint on." }
         let m = activeMaterialObject
         if m.baseSelected { return "Select a layer to paint." }

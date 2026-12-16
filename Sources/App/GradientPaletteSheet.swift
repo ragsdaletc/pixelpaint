@@ -11,6 +11,7 @@ struct GradientPaletteSheet: View {
     @State private var blend: RampBlend = .straight
     @State private var hueShift: Double = 0.5
     @State private var name = "Ramp"
+    @State private var seeded = false
 
     private var ramp: [RGB8] {
         ColorRamp.generate(from: Self.rgb8(start), to: Self.rgb8(end), steps: steps,
@@ -59,6 +60,9 @@ struct GradientPaletteSheet: View {
                 }
             }
             .onAppear {
+                // Seed once: coming back from the color picker re-fires onAppear.
+                guard !seeded else { return }
+                seeded = true
                 let previous = doc.recentColors.count > 1 ? doc.recentColors[1] : RGB8(0, 0, 0)
                 start = ColorPanel.color(previous)
                 end = ColorPanel.color(RGB8(doc.brush.color))

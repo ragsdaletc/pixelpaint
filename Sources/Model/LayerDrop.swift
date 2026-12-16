@@ -28,7 +28,8 @@ enum LayerDrop {
     static let maxScrollSpeed: CGFloat = 700
 
     /// Where a row dragged to `y` lands. Rows exclude the dragged row and its descendants.
-    /// Above all rows → above the first; below all → below the last. Over a group's middle
+    /// Above all rows → above the first; below all → below the last top-level row (so not
+    /// into an expanded group that ends the list). Over a group's middle
     /// third after `groupHoverDelay` of hovering → inside it (collapsed or not); otherwise
     /// the row splits at its half. Just under an expanded group's header is the top of its
     /// contents. Nil over the dragged row's own place (no move) or with nothing to drop on.
@@ -37,7 +38,10 @@ enum LayerDrop {
         let kept = keptIndices(rows: rows, dragged: dragged)
         guard let firstI = kept.first, let lastI = kept.last else { return nil }
         if y < rows[firstI].minY { return (rows[firstI].id, .above) }
-        if y >= rows[lastI].maxY { return (rows[lastI].id, .below) }
+        if y >= rows[lastI].maxY {
+            let lastTop = kept.last { rows[$0].depth == 0 } ?? lastI
+            return (rows[lastTop].id, .below)
+        }
         guard let i = rowIndex(at: y, rows: rows, kept: kept) else { return nil }
         let row = rows[i]
         let f = fraction(y, in: row)

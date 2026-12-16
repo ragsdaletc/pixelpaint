@@ -71,6 +71,7 @@ struct LayersPanel: View {
                 .overlay(alignment: .topLeading) { slotIndicator(boundary) }
                 .background(
                     LayerLiftHost(panelFrame: panelFrame,
+                                  canLift: { liftableRow($0) != nil },
                                   onLift: { beginLift($0) },
                                   onMove: { updateLift($0) },
                                   onDrop: { endLift($0) },
@@ -164,18 +165,26 @@ struct LayersPanel: View {
         }
     }
 
-    /// The hold completed: lift the row under the finger unless it's locked or being renamed.
-    private func beginLift(_ p: LayerLiftPoint) -> Bool {
+    /// The row a hold at `p` would lift, or nil if it can't (off the rows, renaming, or
+    /// locked, which says so).
+    private func liftableRow(_ p: LayerLiftPoint) -> (index: Int, id: UUID)? {
         let m = doc.activeMaterialObject
         let rows = m.layers.flattened()
         let i = Int((p.contentY / LayerRow.height).rounded(.down))
-        guard rows.indices.contains(i) else { return false }
+        guard rows.indices.contains(i) else { return nil }
         let id = rows[i].id
-        if renamingID == id { return false }
+        if renamingID == id { return nil }
         if m.layers.isLocked(id) {
             doc.flash(PaintDocument.lockedMessage)
-            return false
+            return nil
         }
+        return (i, id)
+    }
+
+    /// The hold completed: lift the row under the finger unless it's locked or being renamed.
+    private func beginLift(_ p: LayerLiftPoint) -> Bool {
+        guard let row = liftableRow(p) else { return false }
+        let i = row.index, id = row.id
         if openRowID != nil {
             withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { openRowID = nil }
         }

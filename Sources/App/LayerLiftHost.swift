@@ -19,7 +19,10 @@ struct LayerLiftPoint {
 struct LayerLiftHost: UIViewRepresentable {
     /// The whole layers panel in window coordinates (`.zero` = unknown: counts as inside).
     let panelFrame: CGRect
-    /// The hold completed here; return false to refuse the lift.
+    /// The hold completed here: may it lift? Asked before the recognizer begins, so a refusal
+    /// (locked, renaming, off the rows) leaves the touch with the row (e.g. a rename field).
+    let canLift: (LayerLiftPoint) -> Bool
+    /// The lift starts here (after `canLift` agreed); return false to refuse it anyway.
     let onLift: (LayerLiftPoint) -> Bool
     /// The lifted row moved, or the list scrolled under it (also sent every frame).
     let onMove: (LayerLiftPoint) -> Void
@@ -46,6 +49,7 @@ struct LayerLiftHost: UIViewRepresentable {
 
     private func update(_ c: Coordinator) {
         c.panelFrame = panelFrame
+        c.canLift = canLift
         c.onLift = onLift
         c.onMove = onMove
         c.onDrop = onDrop
@@ -68,6 +72,7 @@ struct LayerLiftHost: UIViewRepresentable {
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var panelFrame: CGRect = .zero
+        var canLift: (LayerLiftPoint) -> Bool = { _ in false }
         var onLift: (LayerLiftPoint) -> Bool = { _ in false }
         var onMove: (LayerLiftPoint) -> Void = { _ in }
         var onDrop: (LayerLiftPoint) -> Void = { _ in }
@@ -108,6 +113,14 @@ struct LayerLiftHost: UIViewRepresentable {
             return host.bounds.contains(touch.location(in: host))
         }
 
+        /// The hold finished: refusing here fails the recognizer quietly, without cancelling
+        /// the row's own touches the way ending it after `.began` would.
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard gestureRecognizer === recognizer else { return true }
+            guard let p = point(gestureRecognizer) else { return false }
+            return canLift(p)
+        }
+
         private func point(_ r: UIGestureRecognizer) -> LayerLiftPoint? {
             guard let host = host, let scroll = scrollView else { return nil }
             let inScroll = r.location(in: scroll)
@@ -125,7 +138,7 @@ struct LayerLiftHost: UIViewRepresentable {
             switch r.state {
             case .began:
                 guard let p = point(r), onLift(p) else {
-                    // Refused (locked, renaming, off the rows): end the hold here.
+                    // Refused after all (state changed since canLift): end the hold here.
                     r.isEnabled = false
                     r.isEnabled = true
                     return

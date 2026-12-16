@@ -125,9 +125,8 @@ private struct PanelHeightReader: UIViewRepresentable {
 
         func attach() {
             guard window != nil, scroll == nil else { return }
-            // The background is a sibling of the List's host: only look in our own superview.
-            guard let parent = superview else { return }
-            scroll = Self.firstScrollView(in: parent, skipping: self)
+            // Not found yet (no frame, or the List isn't in the hierarchy): layoutSubviews retries.
+            scroll = PanelScrollFinder.scrollView(matching: self)
             guard let sv = scroll else { return }
             observation = sv.observe(\.contentSize, options: [.initial, .new]) { [weak self] _, _ in
                 DispatchQueue.main.async { self?.report() }
@@ -141,15 +140,35 @@ private struct PanelHeightReader: UIViewRepresentable {
             guard h > 0, sink?.wrappedValue != h else { return }
             sink?.wrappedValue = h
         }
+    }
+}
 
-        private static func firstScrollView(in root: UIView, skipping: UIView) -> UIScrollView? {
-            var queue = [root]
+/// Finds the List/Form/ScrollView a `.background` reader sits behind. SwiftUI wraps both in
+/// host views of its own, so ancestors are searched outward; a background always gets its
+/// view's frame, so only a scroll view covering the reader's frame (within `tolerance`) counts.
+/// That skips other scroll views nearby, such as a scrolling row inside the list.
+enum PanelScrollFinder {
+    static func scrollView(matching reader: UIView, tolerance: CGFloat = 1) -> UIScrollView? {
+        guard reader.bounds.width > 0, reader.bounds.height > 0 else { return nil }
+        let target = reader.convert(reader.bounds, to: nil)
+        var ancestor = reader.superview
+        while let a = ancestor {
+            var queue = [a]
             while !queue.isEmpty {
                 let v = queue.removeFirst()
-                if v !== skipping, let s = v as? UIScrollView { return s }
-                queue.append(contentsOf: v.subviews.filter { $0 !== skipping })
+                // bounds carries the content offset, so this is where the scroll view sits on screen.
+                if let s = v as? UIScrollView, framesMatch(s.convert(s.bounds, to: nil), target, tolerance: tolerance) {
+                    return s
+                }
+                queue.append(contentsOf: v.subviews.filter { $0 !== reader })
             }
-            return nil
+            ancestor = a.superview
         }
+        return nil
+    }
+
+    static func framesMatch(_ a: CGRect, _ b: CGRect, tolerance: CGFloat) -> Bool {
+        abs(a.minX - b.minX) <= tolerance && abs(a.minY - b.minY) <= tolerance
+            && abs(a.width - b.width) <= tolerance && abs(a.height - b.height) <= tolerance
     }
 }

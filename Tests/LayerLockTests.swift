@@ -54,6 +54,98 @@ final class LayerLockTests: XCTestCase {
         XCTAssertEqual(d.paintBlockReason(), "This layer is locked.")
     }
 
+    // MARK: Other materials
+
+    /// Two 8×8 materials on the sample cube, each with one paint layer filled grey;
+    /// material 0 is active and material 1's layer is locked.
+    private func twoMaterialDoc() -> (PaintDocument, PixelImage, PixelImage) {
+        let doc = PaintDocument()
+        let mats = [PaintMaterial(name: "A", width: 8, height: 8), PaintMaterial(name: "B", width: 8, height: 8)]
+        doc.load(mesh: .sampleCube(), name: "Cube", width: 8, height: 8, materials: mats)
+        let grey = SIMD4<UInt8>(80, 80, 80, 255)
+        var images: [PixelImage] = []
+        for (i, m) in doc.materials.enumerated() {
+            var layer = LayerNode.paint(name: "L\(i)", width: 8, height: 8)
+            let image = PixelImage(width: 8, height: 8, fill: grey)
+            layer.images[.baseColor] = image
+            layer.enabledChannels = [.baseColor]
+            layer.locked = i == 1
+            m.layers = [layer]
+            m.baseSelected = false
+            m.activeLayerID = layer.id
+            m.editingMask = false
+            images.append(image)
+        }
+        doc.activeMaterial = 0
+        doc.tool = .brush
+        doc.brush.channels = [.baseColor]
+        doc.brushSize = 1
+        doc.brushShape = .square
+        doc.pressureMode = .size
+        doc.dither = .off
+        doc.mirrorX = false
+        doc.mirrorY = false
+        doc.mirrorZ = false
+        doc.fillAllLayers = false
+        doc.restrictToPalette = false
+        doc.fillContiguous = true
+        doc.fillTolerance = 0
+        return (doc, images[0], images[1])
+    }
+
+    func testStrokeSkipsLockedLayerInOtherMaterial() {
+        let (d, a, b) = twoMaterialDoc()
+        XCTAssertNil(d.paintBlockReason()) // the active material's layer is unlocked
+        let before = b.get(2, 2)
+        let untouchedA = a.get(2, 2)
+        XCTAssertTrue(Painter.targets(for: d.materials[1], brush: d.brush, erasing: false).isEmpty)
+        XCTAssertTrue(Painter.targets(for: d.materials[1], brush: d.brush, erasing: true).isEmpty)
+        XCTAssertTrue(Painter.shadeTargets(for: d.materials[1]).isEmpty)
+
+        d.painter.beginStroke()
+        d.painter.stampUV(material: 1, at: SIMD2(2.5, 2.5), pressure: 1)
+        d.painter.endStroke()
+        XCTAssertEqual(b.get(2, 2), before)
+
+        d.painter.beginStroke()
+        d.painter.fill(material: 1, x: 2, y: 2)
+        d.painter.endStroke()
+        for y in 0..<8 { for x in 0..<8 { XCTAssertEqual(b.get(x, y), before) } }
+
+        // Control: the active material's unlocked layer does take paint.
+        d.painter.beginStroke()
+        d.painter.stampUV(material: 0, at: SIMD2(2.5, 2.5), pressure: 1)
+        d.painter.endStroke()
+        XCTAssertNotEqual(a.get(2, 2), untouchedA)
+    }
+
+    func testShadeSkipsNodeLayerInAnyMaterial() {
+        let m = PaintMaterial(name: "N", width: 4, height: 4)
+        var n = LayerNode.nodeLayer(name: "N", graph: NodeGraph.empty(), width: 4, height: 4)
+        n.enabledChannels = [.baseColor]
+        m.layers = [n]
+        m.activeLayerID = n.id
+        m.editingMask = false
+        XCTAssertTrue(Painter.shadeTargets(for: m).isEmpty)
+        // A plain paint layer in the same spot is still a shade target.
+        let p = paint("P")
+        m.layers = [p]
+        m.activeLayerID = p.id
+        XCTAssertEqual(Painter.shadeTargets(for: m).count, 1)
+    }
+
+    func testRefusedOutlineKeepsShadeTool() {
+        let a = paint("A", locked: true)
+        let d = doc([a], active: a.id)
+        d.tool = .shade
+        d.outlineActiveLayer()
+        XCTAssertEqual(d.tool, .shade)
+        XCTAssertEqual(d.toast, PaintDocument.lockedMessage)
+        // Checking as the brush doesn't switch tools either.
+        XCTAssertEqual(d.paintBlockReason(as: .brush), PaintDocument.lockedMessage)
+        XCTAssertEqual(d.tool, .shade)
+    }
+
     // MARK: Move
 
     func testLockedLayerCannotMove() {

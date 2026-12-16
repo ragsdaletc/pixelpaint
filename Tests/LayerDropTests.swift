@@ -35,6 +35,17 @@ final class LayerDropTests: XCTestCase {
         check(LayerDrop.resolve(rows: rs, y: 900, dragged: rs[2].id, hoverOnGroup: 0), rs[1].id, .below)
     }
 
+    func testDropBelowAllWhenListEndsInExpandedGroup() {
+        // A, G[x, y]: below everything lands after G at the top level, not inside G.
+        let rs = rows([(false, 0), (true, 0), (false, 1), (false, 1)])
+        check(LayerDrop.resolve(rows: rs, y: 900, dragged: rs[0].id, hoverOnGroup: 0), rs[1].id, .below)
+        // Dragging a child out of the group: still the top level.
+        check(LayerDrop.resolve(rows: rs, y: 900, dragged: rs[3].id, hoverOnGroup: 0), rs[1].id, .below)
+        // Nested group ending the list: G[H[z]] still resolves to below G.
+        let ns = rows([(false, 0), (true, 0), (true, 1), (false, 2)])
+        check(LayerDrop.resolve(rows: ns, y: 900, dragged: ns[0].id, hoverOnGroup: 0), ns[1].id, .below)
+    }
+
     func testHalfSplitOnLayer() {
         let rs = rows([(false, 0), (false, 0), (false, 0)])
         check(LayerDrop.resolve(rows: rs, y: h + 10, dragged: rs[0].id, hoverOnGroup: 5), rs[1].id, .above)

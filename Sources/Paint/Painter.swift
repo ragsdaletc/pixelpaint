@@ -96,7 +96,7 @@ final class Painter {
 
     /// The targets a stroke would write to in a material right now.
     static func targets(for m: PaintMaterial, brush: BrushMaterial, erasing: Bool) -> [PaintTarget] {
-        guard let id = m.activeLayerID, m.layers.isEffectivelyVisible(id),
+        guard let id = m.activeLayerID, m.layers.isEffectivelyVisible(id), !m.layers.isLocked(id),
               let layer = m.activeLayer, !layer.isGroup else { return [] }
         if m.editingMask || layer.isFill || layer.isAdjustment {
             guard let mask = layer.mask else { return [] }
@@ -124,8 +124,9 @@ final class Painter {
 
     /// The shading brush's target in a material: the active layer's base color image, if it has one.
     static func shadeTargets(for m: PaintMaterial) -> [PaintTarget] {
-        guard let id = m.activeLayerID, m.layers.isEffectivelyVisible(id),
+        guard let id = m.activeLayerID, m.layers.isEffectivelyVisible(id), !m.layers.isLocked(id),
               let layer = m.activeLayer, !layer.isGroup, !m.editingMask, !layer.isFill, !layer.isAdjustment,
+              !layer.isNodeLayer,
               layer.enabledChannels.contains(.baseColor), let image = layer.images[.baseColor] else { return [] }
         return [PaintTarget(image: image, isMask: false, lockAlpha: layer.lockAlpha, channel: .baseColor, color: .zero)]
     }

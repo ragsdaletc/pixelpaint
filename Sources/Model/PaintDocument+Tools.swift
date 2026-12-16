@@ -72,6 +72,9 @@ extension PaintDocument {
 
     /// Reorders a swatch in the active palette (built-ins are copied first).
     func movePaletteColor(from: Int, to: Int) {
+        // A drop on its own slot (or out of range) is no move: don't copy a built-in for it.
+        guard from != to, let pal = activePalette,
+              pal.colors.indices.contains(from), pal.colors.indices.contains(to) else { return }
         editActivePalette { p in p.moveColor(from: from, to: to) }
     }
 
@@ -372,8 +375,11 @@ extension PaintDocument {
     // MARK: Helpers
 
     func outlineActiveLayer() {
-        if tool == .shade { tool = .brush } // the outline paints in the brush's channels
-        if let reason = paintBlockReason() { flash(reason); return }
+        // The outline paints in the brush's channels: check as the brush, and only switch
+        // from Shade once it's going ahead (a refused Outline leaves the tool alone).
+        let outlineTool: Tool = tool == .shade ? .brush : tool
+        if let reason = paintBlockReason(as: outlineTool) { flash(reason); return }
+        if tool != outlineTool { tool = outlineTool }
         painter.beginStroke()
         let n = painter.outlineActiveLayer(material: activeMaterial)
         painter.endStroke()
