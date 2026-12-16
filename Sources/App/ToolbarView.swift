@@ -5,7 +5,7 @@ struct ToolbarView: View {
     @Binding var importMode: ImportMode?
     var onSaveProject: () -> Void
     @State private var showExport = false
-    @State private var showMaterial = false
+    @State private var showTextureSetup = false
     @State private var showBrush = false
     @State private var showOptions = false
     @State private var showColor = false
@@ -78,21 +78,16 @@ struct ToolbarView: View {
                         Button("Isolate current material", systemImage: "scope") { doc.isolateActiveMaterial() }
                         Button("Show all", systemImage: "eye") { doc.showAllMaterials() }
                     }
+                    Section {
+                        Button("Texture setup…", systemImage: "square.resize") { showTextureSetup = true }
+                    }
                 } label: {
                     Label(doc.materials.isEmpty ? "-" : doc.activeMaterialObject.name,
                           systemImage: "square.stack.3d.up")
                 }
                 .fixedSize()
-
-                Button {
-                    showMaterial = true
-                } label: {
-                    Image(systemName: "slider.horizontal.3")
-                }
-                .popover(isPresented: $showMaterial) {
-                    MaterialPanel(doc: doc)
-                        .frame(width: 340)
-                        .padding()
+                .sheet(isPresented: $showTextureSetup) {
+                    TextureSetupSheet(doc: doc)
                 }
 
                 Divider().frame(height: 28)
@@ -217,111 +212,6 @@ struct ToolbarView: View {
             }
             .padding(.horizontal)
             .padding(.vertical, 8)
-        }
-    }
-}
-
-struct MaterialPanel: View {
-    @ObservedObject var doc: PaintDocument
-    @State private var width = 256
-    @State private var height = 256
-    @AppStorage("targetDensity") private var targetDensity = 32
-    @State private var confirmUV = false
-
-    var body: some View {
-        let m = doc.activeMaterialObject
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(m.name).font(.headline)
-                Text("Values shown where no layer has paint for that channel.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                ForEach(Channel.allCases) { ch in
-                    if ch.isColor {
-                        ColorPicker(ch.label, selection: doc.fillColorBinding(ch), supportsOpacity: false)
-                    } else {
-                        ValueSlider(label: ch.label, value: doc.fillBinding(ch))
-                    }
-                }
-
-                Divider()
-
-                ValueSlider(label: "Normal strength", value: Binding(
-                    get: { Double(m.normalStrength) },
-                    set: { m.normalStrength = Float($0); doc.materialChanged() }), range: 0...10)
-                ValueSlider(label: "Emissive strength", value: Binding(
-                    get: { Double(m.emissiveStrength) },
-                    set: { m.emissiveStrength = Float($0); doc.materialChanged() }), range: 0...8)
-
-                Divider()
-
-                Text("Texture size: \(m.width) × \(m.height)").font(.subheadline)
-                HStack {
-                    Picker("Width", selection: $width) {
-                        ForEach(ToolbarView.textureSizes, id: \.self) { Text("\($0)").tag($0) }
-                    }
-                    Text("×")
-                    Picker("Height", selection: $height) {
-                        ForEach(ToolbarView.textureSizes, id: \.self) { Text("\($0)").tag($0) }
-                    }
-                    Button("Apply") { doc.resizeActive(width: width, height: height) }
-                        .disabled(width == m.width && height == m.height)
-                }
-                Text("Resizing keeps your pixels hard (nearest neighbor) and clears undo history.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                Divider()
-
-                Text("Texel density").font(.subheadline)
-                let density = doc.texelDensity
-                Text(density > 0 ? String(format: "%.1f px per unit (1 unit = 1 m in most engines)", density)
-                                 : "Needs UVs to measure.")
-                    .foregroundStyle(.secondary)
-                Stepper("Target: \(targetDensity) px/m", value: $targetDensity, in: 4...512, step: 4)
-                if let s = doc.suggestedSize(forDensity: Float(targetDensity)) {
-                    Button("Resize to \(s.0) × \(s.1) for about \(targetDensity) px/m") {
-                        doc.resizeActive(width: s.0, height: s.1)
-                        width = s.0
-                        height = s.1
-                    }
-                    .disabled(s.0 == m.width && s.1 == m.height)
-                }
-                Text("Keep the same density across models so their pixels match in size.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                Divider()
-
-                Button("Make UVs automatically (box projection)", systemImage: "cube.transparent") {
-                    if doc.mesh.hasUVs { confirmUV = true } else { doc.generateBoxUVs() }
-                }
-                .confirmationDialog("Replace this model's UVs?", isPresented: $confirmUV, titleVisibility: .visible) {
-                    Button("Replace UVs", role: .destructive) { doc.generateBoxUVs() }
-                } message: {
-                    Text("Paint you've done will land in different places. Undo history is cleared.")
-                }
-            }
-            .padding()
-        }
-        .frame(maxHeight: 620)
-        .onAppear {
-            width = m.width
-            height = m.height
-        }
-    }
-}
-
-struct ValueSlider: View {
-    let label: String
-    @Binding var value: Double
-    var range: ClosedRange<Double> = 0...1
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("\(label) \(value, specifier: "%.2f")")
-            Slider(value: $value, in: range)
         }
     }
 }

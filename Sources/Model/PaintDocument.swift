@@ -336,6 +336,7 @@ final class PaintDocument: ObservableObject {
     func paintBlockReason() -> String? {
         guard !materials.isEmpty else { return "No material to paint on." }
         let m = activeMaterialObject
+        if m.baseSelected { return "Select a layer to paint." }
         guard let layer = m.activeLayer else { return "Add a layer to paint on." }
         if layer.isGroup { return "Select a paint layer, not a group." }
         if !m.layers.isEffectivelyVisible(layer.id) { return "This layer is hidden." }
@@ -398,6 +399,10 @@ final class PaintDocument: ObservableObject {
         refreshUndoState()
         objectWillChange.send()
         requestRedraw()
+    }
+
+    func selectBase() {
+        editLayers(undoable: false) { m in m.baseSelected = true }
     }
 
     func selectLayer(_ id: UUID) {

@@ -20,7 +20,8 @@ final class PaintMaterial {
     private(set) var height: Int
 
     var layers: [LayerNode]
-    var activeLayerID: UUID?
+    /// Choosing any layer (new, duplicated, selected, undone to) leaves the Base row.
+    var activeLayerID: UUID? { didSet { baseSelected = false } }
     var editingMask = false
 
     /// Unpainted value per channel (sRGB for colors, 0...1 for scalars).
@@ -33,6 +34,8 @@ final class PaintMaterial {
     /// Tangent-space normal map generated from the height composite.
     var normalTexture: MTLTexture?
     var dirtyChannels: Set<Channel> = Set(Channel.allCases)
+    /// The layers panel's Base row is selected (base values, not a layer).
+    var baseSelected = false
 
     var compositeDirty: Bool {
         get { !dirtyChannels.isEmpty }
