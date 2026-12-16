@@ -64,6 +64,17 @@ extension PaintDocument {
         editActivePalette { p in if p.colors.indices.contains(index) { p.colors.remove(at: index) } }
     }
 
+    /// Saves a generated ramp as a new user palette and makes it active.
+    func addRampPalette(name: String, colors: [RGB8]) {
+        let t = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        addPalette(Palette(name: t.isEmpty ? "Ramp" : t, colors: colors))
+    }
+
+    /// Reorders a swatch in the active palette (built-ins are copied first).
+    func movePaletteColor(from: Int, to: Int) {
+        editActivePalette { p in p.moveColor(from: from, to: to) }
+    }
+
     func renameActivePalette(_ name: String) {
         let t = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }

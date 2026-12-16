@@ -8,6 +8,7 @@ struct PalettePanel: View {
     @State private var renaming = false
     @State private var newName = ""
     @State private var showSwap = false
+    @State private var showGradient = false
 
     private let swatchColumns = [GridItem(.adaptive(minimum: 28, maximum: 34), spacing: 4)]
 
@@ -28,6 +29,9 @@ struct PalettePanel: View {
         .sheet(isPresented: $showSwap) {
             PaletteSwapSheet(doc: doc)
         }
+        .sheet(isPresented: $showGradient) {
+            GradientPaletteSheet(doc: doc)
+        }
     }
 
     @ViewBuilder
@@ -43,6 +47,13 @@ struct PalettePanel: View {
                 LazyVGrid(columns: swatchColumns, spacing: 4) {
                     ForEach(Array(pal.colors.enumerated()), id: \.offset) { i, c in
                         swatch(c) { doc.pickPaletteColor(c) }
+                            .draggable("swatch:\(i)")
+                            .dropDestination(for: String.self) { items, _ in
+                                guard let raw = items.first, raw.hasPrefix("swatch:"),
+                                      let from = Int(raw.dropFirst("swatch:".count)) else { return false }
+                                doc.movePaletteColor(from: from, to: i)
+                                return true
+                            }
                             .contextMenu {
                                 Button("Remove from palette", systemImage: "minus.circle", role: .destructive) {
                                     doc.removeColorFromPalette(i)
@@ -63,12 +74,13 @@ struct PalettePanel: View {
             }
             Button("New palette", systemImage: "square.grid.3x3") { doc.newPalette() }
             Button("Import palette file", systemImage: "square.and.arrow.down") { importing = true }
+            Button("Gradient…", systemImage: "circle.lefthalf.filled") { showGradient = true }
             Button("Palette swap…", systemImage: "arrow.left.arrow.right") { showSwap = true }
         } header: {
             Text("Palettes")
         } footer: {
             Text("Imports .gpl, .hex, .txt, .pal and palette images (.png), as Lospec offers them. "
-                 + "Editing a built-in palette makes your own copy. Long-press a swatch to remove it.")
+                 + "Editing a built-in palette makes your own copy. Drag a swatch to reorder it; long-press for more.")
         }
     }
 
