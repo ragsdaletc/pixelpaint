@@ -111,8 +111,12 @@ struct LayerLiftHost: UIViewRepresentable {
         private func point(_ r: UIGestureRecognizer) -> LayerLiftPoint? {
             guard let host = host, let scroll = scrollView else { return nil }
             let inScroll = r.location(in: scroll)
+            let inHost = r.location(in: host)
             let inside = panelFrame == .zero || panelFrame.contains(r.location(in: nil))
-            return LayerLiftPoint(contentY: r.location(in: host).y,
+            // Past the list's visible edge counts as at the edge (not at rows out of sight).
+            let clamped = LayerDrop.clampedContentY(y: inScroll.y, offset: scroll.contentOffset.y,
+                                                    height: scroll.bounds.height)
+            return LayerLiftPoint(contentY: inHost.y + (clamped - inScroll.y),
                                   viewportY: inScroll.y - scroll.contentOffset.y,
                                   insidePanel: inside)
         }

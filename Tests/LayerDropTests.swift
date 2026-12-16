@@ -104,6 +104,16 @@ final class LayerDropTests: XCTestCase {
         XCTAssertFalse(LayerDrop.isNoOp([a, b, locked], moving: c.id, to: a.id, .above))
     }
 
+    func testClampedContentYStaysInVisibleList() {
+        // List scrolled to 300, 400 pt tall: visible content is 300 ..< 700.
+        XCTAssertEqual(LayerDrop.clampedContentY(y: 450, offset: 300, height: 400), 450)
+        XCTAssertEqual(LayerDrop.clampedContentY(y: 120, offset: 300, height: 400), 300)
+        XCTAssertEqual(LayerDrop.clampedContentY(y: 1100, offset: 300, height: 400), 699.5)
+        XCTAssertLessThan(LayerDrop.clampedContentY(y: 700, offset: 300, height: 400), 700)
+        // Degenerate height never inverts the range.
+        XCTAssertEqual(LayerDrop.clampedContentY(y: 50, offset: 10, height: 0), 10)
+    }
+
     func testAutoScrollSpeed() {
         let height: CGFloat = 400
         XCTAssertEqual(LayerDrop.autoScrollSpeed(viewportY: 200, viewportHeight: height), 0)

@@ -96,6 +96,15 @@ enum LayerDrop {
         return 0
     }
 
+    /// A finger y (scroll content coordinates) clamped to the visible part of the list,
+    /// `offset ... offset + height` less a hair, so a finger past the list's edge (over the
+    /// header or the settings below) drops at the edge row while auto-scroll moves the list.
+    static func clampedContentY(y: CGFloat, offset: CGFloat, height: CGFloat) -> CGFloat {
+        let top = offset
+        let bottom = max(top, offset + height - 0.5)
+        return min(bottom, max(top, y))
+    }
+
     // MARK: - Helpers
 
     private static func keptIndices(rows: [LayerDropRow], dragged: UUID) -> [Int] {
