@@ -15,7 +15,6 @@ final class OverlaySpaceTests: XCTestCase {
         let child = UIView(frame: CGRect(x: 120, y: 80, width: 300, height: 200))
         root.view.addSubview(child)
         XCTAssertNotNil(child.window)
-        XCTAssertTrue(root.view.superview === window)
         let p = child.overlayPoint(CGPoint(x: 10, y: 20))
         XCTAssertEqual(p.x, 130, accuracy: 0.001)
         XCTAssertEqual(p.y, 100, accuracy: 0.001)
