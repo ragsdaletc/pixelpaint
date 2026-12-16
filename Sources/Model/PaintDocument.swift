@@ -3,7 +3,7 @@ import Metal
 import SwiftUI
 import UIKit
 
-enum Tool: Hashable { case brush, eraser, eyedropper, fill, islandFill, line, rect
+enum Tool: Hashable { case brush, eraser, eyedropper, fill, islandFill, line, rect, shade
 
     /// Tools that paint (and so need a paintable layer).
     var paints: Bool { self != .eyedropper }
@@ -69,6 +69,11 @@ final class PaintDocument: ObservableObject {
         didSet { UserDefaults.standard.set(activePaletteID?.uuidString, forKey: "activePalette") }
     }
     @Published var restrictToPalette = false
+    /// The shading brush steps toward the palette's light end (lighten) or dark end.
+    @Published var shadeDirection: ShadeDirection =
+        ShadeDirection(rawValue: UserDefaults.standard.string(forKey: "shadeDirection") ?? "") ?? .lighten {
+        didSet { UserDefaults.standard.set(shadeDirection.rawValue, forKey: "shadeDirection") }
+    }
     @Published private(set) var recentColors: [RGB8] = []
 
     // Stencil
@@ -445,6 +450,16 @@ final class PaintDocument: ObservableObject {
         }
         if (layer.isFill || layer.isAdjustment || layer.isNodeLayer) && layer.mask == nil {
             return "Add a mask to this layer to paint where it applies."
+        }
+        if tool == .shade {
+            if m.editingMask || layer.isFill || layer.isAdjustment || layer.isNodeLayer {
+                return "Shading works on layer color, not masks."
+            }
+            guard let pal = activePalette, pal.colors.count >= 2 else {
+                return "Pick a palette with at least two colors to shade with."
+            }
+            if !layer.enabledChannels.contains(.baseColor) { return "This layer has the brush's channels turned off." }
+            return nil
         }
         if !m.editingMask && !layer.isFill && !layer.isAdjustment && tool != .eraser {
             let usable = brush.channels.intersection(layer.enabledChannels)

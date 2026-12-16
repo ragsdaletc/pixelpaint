@@ -9,6 +9,19 @@ struct BrushPanel: View {
 
     var body: some View {
         List {
+            if doc.tool == .shade {
+                Section {
+                    Picker("Shade direction", selection: $doc.shadeDirection) {
+                        Text("Lighten").tag(ShadeDirection.lighten)
+                        Text("Darken").tag(ShadeDirection.darken)
+                    }
+                    .pickerStyle(.segmented)
+                } header: {
+                    Text("Shading")
+                } footer: {
+                    Text("Each stroke moves pixels one step along the active palette, from first (dark) to last (light).")
+                }
+            }
             Section("Channels this brush paints") {
                 ForEach(Channel.allCases) { ch in
                     channelRow(ch)

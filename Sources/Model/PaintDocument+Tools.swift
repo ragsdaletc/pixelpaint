@@ -358,6 +358,7 @@ extension PaintDocument {
     // MARK: Helpers
 
     func outlineActiveLayer() {
+        if tool == .shade { tool = .brush } // the outline paints in the brush's channels
         if let reason = paintBlockReason() { flash(reason); return }
         painter.beginStroke()
         let n = painter.outlineActiveLayer(material: activeMaterial)

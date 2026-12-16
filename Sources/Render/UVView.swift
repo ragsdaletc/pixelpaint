@@ -115,7 +115,7 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         switch g.state {
         case .began, .changed:
             guard g.zOffset > 0, !strokeActive, !doc.materials.isEmpty,
-                  doc.tool == .brush || doc.tool == .eraser else { clearHover(); return }
+                  doc.tool == .brush || doc.tool == .eraser || doc.tool == .shade else { clearHover(); return }
             doc.lastPencilPoint = g.location(in: nil)
             var roll: Float = 0
             if #available(iOS 17.5, *), doc.barrelRoll { roll = Float(g.rollAngle) }

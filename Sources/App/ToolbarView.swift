@@ -58,6 +58,10 @@ struct ToolbarView: View {
                            label: "Barrel roll") { doc.barrelRoll.toggle() }
             }
 
+            ToggleIcon(on: doc.tool == .shade, systemImage: "circle.lefthalf.filled", label: "Shade") {
+                doc.tool = doc.tool == .shade ? .brush : .shade
+            }
+
             toolOptions
 
             Divider().frame(height: 28)

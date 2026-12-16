@@ -191,7 +191,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
                 s.rotation = CGFloat(roll)
                 doc.requestRedraw()
             }
-            guard doc.tool == .brush || doc.tool == .eraser, let hit = pick(at: p) else {
+            guard doc.tool == .brush || doc.tool == .eraser || doc.tool == .shade, let hit = pick(at: p) else {
                 clearHover()
                 return
             }
@@ -575,7 +575,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             lastPoint = nil
             if doc.tool != .eyedropper {
                 doc.painter.beginStroke()
-                if doc.tool == .brush { doc.painter.stencilProject = makeStencilProjector() }
+                if doc.tool == .brush || doc.tool == .shade { doc.painter.stencilProject = makeStencilProjector() }
             }
             process(touch, event)
         }
