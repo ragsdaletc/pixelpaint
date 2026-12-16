@@ -84,8 +84,11 @@ final class NodeSchedulingTests: XCTestCase {
         s.sourcesChanged(material: 0, layers: [p.id], in: tree)
         XCTAssertTrue(s.take(material: 0, in: tree, now: 0, strokeInProgress: false).isEmpty)
         XCTAssertEqual(s.pending(material: 0, in: tree), [n.id])
+        // Not counted as pending work (no "export may be out of date" toast).
+        XCTAssertEqual(s.runnable(material: 0, in: tree), [])
 
         tree.update(g.id) { $0.visible = true }
+        XCTAssertEqual(s.runnable(material: 0, in: tree), [n.id])
         XCTAssertEqual(s.take(material: 0, in: tree, now: 1, strokeInProgress: false).map { $0.layer }, [n.id])
         XCTAssertEqual(s.pending(material: 0, in: tree), [])
     }

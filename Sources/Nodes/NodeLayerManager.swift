@@ -78,6 +78,11 @@ struct NodeSchedule {
         return Self.ordered(ids, in: tree)
     }
 
+    /// Pending layers that will evaluate (not waiting inside a hidden group).
+    func runnable(material: Int, in tree: [LayerNode]) -> [UUID] {
+        pending(material: material, in: tree).filter { !Self.insideHiddenGroup($0, in: tree) }
+    }
+
     /// The layers to evaluate now; they leave pending. Nothing during a stroke if the material
     /// ran less than `throttle` ago. Layers inside hidden groups stay pending until visible.
     /// A layer that reads another pending or `busy` (awaiting readback) node layer waits for it.
@@ -368,10 +373,13 @@ final class NodeLayerManager {
     }
 
     /// Node layers are waiting to evaluate or for results (export may be out of date).
+    /// Layers held back inside hidden groups don't count.
     var hasPendingWork: Bool {
         if !busy.isEmpty { return true }
         guard let doc else { return false }
-        for i in doc.materials.indices where !pending(material: i).isEmpty { return true }
+        for (i, m) in doc.materials.enumerated() where !schedule.runnable(material: i, in: m.layers).isEmpty {
+            return true
+        }
         return false
     }
 
