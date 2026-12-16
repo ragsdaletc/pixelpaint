@@ -104,6 +104,6 @@ final class NodePresetTests: XCTestCase {
         let doc = PaintDocument()
         doc.saveNodePreset(named: starter.name, graph: NodeGraph.empty())
         XCTAssertEqual(mine().map { $0.name }, [starter.name + " 2"])
-        XCTAssertTrue(NodePresetStore.load().contains { $0.id == starter.id XCTAssertTrue(NodePresetStore.load().contains(starter))XCTAssertTrue(NodePresetStore.load().contains(starter)) $0.name == starter.name })
+        XCTAssertTrue(NodePresetStore.load().contains { $0.id == starter.id && $0.name == starter.name })
     }
 }
