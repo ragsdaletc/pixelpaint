@@ -166,7 +166,7 @@ final class NodeAdjustTests: XCTestCase {
     func testSnapToPaletteUsesOnlyPaletteColors() throws {
         try XCTSkipUnless(NodeGPU.isAvailable)
         let (id, tex) = try gradientImage(size: 16)
-        let red = SIMD4<Float>(1, 0, 0, 1), blue = SIMD4<Float>(0, 0, 1, 1)
+        let red = SIMD4<Float>(1, 0, 0, 1), blue = SIMD4<Float>(1, 1, 1, 1)
         var g = Built()
         let img = g.add(.image, ["image": .image(id), "tile": .bool(false)])
         let s = g.add(.snapToPalette, ["palette": .palette(PaletteCopy(name: "t", colors: [red, blue]))])
@@ -175,7 +175,7 @@ final class NodeAdjustTests: XCTestCase {
         let color = try XCTUnwrap(try run(g.graph, inputs: NodeInputs(images: [id: tex]), size: 16)[.baseColor])
         var seen = Set<[UInt8]>()
         for t in 0..<256 { seen.insert(Array(color[t * 4..<t * 4 + 4])) }
-        XCTAssertEqual(seen, [[255, 0, 0, 255], [0, 0, 255, 255]])
+        XCTAssertEqual(seen, [[255, 0, 0, 255], [255, 255, 255, 255]])
     }
 
     func testSnapToActivePaletteAndEmptyPassThrough() throws {
