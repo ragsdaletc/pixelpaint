@@ -19,7 +19,7 @@ targets:
         TARGETED_DEVICE_FAMILY: "2" # iPad only
         SWIFT_VERSION: "5.0"
         MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "7"
+        CURRENT_PROJECT_VERSION: "8"
         SWIFT_OBJC_BRIDGING_HEADER: Sources/FBX/Bridging-Header.h
         HEADER_SEARCH_PATHS:
           - "$(SRCROOT)/Vendor/ufbx"
