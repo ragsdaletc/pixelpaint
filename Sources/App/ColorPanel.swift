@@ -1,17 +1,13 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Brush color: HSV sliders, hex entry, recent colors, and palettes.
+/// Brush color: HSV sliders, hex entry and recent colors. Palettes have their own panel.
 struct ColorPanel: View {
     @ObservedObject var doc: PaintDocument
     @State private var h: Double = 0
     @State private var s: Double = 0
     @State private var v: Double = 0
     @State private var hexText = ""
-    @State private var importing = false
-    @State private var renaming = false
-    @State private var newName = ""
-    @State private var showSwap = false
 
     private let swatchColumns = [GridItem(.adaptive(minimum: 28, maximum: 34), spacing: 4)]
 
@@ -52,72 +48,20 @@ struct ColorPanel: View {
                 }
             }
 
-            paletteSection
+            if let pal = doc.activePalette {
+                Section(pal.name) {
+                    LazyVGrid(columns: swatchColumns, spacing: 4) {
+                        ForEach(Array(pal.colors.enumerated()), id: \.offset) { _, c in
+                            swatch(c) { doc.pickPaletteColor(c) }
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
         }
         .listStyle(.insetGrouped)
         .onAppear(perform: syncFromBrush)
         .onChange(of: doc.brush.color) { _, _ in syncFromBrush() }
-        .fileImporter(isPresented: $importing, allowedContentTypes: Self.paletteTypes) { result in
-            if case .success(let url) = result { doc.importPalette(url: url) }
-        }
-        .alert("Rename palette", isPresented: $renaming) {
-            TextField("Name", text: $newName)
-            Button("Rename") { doc.renameActivePalette(newName) }
-            Button("Cancel", role: .cancel) {}
-        }
-        .sheet(isPresented: $showSwap) {
-            PaletteSwapSheet(doc: doc)
-        }
-    }
-
-    @ViewBuilder
-    private var paletteSection: some View {
-        Section {
-            Picker("Palette", selection: $doc.activePaletteID) {
-                Text("None").tag(UUID?.none)
-                ForEach(doc.allPalettes) { p in
-                    Text(p.name).tag(UUID?.some(p.id))
-                }
-            }
-            if let pal = doc.activePalette {
-                LazyVGrid(columns: swatchColumns, spacing: 4) {
-                    ForEach(Array(pal.colors.enumerated()), id: \.offset) { i, c in
-                        swatch(c) { doc.pickPaletteColor(c) }
-                            .contextMenu {
-                                Button("Remove from palette", systemImage: "minus.circle", role: .destructive) {
-                                    doc.removeColorFromPalette(i)
-                                }
-                            }
-                    }
-                }
-                .padding(.vertical, 4)
-                Toggle("Paint only palette colors", isOn: $doc.restrictToPalette)
-                Button("Add brush color to palette", systemImage: "plus") { doc.addColorToPalette() }
-                if !pal.builtIn {
-                    Button("Rename palette", systemImage: "pencil") {
-                        newName = pal.name
-                        renaming = true
-                    }
-                    Button("Delete palette", systemImage: "trash", role: .destructive) { doc.deleteActivePalette() }
-                }
-            }
-            Button("New palette", systemImage: "square.grid.3x3") { doc.newPalette() }
-            Button("Import palette file", systemImage: "square.and.arrow.down") { importing = true }
-            Button("Palette swap…", systemImage: "arrow.left.arrow.right") { showSwap = true }
-        } header: {
-            Text("Palettes")
-        } footer: {
-            Text("Imports .gpl, .hex, .txt, .pal and palette images (.png), as Lospec offers them. "
-                 + "Editing a built-in palette makes your own copy. Long-press a swatch to remove it.")
-        }
-    }
-
-    private static var paletteTypes: [UTType] {
-        var types: [UTType] = [.png, .gif, .plainText, .text, .data]
-        for ext in ["gpl", "hex", "pal"] {
-            if let t = UTType(filenameExtension: ext) { types.append(t) }
-        }
-        return types
     }
 
     private func hsvSlider(_ label: String, value: Binding<Double>, range: ClosedRange<Double>,

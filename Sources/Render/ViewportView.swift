@@ -126,6 +126,13 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         addGestureRecognizer(undoTap)
         addGestureRecognizer(redoTap)
 
+        // One-finger double-tap reframes (on empty space in the 3D view).
+        let fitTap = UITapGestureRecognizer(target: self, action: #selector(handleFitTap(_:)))
+        fitTap.numberOfTapsRequired = 2
+        fitTap.numberOfTouchesRequired = 1
+        fitTap.allowedTouchTypes = fingers
+        addGestureRecognizer(fitTap)
+
         let hover = UIHoverGestureRecognizer(target: self, action: #selector(handleHover(_:)))
         addGestureRecognizer(hover)
 
@@ -149,6 +156,11 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private var movingStencil: Stencil? {
         guard doc.stencilEditing, doc.stencilVisible, let s = doc.stencil else { return nil }
         return s
+    }
+
+    @objc private func handleFitTap(_ g: UITapGestureRecognizer) {
+        let hits = pick(at: g.location(in: self))
+        if hits == nil { doc.requestFrame() }
     }
 
     @objc private func handleHover(_ g: UIHoverGestureRecognizer) {

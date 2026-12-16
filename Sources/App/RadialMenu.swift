@@ -111,9 +111,7 @@ enum RadialAction: String, CaseIterable, Identifiable {
         case .sizeDown: doc.brushSize = max(1, doc.brushSize - 1)
         case .sizeUp: doc.brushSize = min(64, doc.brushSize + 1)
         case .roundSquare: doc.brushShape = doc.brushShape == .round ? .square : .round
-        case .pressure:
-            let all = PressureMode.allCases
-            doc.pressureMode = all[((all.firstIndex(of: doc.pressureMode) ?? 0) + 1) % all.count]
+        case .pressure: doc.pressureMode = doc.pressureMode.next
         case .mirrorX: doc.mirrorX.toggle()
         case .dither: doc.dither = doc.dither == .off ? .checker : .off
         case .wireframe: doc.show3DWire.toggle()

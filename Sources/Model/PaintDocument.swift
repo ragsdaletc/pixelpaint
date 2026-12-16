@@ -15,6 +15,15 @@ enum ViewLayout: Hashable { case model, split, uv }
 enum PressureMode: String, CaseIterable, Identifiable {
     case size, opacity, off
     var id: Self { self }
+
+    /// The top bar's pressure button cycles size → opacity → off.
+    var next: PressureMode {
+        switch self {
+        case .size: return .opacity
+        case .opacity: return .off
+        case .off: return .size
+        }
+    }
     var label: String {
         switch self {
         case .size: return "Size"

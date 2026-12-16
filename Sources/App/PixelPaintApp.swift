@@ -31,16 +31,16 @@ struct ContentView: View {
     @State private var savingProject = false
 
     var body: some View {
-        HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                ToolbarView(doc: doc, importMode: $importMode, onSaveProject: saveProject)
-                Divider()
+        VStack(spacing: 0) {
+            ToolbarView(doc: doc, importMode: $importMode, onSaveProject: saveProject)
+            Divider()
+            HStack(spacing: 0) {
                 CanvasArea(doc: doc)
-            }
-            if doc.showLayers {
-                Divider()
-                LayersPanel(doc: doc)
-                    .frame(width: 300)
+                if doc.showLayers {
+                    Divider()
+                    LayersPanel(doc: doc)
+                        .frame(width: 300)
+                }
             }
         }
         .background(KeyboardShortcuts(doc: doc))

@@ -74,6 +74,13 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         addGestureRecognizer(undoTap)
         addGestureRecognizer(redoTap)
 
+        // One-finger double-tap reframes (on empty space in the 3D view).
+        let fitTap = UITapGestureRecognizer(target: self, action: #selector(handleFitTap(_:)))
+        fitTap.numberOfTapsRequired = 2
+        fitTap.numberOfTouchesRequired = 1
+        fitTap.allowedTouchTypes = fingers
+        addGestureRecognizer(fitTap)
+
         let hover = UIHoverGestureRecognizer(target: self, action: #selector(handleHover(_:)))
         addGestureRecognizer(hover)
 
@@ -83,6 +90,10 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         hold.allowableMovement = 10
         hold.allowedTouchTypes = fingers
         addGestureRecognizer(hold)
+    }
+
+    @objc private func handleFitTap(_ g: UITapGestureRecognizer) {
+        doc.requestUVFit()
     }
 
     @objc private func handleHover(_ g: UIHoverGestureRecognizer) {
