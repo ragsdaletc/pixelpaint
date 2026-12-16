@@ -118,6 +118,44 @@ final class NodeSchedulingTests: XCTestCase {
         XCTAssertTrue(doc.nodes.pending(material: mi).contains(id))
     }
 
+    func testResizeDuringEvaluationDoesNotStickBusy() throws {
+        let doc = PaintDocument()
+        doc.addNodeLayer(from: nil)
+        let mi = doc.activeMaterial
+        let m = doc.activeMaterialObject
+        let id = try XCTUnwrap(m.activeLayerID)
+        let token = doc.nodes.beginEvaluation(id, material: mi)
+        XCTAssertTrue(doc.nodes.busyLayers.contains(id))
+        XCTAssertTrue(doc.nodes.hasPendingWork)
+
+        doc.resizeActive(width: m.width * 2, height: m.height * 2)
+        XCTAssertFalse(doc.nodes.busyLayers.contains(id))
+        // The old readback arriving late is dropped.
+        XCTAssertFalse(doc.nodes.finishEvaluation(id, token: token))
+        var s = doc.nodes.schedule
+        let taken = s.take(material: mi, in: m.layers, now: 1_000_000, strokeInProgress: false,
+                           busy: doc.nodes.busyLayers)
+        XCTAssertTrue(taken.contains { $0.layer == id })
+    }
+
+    func testPruneDropsDeletedLayerState() throws {
+        let doc = PaintDocument()
+        doc.addNodeLayer(from: nil)
+        let mi = doc.activeMaterial
+        let m = doc.activeMaterialObject
+        let id = try XCTUnwrap(m.activeLayerID)
+        let ghost = UUID()
+        _ = doc.nodes.evaluator(for: id, material: mi, width: m.width, height: m.height)
+        _ = doc.nodes.evaluator(for: ghost, material: mi, width: m.width, height: m.height)
+        _ = doc.nodes.beginEvaluation(ghost, material: mi)
+        var ids = Set<UUID>()
+        for mat in doc.materials { ids.formUnion(NodeLayerManager.allLayerIDs(mat.layers)) }
+        doc.nodes.prune(keeping: ids)
+        XCTAssertTrue(doc.nodes.hasEvaluator(for: id))
+        XCTAssertFalse(doc.nodes.hasEvaluator(for: ghost))
+        XCTAssertFalse(doc.nodes.busyLayers.contains(ghost))
+    }
+
     func testStrokeThrottle() {
         let p = paint("P")
         let n = reader("N", reading: p.id)

@@ -246,8 +246,24 @@ final class NodeLayerManager {
 
     private weak var doc: PaintDocument?
     private var evaluators: [UUID: (material: Int, evaluator: NodeEvaluator)] = [:]
-    /// Layers whose results are on the way back from the GPU.
-    private var busy = Set<UUID>()
+    /// Layers whose results are on the way back from the GPU: token and material.
+    /// A readback whose token no longer matches (resize, reset) is dropped.
+    private var busy: [UUID: (token: Int, material: Int)] = [:]
+    private var nextToken = 0
+    /// Graph shape at each layer's last evaluation (Everything below is rebuilt when it changes).
+    private var lastShape: [UUID: GraphShape] = [:]
+
+    private struct GraphShape: Equatable {
+        let ids: [UUID]
+        let kinds: [NodeKind]
+        let links: [NodeLink]
+
+        init(_ g: NodeGraph) {
+            ids = g.nodes.map { $0.id }
+            kinds = g.nodes.map { $0.kind }
+            links = g.links
+        }
+    }
 
     private struct Seen {
         var stamps: [UUID: NodeSchedule.LayerStamp]
@@ -310,6 +326,7 @@ final class NodeLayerManager {
     /// re-evaluate all its node layers.
     func sizeChanged(material: Int) {
         evaluators = evaluators.filter { $0.value.material != material }
+        busy = busy.filter { $0.value.material != material }
         maps[material] = nil
         if let tree = doc?.materials[safe: material]?.layers {
             schedule.markAll(material: material, in: tree)
@@ -334,7 +351,11 @@ final class NodeLayerManager {
         epoch += 1
         schedule.reset()
         evaluators = [:]
-        busy = []
+        busy = [:]
+        lastShape = [:]
+        lastPalette = nil
+        imageCache = [:]
+        openLayer = nil
         seen = [:]
         maps = [:]
         mapsRequested = []
@@ -344,6 +365,39 @@ final class NodeLayerManager {
 
     func hasEvaluator(for layer: UUID) -> Bool {
         evaluators[layer] != nil
+    }
+
+    /// Node layers are waiting to evaluate or for results (export may be out of date).
+    var hasPendingWork: Bool {
+        if !busy.isEmpty { return true }
+        guard let doc else { return false }
+        for i in doc.materials.indices where !pending(material: i).isEmpty { return true }
+        return false
+    }
+
+    var busyLayers: Set<UUID> { Set(busy.keys) }
+
+    /// Marks a layer as awaiting readback; returns the token its readback must present.
+    func beginEvaluation(_ id: UUID, material: Int) -> Int {
+        nextToken += 1
+        busy[id] = (nextToken, material)
+        return nextToken
+    }
+
+    /// True if the readback is still current (and the layer is no longer busy).
+    func finishEvaluation(_ id: UUID, token: Int) -> Bool {
+        guard busy[id]?.token == token else { return false }
+        busy[id] = nil
+        return true
+    }
+
+    /// Forgets evaluators (and their GPU buffers) and per-layer state of deleted layers.
+    func prune(keeping ids: Set<UUID>) {
+        evaluators = evaluators.filter { ids.contains($0.key) }
+        lastConnected = lastConnected.filter { ids.contains($0.key) }
+        lastShape = lastShape.filter { ids.contains($0.key) }
+        busy = busy.filter { ids.contains($0.key) }
+        straight = straight.filter { ids.contains($0.key.layer) }
     }
 
     /// The layer's evaluator, made (or remade) at the material's size.
@@ -393,7 +447,7 @@ final class NodeLayerManager {
             guard schedule.hasPending(material: i) else { continue }
             guard case .ready(let modelMaps) = mapState(doc, i, m) else { continue }
             let batch = schedule.take(material: i, in: m.layers, now: now,
-                                      strokeInProgress: doc.strokeInProgress, busy: busy)
+                                      strokeInProgress: doc.strokeInProgress, busy: busyLayers)
             if batch.isEmpty { continue }
             var cb = commands
             if !sameDevice {
@@ -415,12 +469,19 @@ final class NodeLayerManager {
         let palette = doc.activePalette?.colors ?? []
         let paletteChanged = lastPalette != nil && lastPalette != palette
         lastPalette = palette
+        var everyID = Set<UUID>()
         for (i, m) in doc.materials.enumerated() {
             let tree = m.layers
+            everyID.formUnion(Self.allLayerIDs(tree))
+            let nodeLayers = NodeSchedule.nodeLayerIDs(tree)
+            if nodeLayers.isEmpty {
+                seen[i] = nil
+                continue
+            }
             let stamps = NodeSchedule.stamps(tree)
             var graphs: [UUID: NodeSchedule.GraphStamp] = [:]
             var reads: [UUID: Set<UUID>] = [:]
-            for id in NodeSchedule.nodeLayerIDs(tree) {
+            for id in nodeLayers {
                 guard let g = tree.find(id)?.nodeGraph else { continue }
                 graphs[id] = NodeSchedule.GraphStamp(g)
                 reads[id] = NodeDependencies.directReads(of: id, in: tree)
@@ -447,6 +508,8 @@ final class NodeLayerManager {
             }
             seen[i] = Seen(stamps: stamps, graphs: graphs, reads: reads)
         }
+        for i in Array(seen.keys) where i >= doc.materials.count { seen[i] = nil }
+        prune(keeping: everyID)
     }
 
     /// Snap to palette nodes set to the active palette (live).
@@ -485,7 +548,13 @@ final class NodeLayerManager {
                           doc: PaintDocument, maps modelMaps: ModelMaps?, gpu: NodeGPU,
                           commands: MTLCommandBuffer, sameDevice: Bool) {
         guard let layer = m.layers.find(id), let graph = layer.nodeGraph else { return }
+        let existing = evaluators[id]?.evaluator
         let ev = evaluator(for: id, material: i, width: m.width, height: m.height)
+        let shape = GraphShape(graph)
+        // Everything below only matters when that node will run: a new evaluator, a source
+        // change, or a structure change; not a param-only edit (slider drags).
+        let needsBelow = existing !== ev || dirt.full || dirt.inputs || lastShape[id] != shape
+        lastShape[id] = shape
         let open = openLayer == id
         ev.wantsThumbnails = open
         ev.evaluatesAllNodes = open
@@ -494,7 +563,7 @@ final class NodeLayerManager {
         if let mm = modelMaps, mm.width == m.width, mm.height == m.height { inputs.maps = mm }
         inputs.palette = Self.paletteColors(doc.activePalette?.colors ?? [])
         inputs.images = imageTextures(graph, gpu: gpu)
-        if sameDevice, graph.nodes.contains(where: { $0.kind == .everythingBelow }) {
+        if sameDevice, needsBelow, graph.nodes.contains(where: { $0.kind == .everythingBelow }) {
             inputs.below = belowTextures(id, m, gpu: gpu, commands: commands)
         }
         inputs.layer = { lid in
@@ -504,11 +573,10 @@ final class NodeLayerManager {
         guard ev.evaluate(graph: graph, inputs: inputs, dirty: dirt.dirtyNodes(in: graph), commands: commands) else {
             return
         }
-        busy.insert(id)
+        let token = beginEvaluation(id, material: i)
         let epoch = self.epoch
         ev.outputBytes { [weak self, weak doc, weak m] channels, _ in
-            guard let self, self.epoch == epoch else { return }
-            self.busy.remove(id)
+            guard let self, self.epoch == epoch, self.finishEvaluation(id, token: token) else { return }
             guard let doc, let m else { return }
             self.apply(channels, layer: id, material: m, doc: doc)
         }

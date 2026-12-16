@@ -136,8 +136,9 @@ final class NodeEvaluator {
         }
 
         pending += 1
-        commands.addCompletedHandler { [weak self] _ in
-            DispatchQueue.main.async { self?.commandsCompleted() }
+        // Strong on purpose (one-shot): a dropped evaluator still answers its waiters.
+        commands.addCompletedHandler { _ in
+            DispatchQueue.main.async { self.commandsCompleted() }
         }
         return true
     }
