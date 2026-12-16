@@ -12,6 +12,11 @@ struct ToolbarView: View {
 
     static let textureSizes = [16, 32, 64, 128, 256, 512, 1024, 2048]
 
+    /// Fill tolerance presets, plus the current value if it's not one of them.
+    static func tolerances(including v: Int) -> [Int] {
+        Array(Set([0, 4, 8, 16, 24, 32, 48, 64, 96, 128, v])).sorted()
+    }
+
     var body: some View {
         HStack(spacing: 12) {
             fileMenu
@@ -24,7 +29,7 @@ struct ToolbarView: View {
                 Slider(value: Binding(get: { Double(doc.brushSize) },
                                       set: { doc.brushSize = Int($0.rounded()) }),
                        in: 1...64, step: 1)
-                    .frame(width: 110)
+                    .frame(minWidth: 70, maxWidth: 110)
                 Text("\(doc.brushSize)")
                     .font(.callout.monospacedDigit())
                     .frame(width: 24, alignment: .leading)
@@ -61,7 +66,10 @@ struct ToolbarView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "swatchpalette")
                     if doc.restrictToPalette, let p = doc.activePalette {
-                        Text(p.name).font(.caption).lineLimit(1).frame(maxWidth: 90)
+                        ViewThatFits(in: .horizontal) {
+                            Text(p.name).font(.caption).lineLimit(1).frame(maxWidth: 90)
+                            EmptyView()
+                        }
                     }
                 }
             }
@@ -127,14 +135,23 @@ struct ToolbarView: View {
         switch doc.tool {
         case .fill, .islandFill:
             Divider().frame(height: 28)
-            ToggleIcon(on: doc.fillContiguous, systemImage: "point.3.connected.trianglepath.dotted",
-                       label: "Only connected texels") { doc.fillContiguous.toggle() }
-            Picker("Match colors on", selection: $doc.fillAllLayers) {
-                Text("All").tag(true)
-                Text("Layer").tag(false)
+            Menu {
+                Toggle("Only connected texels", isOn: $doc.fillContiguous)
+                Picker("Match colors on", selection: $doc.fillAllLayers) {
+                    Text("All visible layers").tag(true)
+                    Text("Active layer").tag(false)
+                }
+                Picker("Tolerance: \(doc.fillTolerance)", selection: $doc.fillTolerance) {
+                    ForEach(Self.tolerances(including: doc.fillTolerance), id: \.self) { Text("\($0)").tag($0) }
+                }
+                .pickerStyle(.menu)
+            } label: {
+                Label("Fill", systemImage: "paintbucket")
+                    .labelStyle(.iconOnly)
+                    .padding(6)
+                    .background(Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
             }
-            .pickerStyle(.segmented)
-            .frame(width: 110)
+            .accessibilityLabel("Fill options")
         case .rect:
             Divider().frame(height: 28)
             ToggleIcon(on: doc.shapeFilled, systemImage: "rectangle.fill", label: "Filled rectangles") {
@@ -211,7 +228,7 @@ struct ToolbarView: View {
         } label: {
             Label(doc.materials.isEmpty ? "-" : doc.activeMaterialObject.name, systemImage: "square.stack.3d.up")
                 .lineLimit(1)
-                .frame(maxWidth: 150, alignment: .leading)
+                .frame(minWidth: 40, maxWidth: 150, alignment: .leading)
         }
         .sheet(isPresented: $showTextureSetup) {
             TextureSetupSheet(doc: doc)

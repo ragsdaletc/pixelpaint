@@ -197,7 +197,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     }
 
     @objc private func handleHold(_ g: UILongPressGestureRecognizer) {
-        guard g.state == .began else { return }
+        guard g.state == .began, !strokeActive else { return }
         doc.openRadial(at: g.location(in: nil))
     }
 

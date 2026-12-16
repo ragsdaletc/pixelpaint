@@ -18,7 +18,7 @@ struct RadialLayout {
     init(center: CGPoint, count: Int, bounds: CGRect, radius: CGFloat = 85, slot: CGFloat = 52) {
         self.radius = radius
         self.slot = slot
-        let reach = radius + slot / 2
+        let reach = radius + slot / 2 + 8 // includes the backdrop disk's margin
         var c = center
         if bounds.width >= reach * 2 { c.x = min(max(c.x, bounds.minX + reach), bounds.maxX - reach) }
         if bounds.height >= reach * 2 { c.y = min(max(c.y, bounds.minY + reach), bounds.maxY - reach) }

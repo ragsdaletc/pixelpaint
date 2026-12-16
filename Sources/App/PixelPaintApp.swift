@@ -169,6 +169,8 @@ private struct KeyboardShortcuts: View {
 
     var body: some View {
         ZStack {
+            Button("Undo") { doc.performUndo() }.keyboardShortcut("z", modifiers: .command)
+            Button("Redo") { doc.performRedo() }.keyboardShortcut("z", modifiers: [.command, .shift])
             Button("Brush") { doc.tool = .brush }.keyboardShortcut("b", modifiers: [])
             Button("Eraser") { doc.tool = .eraser }.keyboardShortcut("e", modifiers: [])
             Button("Eyedropper") { doc.tool = .eyedropper }.keyboardShortcut("i", modifiers: [])
