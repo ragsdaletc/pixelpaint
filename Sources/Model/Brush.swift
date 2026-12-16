@@ -105,6 +105,19 @@ enum BrushPresetStore {
 enum ViewMode: Int, CaseIterable, Identifiable {
     case lit = 0, baseColor, roughness, metallic, opacity, height, normal, emissive, ao
     var id: Self { self }
+
+    /// The channel layer thumbnails show in this view.
+    var thumbnailChannel: Channel {
+        switch self {
+        case .lit, .baseColor, .normal: return .baseColor
+        case .roughness: return .roughness
+        case .metallic: return .metallic
+        case .opacity: return .opacity
+        case .height: return .height
+        case .emissive: return .emissive
+        case .ao: return .ao
+        }
+    }
     var label: String {
         switch self {
         case .lit: return "Lit"

@@ -1,14 +1,15 @@
 import SwiftUI
 
-/// Layer stack for the active material: rows, action buttons, and the selected layer's settings.
+/// Layer stack for the active material: rows (drag to reorder), the pinned Base row,
+/// action buttons, and the selected layer's settings.
 struct LayersPanel: View {
     @ObservedObject var doc: PaintDocument
     @State private var renamingID: UUID?
-    @State private var renameText = ""
 
     var body: some View {
         let m = doc.activeMaterialObject
         let rows = m.layers.flattened()
+        let channel = doc.viewMode.thumbnailChannel
         VStack(spacing: 0) {
             HStack {
                 Text("Layers").font(.headline)
@@ -22,12 +23,10 @@ struct LayersPanel: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(rows) { row in
-                        LayerRow(doc: doc, node: row.node, depth: row.depth,
-                                 selected: row.node.id == m.activeLayerID,
-                                 maskEditing: m.editingMask && row.node.id == m.activeLayerID) {
-                            renameText = row.node.name
-                            renamingID = row.node.id
-                        }
+                        let isActive = !m.baseSelected && row.node.id == m.activeLayerID
+                        LayerRow(doc: doc, node: row.node, depth: row.depth, channel: channel,
+                                 selected: isActive, maskEditing: m.editingMask && isActive,
+                                 renamingID: $renamingID)
                     }
                     if rows.isEmpty {
                         Text("No layers. Tap + to add one.")
@@ -38,8 +37,10 @@ struct LayersPanel: View {
                 }
             }
 
+            BaseRow(doc: doc, channel: channel, selected: m.baseSelected)
+
             Divider()
-            HStack(spacing: 20) {
+            HStack(spacing: 22) {
                 Button { doc.addLayer() } label: { Image(systemName: "plus") }
                 Button { doc.addGroup() } label: { Image(systemName: "folder.badge.plus") }
                 Menu {
@@ -50,34 +51,56 @@ struct LayersPanel: View {
                     Image(systemName: "square.stack.3d.down.right")
                 }
                 Button { doc.duplicateActive() } label: { Image(systemName: "plus.square.on.square") }
-                    .disabled(m.activeLayer == nil)
-                Button { doc.moveActive(up: true) } label: { Image(systemName: "arrow.up") }
-                    .disabled(m.activeLayer == nil)
-                Button { doc.moveActive(up: false) } label: { Image(systemName: "arrow.down") }
-                    .disabled(m.activeLayer == nil)
+                    .disabled(m.activeLayer == nil || m.baseSelected)
                 Button(role: .destructive) { doc.deleteActive() } label: { Image(systemName: "trash") }
-                    .disabled(m.activeLayer == nil)
+                    .disabled(m.activeLayer == nil || m.baseSelected)
             }
             .padding(.vertical, 10)
 
-            if let layer = m.activeLayer {
+            if m.baseSelected {
+                Divider()
+                ScrollView {
+                    BaseSettings(doc: doc).padding(12)
+                }
+                .frame(maxHeight: 420)
+            } else if let layer = m.activeLayer {
                 Divider()
                 ScrollView {
                     LayerSettings(doc: doc, layer: layer, editingMask: m.editingMask)
                         .padding(12)
                 }
-                .frame(maxHeight: 380)
+                .frame(maxHeight: 420)
             }
         }
         .background(Color(uiColor: .secondarySystemBackground))
-        .alert("Rename layer", isPresented: Binding(get: { renamingID != nil },
-                                                    set: { if !$0 { renamingID = nil } })) {
-            TextField("Name", text: $renameText)
-            Button("Rename") {
-                if let id = renamingID { doc.renameLayer(id, renameText) }
+    }
+}
+
+/// Thumbnail square for a row.
+private struct ThumbView: View {
+    let node: LayerNode
+    let channel: Channel
+
+    var body: some View {
+        let s = CGFloat(LayerThumbnail.size)
+        ZStack {
+            if node.isGroup {
+                Image(systemName: "folder").foregroundStyle(.secondary)
+            } else if node.isAdjustment {
+                Image(systemName: "slider.horizontal.3").foregroundStyle(.secondary)
+            } else if let fill = node.fillMaterial {
+                let c = fill.sourceColor(fill.channels.contains(channel) ? channel : (fill.channels.first ?? channel))
+                LayerThumbnail.swatch(SIMD4<Float>(Float(c.x), Float(c.y), Float(c.z), 255) / 255)
+            } else {
+                Checker()
+                if let img = LayerThumbnail.image(for: node, channel: channel) {
+                    Image(uiImage: img).interpolation(.none).resizable()
+                }
             }
-            Button("Cancel", role: .cancel) {}
         }
+        .frame(width: s, height: s)
+        .clipShape(RoundedRectangle(cornerRadius: 3))
+        .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.secondary.opacity(0.4), lineWidth: 0.5))
     }
 }
 
@@ -85,37 +108,57 @@ private struct LayerRow: View {
     @ObservedObject var doc: PaintDocument
     let node: LayerNode
     let depth: Int
+    let channel: Channel
     let selected: Bool
     let maskEditing: Bool
-    let onRename: () -> Void
+    @Binding var renamingID: UUID?
+    @State private var draft = ""
+    @State private var dropTargeted = false
+    @FocusState private var nameFocused: Bool
+
+    static let height: CGFloat = 46
 
     var body: some View {
         HStack(spacing: 8) {
-            Color.clear.frame(width: CGFloat(depth) * 16, height: 1)
+            Image(systemName: "line.3.horizontal")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+            Color.clear.frame(width: CGFloat(depth) * 14, height: 1)
             if node.isGroup {
                 Button { doc.toggleExpanded(node.id) } label: {
                     Image(systemName: node.isExpanded ? "chevron.down" : "chevron.right")
-                        .frame(width: 16)
+                        .frame(width: 14)
                 }
                 .buttonStyle(.plain)
-            } else {
-                Color.clear.frame(width: 16, height: 1)
             }
             Button { doc.setLayerVisible(node.id, !node.visible) } label: {
                 Image(systemName: node.visible ? "eye" : "eye.slash")
                     .foregroundStyle(node.visible ? Color.primary : Color.secondary)
             }
             .buttonStyle(.plain)
-            Image(systemName: node.isGroup ? "folder"
-                  : node.isFill ? "drop.halffull"
-                  : node.isAdjustment ? "slider.horizontal.3" : "square.fill")
-                .foregroundStyle(.secondary)
-            Text(node.name)
-                .lineLimit(1)
-                .foregroundStyle(node.visible ? Color.primary : Color.secondary)
+            ThumbView(node: node, channel: channel)
+            if renamingID == node.id {
+                TextField("Name", text: $draft)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($nameFocused)
+                    .onSubmit { commitRename() }
+                    .onChange(of: nameFocused) { _, focused in if !focused { commitRename() } }
+                    .onAppear { draft = node.name; nameFocused = true }
+            } else {
+                Text(node.name)
+                    .lineLimit(1)
+                    .foregroundStyle(node.visible ? Color.primary : Color.secondary)
+                    .highPriorityGesture(TapGesture(count: 2).onEnded { renamingID = node.id })
+            }
             Spacer(minLength: 4)
             if node.opacity < 1 {
                 Text("\(Int((node.opacity * 100).rounded()))%").font(.caption2).foregroundStyle(.secondary)
+            }
+            if node.channelBlend.values.contains(where: { !$0.isDefault }) {
+                Image(systemName: "circle.lefthalf.striped.horizontal")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Custom blending")
             }
             if node.lockAlpha {
                 Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary)
@@ -131,12 +174,27 @@ private struct LayerRow: View {
             }
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 9)
+        .frame(height: Self.height)
         .background(selected ? Color.accentColor.opacity(0.22) : Color.clear)
+        .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.accentColor, lineWidth: dropTargeted ? 2 : 0))
         .contentShape(Rectangle())
         .onTapGesture { doc.selectLayer(node.id) }
+        .draggable(node.id.uuidString) {
+            HStack {
+                ThumbView(node: node, channel: channel)
+                Text(node.name)
+            }
+            .padding(8)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+        }
+        .dropDestination(for: String.self) { items, location in
+            guard let s = items.first, let id = UUID(uuidString: s) else { return false }
+            let pos = DropPosition.from(fraction: location.y / Self.height, targetIsGroup: node.isGroup)
+            doc.moveLayer(id, to: node.id, pos)
+            return true
+        } isTargeted: { dropTargeted = $0 }
         .contextMenu {
-            Button("Rename", systemImage: "pencil") { onRename() }
+            Button("Rename", systemImage: "pencil") { renamingID = node.id }
             Button("Duplicate", systemImage: "plus.square.on.square") {
                 doc.selectLayer(node.id)
                 doc.duplicateActive()
@@ -157,11 +215,55 @@ private struct LayerRow: View {
                     doc.removeMask()
                 }
             }
+            if !node.isGroup && !node.isAdjustment {
+                Button("Outline layer", systemImage: "square.dashed") {
+                    doc.selectLayer(node.id)
+                    doc.outlineActiveLayer()
+                }
+            }
+            Button("Bake quick AO", systemImage: "circle.lefthalf.filled.inverse") {
+                doc.selectLayer(node.id)
+                doc.bakeQuickAO()
+            }
             Button("Delete", systemImage: "trash", role: .destructive) {
                 doc.selectLayer(node.id)
                 doc.deleteActive()
             }
         }
+    }
+
+    private func commitRename() {
+        guard renamingID == node.id else { return }
+        doc.renameLayer(node.id, draft)
+        renamingID = nil
+    }
+}
+
+/// The material's base values, pinned under the layers. Can't be moved, hidden or deleted.
+private struct BaseRow: View {
+    @ObservedObject var doc: PaintDocument
+    let channel: Channel
+    let selected: Bool
+
+    var body: some View {
+        let s = CGFloat(LayerThumbnail.size)
+        HStack(spacing: 8) {
+            Color.clear.frame(width: 14, height: 1)
+            Image(systemName: "eye").hidden()
+            LayerThumbnail.swatch(doc.activeMaterialObject.fillValue(channel))
+                .frame(width: s, height: s)
+                .clipShape(RoundedRectangle(cornerRadius: 3))
+                .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.secondary.opacity(0.4), lineWidth: 0.5))
+            Text("Base")
+            Spacer()
+            Image(systemName: "lock.fill").font(.caption).foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: LayerRow.height)
+        .background(selected ? Color.accentColor.opacity(0.22) : Color.clear)
+        .contentShape(Rectangle())
+        .onTapGesture { doc.selectBase() }
+        .overlay(alignment: .top) { Divider() }
     }
 }
 
@@ -182,15 +284,16 @@ private struct LayerSettings: View {
                    in: 0...1,
                    onEditingChanged: { editing in if editing { doc.beginLayerPropertyEdit() } })
 
+            ChannelChips(doc: doc, layer: layer)
+            Text(layer.isAdjustment ? "Tap a channel to choose what this adjusts."
+                                    : "Tap a channel to use it; press and hold to set its blend.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
             if let fill = layer.fillMaterial {
                 FillLayerSettings(doc: doc, fill: fill)
             } else if let adj = layer.adjustment {
                 AdjustmentSettings(doc: doc, adjustment: adj)
-                Text("Adjusts these channels of the layers below:").font(.caption).foregroundStyle(.secondary)
-                ForEach(Channel.allCases) { ch in
-                    Toggle(ch.label, isOn: Binding(get: { layer.enabledChannels.contains(ch) },
-                                                   set: { doc.setLayerChannel(ch, $0) }))
-                }
                 Divider()
                 Text("The brush hides the adjustment; the eraser brings it back.")
                     .font(.caption)
@@ -203,10 +306,6 @@ private struct LayerSettings: View {
             } else if !layer.isGroup {
                 Toggle("Lock transparent pixels", isOn: Binding(get: { layer.lockAlpha },
                                                                 set: { doc.setLayerLockAlpha($0) }))
-                ForEach(Channel.allCases) { ch in
-                    Toggle(ch.label, isOn: Binding(get: { layer.enabledChannels.contains(ch) },
-                                                   set: { doc.setLayerChannel(ch, $0) }))
-                }
             }
 
             if !layer.isFill && !layer.isAdjustment {

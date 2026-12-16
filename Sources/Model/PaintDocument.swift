@@ -457,13 +457,6 @@ final class PaintDocument: ObservableObject {
         }
     }
 
-    func moveActive(up: Bool) {
-        guard !materials.isEmpty, let id = activeMaterialObject.activeLayerID else { return }
-        editLayers { m in
-            if up { m.layers.moveUp(id) } else { m.layers.moveDown(id) }
-        }
-    }
-
     /// Drag and drop: one undo step, nothing happens if the move isn't allowed.
     func moveLayer(_ id: UUID, to target: UUID, _ pos: DropPosition) {
         guard !materials.isEmpty else { return }

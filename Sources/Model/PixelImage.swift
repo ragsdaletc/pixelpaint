@@ -9,6 +9,8 @@ final class PixelImage {
 
     private var texture: MTLTexture?
     private var dirty: (x0: Int, y0: Int, x1: Int, y1: Int)?
+    /// Bumped on every change, so thumbnails know when to re-render.
+    private(set) var revision = 0
 
     init(width: Int, height: Int, fill: SIMD4<UInt8> = SIMD4<UInt8>(0, 0, 0, 0)) {
         self.width = width
@@ -53,6 +55,7 @@ final class PixelImage {
     }
 
     func markDirtyRect(_ x0: Int, _ y0: Int, _ x1: Int, _ y1: Int) {
+        revision &+= 1
         if let d = dirty {
             dirty = (min(d.x0, x0), min(d.y0, y0), max(d.x1, x1), max(d.y1, y1))
         } else {

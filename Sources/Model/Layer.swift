@@ -21,6 +21,19 @@ enum Channel: String, CaseIterable, Identifiable, Hashable, Codable {
 
     var isColor: Bool { self == .baseColor || self == .emissive }
 
+    /// Short label on the layers panel's channel chips.
+    var chipLabel: String {
+        switch self {
+        case .baseColor: return "Color"
+        case .roughness: return "Rough"
+        case .metallic: return "Metal"
+        case .opacity: return "Opac"
+        case .height: return "Height"
+        case .emissive: return "Emis"
+        case .ao: return "AO"
+        }
+    }
+
     /// Value of a material where nothing is painted.
     var defaultFill: SIMD4<Float> {
         switch self {
