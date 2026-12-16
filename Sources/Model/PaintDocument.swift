@@ -29,7 +29,11 @@ final class PaintDocument: ObservableObject {
     @Published private(set) var mesh = MeshData()
     @Published private(set) var materials: [PaintMaterial] = []
     @Published var activeMaterial = 0
-    @Published var tool: Tool = .brush
+    @Published var tool: Tool = .brush {
+        didSet { if oldValue != tool { previousTool = oldValue } }
+    }
+    /// The tool before the current one (Pencil double-tap "switch to previous").
+    private(set) var previousTool: Tool = .eraser
     @Published var brushSize = 1
     @Published var brushShape: BrushShape = .square
     @Published var pressureMode: PressureMode = .size

@@ -131,6 +131,12 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         addGestureRecognizer(hold)
 
         doc.projectStencilAction = { [weak self] in self?.projectWholeStencil() }
+
+        // One Pencil interaction for the whole app: this view stays in the hierarchy
+        // even when the 3D view is collapsed.
+        let pencil = UIPencilInteraction()
+        pencil.delegate = self
+        addInteraction(pencil)
     }
 
     /// While moving the stencil, finger gestures move/scale it instead of the camera.
@@ -532,5 +538,51 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             lastPoint = p
         }
         doc.requestRedraw()
+    }
+}
+
+// MARK: - Apple Pencil double-tap and squeeze
+
+extension ViewportView: UIPencilInteractionDelegate {
+    private func tapPreference() -> PencilTapPreference {
+        switch UIPencilInteraction.preferredTapAction {
+        case .switchEraser: return .switchEraser
+        case .switchPrevious: return .switchPrevious
+        case .showColorPalette: return .showColor
+        case .showInkAttributes: return .showInk
+        default: return .ignore
+        }
+    }
+
+    private func handleTap() {
+        switch PencilActions.resolveTap(tapPreference(), current: doc.tool, previous: doc.previousTool) {
+        case .setTool(let t): doc.tool = t
+        case .openColor: doc.openPanel(.color, at: doc.lastPencilPoint)
+        case .openBrush: doc.openPanel(.brush, at: doc.lastPencilPoint)
+        case .none: break
+        }
+    }
+
+    func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
+        handleTap()
+    }
+
+    @available(iOS 17.5, *)
+    func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
+        handleTap()
+    }
+
+    @available(iOS 17.5, *)
+    func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
+        guard squeeze.phase == .ended, UIPencilInteraction.preferredSqueezeAction != .ignore else { return }
+        if doc.radialAt != nil {
+            doc.closeRadial()
+            return
+        }
+        var at = doc.lastPencilPoint
+        if let pose = squeeze.hoverPose, let view = interaction.view {
+            at = view.convert(pose.location, to: nil)
+        }
+        doc.openRadial(at: at)
     }
 }
