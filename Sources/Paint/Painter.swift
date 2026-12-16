@@ -160,7 +160,7 @@ final class Painter {
     }
 
     func brushParams(pressure: Float) -> (size: Int, opacity: Float) {
-        let p = min(1, max(0, pressure * 1.6))
+        let p = doc.pressureCurve.evaluate(pressure)
         let params: (size: Int, opacity: Float)
         switch doc.pressureMode {
         case .size: params = (max(1, Int((Float(doc.brushSize) * p).rounded(.up))), 1)

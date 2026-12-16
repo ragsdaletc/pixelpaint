@@ -46,6 +46,19 @@ final class PaintDocument: ObservableObject {
     @Published var brushSize = 1
     @Published var brushShape: BrushShape = .square
     @Published var pressureMode: PressureMode = .size
+    /// Stylus pressure response, saved across launches.
+    @Published var pressureCurve: PressureCurve = PaintDocument.loadPressureCurve() {
+        didSet {
+            if let d = try? JSONEncoder().encode(pressureCurve) {
+                UserDefaults.standard.set(d, forKey: "pressureCurve.v1")
+            }
+        }
+    }
+    private static func loadPressureCurve() -> PressureCurve {
+        guard let d = UserDefaults.standard.data(forKey: "pressureCurve.v1"),
+              let c = try? JSONDecoder().decode(PressureCurve.self, from: d) else { return .preset(.default) }
+        return c
+    }
     @Published var brush = BrushMaterial(name: "Custom")
     @Published var viewMode: ViewMode = .lit
     @Published private(set) var savedPresets: [BrushMaterial] = BrushPresetStore.load()

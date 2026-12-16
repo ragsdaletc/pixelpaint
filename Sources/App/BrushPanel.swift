@@ -9,6 +9,11 @@ struct BrushPanel: View {
 
     var body: some View {
         List {
+            Section {
+                PressureCurveEditor(curve: $doc.pressureCurve)
+            } header: {
+                Text("Pressure curve (\(doc.pressureMode.label))")
+            }
             if doc.tool == .shade {
                 Section {
                     Picker("Shade direction", selection: $doc.shadeDirection) {
