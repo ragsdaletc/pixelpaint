@@ -12,6 +12,8 @@ struct LayerSwipeRow<Content: View>: View {
     let anyOpen: Bool
     /// The row's own lock (the Lock button reads "Unlock").
     let ownLock: Bool
+    /// False while the row's name is being edited: the swipe doesn't begin.
+    let swipeEnabled: Bool
     /// `true` opens this row (and closes any other); `false` closes whatever is open.
     let setOpen: (Bool) -> Void
     let onLock: () -> Void
@@ -30,20 +32,21 @@ struct LayerSwipeRow<Content: View>: View {
 
     var body: some View {
         let off = offset
-        ZStack(alignment: .trailing) {
-            actions
-                .opacity(off < 0 ? 1 : 0)
-                .allowsHitTesting(isOpen && dragX == nil)
-            content()
-                .background(Color(uiColor: .secondarySystemBackground))
-                .overlay { closeCatcher }
-                .offset(x: off)
-        }
-        .clipped()
-        .background(
-            SwipeGestureHost(onBegan: began, onChanged: changed, onEnded: ended,
-                             onScroll: { if anyOpen { close() } })
-        )
+        // The buttons sit behind the row, sized from it, so they always match its height.
+        content()
+            .background(Color(uiColor: .secondarySystemBackground))
+            .overlay { closeCatcher }
+            .offset(x: off)
+            .background(alignment: .trailing) {
+                actions
+                    .opacity(off < 0 ? 1 : 0)
+                    .allowsHitTesting(isOpen && dragX == nil)
+            }
+            .clipped()
+            .background(
+                SwipeGestureHost(enabled: swipeEnabled, onBegan: began, onChanged: changed, onEnded: ended,
+                                 onScroll: { if anyOpen { close() } })
+            )
     }
 
     /// While a row is open, a tap anywhere on a row closes it instead of acting.
@@ -117,6 +120,7 @@ struct LayerSwipeRow<Content: View>: View {
 /// fail (delegate `shouldBeRequiredToFailBy`), and it fails as soon as a movement isn't clearly sideways, so vertical drags
 /// (even slow ones) stay scrolls. It also reports when the list starts scrolling.
 private struct SwipeGestureHost: UIViewRepresentable {
+    let enabled: Bool
     let onBegan: () -> Void
     let onChanged: (CGFloat) -> Void
     let onEnded: (CGFloat, CGFloat) -> Void
@@ -141,6 +145,7 @@ private struct SwipeGestureHost: UIViewRepresentable {
     }
 
     private func update(_ c: Coordinator) {
+        c.enabled = enabled
         c.onBegan = onBegan
         c.onChanged = onChanged
         c.onEnded = onEnded
@@ -162,6 +167,7 @@ private struct SwipeGestureHost: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var enabled = true
         var onBegan: () -> Void = {}
         var onChanged: (CGFloat) -> Void = { _ in }
         var onEnded: (CGFloat, CGFloat) -> Void = { _, _ in }
@@ -207,6 +213,11 @@ private struct SwipeGestureHost: UIViewRepresentable {
             }
         }
 
+        /// No swipe while the row's name is being edited.
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            enabled
+        }
+
         /// The list's scroll pan waits for the swipe to fail (it fails fast on any
         /// non-sideways movement), so the two never both run.
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
@@ -230,8 +241,8 @@ final class HorizontalSwipeRecognizer: UIGestureRecognizer {
     private(set) var velocityX: CGFloat = 0
     private var start: CGPoint = .zero
     private var startTime: TimeInterval = 0
-    private var lastX: CGFloat = 0
-    private var lastTime: TimeInterval = 0
+    /// Recent x positions for the release velocity (trimmed to `LayerSwipe.velocityWindow`).
+    private var samples: [LayerSwipe.Sample] = []
     private var touch: UITouch?
 
     /// A still hold longer than this belongs to press-and-hold, not to a swipe.
@@ -255,20 +266,24 @@ final class HorizontalSwipeRecognizer: UIGestureRecognizer {
         touch = t
         start = t.location(in: view)
         startTime = t.timestamp
-        lastX = start.x
-        lastTime = t.timestamp
+        samples = [LayerSwipe.Sample(time: t.timestamp, x: start.x)]
         translationX = 0
         velocityX = 0
+    }
+
+    private func record(_ x: CGFloat, at time: TimeInterval) {
+        samples.append(LayerSwipe.Sample(time: time, x: x))
+        // Keep one sample older than the window so the average spans all of it.
+        while samples.count > 2 && time - samples[1].time > LayerSwipe.velocityWindow {
+            samples.removeFirst()
+        }
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let t = touch, touches.contains(t), let view = view else { return }
         let p = t.location(in: view)
         let tr = CGSize(width: p.x - start.x, height: p.y - start.y)
-        let dt = t.timestamp - lastTime
-        if dt > 0 { velocityX = (p.x - lastX) / CGFloat(dt) }
-        lastX = p.x
-        lastTime = t.timestamp
+        record(p.x, at: t.timestamp)
         translationX = tr.width
         switch state {
         case .possible:
@@ -288,9 +303,13 @@ final class HorizontalSwipeRecognizer: UIGestureRecognizer {
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let t = touch, touches.contains(t) else { return }
-        if let view = view { translationX = t.location(in: view).x - start.x }
-        // A lift after a pause carries no flick.
-        if t.timestamp - lastTime > 0.08 { velocityX = 0 }
+        if let view = view {
+            let x = t.location(in: view).x
+            translationX = x - start.x
+            record(x, at: t.timestamp)
+        }
+        // Averaged over the last moments; a lift after a pause carries no flick.
+        velocityX = LayerSwipe.releaseVelocity(samples)
         state = (state == .began || state == .changed) ? .ended : .failed
     }
 
@@ -302,6 +321,7 @@ final class HorizontalSwipeRecognizer: UIGestureRecognizer {
     override func reset() {
         super.reset()
         touch = nil
+        samples = []
         translationX = 0
         velocityX = 0
     }

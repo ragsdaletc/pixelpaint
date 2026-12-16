@@ -91,6 +91,7 @@ struct LayersPanel: View {
         let d = doc
         return LayerSwipeRow(isOpen: openRowID == id, anyOpen: openRowID != nil,
                              ownLock: row.node.locked,
+                             swipeEnabled: renamingID != id,
                              setOpen: { open in openRowID = open ? id : nil },
                              onLock: { d.toggleLock(id) },
                              onDuplicate: { d.duplicateLayer(id) },

@@ -1,3 +1,4 @@
+import Foundation
 import CoreGraphics
 
 /// Swipe-to-reveal math for layer rows: drag right-to-left to show Lock, Duplicate and
@@ -35,5 +36,25 @@ enum LayerSwipe {
         let dx = abs(translation.width)
         let dy = abs(translation.height)
         return dx > 12 && dx > 1.5 * dy
+    }
+
+    /// A touch position along x at a moment, for the release velocity.
+    struct Sample: Equatable {
+        let time: TimeInterval
+        let x: CGFloat
+    }
+
+    /// Samples older than this before the last one don't count toward the release velocity.
+    static let velocityWindow: TimeInterval = 0.1
+
+    /// Release velocity (points per second) averaged over the last `velocityWindow` of
+    /// samples, so one noisy touch event doesn't decide a flick. Zero with fewer than two
+    /// samples in the window (a lift after a pause carries no flick).
+    static func releaseVelocity(_ samples: [Sample]) -> CGFloat {
+        guard let last = samples.last else { return 0 }
+        guard let first = samples.first(where: { last.time - $0.time <= velocityWindow }) else { return 0 }
+        let dt = last.time - first.time
+        guard dt > 0 else { return 0 }
+        return (last.x - first.x) / CGFloat(dt)
     }
 }

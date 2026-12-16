@@ -32,4 +32,20 @@ final class LayerSwipeTests: XCTestCase {
         XCTAssertFalse(LayerSwipe.isHorizontalSwipe(translation: CGSize(width: 20, height: 18)))
         XCTAssertTrue(LayerSwipe.isHorizontalSwipe(translation: CGSize(width: -20, height: -5)))
     }
+
+    func testReleaseVelocityAveragesRecentSamples() {
+        typealias S = LayerSwipe.Sample
+        // Steady 1000 pt/s leftward with one noisy last step: the average stays near it.
+        let samples = [S(time: 0.00, x: 300), S(time: 0.02, x: 280), S(time: 0.04, x: 260),
+                       S(time: 0.06, x: 240), S(time: 0.08, x: 220), S(time: 0.081, x: 200)]
+        let v = LayerSwipe.releaseVelocity(samples)
+        XCTAssertLessThan(v, -900)
+        XCTAssertGreaterThan(v, -1500)
+        // Old samples outside the window are ignored.
+        let late = [S(time: 0.0, x: 0), S(time: 1.0, x: 100), S(time: 1.05, x: 105)]
+        XCTAssertEqual(LayerSwipe.releaseVelocity(late), 100, accuracy: 0.001)
+        // A lift after a pause: only one sample in the window.
+        XCTAssertEqual(LayerSwipe.releaseVelocity([S(time: 0, x: 0), S(time: 0.5, x: 0)]), 0)
+        XCTAssertEqual(LayerSwipe.releaseVelocity([]), 0)
+    }
 }
