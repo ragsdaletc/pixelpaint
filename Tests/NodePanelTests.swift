@@ -127,6 +127,11 @@ final class NodePanelTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(big.minY, PreviewPlacement.margin - 0.5)
     }
 
+    func testPreviewMoveNeedsRealTravel() {
+        // A tap with finger jitter must never start a window move.
+        XCTAssertGreaterThanOrEqual(PreviewPlacement.moveThreshold, 8)
+    }
+
     func testPreviewPlacementRoundTrips() throws {
         let container = CGSize(width: 1000, height: 700)
         let f = CGRect(x: 100, y: 80, width: 400, height: 300)

@@ -64,6 +64,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private var seenMeshRevision = -1
     private var seenFrameRequest = -1
     private var strokeActive = false
+    /// Where the current lone finger went down (window coordinates), so a hold opens the wheel there.
+    private var fingerDown: CGPoint?
     private var lastPoint: CGPoint?
 
     init(doc: PaintDocument, preview: Bool = false) {
@@ -214,7 +216,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     @objc private func handleHold(_ g: UILongPressGestureRecognizer) {
         guard g.state == .began, !strokeActive else { return }
-        doc.openRadial(at: g.location(in: nil))
+        doc.openRadial(at: RadialLayout.holdPoint(touchDown: fingerDown, recognized: g.location(in: nil),
+                                                  slop: g.allowableMovement + 2))
     }
 
     @objc private func handleUndoTap() { doc.performUndo() }
@@ -557,6 +560,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         if isPreview { return }
+        noteFingerDown(touches, event)
         for touch in touches where touch.type == .pencil {
             doc.lastPencilPoint = touch.location(in: nil)
             clearHover()
@@ -600,6 +604,13 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         for touch in touches where touch.type == .pencil && strokeActive {
             process(touch, event)
         }
+    }
+
+    /// Remembers where a lone finger went down; a second finger means no hold point.
+    private func noteFingerDown(_ touches: Set<UITouch>, _ event: UIEvent?) {
+        guard let finger = touches.first(where: { $0.type == .direct }) else { return }
+        let down = event?.allTouches?.filter { $0.type == .direct && $0.phase != .ended && $0.phase != .cancelled }.count ?? 1
+        fingerDown = down == 1 ? finger.location(in: nil) : nil
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -698,10 +709,14 @@ extension ViewportView: UIPencilInteractionDelegate {
             doc.closeRadial()
             return
         }
-        var at = doc.lastPencilPoint
-        if let pose = squeeze.hoverPose, let view = interaction.view {
-            at = view.convert(pose.location, to: nil)
+        // This interaction lives on the 3D view even when the Pencil is over the UV view or
+        // the 3D view is collapsed, so only trust the hover pose when it is over this view.
+        var hover: CGPoint?
+        var owner = CGRect.zero
+        if let view = interaction.view {
+            owner = view.convert(view.bounds, to: nil)
+            if let pose = squeeze.hoverPose { hover = view.convert(pose.location, to: nil) }
         }
-        doc.openRadial(at: at)
+        doc.openRadial(at: RadialLayout.squeezePoint(hover: hover, ownerFrame: owner, lastPencil: doc.lastPencilPoint))
     }
 }
