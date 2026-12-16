@@ -125,7 +125,7 @@ struct LayerLiftHost: UIViewRepresentable {
             guard let host = host, let scroll = scrollView else { return nil }
             let inScroll = r.location(in: scroll)
             let inHost = r.location(in: host)
-            let inside = panelFrame == .zero || panelFrame.contains(r.location(in: nil))
+            let inside = panelFrame == .zero || panelFrame.contains(host.overlayPoint(r.location(in: host)))
             // Past the list's visible edge counts as at the edge (not at rows out of sight).
             let clamped = LayerDrop.clampedContentY(y: inScroll.y, offset: scroll.contentOffset.y,
                                                     height: scroll.bounds.height)

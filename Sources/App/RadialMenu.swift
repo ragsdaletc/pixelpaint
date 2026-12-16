@@ -160,8 +160,8 @@ struct RadialMenuOverlay: View {
     var body: some View {
         GeometryReader { geo in
             if let at = doc.radialAt {
-                // `at` is a UIKit window point; the overlay ignores the safe area, so its
-                // global frame is the window's coordinate space.
+                // `at` is in overlay space (SwiftUI `.global`, the root view's space; see
+                // `UIView.overlayPoint`), the same space as this frame.
                 let local = RadialLayout.localCenter(windowPoint: at, overlayFrameInWindow: geo.frame(in: .global))
                 let items = RadialAction.decode(itemsRaw)
                 let layout = RadialLayout(center: local, count: items.count,

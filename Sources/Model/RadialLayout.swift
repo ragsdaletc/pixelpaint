@@ -43,7 +43,7 @@ struct RadialLayout {
     }
 }
 
-/// Where the wheel opens. Every point here is in window coordinates (`location(in: nil)`).
+/// Where the wheel opens. Every point here is in overlay space (SwiftUI `.global`, see `UIView.overlayPoint`).
 extension RadialLayout {
     /// A window point in the overlay's own coordinates.
     static func localCenter(windowPoint: CGPoint, overlayFrameInWindow: CGRect) -> CGPoint {
