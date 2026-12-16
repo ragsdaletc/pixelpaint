@@ -44,6 +44,40 @@ final class NodeCoordsTests: XCTestCase {
         XCTAssertFalse(try texels(.noise, through: .transform, graph: &k, source: .uv))
     }
 
+    private func vectorMath(_ g: inout NodeGraph, op: String) -> UUID {
+        let id = g.add(.vectorMath, at: .zero)
+        let i = g.nodes.firstIndex { $0.id == id }!
+        g.nodes[i].params = ["op": .option(op)]
+        return id
+    }
+
+    func testLongVectorMathChainIsLinearAndUV() throws {
+        var g = NodeGraph.empty()
+        let uv = g.add(.uv, at: .zero)
+        var prev = uv
+        for _ in 0..<40 {
+            let m = vectorMath(&g, op: "add")
+            try g.connect(NodeLink(from: prev, fromSocket: "Vector", to: m, toSocket: "A"))
+            try g.connect(NodeLink(from: prev, fromSocket: "Vector", to: m, toSocket: "B"))
+            prev = m
+        }
+        let noise = g.add(.noise, at: .zero)
+        try g.connect(NodeLink(from: prev, fromSocket: "Vector", to: noise, toSocket: "Coords"))
+        XCTAssertFalse(NodeEvaluator.coordsAreTexels(try XCTUnwrap(g.node(noise)), graph: g))
+    }
+
+    func testVectorMathOpsDecideTexelPassThrough() throws {
+        for (op, expected) in [("add", true), ("multiply", true), ("normalize", false)] {
+            var g = NodeGraph.empty()
+            let pos = g.add(.position, at: .zero)
+            let m = vectorMath(&g, op: op)
+            try g.connect(NodeLink(from: pos, fromSocket: "Vector", to: m, toSocket: "A"))
+            let noise = g.add(.noise, at: .zero)
+            try g.connect(NodeLink(from: m, fromSocket: "Vector", to: noise, toSocket: "Coords"))
+            XCTAssertEqual(NodeEvaluator.coordsAreTexels(try XCTUnwrap(g.node(noise)), graph: g), expected, op)
+        }
+    }
+
     // MARK: - GPU
 
     private func mapData(size: Int) -> ModelMapData {

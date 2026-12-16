@@ -125,6 +125,7 @@ final class NodeEvaluator {
         let runList = order.filter { toRun.contains($0) }
         if runList.isEmpty { return !hasOutput && structureChanged }
 
+        texelNodes = Self.texelNodes(in: graph)
         for id in runList {
             guard let node = graph.node(id) else { continue }
             if node.kind == .output {
@@ -208,7 +209,7 @@ final class NodeEvaluator {
                 mask |= 1 << 1
             }
         }
-        if Self.coordsAreTexels(node, graph: graph) { mask |= Self.texelCoordsBit }
+        if Self.coordsAreTexels(node, graph: graph, texelNodes: texelNodes) { mask |= Self.texelCoordsBit }
         params.info.z = mask
 
         guard let maps = mapTextures(inputs, gpu: gpu), let dummy = dummyTexture(gpu) else { return }
@@ -250,30 +251,67 @@ final class NodeEvaluator {
     /// Bit of `info.z` set when the node's Coords input carries texel units (NodeCommon.h).
     static let texelCoordsBit: UInt32 = 1 << 8
 
-    /// True when the node's first input (Coords / Vector) traces upstream to a Position or Texel
-    /// node, directly or through coordinate-preserving nodes: Transform and Warp (through their
-    /// first input) and Vector math (through either input). Any other node, or no link, is UV.
+    /// Nodes of the graph being evaluated whose vector output carries texel coordinates.
+    private var texelNodes = Set<UUID>()
+
+    /// True when the node has a Coords input that carries texel units: its link traces upstream
+    /// to a Position or Texel node, directly or through coordinate-preserving nodes.
+    /// - Transform and Warp pass the flag through their first input.
+    /// - Vector math passes it only for component-wise ops (add, subtract, multiply, divide, min,
+    ///   max; either input) and only through its Vector output; normalize, dot, length, cross etc.
+    ///   and the Value output read as UV.
+    /// Kinds without a Coords input are always false.
     static func coordsAreTexels(_ node: GraphNode, graph: NodeGraph) -> Bool {
-        guard let first = node.kind.spec.inputs.first else { return false }
-        return tracesToTexels(node.id, socket: first.name, graph: graph, depth: 0)
+        coordsAreTexels(node, graph: graph, texelNodes: texelNodes(in: graph))
     }
 
-    private static func tracesToTexels(_ id: UUID, socket: String, graph: NodeGraph, depth: Int) -> Bool {
-        guard depth < 64, let link = graph.link(into: id, socket: socket),
-              let src = graph.node(link.from) else { return false }
-        switch src.kind {
-        case .position, .texel:
-            return true
-        case .transform, .warp:
-            guard let first = src.kind.spec.inputs.first else { return false }
-            return tracesToTexels(src.id, socket: first.name, graph: graph, depth: depth + 1)
-        case .vectorMath:
-            return src.kind.spec.inputs.contains {
-                tracesToTexels(src.id, socket: $0.name, graph: graph, depth: depth + 1)
+    static func coordsAreTexels(_ node: GraphNode, graph: NodeGraph, texelNodes: Set<UUID>) -> Bool {
+        guard let first = node.kind.spec.inputs.first, first.name == "Coords",
+              let link = graph.link(into: node.id, socket: first.name) else { return false }
+        return carriesTexels(link, graph: graph, texelNodes: texelNodes)
+    }
+
+    private static func carriesTexels(_ link: NodeLink, graph: NodeGraph, texelNodes: Set<UUID>) -> Bool {
+        guard texelNodes.contains(link.from), let src = graph.node(link.from) else { return false }
+        return src.kind != .vectorMath || link.fromSocket == "Vector"
+    }
+
+    private static let componentWiseOps: Set<String> = ["add", "subtract", "multiply", "divide", "min", "max"]
+
+    /// Nodes whose vector output holds texel coordinates, computed once per graph (memoised, so
+    /// fan-in chains stay linear).
+    static func texelNodes(in graph: NodeGraph) -> Set<UUID> {
+        var memo: [UUID: Bool] = [:]
+        func visit(_ id: UUID) -> Bool {
+            if let known = memo[id] { return known }
+            memo[id] = false   // cycle guard
+            guard let n = graph.node(id) else { return false }
+            var result = false
+            switch n.kind {
+            case .position, .texel:
+                result = true
+            case .transform, .warp:
+                if let first = n.kind.spec.inputs.first, let l = graph.link(into: id, socket: first.name) {
+                    result = visit(l.from)
+                }
+            case .vectorMath:
+                var op = "add"
+                if case .option(let name) = n.value("op") { op = name }
+                if componentWiseOps.contains(op) {
+                    for input in n.kind.spec.inputs {
+                        guard let l = graph.link(into: id, socket: input.name), visit(l.from),
+                              let src = graph.node(l.from) else { continue }
+                        if src.kind != .vectorMath || l.fromSocket == "Vector" { result = true }
+                    }
+                }
+            default:
+                break
             }
-        default:
-            return false
+            memo[id] = result
+            return result
         }
+        for n in graph.nodes { _ = visit(n.id) }
+        return Set(memo.filter { $0.value }.keys)
     }
 
     /// The texture feeding input k, converted to the socket's type; nil = unconnected.
