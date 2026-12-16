@@ -459,6 +459,17 @@ final class PaintDocument: ObservableObject {
         }
     }
 
+    /// Drag and drop: one undo step, nothing happens if the move isn't allowed.
+    func moveLayer(_ id: UUID, to target: UUID, _ pos: DropPosition) {
+        guard !materials.isEmpty else { return }
+        var probe = activeMaterialObject.layers
+        guard probe.move(id, to: target, pos) else { return }
+        editLayers { m in
+            m.layers.move(id, to: target, pos)
+            if pos == .inside { m.layers.update(target) { $0.isExpanded = true } }
+        }
+    }
+
     func setLayerVisible(_ id: UUID, _ visible: Bool) {
         editLayers { m in _ = m.layers.update(id) { n in n.visible = visible } }
     }
