@@ -111,4 +111,20 @@ final class NodeGeneratorTests: XCTestCase {
         XCTAssertEqual(cellsA, cellsB)
         XCTAssertGreaterThan(Set(stride(from: 0, to: cellsA.count, by: 4).map { cellsA[$0] }).count, 2)
     }
+
+    func testCellsDistanceReachesZeroInUVMode() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        // 16x16 texels, scale 16: one cell per texel; with jitter 0 the feature point is at the
+        // texel centre, so Distance is 0 there only if the sample plane passes through it.
+        let r = try roughnessBytes(.cells, ["scale": .float(16), "jitter": .float(0)], size: 16, socket: "Distance")
+        let minimum = stride(from: 0, to: r.count, by: 4).map { r[$0] }.min() ?? 255
+        XCTAssertLessThan(Int(minimum), 13)   // < 0.05 of 255
+    }
+
+    func testLargeSplatterInstancesCoverEverything() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        let r = try roughnessBytes(.splatter, ["count": .int(16), "scale": .float(1), "scaleJitter": .float(0),
+                                               "rotationJitter": .float(0), "valueJitter": .float(0)], size: 16)
+        for t in 0..<(16 * 16) { XCTAssertEqual(r[t * 4], 255) }
+    }
 }

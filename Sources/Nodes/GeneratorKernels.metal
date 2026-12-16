@@ -69,6 +69,9 @@ kernel void node_cells(NODE_ARGS) {
     NODE_GUARD
     bool texel = genTexelCoords(in0, position, p, gid);
     float3 q = genScaled(nodeCoords(in0, nodeConnected(p, 0), gid, nodeSize(p)), p.f[0].x, texel);
+    // UV coordinates have z = 0: sample the plane through the feature points (z = 0.5) so a
+    // texel at a cell centre can reach distance 0.
+    if (!texel) { q.z = 0.5; }
     float jitter = clamp(p.f[1].x, 0.0, 1.0);
     int3 base = int3(floor(q));
     float best = 1e9;
@@ -200,11 +203,20 @@ kernel void node_stripes(NODE_ARGS) {
 
 // MARK: - Splatter
 
+static inline int genGcd(int a, int b) {
+    while (b != 0) { int t = a % b; a = b; b = t; }
+    return a;
+}
+
 kernel void node_splatter(NODE_ARGS) {
     NODE_GUARD
     float3 c = nodeCoords(in0, nodeConnected(p, 0), gid, nodeSize(p));
     int count = max(nodeInt(p, 0), 1);
     int n = int(ceil(sqrt(float(count))));
+    int total = n * n;
+    // Spread the used cells over the grid: cell index * stride (coprime to total) mod total.
+    int stride = max(int(float(total) * 0.618), 1);
+    while (genGcd(stride, total) != 1) { stride++; }
     float2 uv = c.xy * float(n);
     int2 cell = int2(floor(uv));
     float scale = p.f[0].x;
@@ -213,24 +225,28 @@ kernel void node_splatter(NODE_ARGS) {
     float valueJitter = clamp(p.f[3].x, 0.0, 1.0);
     int kind = nodeInt(p, 1);
     bool pattern = nodeConnected(p, 1);
+    float2 patSize = float2(float(in1.get_width()), float(in1.get_height()));
+    // Largest instance (in cells) decides how many neighbour cells can reach this texel.
+    float maxSize = max(scale, 0.0) * float(n);
+    int radius = int(min(ceil(maxSize * 0.71 + 1.0), 4.0));
     float result = 0.0;
-    for (int dy = -1; dy <= 1; dy++) {
-        for (int dx = -1; dx <= 1; dx++) {
+    for (int dy = -radius; dy <= radius; dy++) {
+        for (int dx = -radius; dx <= radius; dx++) {
             int2 id = cell + int2(dx, dy);
             int2 w = int2(((id.x % n) + n) % n, ((id.y % n) + n) % n);
-            if (w.y * n + w.x >= count) { continue; }
+            if (((w.y * n + w.x) * stride) % total >= count) { continue; }
             int3 key = int3(w, 0);
             float3 h1 = hash3(key, p.info.w);
             float3 h2 = hash3(key, p.info.w + 101u);
             float2 center = float2(id) + 0.2 + 0.6 * h1.xy;
-            float size = scale * float(n) * (1.0 - scaleJitter * h2.z);
+            float size = maxSize * (1.0 - scaleJitter * h2.z);
             float angle = h2.x * 2.0 * M_PI_F * rotJitter;
             float value = 1.0 - valueJitter * h2.y;
             float2 local = genRotate(uv - center, -angle) / max(size, 1e-4);
             if (fabs(local.x) >= 0.5 || fabs(local.y) >= 0.5) { continue; }
             float shape = 0.0;
             if (pattern) {
-                float2 px = (local + 0.5) * float2(p.info.xy);
+                float2 px = (local + 0.5) * patSize;
                 shape = nodeInAt(in1, int2(floor(px))).x;
             } else {
                 shape = genShapeSDF(local, kind, 5, 1.0) >= 0.0 ? 1.0 : 0.0;
