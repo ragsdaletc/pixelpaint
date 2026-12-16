@@ -123,6 +123,13 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         addGestureRecognizer(undoTap)
         addGestureRecognizer(redoTap)
 
+        // Finger long press opens the radial menu (a still Pencil starts a stroke instead).
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(handleHold(_:)))
+        hold.minimumPressDuration = 0.45
+        hold.allowableMovement = 10
+        hold.allowedTouchTypes = fingers
+        addGestureRecognizer(hold)
+
         doc.projectStencilAction = { [weak self] in self?.projectWholeStencil() }
     }
 
@@ -130,6 +137,11 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private var movingStencil: Stencil? {
         guard doc.stencilEditing, doc.stencilVisible, let s = doc.stencil else { return nil }
         return s
+    }
+
+    @objc private func handleHold(_ g: UILongPressGestureRecognizer) {
+        guard g.state == .began else { return }
+        doc.openRadial(at: g.location(in: nil))
     }
 
     @objc private func handleUndoTap() { doc.performUndo() }
@@ -427,6 +439,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches where touch.type == .pencil {
+            doc.lastPencilPoint = touch.location(in: nil)
             if doc.tool.uvOnly {
                 doc.flash("Line and rectangle work in the UV view.")
                 return

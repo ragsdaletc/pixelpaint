@@ -9,7 +9,7 @@ struct ToolbarView: View {
     @State private var showBrush = false
     @State private var showOptions = false
     @State private var showColor = false
-    @AppStorage("quickbar.visible") private var quickVisible = true
+    @State private var showRadialEditor = false
 
     static let textureSizes = [16, 32, 64, 128, 256, 512, 1024, 2048]
 
@@ -189,11 +189,12 @@ struct ToolbarView: View {
                         Toggle("On the model", isOn: $doc.show3DWire)
                         Toggle("In the UV view", isOn: $doc.showUVWire)
                     }
-                    Toggle("Quick bar", isOn: $quickVisible)
+                    Button("Customize radial menu…", systemImage: "circle.circle") { showRadialEditor = true }
                 } label: {
                     Label("View: \(doc.viewMode.label)", systemImage: "eye")
                 }
                 .fixedSize()
+                .sheet(isPresented: $showRadialEditor) { RadialEditor() }
 
                 Button {
                     doc.requestFrame()

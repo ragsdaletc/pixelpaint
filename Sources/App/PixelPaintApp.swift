@@ -89,6 +89,8 @@ struct ContentView: View {
         } message: {
             Text(doc.errorMessage ?? "")
         }
+        .overlay { FloatingPanelOverlay(doc: doc) }
+        .overlay { RadialMenuOverlay(doc: doc) }
         .overlay {
             if doc.isLoading {
                 ProgressView("Working...")
@@ -124,8 +126,6 @@ extension ContentView {
 /// collapses the hidden one to zero width.
 struct CanvasArea: View {
     @ObservedObject var doc: PaintDocument
-    @AppStorage("quickbar.visible") private var quickVisible = true
-    @AppStorage("quickbar.trailing") private var quickTrailing = false
 
     var body: some View {
         HStack(spacing: 1) {
@@ -156,11 +156,6 @@ struct CanvasArea: View {
                     .background(.regularMaterial, in: Capsule())
                     .padding(.top, 12)
                     .transition(.opacity)
-            }
-        }
-        .overlay(alignment: quickTrailing ? .trailing : .leading) {
-            if quickVisible {
-                QuickBar(doc: doc).padding(10)
             }
         }
         .animation(.easeInOut(duration: 0.2), value: doc.toast)

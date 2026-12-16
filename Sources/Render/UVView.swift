@@ -70,6 +70,18 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         redoTap.delegate = self
         addGestureRecognizer(undoTap)
         addGestureRecognizer(redoTap)
+
+        // Finger long press opens the radial menu (a still Pencil starts a stroke instead).
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(handleHold(_:)))
+        hold.minimumPressDuration = 0.45
+        hold.allowableMovement = 10
+        hold.allowedTouchTypes = fingers
+        addGestureRecognizer(hold)
+    }
+
+    @objc private func handleHold(_ g: UILongPressGestureRecognizer) {
+        guard g.state == .began else { return }
+        doc.openRadial(at: g.location(in: nil))
     }
 
     @objc private func handleUndoTap() { doc.performUndo() }
@@ -187,6 +199,7 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches where touch.type == .pencil {
+            doc.lastPencilPoint = touch.location(in: nil)
             guard !doc.materials.isEmpty else { return }
             if doc.tool.paints, let reason = doc.paintBlockReason() {
                 doc.flash(reason)

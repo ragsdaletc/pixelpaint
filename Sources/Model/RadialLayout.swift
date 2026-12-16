@@ -1,0 +1,52 @@
+import CoreGraphics
+import Foundation
+
+enum RadialHit: Equatable {
+    case slot(Int), center, outside
+}
+
+/// Geometry of the radial menu: a ring of slots around a center dot, kept on screen.
+struct RadialLayout {
+    let center: CGPoint
+    let slotCenters: [CGPoint]
+    let radius: CGFloat
+    let slot: CGFloat
+    static let centerRadius: CGFloat = 30
+
+    /// `center` is where the menu was asked for; the ring moves inward if it would
+    /// otherwise poke past `bounds`. The first slot is at 12 o'clock, then clockwise.
+    init(center: CGPoint, count: Int, bounds: CGRect, radius: CGFloat = 85, slot: CGFloat = 52) {
+        self.radius = radius
+        self.slot = slot
+        let reach = radius + slot / 2
+        var c = center
+        if bounds.width >= reach * 2 { c.x = min(max(c.x, bounds.minX + reach), bounds.maxX - reach) }
+        if bounds.height >= reach * 2 { c.y = min(max(c.y, bounds.minY + reach), bounds.maxY - reach) }
+        self.center = c
+        let n = max(count, 1)
+        slotCenters = (0..<count).map { i in
+            let a = -Double.pi / 2 + 2 * Double.pi * Double(i) / Double(n)
+            return CGPoint(x: c.x + radius * CGFloat(cos(a)), y: c.y + radius * CGFloat(sin(a)))
+        }
+    }
+
+    func hit(_ p: CGPoint) -> RadialHit {
+        func dist(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(a.x - b.x, a.y - b.y) }
+        if dist(p, center) <= Self.centerRadius { return .center }
+        var best: (Int, CGFloat)?
+        for (i, s) in slotCenters.enumerated() {
+            let d = dist(p, s)
+            if d <= slot / 2 + 6, best == nil || d < best!.1 { best = (i, d) }
+        }
+        if let b = best { return .slot(b.0) }
+        return .outside
+    }
+}
+
+/// A panel floating near where it was opened (radial menu, Pencil double-tap).
+struct FloatingPanelState: Equatable {
+    enum Kind: Equatable { case brush, stencil, color, palette }
+    var kind: Kind
+    /// Window coordinates.
+    var anchor: CGPoint
+}

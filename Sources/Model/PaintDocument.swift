@@ -114,6 +114,12 @@ final class PaintDocument: ObservableObject {
     @Published var toast: String?
     @Published var showLayers = true
 
+    // Radial menu and floating panels (window coordinates).
+    @Published var radialAt: CGPoint?
+    @Published var floating: FloatingPanelState?
+    /// Where the Pencil last touched or hovered, for panels opened without a menu.
+    var lastPencilPoint = CGPoint(x: 400, y: 300)
+
     let undo = UndoStack()
     private(set) lazy var painter = Painter(doc: self)
     private(set) var vertexBuffer: MTLBuffer?
@@ -350,6 +356,20 @@ final class PaintDocument: ObservableObject {
             if usable.isEmpty { return "This layer has the brush's channels turned off." }
         }
         return nil
+    }
+
+    func openRadial(at p: CGPoint) {
+        floating = nil
+        radialAt = p
+    }
+
+    func closeRadial() {
+        radialAt = nil
+    }
+
+    func openPanel(_ kind: FloatingPanelState.Kind, at p: CGPoint) {
+        radialAt = nil
+        floating = FloatingPanelState(kind: kind, anchor: p)
     }
 
     func flash(_ message: String) {
