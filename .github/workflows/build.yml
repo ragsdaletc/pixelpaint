@@ -15,7 +15,7 @@ jobs:
     # Intel runner: the arm64 macOS pool has had long capacity queues.
     runs-on: macos-15-intel
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -57,7 +57,7 @@ jobs:
           cp -R build/Build/Products/Release-iphoneos/PixelPaint.app Payload/
           zip -qry PixelPaint.ipa Payload
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: github.event_name == 'push' || inputs.package
         with:
           name: PixelPaint-ipa
