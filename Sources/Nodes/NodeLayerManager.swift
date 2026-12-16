@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Metal
 import simd
@@ -247,7 +248,8 @@ struct NodeSchedule {
 final class NodeLayerManager {
     private(set) var schedule = NodeSchedule()
     /// The node layer whose workspace is open: it gets thumbnails and evaluates every node.
-    var openLayer: UUID?
+    /// Change it with `setOpenLayer`.
+    private(set) var openLayer: UUID?
 
     private weak var doc: PaintDocument?
     private var evaluators: [UUID: (material: Int, evaluator: NodeEvaluator)] = [:]
@@ -258,16 +260,28 @@ final class NodeLayerManager {
     /// Graph shape at each layer's last evaluation (Everything below is rebuilt when it changes).
     private var lastShape: [UUID: GraphShape] = [:]
 
-    private struct GraphShape: Equatable {
+    /// What makes the evaluator rebuild its structure (and so re-run Everything below): node
+    /// ids and kinds, links, and whether the workspace is open (all nodes, thumbnails).
+    struct GraphShape: Equatable {
         let ids: [UUID]
         let kinds: [NodeKind]
         let links: [NodeLink]
+        let open: Bool
 
-        init(_ g: NodeGraph) {
+        init(_ g: NodeGraph, open: Bool) {
             ids = g.nodes.map { $0.id }
             kinds = g.nodes.map { $0.kind }
             links = g.links
+            self.open = open
         }
+    }
+
+    /// Everything below only matters when that node will run: a new evaluator, a source
+    /// change, or a structure change (opening or closing the workspace included); not a
+    /// param-only edit (slider drags).
+    static func needsBelow(newEvaluator: Bool, dirt: NodeSchedule.Dirt, last: GraphShape?,
+                           now: GraphShape) -> Bool {
+        newEvaluator || dirt.full || dirt.inputs || last != now
     }
 
     private struct Seen {
@@ -370,6 +384,22 @@ final class NodeLayerManager {
 
     func hasEvaluator(for layer: UUID) -> Bool {
         evaluators[layer] != nil
+    }
+
+    /// Opens a layer's workspace (nil closes it). The opened layer re-runs every node, so
+    /// each node gets a thumbnail.
+    func setOpenLayer(_ id: UUID?) {
+        guard openLayer != id else { return }
+        openLayer = id
+        guard let id, let i = material(of: id) else { return }
+        schedule.mark(material: i, layer: id, NodeSchedule.Dirt(full: true))
+        doc?.requestRedraw()
+    }
+
+    /// The open layer's per-node thumbnail from its last evaluation.
+    func thumbnail(node: UUID) -> CGImage? {
+        guard let id = openLayer else { return nil }
+        return evaluators[id]?.evaluator.thumbnail(for: node)
     }
 
     /// Node layers are waiting to evaluate or for results (export may be out of date).
@@ -558,12 +588,10 @@ final class NodeLayerManager {
         guard let layer = m.layers.find(id), let graph = layer.nodeGraph else { return }
         let existing = evaluators[id]?.evaluator
         let ev = evaluator(for: id, material: i, width: m.width, height: m.height)
-        let shape = GraphShape(graph)
-        // Everything below only matters when that node will run: a new evaluator, a source
-        // change, or a structure change; not a param-only edit (slider drags).
-        let needsBelow = existing !== ev || dirt.full || dirt.inputs || lastShape[id] != shape
-        lastShape[id] = shape
         let open = openLayer == id
+        let shape = GraphShape(graph, open: open)
+        let needsBelow = Self.needsBelow(newEvaluator: existing !== ev, dirt: dirt, last: lastShape[id], now: shape)
+        lastShape[id] = shape
         ev.wantsThumbnails = open
         ev.evaluatesAllNodes = open
 
@@ -586,6 +614,7 @@ final class NodeLayerManager {
         ev.outputBytes { [weak self, weak doc, weak m] channels, _ in
             guard let self, self.epoch == epoch, self.finishEvaluation(id, token: token) else { return }
             guard let doc, let m else { return }
+            if self.openLayer == id { doc.nodeThumbnailsChanged() }
             self.apply(channels, layer: id, material: m, doc: doc)
         }
     }

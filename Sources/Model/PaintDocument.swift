@@ -142,6 +142,12 @@ final class PaintDocument: ObservableObject {
     let undo = UndoStack()
     /// When node layers re-evaluate, and with what inputs.
     let nodes = NodeLayerManager()
+    /// The node layer whose full-screen workspace is open.
+    @Published private(set) var editingNodeLayer: UUID?
+    /// The material's layers when the workspace opened: the session's one undo step.
+    private(set) var nodeOpenSnapshot: LayerSnapshot?
+    /// Bumped when the open node layer finishes an evaluation (its thumbnails are fresh).
+    @Published private(set) var nodeThumbnailRevision = 0
     /// A brush stroke (or shape) is being drawn; node layers update at a reduced rate.
     @Published private(set) var strokeInProgress = false
     private(set) lazy var painter = Painter(doc: self)
@@ -220,6 +226,8 @@ final class PaintDocument: ObservableObject {
 
         undo.clear()
         nodes.reset()
+        editingNodeLayer = nil
+        nodeOpenSnapshot = nil
         refreshUndoState()
         meshRevision += 1
         uvFitRequest += 1
@@ -470,11 +478,14 @@ final class PaintDocument: ObservableObject {
     // MARK: Undo
 
     func performUndo() {
+        // The node workspace has its own history; its session becomes one step on close.
+        if editingNodeLayer != nil { return }
         if undo.undo(materials) { afterUndoRedo() }
         refreshUndoState()
     }
 
     func performRedo() {
+        if editingNodeLayer != nil { return }
         if undo.redo(materials) { afterUndoRedo() }
         refreshUndoState()
     }
@@ -486,6 +497,48 @@ final class PaintDocument: ObservableObject {
         }
         objectWillChange.send()
         requestRedraw()
+    }
+
+    // MARK: Node workspace
+
+    /// Opens the full-screen node workspace for a node layer. Edits inside it use the
+    /// workspace's own history; closing turns the whole session into one undo step.
+    func openNodeWorkspace(_ layer: UUID) {
+        guard let i = materials.firstIndex(where: { $0.layers.find(layer)?.isNodeLayer == true }) else { return }
+        let m = materials[i]
+        nodeOpenSnapshot = LayerSnapshot(material: i, layers: m.layers, activeLayerID: m.activeLayerID,
+                                         editingMask: m.editingMask)
+        floating = nil
+        radialAt = nil
+        editingNodeLayer = layer
+        nodes.setOpenLayer(layer)
+    }
+
+    /// Closes the workspace with the layer selected; one undo step if the graph changed.
+    func closeNodeWorkspace() {
+        guard let layer = editingNodeLayer else { return }
+        let snap = nodeOpenSnapshot
+        nodeOpenSnapshot = nil
+        editingNodeLayer = nil
+        nodes.setOpenLayer(nil)
+        guard let snap, snap.material < materials.count else { return }
+        let m = materials[snap.material]
+        let before = snap.layers.find(layer)?.nodeGraph
+        let after = m.layers.find(layer)?.nodeGraph
+        if before != after { undo.push(snap) }
+        if m.layers.find(layer) != nil {
+            activeMaterial = snap.material
+            m.baseSelected = false
+            m.activeLayerID = layer
+        }
+        refreshUndoState()
+        objectWillChange.send()
+        requestRedraw()
+    }
+
+    /// The open node layer finished evaluating (called by the layer manager).
+    func nodeThumbnailsChanged() {
+        nodeThumbnailRevision &+= 1
     }
 
     // MARK: Layers
@@ -765,6 +818,8 @@ final class PaintDocument: ObservableObject {
         activeMaterialObject.resize(width: width, height: height)
         nodes.sizeChanged(material: activeMaterial)
         undo.clear()
+        // Undo is gone, so an open node workspace no longer adds its step on close.
+        nodeOpenSnapshot = nil
         refreshUndoState()
         uvFitRequest += 1
         objectWillChange.send()

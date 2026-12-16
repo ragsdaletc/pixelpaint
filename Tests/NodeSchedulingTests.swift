@@ -247,4 +247,26 @@ final class NodeSchedulingTests: XCTestCase {
         XCTAssertNotNil(ev.thumbnail(for: loose))
         XCTAssertEqual(channels[.height]?[0], 255)
     }
+
+    // MARK: - Workspace open state (Task 10)
+
+    /// Opening or closing the workspace changes the evaluator's structure (all nodes,
+    /// thumbnails), so it re-runs every node, Everything below included: its input must be
+    /// rebuilt then, or it reads transparent.
+    func testOpenToggleRebuildsEverythingBelow() {
+        var g = NodeGraph.empty()
+        g.add(.everythingBelow, at: .zero)
+        let closed = NodeLayerManager.GraphShape(g, open: false)
+        let open = NodeLayerManager.GraphShape(g, open: true)
+        let none = NodeSchedule.Dirt()
+        XCTAssertFalse(NodeLayerManager.needsBelow(newEvaluator: false, dirt: none, last: closed, now: closed))
+        XCTAssertTrue(NodeLayerManager.needsBelow(newEvaluator: false, dirt: none, last: closed, now: open))
+        XCTAssertTrue(NodeLayerManager.needsBelow(newEvaluator: false, dirt: none, last: open, now: closed))
+        XCTAssertTrue(NodeLayerManager.needsBelow(newEvaluator: false, dirt: NodeSchedule.Dirt(inputs: true),
+                                                  last: closed, now: closed))
+        // A param-only edit keeps the shape.
+        var edited = g
+        edited.nodes[0].params["x"] = .float(1)
+        XCTAssertEqual(NodeLayerManager.GraphShape(edited, open: false), closed)
+    }
 }

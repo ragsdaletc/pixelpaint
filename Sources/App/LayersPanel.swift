@@ -194,6 +194,11 @@ private struct LayerRow: View {
             return true
         } isTargeted: { dropTargeted = $0 }
         .contextMenu {
+            if node.isNodeLayer {
+                Button("Edit nodes", systemImage: "point.3.connected.trianglepath.dotted") {
+                    doc.openNodeWorkspace(node.id)
+                }
+            }
             Button("Rename", systemImage: "pencil") { renamingID = node.id }
             Button("Duplicate", systemImage: "plus.square.on.square") {
                 doc.selectLayer(node.id)

@@ -98,6 +98,13 @@ struct ContentView: View {
         .overlay { FloatingPanelOverlay(doc: doc) }
         .overlay { RadialMenuOverlay(doc: doc) }
         .overlay {
+            if let id = doc.editingNodeLayer {
+                NodeWorkspace(doc: doc, layerID: id)
+                    .id(id)
+                    .transition(.opacity)
+            }
+        }
+        .overlay {
             if doc.isLoading {
                 ProgressView("Working...")
                     .padding(24)
@@ -174,6 +181,11 @@ private struct KeyboardShortcuts: View {
     @ObservedObject var doc: PaintDocument
 
     var body: some View {
+        // Off while the node workspace is open: it has its own shortcuts and history.
+        if doc.editingNodeLayer == nil { shortcuts }
+    }
+
+    private var shortcuts: some View {
         ZStack {
             Button("Undo") { doc.performUndo() }.keyboardShortcut("z", modifiers: .command)
             Button("Redo") { doc.performRedo() }.keyboardShortcut("z", modifiers: [.command, .shift])

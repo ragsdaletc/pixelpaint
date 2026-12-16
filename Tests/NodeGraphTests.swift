@@ -120,4 +120,228 @@ final class NodeGraphTests: XCTestCase {
         XCTAssertEqual(g.downstream(of: noise), [noise, ramp, out])
         XCTAssertEqual(g.downstream(of: stray), [stray])
     }
+
+    // MARK: - Workspace (Task 10)
+
+    /// Distinct graphs: graph k has k extra Value nodes.
+    private func graphs(_ count: Int) -> [NodeGraph] {
+        var out: [NodeGraph] = []
+        var g = NodeGraph.empty()
+        for k in 0..<count {
+            out.append(g)
+            g.add(.value, at: SIMD2<Float>(Float(k), 0))
+        }
+        return out
+    }
+
+    func testGraphHistoryUndoRedo() {
+        let gs = graphs(3)
+        var h = GraphHistory()
+        for g in gs { h.record(g) }
+        XCTAssertEqual(h.undo(), gs[1])
+        XCTAssertEqual(h.undo(), gs[0])
+        XCTAssertFalse(h.canUndo)
+        XCTAssertNil(h.undo())
+        XCTAssertEqual(h.redo(), gs[1])
+        XCTAssertTrue(h.canRedo)
+        // A new edit drops the redo branch.
+        h.record(gs[2].withFreshIDs())
+        XCTAssertFalse(h.canRedo)
+    }
+
+    func testGraphHistoryCap() {
+        var h = GraphHistory()
+        for g in graphs(150) { h.record(g) }
+        var undone = 0
+        while h.undo() != nil { undone += 1 }
+        XCTAssertEqual(undone, 100)
+    }
+
+    func testGraphHistoryIgnoresRepeatedGraph() {
+        let gs = graphs(2)
+        var h = GraphHistory()
+        h.record(gs[0])
+        h.record(gs[1])
+        h.record(gs[1])
+        XCTAssertEqual(h.undo(), gs[0])
+        XCTAssertFalse(h.canUndo)
+    }
+
+    private func docWithNodeLayer() throws -> (PaintDocument, UUID) {
+        let doc = PaintDocument()
+        doc.addNodeLayer(from: nil)
+        let id = try XCTUnwrap(doc.activeMaterialObject.activeLayerID)
+        doc.undo.clear()
+        doc.refreshUndoState()
+        return (doc, id)
+    }
+
+    func testCloseWithoutChangesAddsNoUndoStep() throws {
+        let (doc, id) = try docWithNodeLayer()
+        doc.openNodeWorkspace(id)
+        XCTAssertEqual(doc.editingNodeLayer, id)
+        XCTAssertEqual(doc.nodes.openLayer, id)
+        doc.closeNodeWorkspace()
+        XCTAssertNil(doc.editingNodeLayer)
+        XCTAssertNil(doc.nodes.openLayer)
+        XCTAssertFalse(doc.canUndo)
+    }
+
+    func testCloseWithChangesAddsOneUndoStep() throws {
+        let (doc, id) = try docWithNodeLayer()
+        let original = try XCTUnwrap(doc.activeMaterialObject.layers.find(id)?.nodeGraph)
+        doc.openNodeWorkspace(id)
+        var g = original
+        let v = g.add(.value, at: .zero)
+        doc.setNodeGraph(g, layer: id, changed: [v], undoable: false)
+        let out = try XCTUnwrap(g.outputNode?.id)
+        try g.connect(NodeLink(from: v, fromSocket: "Value", to: out, toSocket: "Height"))
+        doc.setNodeGraph(g, layer: id, changed: [out], undoable: false)
+        // Painter undo is held off while the workspace is open.
+        doc.performUndo()
+        XCTAssertEqual(doc.activeMaterialObject.layers.find(id)?.nodeGraph, g)
+        doc.closeNodeWorkspace()
+        XCTAssertTrue(doc.canUndo)
+        XCTAssertEqual(doc.activeMaterialObject.activeLayerID, id)
+        doc.performUndo()
+        XCTAssertEqual(doc.activeMaterialObject.layers.find(id)?.nodeGraph, original)
+        XCTAssertFalse(doc.canUndo)
+    }
+
+    func testOpeningWorkspaceQueuesFullEvaluation() throws {
+        let (doc, id) = try docWithNodeLayer()
+        doc.nodes.reset()
+        XCTAssertFalse(doc.nodes.pending(material: doc.activeMaterial).contains(id))
+        doc.openNodeWorkspace(id)
+        XCTAssertTrue(doc.nodes.pending(material: doc.activeMaterial).contains(id))
+        XCTAssertEqual(doc.nodes.schedule.dirty[doc.activeMaterial]?[id]?.full, true)
+        doc.closeNodeWorkspace()
+    }
+
+    func testSocketGeometryAndHitTest() throws {
+        var g = NodeGraph.empty()
+        let noise = g.add(.noise, at: SIMD2<Float>(300, 50))
+        let n = try XCTUnwrap(g.node(noise))
+        let outC = try XCTUnwrap(NodeGeometry.socketCenter(n, socket: "Value", isInput: false))
+        let inC = try XCTUnwrap(NodeGeometry.socketCenter(n, socket: "Coords", isInput: true))
+        XCTAssertEqual(outC.x, 300 + NodeGeometry.width)
+        XCTAssertEqual(inC.x, 300)
+        XCTAssertEqual(inC.y, outC.y)
+        let near = CGPoint(x: outC.x + 10, y: outC.y - 10)
+        XCTAssertEqual(NodeGeometry.socket(at: near, in: g, radius: NodeGeometry.socketHitRadius),
+                       SocketRef(node: noise, socket: "Value", isInput: false))
+        XCTAssertNil(NodeGeometry.socket(at: CGPoint(x: outC.x + 40, y: outC.y), in: g, radius: 22))
+        XCTAssertEqual(NodeGeometry.node(at: CGPoint(x: 350, y: 60), in: g), noise)
+        XCTAssertNil(NodeGeometry.node(at: CGPoint(x: 290, y: 60), in: g))
+        // Output has no thumbnail; its eight sockets are one row apart.
+        let o = try XCTUnwrap(g.outputNode)
+        let c0 = try XCTUnwrap(NodeGeometry.socketCenter(o, socket: "Color", isInput: true))
+        let c1 = try XCTUnwrap(NodeGeometry.socketCenter(o, socket: "Roughness", isInput: true))
+        XCTAssertEqual(c1.y - c0.y, NodeGeometry.row)
+        XCTAssertGreaterThanOrEqual(NodeGeometry.socketHitRadius * 2, 44)
+    }
+
+    func testCanvasFitAndZoom() {
+        let size = CGSize(width: 1000, height: 800)
+        let t = CanvasTransform.fit(CGRect(x: 0, y: 0, width: 440, height: 340), in: size, margin: 60)
+        XCTAssertEqual(t.scale, 2, accuracy: 1e-6)
+        let center = t.toScreen(CGPoint(x: 220, y: 170))
+        XCTAssertEqual(center.x, 500, accuracy: 1e-6)
+        XCTAssertEqual(center.y, 400, accuracy: 1e-6)
+        let huge = CanvasTransform.fit(CGRect(x: 0, y: 0, width: 100_000, height: 10), in: size)
+        XCTAssertEqual(huge.scale, 0.25)
+        let anchor = CGPoint(x: 300, y: 200)
+        let before = t.toGraph(anchor)
+        let z = t.zoomed(by: 10, around: anchor)
+        XCTAssertEqual(z.scale, 3)
+        XCTAssertEqual(z.toGraph(anchor).x, before.x, accuracy: 1e-6)
+        XCTAssertEqual(z.toGraph(anchor).y, before.y, accuracy: 1e-6)
+    }
+
+    func testWireDragConnectDetachAndLoop() throws {
+        var g = NodeGraph.empty(); let out = g.outputNode!.id
+        let m1 = g.add(.math, at: .zero), m2 = g.add(.math, at: .zero)
+        let from1 = SocketRef(node: m1, socket: "Value", isInput: false)
+        let intoA2 = SocketRef(node: m2, socket: "A", isInput: true)
+        // Output to input; a color output into a value input converts, so it connects.
+        guard case .connected(let g1) = GraphEditing.connect(from: from1, to: intoA2, in: g) else {
+            return XCTFail("should connect")
+        }
+        g = g1
+        let col = g.add(.color, at: .zero)
+        let colOut = SocketRef(node: col, socket: "Color", isInput: false)
+        guard case .connected = GraphEditing.connect(from: colOut, to: SocketRef(node: out, socket: "Height", isInput: true), in: g) else {
+            return XCTFail("types convert")
+        }
+        // Loops and self-wires are refused with the toast.
+        let from2 = SocketRef(node: m2, socket: "Value", isInput: false)
+        XCTAssertEqual(GraphEditing.connect(from: from2, to: SocketRef(node: m1, socket: "A", isInput: true), in: g),
+                       .rejected(GraphEditing.loopMessage))
+        XCTAssertEqual(GraphEditing.connect(from: from1, to: SocketRef(node: m1, socket: "B", isInput: true), in: g),
+                       .rejected(GraphEditing.loopMessage))
+        // Output to output, or dropped on nothing: no change, no message.
+        XCTAssertEqual(GraphEditing.connect(from: from1, to: from2, in: g), .rejected(nil))
+        XCTAssertEqual(GraphEditing.connect(from: from1, to: nil, in: g), .rejected(nil))
+        // Dragging from a connected input carries its wire, detached.
+        let drag = try XCTUnwrap(GraphEditing.beginWire(at: intoA2, in: g))
+        XCTAssertEqual(drag.source, from1)
+        XCTAssertNil(drag.graph.link(into: m2, socket: "A"))
+        // An unconnected input starts nothing; an output starts a new wire.
+        XCTAssertNil(GraphEditing.beginWire(at: SocketRef(node: m2, socket: "B", isInput: true), in: g))
+        XCTAssertEqual(GraphEditing.beginWire(at: from2, in: g)?.graph, g)
+    }
+
+    func testDuplicateDeleteAndExpose() throws {
+        var g = NodeGraph.empty(); let out = g.outputNode!.id
+        let noise = g.add(.noise, at: SIMD2<Float>(10, 10))
+        try g.connect(link(noise, "Value", out, "Height"))
+        g = GraphEditing.toggleExposed(g, node: noise, param: "scale")
+        XCTAssertTrue(GraphEditing.isExposed(g, node: noise, param: "scale"))
+        XCTAssertEqual(g.node(noise)?.exposed, [noise.uuidString + "/scale"])
+        let img = g.add(.image, at: .zero)
+        let imgID = UUID()
+        g.images[imgID] = Data([1, 2, 3])
+        g = GraphEditing.setParam(g, node: img, param: "image", .image(imgID))
+
+        let dup = try XCTUnwrap(GraphEditing.duplicate(noise, in: g))
+        let copy = try XCTUnwrap(dup.graph.node(dup.id))
+        XCTAssertEqual(copy.position, SIMD2<Float>(34, 34))
+        XCTAssertTrue(copy.exposed.isEmpty)
+        XCTAssertEqual(dup.graph.links.count, 1)
+        XCTAssertNil(GraphEditing.duplicate(out, in: g))
+
+        let deleted = GraphEditing.delete([noise, img, out], in: g)
+        XCTAssertNotNil(deleted.outputNode)
+        XCTAssertNil(deleted.node(noise))
+        XCTAssertTrue(deleted.links.isEmpty)
+        XCTAssertTrue(deleted.images.isEmpty)
+        g = GraphEditing.toggleExposed(g, node: noise, param: "scale")
+        XCTAssertFalse(GraphEditing.isExposed(g, node: noise, param: "scale"))
+    }
+
+    func testRampEditing() throws {
+        let stops = [RampStop(position: 0, color: SIMD4<Float>(0, 0, 0, 1)),
+                     RampStop(position: 1, color: SIMD4<Float>(1, 1, 1, 1))]
+        XCTAssertEqual(RampEditing.color(at: 0.25, in: stops).x, 0.25, accuracy: 1e-6)
+        let ins = try XCTUnwrap(RampEditing.insert(at: 0.5, into: stops))
+        XCTAssertEqual(ins.stops.count, 3)
+        XCTAssertEqual(ins.stops[ins.index].color.x, 0.5, accuracy: 1e-6)
+        let moved = RampEditing.move(ins.index, to: 2, in: ins.stops)
+        XCTAssertEqual(moved[ins.index].position, 1)
+        XCTAssertEqual(RampEditing.remove(0, from: [stops[0]]).count, 1)
+        XCTAssertEqual(RampEditing.remove(0, from: stops).count, 1)
+        var full = stops
+        while full.count < NodeParams.maxRampStops { full.append(stops[0]) }
+        XCTAssertNil(RampEditing.insert(at: 0.5, into: full))
+    }
+
+    func testLibraryFiltersByCategoryAndQuery() {
+        XCTAssertEqual(NodeLibrary.kinds(in: .output, matching: "", hasOutput: true), [])
+        XCTAssertEqual(NodeLibrary.kinds(in: .output, matching: "", hasOutput: false), [.output])
+        XCTAssertEqual(NodeLibrary.kinds(in: .generators, matching: "GRAD", hasOutput: true),
+                       [.linearGradient, .radialGradient, .angularGradient])
+        XCTAssertTrue(NodeLibrary.kinds(in: .math, matching: "noise", hasOutput: true).isEmpty)
+        let all = NodeCategory.allCases.flatMap { NodeLibrary.kinds(in: $0, matching: "", hasOutput: false) }
+        XCTAssertEqual(Set(all), Set(NodeKind.allCases))
+    }
 }

@@ -1,0 +1,388 @@
+import SwiftUI
+import UIKit
+
+/// The graph canvas: dotted background, wires, node cards, and one UIKit gesture layer on
+/// top. One finger or Pencil drags nodes and wires (or the canvas on empty space); two
+/// fingers pan and pinch; a two-finger tap undoes; double-tap on empty space fits;
+/// long-press opens a node's menu or (empty space) the node library.
+struct GraphCanvas: View {
+    @ObservedObject var model: NodeWorkspaceModel
+    /// Asks for the node library; the node goes at this graph point.
+    let onAddNode: (CGPoint) -> Void
+
+    var body: some View {
+        GeometryReader { geo in
+            let t = model.transform
+            let unresolved = model.unresolved
+            ZStack(alignment: .topLeading) {
+                DotGrid(transform: t)
+                WireLayer(graph: model.graph, transform: t, live: model.liveWire)
+                ForEach(model.graph.nodes) { node in
+                    NodeView(node: node, graph: model.graph, thumbnail: model.thumbnails[node.id],
+                             selected: model.selection == node.id, unresolved: unresolved.contains(node.id))
+                        .scaleEffect(t.scale, anchor: .topLeading)
+                        .offset(x: CGFloat(node.position.x) * t.scale + t.offset.x,
+                                y: CGFloat(node.position.y) * t.scale + t.offset.y)
+                }
+                .allowsHitTesting(false)
+                GraphGestureView(handlers: handlers(size: geo.size))
+            }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+            .background(Color(uiColor: .secondarySystemBackground))
+        }
+    }
+
+    private func handlers(size: CGSize) -> GraphGestureView.Handlers {
+        GraphGestureView.Handlers(
+            tap: { model.tap(at: $0) },
+            doubleTap: { model.doubleTap(at: $0, size: size) },
+            twoFingerTap: { model.undo() },
+            longPress: { p in
+                if let gp = model.longPress(at: p) { onAddNode(gp) }
+            },
+            dragBegan: { model.dragBegan(at: $0) },
+            dragChanged: { model.dragChanged(to: $0, translation: $1) },
+            dragEnded: { model.dragEnded(at: $0) },
+            pan: { model.pan(by: $0) },
+            pinchBegan: { model.pinchBegan() },
+            pinchChanged: { model.pinchChanged(scale: $0, center: $1) },
+            pinchEnded: { model.pinchEnded() }
+        )
+    }
+}
+
+// MARK: - Background and wires
+
+private struct DotGrid: View {
+    let transform: CanvasTransform
+
+    var body: some View {
+        Canvas { ctx, size in
+            var spacing = 24 * transform.scale
+            while spacing < 10 { spacing *= 2 }
+            let r: CGFloat = 1.2
+            let x0 = transform.offset.x.truncatingRemainder(dividingBy: spacing)
+            let y0 = transform.offset.y.truncatingRemainder(dividingBy: spacing)
+            var path = Path()
+            var y = y0 < 0 ? y0 + spacing : y0
+            while y < size.height {
+                var x = x0 < 0 ? x0 + spacing : x0
+                while x < size.width {
+                    path.addEllipse(in: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r))
+                    x += spacing
+                }
+                y += spacing
+            }
+            ctx.fill(path, with: .color(.secondary.opacity(0.35)))
+        }
+    }
+}
+
+private struct WireLayer: View {
+    let graph: NodeGraph
+    let transform: CanvasTransform
+    let live: (source: SocketRef, end: CGPoint)?
+
+    var body: some View {
+        Canvas { ctx, _ in
+            for l in graph.links {
+                guard let a = graph.node(l.from), let b = graph.node(l.to),
+                      let p0 = NodeGeometry.socketCenter(a, socket: l.fromSocket, isInput: false),
+                      let p1 = NodeGeometry.socketCenter(b, socket: l.toSocket, isInput: true) else { continue }
+                let type = NodeGeometry.socketType(SocketRef(node: l.from, socket: l.fromSocket, isInput: false), in: graph)
+                draw(&ctx, from: transform.toScreen(p0), to: transform.toScreen(p1), color: SocketStyle.color(type))
+            }
+            if let live, let a = graph.node(live.source.node),
+               let p0 = NodeGeometry.socketCenter(a, socket: live.source.socket, isInput: false) {
+                let type = NodeGeometry.socketType(live.source, in: graph)
+                draw(&ctx, from: transform.toScreen(p0), to: transform.toScreen(live.end),
+                     color: SocketStyle.color(type).opacity(0.8))
+            }
+        }
+    }
+
+    private func draw(_ ctx: inout GraphicsContext, from a: CGPoint, to b: CGPoint, color: Color) {
+        let bend = max(40 * transform.scale, abs(b.x - a.x) * 0.5)
+        var path = Path()
+        path.move(to: a)
+        path.addCurve(to: b, control1: CGPoint(x: a.x + bend, y: a.y), control2: CGPoint(x: b.x - bend, y: b.y))
+        ctx.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: max(1.5, 2.5 * transform.scale), lineCap: .round))
+    }
+}
+
+enum SocketStyle {
+    static func color(_ type: SocketType?) -> Color {
+        guard let type else { return .gray }
+        switch type {
+        case .value: return Color(white: 0.6)
+        case .vector: return .indigo
+        case .color: return .yellow
+        }
+    }
+
+    static func header(_ category: NodeCategory) -> Color {
+        switch category {
+        case .inputs: return .blue
+        case .generators: return .green
+        case .math: return .purple
+        case .adjust: return .pink
+        case .output: return .gray
+        }
+    }
+}
+
+// MARK: - Node card on the canvas
+
+/// One node drawn at scale 1 (the canvas scales it); layout matches `NodeGeometry`.
+private struct NodeView: View {
+    let node: GraphNode
+    let graph: NodeGraph
+    let thumbnail: CGImage?
+    let selected: Bool
+    let unresolved: Bool
+
+    var body: some View {
+        let spec = node.kind.spec
+        let size = NodeGeometry.size(node.kind)
+        ZStack(alignment: .topLeading) {
+            VStack(spacing: 0) {
+                Text(spec.label)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .padding(.horizontal, 10)
+                    .frame(maxWidth: .infinity, minHeight: NodeGeometry.header, maxHeight: NodeGeometry.header,
+                           alignment: .leading)
+                    .background(SocketStyle.header(spec.category))
+                if NodeGeometry.hasThumbnail(node.kind) {
+                    thumb
+                        .frame(height: NodeGeometry.thumbBlock)
+                }
+                Spacer(minLength: 0)
+            }
+            ForEach(Array(spec.inputs.enumerated()), id: \.offset) { i, s in
+                socketRow(s, index: i, isInput: true)
+            }
+            ForEach(Array(spec.outputs.enumerated()), id: \.offset) { i, s in
+                socketRow(s, index: i, isInput: false)
+            }
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .background(Color(uiColor: .systemBackground).opacity(0.95), in: RoundedRectangle(cornerRadius: 10))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(outline, lineWidth: unresolved || selected ? 3 : 1))
+        .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
+    }
+
+    private var outline: Color {
+        if unresolved { return .orange }
+        if selected { return .accentColor }
+        return Color.secondary.opacity(0.4)
+    }
+
+    private var thumb: some View {
+        Group {
+            if let thumbnail {
+                Image(decorative: thumbnail, scale: 1)
+                    .resizable()
+                    .interpolation(.none)
+            } else {
+                Color.secondary.opacity(0.15)
+            }
+        }
+        .frame(width: 48, height: 48)
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+    }
+
+    private func socketRow(_ s: SocketSpec, index: Int, isInput: Bool) -> some View {
+        let c = NodeGeometry.socketOffset(node.kind, index: index, isInput: isInput)
+        let connected = isInput ? graph.link(into: node.id, socket: s.name) != nil
+            : graph.links.contains { $0.from == node.id && $0.fromSocket == s.name }
+        let labelWidth = NodeGeometry.width / 2 - 14
+        return ZStack {
+            Circle()
+                .fill(connected ? SocketStyle.color(s.type) : Color(uiColor: .systemBackground))
+                .overlay(Circle().stroke(SocketStyle.color(s.type), lineWidth: 2))
+                .frame(width: 12, height: 12)
+                .position(x: c.x, y: c.y)
+            Text(s.name)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .frame(width: labelWidth, alignment: isInput ? .leading : .trailing)
+                .position(x: isInput ? 12 + labelWidth / 2 : NodeGeometry.width - 12 - labelWidth / 2, y: c.y)
+        }
+    }
+}
+
+/// Duplicate / Delete for a long-pressed node (Output can't be deleted or duplicated).
+struct NodeMenu: View {
+    @ObservedObject var model: NodeWorkspaceModel
+    let node: GraphNode
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if node.kind != .output {
+                Button {
+                    model.menu = nil
+                    model.duplicate(node.id)
+                } label: {
+                    Label("Duplicate", systemImage: "plus.square.on.square")
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+                Divider()
+                Button(role: .destructive) {
+                    model.menu = nil
+                    model.delete([node.id])
+                } label: {
+                    Label("Delete", systemImage: "trash")
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+            } else {
+                Text("The Output node can't be removed.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .frame(minHeight: 44)
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(width: 200)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .shadow(radius: 10)
+    }
+}
+
+// MARK: - Gestures
+
+/// Touch and Pencil gestures for the canvas, in its own coordinates.
+struct GraphGestureView: UIViewRepresentable {
+    struct Handlers {
+        var tap: (CGPoint) -> Void
+        var doubleTap: (CGPoint) -> Void
+        var twoFingerTap: () -> Void
+        var longPress: (CGPoint) -> Void
+        var dragBegan: (CGPoint) -> Void
+        var dragChanged: (CGPoint, CGSize) -> Void
+        var dragEnded: (CGPoint) -> Void
+        var pan: (CGSize) -> Void
+        var pinchBegan: () -> Void
+        var pinchChanged: (CGFloat, CGPoint) -> Void
+        var pinchEnded: () -> Void
+    }
+
+    let handlers: Handlers
+
+    func makeCoordinator() -> Coordinator { Coordinator(handlers) }
+
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView()
+        v.backgroundColor = .clear
+        v.isMultipleTouchEnabled = true
+        let c = context.coordinator
+
+        let drag = UIPanGestureRecognizer(target: c, action: #selector(Coordinator.drag(_:)))
+        drag.maximumNumberOfTouches = 1
+        let pan = UIPanGestureRecognizer(target: c, action: #selector(Coordinator.pan(_:)))
+        pan.minimumNumberOfTouches = 2
+        pan.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        let pinch = UIPinchGestureRecognizer(target: c, action: #selector(Coordinator.pinch(_:)))
+        pinch.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        let tap = UITapGestureRecognizer(target: c, action: #selector(Coordinator.tap(_:)))
+        let doubleTap = UITapGestureRecognizer(target: c, action: #selector(Coordinator.doubleTap(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        let twoTap = UITapGestureRecognizer(target: c, action: #selector(Coordinator.twoFingerTap(_:)))
+        twoTap.numberOfTouchesRequired = 2
+        let long = UILongPressGestureRecognizer(target: c, action: #selector(Coordinator.longPress(_:)))
+        long.minimumPressDuration = 0.5
+
+        for g in [drag, pan, pinch, tap, doubleTap, twoTap, long] as [UIGestureRecognizer] {
+            g.delegate = c
+            v.addGestureRecognizer(g)
+        }
+        c.pan = pan
+        c.pinch = pinch
+        return v
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.handlers = handlers
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var handlers: Handlers
+        weak var pan: UIPanGestureRecognizer?
+        weak var pinch: UIPinchGestureRecognizer?
+        private var lastPan: CGPoint = .zero
+
+        init(_ handlers: Handlers) { self.handlers = handlers }
+
+        @objc func drag(_ g: UIPanGestureRecognizer) {
+            guard let v = g.view else { return }
+            let p = g.location(in: v)
+            let t = g.translation(in: v)
+            switch g.state {
+            case .began:
+                handlers.dragBegan(CGPoint(x: p.x - t.x, y: p.y - t.y))
+                handlers.dragChanged(p, CGSize(width: t.x, height: t.y))
+            case .changed:
+                handlers.dragChanged(p, CGSize(width: t.x, height: t.y))
+            case .ended, .cancelled, .failed:
+                handlers.dragEnded(p)
+            default:
+                break
+            }
+        }
+
+        @objc func pan(_ g: UIPanGestureRecognizer) {
+            guard let v = g.view else { return }
+            let t = g.translation(in: v)
+            switch g.state {
+            case .began:
+                lastPan = t
+            case .changed:
+                handlers.pan(CGSize(width: t.x - lastPan.x, height: t.y - lastPan.y))
+                lastPan = t
+            default:
+                break
+            }
+        }
+
+        @objc func pinch(_ g: UIPinchGestureRecognizer) {
+            guard let v = g.view else { return }
+            switch g.state {
+            case .began:
+                handlers.pinchBegan()
+            case .changed:
+                handlers.pinchChanged(g.scale, g.location(in: v))
+            default:
+                handlers.pinchEnded()
+            }
+        }
+
+        @objc func tap(_ g: UITapGestureRecognizer) {
+            guard let v = g.view else { return }
+            handlers.tap(g.location(in: v))
+        }
+
+        @objc func doubleTap(_ g: UITapGestureRecognizer) {
+            guard let v = g.view else { return }
+            handlers.doubleTap(g.location(in: v))
+        }
+
+        @objc func twoFingerTap(_ g: UITapGestureRecognizer) {
+            handlers.twoFingerTap()
+        }
+
+        @objc func longPress(_ g: UILongPressGestureRecognizer) {
+            guard g.state == .began, let v = g.view else { return }
+            handlers.longPress(g.location(in: v))
+        }
+
+        /// Two-finger pan and pinch run together.
+        func gestureRecognizer(_ a: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith b: UIGestureRecognizer) -> Bool {
+            let pair: [UIGestureRecognizer?] = [pan, pinch]
+            return pair.contains { $0 === a } && pair.contains { $0 === b }
+        }
+    }
+}
