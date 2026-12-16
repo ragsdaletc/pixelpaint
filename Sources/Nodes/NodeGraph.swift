@@ -108,3 +108,45 @@ struct NodeGraph: Codable, Equatable {
         return result
     }
 }
+
+// MARK: - Coding
+
+/// Decodes one node, or nil if its kind is unknown (a newer app version).
+private struct FailableNode: Decodable {
+    let node: GraphNode?
+    init(from decoder: Decoder) throws {
+        node = try? GraphNode(from: decoder)
+    }
+}
+
+extension NodeGraph {
+    private enum CodingKeys: String, CodingKey {
+        case nodes, links, images
+    }
+
+    /// Unknown node kinds are dropped together with every link that touches them.
+    /// `images` is stored as an object keyed by UUID string (values are base64 Data).
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let all = try c.decode([FailableNode].self, forKey: .nodes)
+        let kept = all.compactMap { $0.node }
+        let ids = Set(kept.map { $0.id })
+        let allLinks = try c.decode([NodeLink].self, forKey: .links)
+        let keptLinks = allLinks.filter { ids.contains($0.from) && ids.contains($0.to) }
+        var imgs: [UUID: Data] = [:]
+        let raw = try c.decodeIfPresent([String: Data].self, forKey: .images) ?? [:]
+        for (k, v) in raw {
+            if let id = UUID(uuidString: k) { imgs[id] = v }
+        }
+        self.init(nodes: kept, links: keptLinks, images: imgs)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(nodes, forKey: .nodes)
+        try c.encode(links, forKey: .links)
+        var raw: [String: Data] = [:]
+        for (k, v) in images { raw[k.uuidString] = v }
+        try c.encode(raw, forKey: .images)
+    }
+}
