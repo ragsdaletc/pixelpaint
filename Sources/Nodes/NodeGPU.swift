@@ -159,6 +159,7 @@ struct NodeParams: Equatable {
 
     /// The Metal struct's bytes.
     var bytes: [UInt8] {
+        precondition(f.count == 8 && i.count == 2, "NodeParams needs exactly 8 f and 2 i slots")
         var out: [UInt8] = []
         out.reserveCapacity(Self.byteCount)
         for v in f { withUnsafeBytes(of: v) { out.append(contentsOf: $0) } }

@@ -173,17 +173,20 @@ kernel void node_combineColor(NODE_ARGS) {
     nodeWrite(out0, gid, c);
 }
 
-/// A is the base, B is blended on top with the layer blend math. i[0].y = BlendMode raw value,
-/// f[0].x = factor (multiplied by the Factor input when connected). B's alpha scales the mix.
+/// A is the base, B is composited on top (straight alpha, like the layer compositor):
+/// k = factor x B.alpha; where A is transparent B shows unblended. i[0].y = BlendMode raw
+/// value, f[0].x = factor (multiplied by the Factor input when connected).
 kernel void node_blend(NODE_ARGS) {
     NODE_GUARD
     float4 a = nodeInColor(in0, gid);
     float4 b = nodeInColor(in1, gid);
     float f = p.f[0].x * (nodeConnected(p, 2) ? nodeInValue(in2, gid) : 1.0);
     float k = clamp(f, 0.0, 1.0) * clamp(b.a, 0.0, 1.0);
+    float aa = clamp(a.a, 0.0, 1.0);
     float3 blended = blendColor(p.i[0].y, clamp(a.rgb, 0.0, 1.0), clamp(b.rgb, 0.0, 1.0), true);
-    float3 rgb = mix(a.rgb, blended, k);
-    float alpha = k + a.a * (1.0 - k);
+    float3 cs = mix(b.rgb, blended, aa);
+    float alpha = k + aa * (1.0 - k);
+    float3 rgb = alpha > 1e-5 ? (cs * k + a.rgb * aa * (1.0 - k)) / alpha : float3(0.0);
     nodeWrite(out0, gid, float4(rgb, alpha));
 }
 
@@ -194,8 +197,8 @@ static float4 convertSocket(float4 v, int from, int to) {
     if (from == to) { return v; }
     if (from == 0) { return float4(v.x, v.x, v.x, 1.0); }               // value -> vector / color
     if (to == 0) {
-        if (from == 2) { return float4(0.2126 * v.x + 0.7152 * v.y + 0.0722 * v.z, 0.0, 0.0, 0.0); }
-        return float4((v.x + v.y + v.z) / 3.0, 0.0, 0.0, 0.0);           // vector -> value
+        if (from == 2) { return nodeValueOut(0.2126 * v.x + 0.7152 * v.y + 0.0722 * v.z); }
+        return nodeValueOut((v.x + v.y + v.z) / 3.0);                     // vector -> value
     }
     if (from == 2) { return float4(v.xyz, 0.0); }                         // color -> vector
     return float4(v.xyz, 1.0);                                            // vector -> color

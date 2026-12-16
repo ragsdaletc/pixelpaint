@@ -33,7 +33,8 @@ enum NodeValue: Codable, Equatable {
 }
 
 enum SocketConvert {
-    /// Converts a float4 travelling on a wire between socket types. Values live in .x.
+    /// Converts a float4 travelling on a wire between socket types. Values live in .x and
+    /// travel as (v, v, v, 1). Mirrored by node_convert in NodeKernels.metal.
     static func convert(_ v: SIMD4<Float>, from: SocketType, to: SocketType) -> SIMD4<Float> {
         if from == to { return v }
         switch (from, to) {
@@ -43,10 +44,10 @@ enum SocketConvert {
             return SIMD4<Float>(v.x, v.x, v.x, 1)
         case (.color, .value):
             let lum = 0.2126 * v.x + 0.7152 * v.y + 0.0722 * v.z
-            return SIMD4<Float>(lum, 0, 0, 0)
+            return SIMD4<Float>(lum, lum, lum, 1)
         case (.vector, .value):
             let mean = (v.x + v.y + v.z) / 3
-            return SIMD4<Float>(mean, 0, 0, 0)
+            return SIMD4<Float>(mean, mean, mean, 1)
         case (.color, .vector):
             return SIMD4<Float>(v.x, v.y, v.z, 0)
         case (.vector, .color):

@@ -70,6 +70,12 @@ final class NodeGPUTests: XCTestCase {
         XCTAssertEqual(NodeGPU.halfBits(100_000), 0x7c00)
     }
 
+    func testConversionToValueUsesWireForm() {
+        XCTAssertEqual(SocketConvert.convert(SIMD4<Float>(1, 1, 1, 1), from: .color, to: .value),
+                       SIMD4<Float>(1, 1, 1, 1))
+        XCTAssertEqual(SocketConvert.convert(SIMD4<Float>(0.3, 0.6, 0.9, 0), from: .vector, to: .value).w, 1)
+    }
+
     // MARK: - GPU
 
     private struct Built {
@@ -229,5 +235,35 @@ final class NodeGPUTests: XCTestCase {
         XCTAssertEqual(img.width, 48)
         XCTAssertEqual(img.height, 48)
         XCTAssertNil(ev.thumbnail(for: UUID()))
+    }
+
+    private func blendResult(a: SIMD4<Float>, b: SIMD4<Float>, factor: Float) throws -> [UInt8] {
+        var g = Built()
+        let ca = g.add(.color, ["color": .color(a)])
+        let cb = g.add(.color, ["color": .color(b)])
+        let bl = g.add(.blend, ["mode": .option("normal"), "factor": .float(factor)])
+        try g.wire(ca, "Color", bl, "A")
+        try g.wire(cb, "Color", bl, "B")
+        try g.wire(bl, "Color", g.outputID, "Color")
+        let (channels, _) = try run(g.graph)
+        return try XCTUnwrap(channels[.baseColor])
+    }
+
+    func testBlendOverTransparentBaseKeepsSourceColor() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        let c = try blendResult(a: .zero, b: SIMD4<Float>(1, 0, 0, 1), factor: 0.5)
+        XCTAssertEqual(c[0], 255)
+        XCTAssertEqual(c[1], 0)
+        XCTAssertEqual(c[2], 0)
+        XCTAssertEqual(Int(c[3]), 128, accuracy: 1)
+    }
+
+    func testBlendOverOpaqueBaseMixes() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        let c = try blendResult(a: SIMD4<Float>(0, 0, 1, 1), b: SIMD4<Float>(1, 0, 0, 1), factor: 0.5)
+        XCTAssertEqual(Int(c[0]), 128, accuracy: 1)
+        XCTAssertEqual(c[1], 0)
+        XCTAssertEqual(Int(c[2]), 128, accuracy: 1)
+        XCTAssertEqual(c[3], 255)
     }
 }
