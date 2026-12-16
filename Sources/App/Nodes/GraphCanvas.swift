@@ -7,18 +7,34 @@ import UIKit
 /// long-press opens a node's menu or (empty space) the node library.
 struct GraphCanvas: View {
     @ObservedObject var model: NodeWorkspaceModel
+    @ObservedObject var canvas: CanvasState
     /// Asks for the node library; the node goes at this graph point.
     let onAddNode: (CGPoint) -> Void
 
+    init(model: NodeWorkspaceModel, onAddNode: @escaping (CGPoint) -> Void) {
+        self.model = model
+        _canvas = ObservedObject(wrappedValue: model.canvas)
+        self.onAddNode = onAddNode
+    }
+
+    /// The graph as drawn: a node being dragged sits where the finger is.
+    private var shownGraph: NodeGraph {
+        guard let m = canvas.movingNode else { return model.graph }
+        return GraphEditing.move(model.graph, node: m.id, to: m.position)
+    }
+
     var body: some View {
         GeometryReader { geo in
-            let t = model.transform
+            let t = canvas.transform
+            let graph = shownGraph
             let unresolved = model.unresolved
+            let connected = GraphEditing.connectedSockets(graph)
             ZStack(alignment: .topLeading) {
                 DotGrid(transform: t)
-                WireLayer(graph: model.graph, transform: t, live: model.liveWire)
-                ForEach(model.graph.nodes) { node in
-                    NodeView(node: node, graph: model.graph, thumbnail: model.thumbnails[node.id],
+                WireLayer(graph: graph, transform: t, live: canvas.liveWire)
+                ForEach(graph.nodes) { node in
+                    NodeView(node: node, connected: Self.connectedNames(node.id, connected),
+                             thumbnail: canvas.thumbnails[node.id],
                              selected: model.selection == node.id, unresolved: unresolved.contains(node.id))
                         .scaleEffect(t.scale, anchor: .topLeading)
                         .offset(x: CGFloat(node.position.x) * t.scale + t.offset.x,
@@ -30,6 +46,15 @@ struct GraphCanvas: View {
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             .background(Color(uiColor: .secondarySystemBackground))
         }
+    }
+
+    private static func connectedNames(_ id: UUID, _ all: Set<SocketRef>) -> (inputs: Set<String>, outputs: Set<String>) {
+        var ins = Set<String>()
+        var outs = Set<String>()
+        for s in all where s.node == id {
+            if s.isInput { ins.insert(s.socket) } else { outs.insert(s.socket) }
+        }
+        return (ins, outs)
     }
 
     private func handlers(size: CGSize) -> GraphGestureView.Handlers {
@@ -46,7 +71,8 @@ struct GraphCanvas: View {
             pan: { model.pan(by: $0) },
             pinchBegan: { model.pinchBegan() },
             pinchChanged: { model.pinchChanged(scale: $0, center: $1) },
-            pinchEnded: { model.pinchEnded() }
+            pinchEnded: { model.pinchEnded() },
+            mayZoom: { model.mayZoom }
         )
     }
 }
@@ -136,7 +162,8 @@ enum SocketStyle {
 /// One node drawn at scale 1 (the canvas scales it); layout matches `NodeGeometry`.
 private struct NodeView: View {
     let node: GraphNode
-    let graph: NodeGraph
+    /// Socket names with a wire on them.
+    let connected: (inputs: Set<String>, outputs: Set<String>)
     let thumbnail: CGImage?
     let selected: Bool
     let unresolved: Bool
@@ -196,12 +223,11 @@ private struct NodeView: View {
 
     private func socketRow(_ s: SocketSpec, index: Int, isInput: Bool) -> some View {
         let c = NodeGeometry.socketOffset(node.kind, index: index, isInput: isInput)
-        let connected = isInput ? graph.link(into: node.id, socket: s.name) != nil
-            : graph.links.contains { $0.from == node.id && $0.fromSocket == s.name }
+        let wired = isInput ? connected.inputs.contains(s.name) : connected.outputs.contains(s.name)
         let labelWidth = NodeGeometry.width / 2 - 14
         return ZStack {
             Circle()
-                .fill(connected ? SocketStyle.color(s.type) : Color(uiColor: .systemBackground))
+                .fill(wired ? SocketStyle.color(s.type) : Color(uiColor: .systemBackground))
                 .overlay(Circle().stroke(SocketStyle.color(s.type), lineWidth: 2))
                 .frame(width: 12, height: 12)
                 .position(x: c.x, y: c.y)
@@ -268,6 +294,8 @@ struct GraphGestureView: UIViewRepresentable {
         var pinchBegan: () -> Void
         var pinchChanged: (CGFloat, CGPoint) -> Void
         var pinchEnded: () -> Void
+        /// Two-finger pan and pinch may start (nothing but the canvas is being dragged).
+        var mayZoom: () -> Bool
     }
 
     let handlers: Handlers
@@ -299,6 +327,7 @@ struct GraphGestureView: UIViewRepresentable {
             g.delegate = c
             v.addGestureRecognizer(g)
         }
+        c.drag = drag
         c.pan = pan
         c.pinch = pinch
         return v
@@ -310,6 +339,7 @@ struct GraphGestureView: UIViewRepresentable {
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var handlers: Handlers
+        weak var drag: UIPanGestureRecognizer?
         weak var pan: UIPanGestureRecognizer?
         weak var pinch: UIPinchGestureRecognizer?
         private var lastPan: CGPoint = .zero
@@ -338,6 +368,7 @@ struct GraphGestureView: UIViewRepresentable {
             let t = g.translation(in: v)
             switch g.state {
             case .began:
+                cancelOneFingerDrag()
                 lastPan = t
             case .changed:
                 handlers.pan(CGSize(width: t.x - lastPan.x, height: t.y - lastPan.y))
@@ -351,6 +382,7 @@ struct GraphGestureView: UIViewRepresentable {
             guard let v = g.view else { return }
             switch g.state {
             case .began:
+                cancelOneFingerDrag()
                 handlers.pinchBegan()
             case .changed:
                 handlers.pinchChanged(g.scale, g.location(in: v))
@@ -378,11 +410,27 @@ struct GraphGestureView: UIViewRepresentable {
             handlers.longPress(g.location(in: v))
         }
 
-        /// Two-finger pan and pinch run together.
+        /// A second finger turns a one-finger canvas drag into pan/pinch.
+        private func cancelOneFingerDrag() {
+            guard let d = drag, d.state == .began || d.state == .changed else { return }
+            d.isEnabled = false
+            d.isEnabled = true
+        }
+
+        private func isZoom(_ g: UIGestureRecognizer) -> Bool {
+            g === pan || g === pinch
+        }
+
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            isZoom(g) ? handlers.mayZoom() : true
+        }
+
+        /// Two-finger pan and pinch run together, and may start during a one-finger drag
+        /// (they then cancel it).
         func gestureRecognizer(_ a: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith b: UIGestureRecognizer) -> Bool {
-            let pair: [UIGestureRecognizer?] = [pan, pinch]
-            return pair.contains { $0 === a } && pair.contains { $0 === b }
+            if isZoom(a) && isZoom(b) { return true }
+            return (a === drag && isZoom(b)) || (b === drag && isZoom(a))
         }
     }
 }

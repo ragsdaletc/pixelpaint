@@ -97,29 +97,41 @@ enum NodeGeometry {
         return list.first { $0.name == ref.socket }?.type
     }
 
-    /// The nearest socket within `radius` graph points of `p`.
-    static func socket(at p: CGPoint, in graph: NodeGraph, radius: CGFloat) -> SocketRef? {
+    /// How far from a socket's center a touch still hits it, in graph points, at canvas
+    /// `scale`: 22 screen points (44 pt targets), but never more than a quarter of the card
+    /// across (so at low zoom the node's middle stays draggable) nor much more than half a
+    /// row along (the nearest socket wins between rows).
+    static func socketReach(scale: CGFloat) -> (across: CGFloat, along: CGFloat) {
+        let r = socketHitRadius / max(scale, 0.01)
+        return (min(r, width / 4), min(r, row / 2 + 9))
+    }
+
+    /// The nearest socket in reach of `p` (graph points) at canvas `scale`.
+    static func socket(at p: CGPoint, in graph: NodeGraph, scale: CGFloat) -> SocketRef? {
+        let reach = socketReach(scale: scale)
         var best: SocketRef?
-        var bestD = radius * radius
+        var bestD = CGFloat.greatestFiniteMagnitude
         for n in graph.nodes {
             let spec = n.kind.spec
             for s in spec.inputs {
-                consider(n, s.name, true, p, &best, &bestD)
+                consider(n, s.name, true, p, reach, &best, &bestD)
             }
             for s in spec.outputs {
-                consider(n, s.name, false, p, &best, &bestD)
+                consider(n, s.name, false, p, reach, &best, &bestD)
             }
         }
         return best
     }
 
     private static func consider(_ n: GraphNode, _ name: String, _ isInput: Bool, _ p: CGPoint,
+                                 _ reach: (across: CGFloat, along: CGFloat),
                                  _ best: inout SocketRef?, _ bestD: inout CGFloat) {
         guard let c = socketCenter(n, socket: name, isInput: isInput) else { return }
-        let dx = c.x - p.x
-        let dy = c.y - p.y
+        let dx = abs(c.x - p.x)
+        let dy = abs(c.y - p.y)
+        guard dx <= reach.across, dy <= reach.along else { return }
         let d = dx * dx + dy * dy
-        if d <= bestD {
+        if d < bestD {
             bestD = d
             best = SocketRef(node: n.id, socket: name, isInput: isInput)
         }
@@ -244,6 +256,16 @@ enum GraphEditing {
         var g = graph
         g.images = g.images.filter { used.contains($0.key) }
         return g
+    }
+
+    /// Every socket with a wire on it.
+    static func connectedSockets(_ graph: NodeGraph) -> Set<SocketRef> {
+        var out = Set<SocketRef>()
+        for l in graph.links {
+            out.insert(SocketRef(node: l.from, socket: l.fromSocket, isInput: false))
+            out.insert(SocketRef(node: l.to, socket: l.toSocket, isInput: true))
+        }
+        return out
     }
 
     static func exposedKey(node: UUID, param: String) -> String {

@@ -2,21 +2,28 @@ import CoreGraphics
 import Foundation
 import SwiftUI
 
-/// State of one open node workspace: the graph being edited, its own undo history,
-/// selection, the canvas transform and per-node thumbnails. Edits go straight to the
-/// layer (`setNodeGraph(undoable: false)`) so the result stays live; the painter gets one
-/// undo step when the workspace closes.
+/// Canvas state that changes on every frame of a pan, pinch or drag, or with each
+/// evaluation. Only the canvas observes it, so the settings card doesn't re-render then.
+final class CanvasState: ObservableObject {
+    @Published var transform = CanvasTransform()
+    /// The wire being dragged: from this output to a point on the canvas (graph points).
+    @Published var liveWire: (source: SocketRef, end: CGPoint)?
+    /// The node being dragged and where it is now (the graph changes on drop).
+    @Published var movingNode: (id: UUID, position: SIMD2<Float>)?
+    @Published var thumbnails: [UUID: CGImage] = [:]
+}
+
+/// State of one open node workspace: the graph being edited, its own undo history and the
+/// selection. Edits go straight to the layer (`setNodeGraph(undoable: false)`) so the
+/// result stays live; the painter gets one undo step when the workspace closes.
 final class NodeWorkspaceModel: ObservableObject {
     let layerID: UUID
+    let canvas = CanvasState()
     private weak var doc: PaintDocument?
 
     @Published private(set) var graph: NodeGraph
     @Published private(set) var history = GraphHistory()
     @Published var selection: UUID?
-    @Published var transform = CanvasTransform()
-    @Published private(set) var thumbnails: [UUID: CGImage] = [:]
-    /// The wire being dragged: from this output to a point on the canvas (graph points).
-    @Published private(set) var liveWire: (source: SocketRef, end: CGPoint)?
     /// The node whose Duplicate / Delete menu is showing, and where (screen points).
     @Published var menu: (node: UUID, at: CGPoint)?
 
@@ -39,6 +46,11 @@ final class NodeWorkspaceModel: ObservableObject {
         }
         graph = g
         history.record(g)
+    }
+
+    var transform: CanvasTransform {
+        get { canvas.transform }
+        set { canvas.transform = newValue }
     }
 
     // MARK: Layer info
@@ -72,6 +84,12 @@ final class NodeWorkspaceModel: ObservableObject {
 
     var palettes: [Palette] { doc?.allPalettes ?? [] }
 
+    /// Largest side an imported picture keeps: the material's texture size, at most 2048.
+    var maxImageSide: Int {
+        guard let m = material else { return 2048 }
+        return min(2048, max(1, max(m.width, m.height)))
+    }
+
     func flash(_ message: String) { doc?.flash(message) }
 
     // MARK: Editing
@@ -103,7 +121,12 @@ final class NodeWorkspaceModel: ObservableObject {
         apply(GraphEditing.setParam(graph, node: node, param: name, value), changed: [node], record: record)
     }
 
-    func setImage(_ node: UUID, _ name: String, png: Data) {
+    /// Stores a picked image file (upright, at most `maxImageSide`) as PNG in the graph.
+    func setImage(_ node: UUID, _ name: String, fileData: Data) {
+        guard let png = NodeImageImport.png(from: fileData, maxSide: maxImageSide) else {
+            flash("That image couldn't be read.")
+            return
+        }
         let id = UUID()
         var g = graph
         g.images[id] = png
@@ -137,18 +160,19 @@ final class NodeWorkspaceModel: ObservableObject {
     }
 
     func undo() {
+        // A color or ramp change still waiting to be recorded becomes its own step first.
+        if pendingCommit != nil { commit() }
         guard let g = history.undo() else { return }
         restore(g)
     }
 
     func redo() {
+        if pendingCommit != nil { commit() }
         guard let g = history.redo() else { return }
         restore(g)
     }
 
     private func restore(_ g: NodeGraph) {
-        pendingCommit?.cancel()
-        pendingCommit = nil
         graph = g
         doc?.setNodeGraph(g, layer: layerID, changed: [], undoable: false)
         if let s = selection, g.node(s) == nil { selection = nil }
@@ -163,7 +187,7 @@ final class NodeWorkspaceModel: ObservableObject {
         for n in graph.nodes where NodeGeometry.hasThumbnail(n.kind) {
             if let img = doc.nodes.thumbnail(node: n.id) { out[n.id] = img }
         }
-        thumbnails = out
+        canvas.thumbnails = out
     }
 
     // MARK: Canvas
@@ -184,8 +208,6 @@ final class NodeWorkspaceModel: ObservableObject {
         let c = transform.toGraph(CGPoint(x: size.width / 2, y: size.height / 2))
         return CGPoint(x: c.x - NodeGeometry.width / 2, y: c.y - 40)
     }
-
-    private var socketRadius: CGFloat { NodeGeometry.socketHitRadius / transform.scale }
 
     func tap(at p: CGPoint) {
         menu = nil
@@ -210,14 +232,21 @@ final class NodeWorkspaceModel: ObservableObject {
         return gp
     }
 
+    /// Two-finger pan or pinch may start: nothing is dragged, or only the canvas (they take over).
+    var mayZoom: Bool {
+        guard let drag else { return true }
+        if case .canvas = drag { return true }
+        return false
+    }
+
     func dragBegan(at p: CGPoint) {
         menu = nil
         let gp = transform.toGraph(p)
-        if let s = NodeGeometry.socket(at: gp, in: graph, radius: socketRadius),
+        if let s = NodeGeometry.socket(at: gp, in: graph, scale: transform.scale),
            let w = GraphEditing.beginWire(at: s, in: graph) {
             if w.graph != graph { graph = w.graph }
             drag = .wire(w.source)
-            liveWire = (w.source, gp)
+            canvas.liveWire = (w.source, gp)
         } else if let id = NodeGeometry.node(at: gp, in: graph), let n = graph.node(id) {
             let grab = CGPoint(x: gp.x - CGFloat(n.position.x), y: gp.y - CGFloat(n.position.y))
             drag = .node(id, grab: grab)
@@ -232,10 +261,9 @@ final class NodeWorkspaceModel: ObservableObject {
         let gp = transform.toGraph(p)
         switch drag {
         case .node(let id, let grab):
-            let pos = SIMD2<Float>(Float(gp.x - grab.x), Float(gp.y - grab.y))
-            graph = GraphEditing.move(graph, node: id, to: pos)
+            canvas.movingNode = (id, SIMD2<Float>(Float(gp.x - grab.x), Float(gp.y - grab.y)))
         case .wire(let source):
-            liveWire = (source, gp)
+            canvas.liveWire = (source, gp)
         case .canvas(let start):
             transform.offset = CGPoint(x: start.x + translation.width, y: start.y + translation.height)
         }
@@ -244,13 +272,16 @@ final class NodeWorkspaceModel: ObservableObject {
     func dragEnded(at p: CGPoint) {
         let current = drag
         drag = nil
-        liveWire = nil
+        canvas.liveWire = nil
+        let moved = canvas.movingNode
+        canvas.movingNode = nil
         guard let current else { return }
         switch current {
-        case .node:
-            apply(graph, changed: [])
+        case .node(let id, _):
+            guard let moved, moved.id == id else { return }
+            apply(GraphEditing.move(graph, node: id, to: moved.position), changed: [])
         case .wire(let source):
-            let target = NodeGeometry.socket(at: transform.toGraph(p), in: graph, radius: socketRadius)
+            let target = NodeGeometry.socket(at: transform.toGraph(p), in: graph, scale: transform.scale)
             switch GraphEditing.connect(from: source, to: target, in: graph) {
             case .connected(let g):
                 apply(g, changed: Set([target?.node].compactMap { $0 }))

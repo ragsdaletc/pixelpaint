@@ -1,10 +1,20 @@
 import Foundation
+import ImageIO
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
+/// What a parameter control can do: set the value (and whether that is an undo step),
+/// record the current graph, or record shortly (for controls with no "end").
+struct ParamActions {
+    let set: (NodeValue, Bool) -> Void
+    let commit: () -> Void
+    let commitSoon: () -> Void
+}
+
 /// Floating settings card for the selected node: one control per parameter, each with a
-/// star that exposes it in the layer's settings.
+/// star that exposes it in the layer's settings. Only this view observes the model; the
+/// controls get values and closures, so canvas pans and evaluations don't re-render them.
 struct NodeCard: View {
     @ObservedObject var model: NodeWorkspaceModel
     let nodeID: UUID
@@ -24,10 +34,10 @@ struct NodeCard: View {
                     }
                     .accessibilityLabel("Close")
                 }
-                ViewThatFits(in: .vertical) {
+                ScrollView {
                     rows(node, spec)
-                    ScrollView { rows(node, spec) }
                 }
+                .scrollBounceBehavior(.basedOnSize)
             }
             .padding(.horizontal, 14)
             .padding(.bottom, 12)
@@ -45,23 +55,118 @@ struct NodeCard: View {
             }
             ForEach(spec.params, id: \.name) { p in
                 HStack(alignment: .top, spacing: 4) {
-                    ParamControl(model: model, node: node, spec: p)
+                    control(node, p)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    ExposeStar(model: model, node: node.id, param: p.name)
+                    ExposeStar(on: GraphEditing.isExposed(model.graph, node: node.id, param: p.name)) {
+                        model.toggleExposed(node.id, p.name)
+                    }
                 }
             }
         }
     }
+
+    private func actions(_ id: UUID, _ name: String) -> ParamActions {
+        let m = model
+        return ParamActions(set: { m.setParam(id, name, $0, record: $1) },
+                            commit: { m.commit() },
+                            commitSoon: { m.commitSoon() })
+    }
+
+    @ViewBuilder
+    private func control(_ node: GraphNode, _ spec: ParamSpec) -> some View {
+        let value = node.value(spec.name)
+        let act = actions(node.id, spec.name)
+        switch spec.defaultValue {
+        case .float:
+            FloatControl(spec: spec, value: Self.float(value), actions: act)
+        case .int:
+            IntControl(spec: spec, value: Self.int(value), actions: act)
+        case .bool:
+            BoolControl(spec: spec, value: Self.bool(value), actions: act)
+        case .option:
+            OptionControl(spec: spec, value: Self.option(value, spec), actions: act)
+        case .color:
+            ColorControl(spec: spec, value: Self.color(value), actions: act)
+        case .vector:
+            VectorControl(spec: spec, value: Self.vector(value), actions: act)
+        case .ramp:
+            RampControl(spec: spec, stops: Self.ramp(value), actions: act)
+        case .layer:
+            let choices = model.layerChoices
+            LayerControl(spec: spec, value: Self.layer(value), rows: choices.rows,
+                         readable: choices.readable, actions: act)
+        case .palette:
+            PaletteControl(spec: spec, value: Self.palette(value), palettes: model.palettes, actions: act)
+        case .image:
+            let id = Self.image(value)
+            let m = model
+            let nodeID = node.id
+            let name = spec.name
+            ImageControl(spec: spec, imageID: id, data: id.flatMap { model.graph.images[$0] },
+                         onPick: { m.setImage(nodeID, name, fileData: $0) },
+                         onError: { m.flash($0) })
+        }
+    }
+
+    // MARK: Value unpacking
+
+    private static func float(_ v: NodeValue) -> Float {
+        if case .float(let f) = v { return f }
+        return 0
+    }
+
+    private static func int(_ v: NodeValue) -> Int {
+        if case .int(let i) = v { return i }
+        return 0
+    }
+
+    private static func bool(_ v: NodeValue) -> Bool {
+        if case .bool(let b) = v { return b }
+        return false
+    }
+
+    private static func option(_ v: NodeValue, _ spec: ParamSpec) -> String {
+        if case .option(let s) = v { return s }
+        return spec.options.first ?? ""
+    }
+
+    private static func color(_ v: NodeValue) -> SIMD4<Float> {
+        if case .color(let c) = v { return c }
+        return SIMD4<Float>(0.5, 0.5, 0.5, 1)
+    }
+
+    private static func vector(_ v: NodeValue) -> SIMD3<Float> {
+        if case .vector(let x) = v { return x }
+        return .zero
+    }
+
+    private static func ramp(_ v: NodeValue) -> [RampStop] {
+        if case .ramp(let s) = v { return s }
+        return []
+    }
+
+    private static func layer(_ v: NodeValue) -> UUID? {
+        if case .layer(let id) = v { return id }
+        return nil
+    }
+
+    private static func palette(_ v: NodeValue) -> PaletteCopy? {
+        if case .palette(let p) = v { return p }
+        return nil
+    }
+
+    private static func image(_ v: NodeValue) -> UUID? {
+        if case .image(let id) = v { return id }
+        return nil
+    }
 }
 
 private struct ExposeStar: View {
-    @ObservedObject var model: NodeWorkspaceModel
-    let node: UUID
-    let param: String
+    let on: Bool
+    let toggle: () -> Void
 
     var body: some View {
-        let on = GraphEditing.isExposed(model.graph, node: node, param: param)
-        Button { model.toggleExposed(node, param) } label: {
+        Button(action: toggle) {
             Image(systemName: on ? "star.fill" : "star")
                 .foregroundStyle(on ? Color.yellow : Color.secondary)
                 .frame(width: 44, height: 44)
@@ -70,73 +175,10 @@ private struct ExposeStar: View {
     }
 }
 
-/// The control for one parameter, chosen by the kind of its default value.
-private struct ParamControl: View {
-    @ObservedObject var model: NodeWorkspaceModel
-    let node: GraphNode
-    let spec: ParamSpec
-
-    var body: some View {
-        switch spec.defaultValue {
-        case .float:
-            FloatControl(model: model, node: node.id, spec: spec, value: floatValue)
-        case .int:
-            IntControl(model: model, node: node.id, spec: spec, value: intValue)
-        case .bool:
-            Toggle(spec.label, isOn: Binding(
-                get: { if case .bool(let b) = node.value(spec.name) { return b } else { return false } },
-                set: { model.setParam(node.id, spec.name, .bool($0), record: true) }))
-                .frame(minHeight: 44)
-        case .option:
-            OptionControl(model: model, node: node, spec: spec)
-        case .color:
-            ColorPicker(spec.label, selection: colorBinding, supportsOpacity: false)
-                .frame(minHeight: 44)
-        case .vector:
-            VectorControl(model: model, node: node, spec: spec)
-        case .ramp:
-            RampControl(model: model, node: node, spec: spec)
-        case .layer:
-            LayerControl(model: model, node: node, spec: spec)
-        case .palette:
-            PaletteControl(model: model, node: node, spec: spec)
-        case .image:
-            ImageControl(model: model, node: node, spec: spec)
-        }
-    }
-
-    private var floatValue: Float {
-        if case .float(let f) = node.value(spec.name) { return f }
-        return 0
-    }
-
-    private var intValue: Int {
-        if case .int(let i) = node.value(spec.name) { return i }
-        return 0
-    }
-
-    private var colorBinding: Binding<Color> {
-        let id = node.id
-        let name = spec.name
-        let current = node.value(name)
-        return Binding(
-            get: {
-                guard case .color(let c) = current else { return .gray }
-                return Color(red: Double(c.x), green: Double(c.y), blue: Double(c.z))
-            },
-            set: { newColor in
-                let f = PaintDocument.rgbaFloat(from: newColor)
-                model.setParam(id, name, .color(f), record: false)
-                model.commitSoon()
-            })
-    }
-}
-
 private struct FloatControl: View {
-    @ObservedObject var model: NodeWorkspaceModel
-    let node: UUID
     let spec: ParamSpec
     let value: Float
+    let actions: ParamActions
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -150,16 +192,14 @@ private struct FloatControl: View {
                 }
             }
             if let range = spec.range {
-                Slider(value: Binding(get: { value },
-                                      set: { model.setParam(node, spec.name, .float($0), record: false) }),
+                Slider(value: Binding(get: { value }, set: { actions.set(.float($0), false) }),
                        in: range,
                        onEditingChanged: { editing in
-                           if !editing { model.commit() }
+                           if !editing { actions.commit() }
                        })
             } else {
-                TextField(spec.label, value: Binding(
-                    get: { Double(value) },
-                    set: { model.setParam(node, spec.name, .float(Float($0)), record: true) }),
+                TextField(spec.label, value: Binding(get: { Double(value) },
+                                                     set: { actions.set(.float(Float($0)), true) }),
                           format: .number)
                     .textFieldStyle(.roundedBorder)
                     .keyboardType(.numbersAndPunctuation)
@@ -170,10 +210,9 @@ private struct FloatControl: View {
 }
 
 private struct IntControl: View {
-    @ObservedObject var model: NodeWorkspaceModel
-    let node: UUID
     let spec: ParamSpec
     let value: Int
+    let actions: ParamActions
 
     private var bounds: ClosedRange<Int> {
         guard let r = spec.range else { return 0...100 }
@@ -183,9 +222,7 @@ private struct IntControl: View {
     var body: some View {
         let b = bounds
         VStack(alignment: .leading, spacing: 2) {
-            Stepper(value: Binding(get: { value },
-                                   set: { model.setParam(node, spec.name, .int($0), record: true) }),
-                    in: b) {
+            Stepper(value: Binding(get: { value }, set: { actions.set(.int($0), true) }), in: b) {
                 HStack {
                     Text(spec.label)
                     Spacer()
@@ -194,31 +231,51 @@ private struct IntControl: View {
             }
             .frame(minHeight: 44)
             if b.upperBound - b.lowerBound > 16 {
-                Slider(value: Binding(
-                    get: { Double(value) },
-                    set: { model.setParam(node, spec.name, .int(Int($0.rounded())), record: false) }),
+                Slider(value: Binding(get: { Double(value) },
+                                      set: { actions.set(.int(Int($0.rounded())), false) }),
                        in: Double(b.lowerBound)...Double(b.upperBound), step: 1,
                        onEditingChanged: { editing in
-                           if !editing { model.commit() }
+                           if !editing { actions.commit() }
                        })
             }
         }
     }
 }
 
-private struct OptionControl: View {
-    @ObservedObject var model: NodeWorkspaceModel
-    let node: GraphNode
+private struct BoolControl: View {
     let spec: ParamSpec
+    let value: Bool
+    let actions: ParamActions
 
     var body: some View {
-        let current: String = {
-            if case .option(let s) = node.value(spec.name) { return s }
-            return spec.options.first ?? ""
-        }()
-        Picker(spec.label, selection: Binding(
-            get: { current },
-            set: { model.setParam(node.id, spec.name, .option($0), record: true) })) {
+        Toggle(spec.label, isOn: Binding(get: { value }, set: { actions.set(.bool($0), true) }))
+            .frame(minHeight: 44)
+    }
+}
+
+private struct ColorControl: View {
+    let spec: ParamSpec
+    let value: SIMD4<Float>
+    let actions: ParamActions
+
+    var body: some View {
+        ColorPicker(spec.label, selection: Binding(
+            get: { RampEditor.color(value) },
+            set: { c in
+                actions.set(.color(PaintDocument.rgbaFloat(from: c)), false)
+                actions.commitSoon()
+            }), supportsOpacity: false)
+            .frame(minHeight: 44)
+    }
+}
+
+private struct OptionControl: View {
+    let spec: ParamSpec
+    let value: String
+    let actions: ParamActions
+
+    var body: some View {
+        Picker(spec.label, selection: Binding(get: { value }, set: { actions.set(.option($0), true) })) {
             ForEach(spec.options, id: \.self) { o in
                 Text(Self.title(o)).tag(o)
             }
@@ -243,32 +300,29 @@ private struct OptionControl: View {
 }
 
 private struct VectorControl: View {
-    @ObservedObject var model: NodeWorkspaceModel
-    let node: GraphNode
     let spec: ParamSpec
+    let value: SIMD3<Float>
+    let actions: ParamActions
 
     var body: some View {
-        let v: SIMD3<Float> = {
-            if case .vector(let x) = node.value(spec.name) { return x }
-            return .zero
-        }()
         let range: ClosedRange<Float> = spec.name == "center" ? 0...1 : -1...1
         VStack(alignment: .leading, spacing: 2) {
             Text(spec.label)
-            axis("X", v, 0, range)
-            axis("Y", v, 1, range)
+            axis("X", 0, range)
+            axis("Y", 1, range)
         }
     }
 
-    private func axis(_ label: String, _ v: SIMD3<Float>, _ k: Int, _ range: ClosedRange<Float>) -> some View {
-        HStack {
+    private func axis(_ label: String, _ k: Int, _ range: ClosedRange<Float>) -> some View {
+        let v = value
+        return HStack {
             Text(label).foregroundStyle(.secondary).frame(width: 16)
             Slider(value: Binding(get: { v[k] }, set: { x in
                 var nv = v
                 nv[k] = x
-                model.setParam(node.id, spec.name, .vector(nv), record: false)
+                actions.set(.vector(nv), false)
             }), in: range, onEditingChanged: { editing in
-                if !editing { model.commit() }
+                if !editing { actions.commit() }
             })
             Text(v[k], format: .number.precision(.fractionLength(2)))
                 .monospacedDigit()
@@ -279,30 +333,27 @@ private struct VectorControl: View {
 }
 
 private struct LayerControl: View {
-    @ObservedObject var model: NodeWorkspaceModel
-    let node: GraphNode
     let spec: ParamSpec
+    let value: UUID?
+    let rows: [LayerRowItem]
+    let readable: Set<UUID>
+    let actions: ParamActions
 
     var body: some View {
-        let choices = model.layerChoices
-        let current: UUID? = {
-            if case .layer(let id) = node.value(spec.name) { return id }
-            return nil
-        }()
-        let currentName = current.flatMap { id in choices.rows.first { $0.id == id }?.node.name }
+        let currentName = value.flatMap { id in rows.first { $0.id == id }?.node.name }
         HStack {
             Text(spec.label)
             Spacer()
             Menu {
-                Button("None") { model.setParam(node.id, spec.name, .layer(nil), record: true) }
-                ForEach(choices.rows) { row in
+                Button("None") { actions.set(.layer(nil), true) }
+                ForEach(rows) { row in
                     Button(String(repeating: "    ", count: row.depth) + row.node.name) {
-                        model.setParam(node.id, spec.name, .layer(row.id), record: true)
+                        actions.set(.layer(row.id), true)
                     }
-                    .disabled(!choices.readable.contains(row.id))
+                    .disabled(!readable.contains(row.id))
                 }
             } label: {
-                Text(currentName ?? (current == nil ? "Choose a layer" : "Missing layer"))
+                Text(currentName ?? (value == nil ? "Choose a layer" : "Missing layer"))
                     .foregroundStyle(currentName == nil ? Color.orange : Color.accentColor)
                     .frame(minHeight: 44)
             }
@@ -311,27 +362,22 @@ private struct LayerControl: View {
 }
 
 private struct PaletteControl: View {
-    @ObservedObject var model: NodeWorkspaceModel
-    let node: GraphNode
     let spec: ParamSpec
+    let value: PaletteCopy?
+    let palettes: [Palette]
+    let actions: ParamActions
 
     var body: some View {
-        let current: PaletteCopy? = {
-            if case .palette(let p) = node.value(spec.name) { return p }
-            return nil
-        }()
         HStack {
             Text(spec.label)
             Spacer()
             Menu {
-                Button("Active palette") { model.setParam(node.id, spec.name, .palette(nil), record: true) }
-                ForEach(model.palettes) { pal in
-                    Button(pal.name) {
-                        model.setParam(node.id, spec.name, .palette(Self.copy(pal)), record: true)
-                    }
+                Button("Active palette") { actions.set(.palette(nil), true) }
+                ForEach(palettes) { pal in
+                    Button(pal.name) { actions.set(.palette(Self.copy(pal)), true) }
                 }
             } label: {
-                Text(current?.name ?? "Active palette").frame(minHeight: 44)
+                Text(value?.name ?? "Active palette").frame(minHeight: 44)
             }
         }
     }
@@ -349,21 +395,18 @@ private struct PaletteControl: View {
 }
 
 private struct ImageControl: View {
-    @ObservedObject var model: NodeWorkspaceModel
-    let node: GraphNode
     let spec: ParamSpec
+    let imageID: UUID?
+    let data: Data?
+    let onPick: (Data) -> Void
+    let onError: (String) -> Void
     @State private var picking = false
 
     var body: some View {
-        let id: UUID? = {
-            if case .image(let i) = node.value(spec.name) { return i }
-            return nil
-        }()
-        let data = id.flatMap { model.graph.images[$0] }
         HStack {
             Text(spec.label)
             Spacer()
-            if let data, let img = UIImage(data: data) {
+            if let imageID, let data, let img = NodeImageImport.preview(id: imageID, data: data) {
                 Image(uiImage: img)
                     .resizable()
                     .interpolation(.none)
@@ -377,32 +420,69 @@ private struct ImageControl: View {
             guard case .success(let url) = result else { return }
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            guard let raw = try? Data(contentsOf: url), let png = UIImage(data: raw)?.pngData() else {
-                model.flash("That image couldn't be read.")
+            guard let raw = try? Data(contentsOf: url) else {
+                onError("That image couldn't be read.")
                 return
             }
-            model.setImage(node.id, spec.name, png: png)
+            onPick(raw)
         }
+    }
+}
+
+/// Image node pictures: imported upright and size-limited, previewed from a small cache.
+enum NodeImageImport {
+    private static let previews = NSCache<NSString, UIImage>()
+
+    /// The picture as PNG: EXIF orientation applied, longest side at most `maxSide`
+    /// (nearest sampling, so pixel art stays crisp). Nil if it can't be decoded.
+    static func png(from data: Data, maxSide: Int) -> Data? {
+        guard let img = UIImage(data: data), img.size.width > 0, img.size.height > 0 else { return nil }
+        let w = img.size.width * img.scale
+        let h = img.size.height * img.scale
+        let longest = max(w, h)
+        let k = min(1, CGFloat(max(1, maxSide)) / longest)
+        let size = CGSize(width: max(1, (w * k).rounded()), height: max(1, (h * k).rounded()))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        let out = renderer.image { ctx in
+            ctx.cgContext.interpolationQuality = .none
+            img.draw(in: CGRect(origin: .zero, size: size))
+        }
+        return out.pngData()
+    }
+
+    /// A small (96 px) preview, decoded once per image id.
+    static func preview(id: UUID, data: Data) -> UIImage? {
+        let key = id.uuidString as NSString
+        if let cached = previews.object(forKey: key) { return cached }
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 96
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        let img = UIImage(cgImage: cg)
+        previews.setObject(img, forKey: key)
+        return img
     }
 }
 
 // MARK: - Ramp
 
 private struct RampControl: View {
-    @ObservedObject var model: NodeWorkspaceModel
-    let node: GraphNode
     let spec: ParamSpec
+    let stops: [RampStop]
+    let actions: ParamActions
 
     var body: some View {
-        let stops: [RampStop] = {
-            if case .ramp(let s) = node.value(spec.name) { return s }
-            return []
-        }()
         VStack(alignment: .leading, spacing: 4) {
             Text(spec.label)
             RampEditor(stops: stops) { newStops, final in
-                model.setParam(node.id, spec.name, .ramp(newStops), record: false)
-                if final { model.commit() } else { model.commitSoon() }
+                actions.set(.ramp(newStops), false)
+                if final { actions.commit() } else { actions.commitSoon() }
             }
         }
     }

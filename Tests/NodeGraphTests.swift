@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 import simd
 @testable import PixelPaint
 
@@ -228,9 +229,9 @@ final class NodeGraphTests: XCTestCase {
         XCTAssertEqual(inC.x, 300)
         XCTAssertEqual(inC.y, outC.y)
         let near = CGPoint(x: outC.x + 10, y: outC.y - 10)
-        XCTAssertEqual(NodeGeometry.socket(at: near, in: g, radius: NodeGeometry.socketHitRadius),
+        XCTAssertEqual(NodeGeometry.socket(at: near, in: g, scale: 1),
                        SocketRef(node: noise, socket: "Value", isInput: false))
-        XCTAssertNil(NodeGeometry.socket(at: CGPoint(x: outC.x + 40, y: outC.y), in: g, radius: 22))
+        XCTAssertNil(NodeGeometry.socket(at: CGPoint(x: outC.x + 40, y: outC.y), in: g, scale: 1))
         XCTAssertEqual(NodeGeometry.node(at: CGPoint(x: 350, y: 60), in: g), noise)
         XCTAssertNil(NodeGeometry.node(at: CGPoint(x: 290, y: 60), in: g))
         // Output has no thumbnail; its eight sockets are one row apart.
@@ -343,5 +344,127 @@ final class NodeGraphTests: XCTestCase {
         XCTAssertTrue(NodeLibrary.kinds(in: .math, matching: "noise", hasOutput: true).isEmpty)
         let all = NodeCategory.allCases.flatMap { NodeLibrary.kinds(in: $0, matching: "", hasOutput: false) }
         XCTAssertEqual(Set(all), Set(NodeKind.allCases))
+    }
+
+    // MARK: - Workspace fix round 1
+
+    func testLowZoomNodeMiddleHitsNodeNotSocket() throws {
+        var g = NodeGraph.empty()
+        let math = g.add(.math, at: SIMD2<Float>(400, 0))
+        let n = try XCTUnwrap(g.node(math))
+        let a = try XCTUnwrap(NodeGeometry.socketCenter(n, socket: "A", isInput: true))
+        let middle = CGPoint(x: 400 + NodeGeometry.width / 2, y: a.y)
+        XCTAssertNil(NodeGeometry.socket(at: middle, in: g, scale: 0.25))
+        XCTAssertEqual(NodeGeometry.node(at: middle, in: g), math)
+        // Near the edge still hits the socket.
+        XCTAssertEqual(NodeGeometry.socket(at: CGPoint(x: a.x + 20, y: a.y), in: g, scale: 0.25),
+                       SocketRef(node: math, socket: "A", isInput: true))
+        // At scale 1 the target is 44 pt across.
+        XCTAssertEqual(NodeGeometry.socketReach(scale: 1).across * 2, 44)
+    }
+
+    func testConnectedSockets() throws {
+        var g = NodeGraph.empty(); let out = g.outputNode!.id
+        let v = g.add(.value, at: .zero)
+        try g.connect(link(v, "Value", out, "Height"))
+        XCTAssertEqual(GraphEditing.connectedSockets(g), [SocketRef(node: v, socket: "Value", isInput: false),
+                                                          SocketRef(node: out, socket: "Height", isInput: true)])
+    }
+
+    /// A workspace on a node layer whose graph is Value -> Output.Height; canvas at scale 1, no offset.
+    private func workspace() throws -> (PaintDocument, NodeWorkspaceModel, UUID, UUID) {
+        let (doc, id) = try docWithNodeLayer()
+        var g = try XCTUnwrap(doc.activeMaterialObject.layers.find(id)?.nodeGraph)
+        let out = try XCTUnwrap(g.outputNode?.id)
+        let v = g.add(.value, at: SIMD2<Float>(-400, 0))
+        try g.connect(link(v, "Value", out, "Height"))
+        doc.setNodeGraph(g, layer: id, changed: [v], undoable: false)
+        doc.openNodeWorkspace(id)
+        let model = NodeWorkspaceModel(doc: doc, layerID: id)
+        model.transform = CanvasTransform(scale: 1, offset: .zero)
+        return (doc, model, id, v)
+    }
+
+    func testDetachedWireDroppedOnNothingIsOneUndoStep() throws {
+        let (doc, model, id, _) = try workspace()
+        let out = try XCTUnwrap(model.graph.outputNode)
+        let height = try XCTUnwrap(NodeGeometry.socketCenter(out, socket: "Height", isInput: true))
+        model.dragBegan(at: height)
+        model.dragChanged(to: CGPoint(x: -1000, y: -1000), translation: CGSize(width: -1000, height: -1000))
+        XCTAssertNotNil(model.canvas.liveWire)
+        model.dragEnded(at: CGPoint(x: -1000, y: -1000))
+        XCTAssertNil(model.canvas.liveWire)
+        XCTAssertNil(model.graph.link(into: out.id, socket: "Height"))
+        XCTAssertNil(doc.activeMaterialObject.layers.find(id)?.nodeGraph?.link(into: out.id, socket: "Height"))
+        model.undo()
+        XCTAssertNotNil(model.graph.link(into: out.id, socket: "Height"))
+        XCTAssertFalse(model.history.canUndo)
+        doc.closeNodeWorkspace()
+    }
+
+    func testNodeDragIsOneUndoStep() throws {
+        let (doc, model, id, v) = try workspace()
+        let start = try XCTUnwrap(model.graph.node(v)).position
+        let grab = CGPoint(x: CGFloat(start.x) + NodeGeometry.width / 2, y: CGFloat(start.y) + 10)
+        model.dragBegan(at: grab)
+        for k in 1...5 {
+            let d = CGFloat(k * 10)
+            model.dragChanged(to: CGPoint(x: grab.x + d, y: grab.y + d), translation: CGSize(width: d, height: d))
+        }
+        // While dragging, only the canvas moves the node.
+        XCTAssertEqual(model.graph.node(v)?.position, start)
+        XCTAssertEqual(model.canvas.movingNode?.position, start + SIMD2<Float>(50, 50))
+        model.dragEnded(at: CGPoint(x: grab.x + 50, y: grab.y + 50))
+        XCTAssertNil(model.canvas.movingNode)
+        XCTAssertEqual(model.graph.node(v)?.position, start + SIMD2<Float>(50, 50))
+        XCTAssertEqual(doc.activeMaterialObject.layers.find(id)?.nodeGraph?.node(v)?.position,
+                       start + SIMD2<Float>(50, 50))
+        model.undo()
+        XCTAssertEqual(model.graph.node(v)?.position, start)
+        XCTAssertFalse(model.history.canUndo)
+        doc.closeNodeWorkspace()
+    }
+
+    func testPendingColorChangeIsKeptBeforeUndo() throws {
+        let (doc, model, _, v) = try workspace()
+        model.setParam(v, "value", .float(0.9), record: false)
+        model.commitSoon()
+        model.undo()
+        // The pending change became its own step, which was undone; the earlier graph remains.
+        XCTAssertEqual(model.graph.node(v)?.value("value"), .float(0.5))
+        model.redo()
+        XCTAssertEqual(model.graph.node(v)?.value("value"), .float(0.9))
+        doc.closeNodeWorkspace()
+    }
+
+    func testOpeningAnotherLayerClosesTheFirstSession() throws {
+        let (doc, a) = try docWithNodeLayer()
+        doc.addNodeLayer(from: nil)
+        let b = try XCTUnwrap(doc.activeMaterialObject.activeLayerID)
+        doc.openNodeWorkspace(a)
+        var g = try XCTUnwrap(doc.activeMaterialObject.layers.find(a)?.nodeGraph)
+        g.add(.value, at: .zero)
+        doc.setNodeGraph(g, layer: a, changed: [], undoable: false)
+        doc.undo.clear()
+        doc.refreshUndoState()
+        doc.openNodeWorkspace(b)
+        XCTAssertEqual(doc.editingNodeLayer, b)
+        XCTAssertEqual(doc.nodes.openLayer, b)
+        XCTAssertTrue(doc.canUndo)
+        doc.closeNodeWorkspace()
+    }
+
+    func testImageImportDownscalesNearest() throws {
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 100, height: 50),
+                                               format: { let f = UIGraphicsImageRendererFormat(); f.scale = 1; return f }())
+        let src = renderer.pngData { ctx in
+            UIColor.red.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 100, height: 50))
+        }
+        let png = try XCTUnwrap(NodeImageImport.png(from: src, maxSide: 20))
+        let img = try XCTUnwrap(UIImage(data: png))
+        XCTAssertEqual(img.size.width * img.scale, 20)
+        XCTAssertEqual(img.size.height * img.scale, 10)
+        XCTAssertNil(NodeImageImport.png(from: Data([1, 2, 3]), maxSide: 20))
     }
 }

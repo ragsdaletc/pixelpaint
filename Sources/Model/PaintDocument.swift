@@ -504,6 +504,9 @@ final class PaintDocument: ObservableObject {
     /// Opens the full-screen node workspace for a node layer. Edits inside it use the
     /// workspace's own history; closing turns the whole session into one undo step.
     func openNodeWorkspace(_ layer: UUID) {
+        if editingNodeLayer == layer { return }
+        // Another layer's session ends first (its undo step is kept).
+        if editingNodeLayer != nil { closeNodeWorkspace() }
         guard let i = materials.firstIndex(where: { $0.layers.find(layer)?.isNodeLayer == true }) else { return }
         let m = materials[i]
         nodeOpenSnapshot = LayerSnapshot(material: i, layers: m.layers, activeLayerID: m.activeLayerID,
