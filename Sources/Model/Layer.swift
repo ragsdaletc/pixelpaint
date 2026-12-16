@@ -130,6 +130,8 @@ struct LayerNode: Identifiable {
     var fillMaterial: BrushMaterial?
     /// Set for an adjustment layer.
     var adjustment: Adjustment?
+    /// Set for a node layer: its pixels come from this graph. Keep last (memberwise init).
+    var nodeGraph: NodeGraph?
 
     func blend(for ch: Channel) -> ChannelBlend { channelBlend[ch] ?? .normal }
 
@@ -186,6 +188,7 @@ struct LayerNode: Identifiable {
         c.isExpanded = isExpanded
         c.fillMaterial = fillMaterial
         c.adjustment = adjustment
+        c.nodeGraph = nodeGraph?.withFreshIDs()
         return c
     }
 
