@@ -27,8 +27,17 @@ struct MaterialUniforms {
 }
 
 /// 3D view: PBR preview, finger camera (orbit / pan / pinch), Apple Pencil painting.
+/// As the node workspace's preview (`isPreview`) it only looks: its own camera, no painting,
+/// menus or undo gestures, and it can show a node's result instead (`overrideTexture`).
 final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     private let doc: PaintDocument
+    let isPreview: Bool
+    /// Drawn unlit on the material `overrideMaterial` instead of its composite (inspect a step).
+    var overrideTexture: MTLTexture?
+    var overrideMaterial = 0
+    /// What the override holds: 0 value, 1 vector, 2 color (`SocketType.gpuIndex`).
+    var overrideType: Int32 = 0
+    private let overridePipeline: MTLRenderPipelineState
     private let mainPipeline: MTLRenderPipelineState
     private let pickPipeline: MTLRenderPipelineState
     private let depthState: MTLDepthStencilState
@@ -57,11 +66,14 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private var strokeActive = false
     private var lastPoint: CGPoint?
 
-    init(doc: PaintDocument) {
+    init(doc: PaintDocument, preview: Bool = false) {
         self.doc = doc
+        isPreview = preview
         let gpu = GPU.shared
         mainPipeline = gpu.makePipeline(vertex: "mesh_vertex", fragment: "mesh_fragment",
                                         colorFormats: [.bgra8Unorm], depth: .depth32Float)
+        overridePipeline = gpu.makePipeline(vertex: "mesh_vertex", fragment: "mesh_override_fragment",
+                                            colorFormats: [.bgra8Unorm], depth: .depth32Float)
         pickPipeline = gpu.makePipeline(vertex: "mesh_vertex", fragment: "pick_fragment",
                                         colorFormats: [.rgba32Float, .rgba32Float], depth: .depth32Float)
         let dd = MTLDepthStencilDescriptor()
@@ -115,6 +127,16 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         addGestureRecognizer(pan)
         addGestureRecognizer(pinch)
 
+        // One-finger double-tap reframes (on empty space in the 3D view).
+        let fitTap = UITapGestureRecognizer(target: self, action: #selector(handleFitTap(_:)))
+        fitTap.numberOfTapsRequired = 2
+        fitTap.numberOfTouchesRequired = 1
+        fitTap.allowedTouchTypes = fingers
+        addGestureRecognizer(fitTap)
+
+        // The preview only looks: the rest belongs to the main 3D view.
+        if preview { return }
+
         let undoTap = UITapGestureRecognizer(target: self, action: #selector(handleUndoTap))
         undoTap.numberOfTouchesRequired = 2
         undoTap.allowedTouchTypes = fingers
@@ -125,13 +147,6 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         redoTap.delegate = self
         addGestureRecognizer(undoTap)
         addGestureRecognizer(redoTap)
-
-        // One-finger double-tap reframes (on empty space in the 3D view).
-        let fitTap = UITapGestureRecognizer(target: self, action: #selector(handleFitTap(_:)))
-        fitTap.numberOfTapsRequired = 2
-        fitTap.numberOfTouchesRequired = 1
-        fitTap.allowedTouchTypes = fingers
-        addGestureRecognizer(fitTap)
 
         let hover = UIHoverGestureRecognizer(target: self, action: #selector(handleHover(_:)))
         addGestureRecognizer(hover)
@@ -154,13 +169,14 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     /// While moving the stencil, finger gestures move/scale it instead of the camera.
     private var movingStencil: Stencil? {
-        guard doc.stencilEditing, doc.stencilVisible, let s = doc.stencil else { return nil }
+        guard !isPreview, doc.stencilEditing, doc.stencilVisible, let s = doc.stencil else { return nil }
         return s
     }
 
     @objc private func handleFitTap(_ g: UITapGestureRecognizer) {
         let hits = pick(at: g.location(in: self))
-        if hits == nil { doc.requestFrame() }
+        guard hits == nil else { return }
+        if isPreview { frameModel() } else { doc.requestFrame() }
     }
 
     @objc private func handleHover(_ g: UIHoverGestureRecognizer) {
@@ -314,11 +330,13 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         }
     }
 
-    private func encodeMesh(_ enc: MTLRenderCommandEncoder, pipeline: MTLRenderPipelineState) {
+    private func encodeMesh(_ enc: MTLRenderCommandEncoder, pipeline: MTLRenderPipelineState,
+                            override: MTLTexture? = nil) {
         guard let vb = doc.vertexBuffer, let ib = doc.indexBuffer else { return }
         let light = simd_normalize(SIMD3<Float>(0.45, 0.8, 0.4))
+        let typeIndex = Float(overrideType)
         var frame = FrameUniforms(viewProj: viewProjection(), cameraPos: SIMD4(eye, 1),
-                                  lightDir: SIMD4(light, 0), params: .zero)
+                                  lightDir: SIMD4(light, 0), params: SIMD4<Float>(typeIndex, 0, 0, 0))
         enc.setRenderPipelineState(pipeline)
         enc.setDepthStencilState(depthState)
         enc.setCullMode(.none)
@@ -327,6 +345,14 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         enc.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
         for sub in doc.mesh.submeshes where sub.indexCount > 0 && sub.materialIndex < doc.materials.count
             && !doc.hiddenMaterials.contains(sub.materialIndex) {
+            if let override, sub.materialIndex == overrideMaterial {
+                enc.setRenderPipelineState(overridePipeline)
+                enc.setFragmentTexture(override, index: 0)
+                enc.drawIndexedPrimitives(type: .triangle, indexCount: sub.indexCount, indexType: .uint32,
+                                          indexBuffer: ib, indexBufferOffset: sub.indexStart * 4)
+                enc.setRenderPipelineState(pipeline)
+                continue
+            }
             let m = doc.materials[sub.materialIndex]
             var mu = MaterialUniforms(material: m, index: sub.materialIndex, viewMode: doc.viewMode)
             enc.setFragmentBytes(&mu, length: MemoryLayout<MaterialUniforms>.stride, index: 2)
@@ -345,7 +371,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     }
 
     func draw(in view: MTKView) {
-        doc.viewportSize = bounds.size
+        if !isPreview { doc.viewportSize = bounds.size }
         if doc.meshRevision != seenMeshRevision || doc.frameRequest != seenFrameRequest {
             seenMeshRevision = doc.meshRevision
             seenFrameRequest = doc.frameRequest
@@ -359,13 +385,26 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             commands.commit()
             return
         }
-        encodeMesh(enc, pipeline: mainPipeline)
-        if !doc.hoverPreview.isEmpty { encodeHover(enc) }
+        if isPreview { updateOverride() }
+        encodeMesh(enc, pipeline: mainPipeline, override: overrideTexture)
+        if !isPreview && !doc.hoverPreview.isEmpty { encodeHover(enc) }
         if doc.show3DWire { encodeWireframe(enc) }
-        if doc.stencilVisible, let s = doc.stencil, let tex = s.texture { encodeStencil(enc, s, tex) }
+        if !isPreview, doc.stencilVisible, let s = doc.stencil, let tex = s.texture { encodeStencil(enc, s, tex) }
         enc.endEncoding()
         commands.present(drawable)
         commands.commit()
+    }
+
+    /// The preview follows the inspected node (only if it lives on this view's GPU).
+    private func updateOverride() {
+        guard let inspect = doc.inspectedNodeTexture(),
+              (inspect.texture.device as AnyObject) === (GPU.shared.device as AnyObject) else {
+            overrideTexture = nil
+            return
+        }
+        overrideTexture = inspect.texture
+        overrideMaterial = inspect.material
+        overrideType = inspect.type.gpuIndex
     }
 
     private func encodeWireframe(_ enc: MTLRenderCommandEncoder) {
@@ -516,6 +555,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     // MARK: Apple Pencil
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if isPreview { return }
         for touch in touches where touch.type == .pencil {
             doc.lastPencilPoint = touch.location(in: nil)
             clearHover()

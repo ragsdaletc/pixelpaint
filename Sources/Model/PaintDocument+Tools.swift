@@ -241,6 +241,59 @@ extension PaintDocument {
         requestRedraw()
     }
 
+    /// Starts an exposed-parameter slider drag: its first change becomes one undo step.
+    func beginExposedParamDrag() {
+        exposedDragEnd?.cancel()
+        exposedDragEnd = nil
+        exposedDragLayer = nil
+    }
+
+    /// Ends the drag; the next change starts a new undo step.
+    func endExposedParamDrag() {
+        exposedDragEnd?.cancel()
+        exposedDragEnd = nil
+        exposedDragLayer = nil
+    }
+
+    /// Ends the drag shortly after the last change (controls with no end, like color wells).
+    func endExposedParamDragSoon() {
+        exposedDragEnd?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.endExposedParamDrag() }
+        exposedDragEnd = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+    }
+
+    /// Changes an exposed parameter from the layer settings. `live` changes are part of a
+    /// drag (one undo step, taken at its first change); others are an undo step each.
+    func setExposedParam(layer: UUID, node: UUID, param: String, _ value: NodeValue, live: Bool) {
+        guard let graph = materials.lazy.compactMap({ $0.layers.find(layer)?.nodeGraph }).first else { return }
+        let g = GraphEditing.setParam(graph, node: node, param: param, value)
+        guard g != graph else { return }
+        if live {
+            exposedDragEnd?.cancel()
+            exposedDragEnd = nil
+            let first = exposedDragLayer != layer
+            exposedDragLayer = layer
+            setNodeGraph(g, layer: layer, changed: [node], undoable: first)
+        } else {
+            endExposedParamDrag()
+            setNodeGraph(g, layer: layer, changed: [node], undoable: true)
+        }
+    }
+
+    /// Saves a graph as a user preset ("My presets").
+    func saveNodePreset(named name: String, graph: NodeGraph) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let preset = NodePreset(id: UUID(), name: trimmed, graph: graph, builtIn: false)
+        do {
+            try NodePresetStore.save(preset)
+            flash("Saved preset \u{201C}\(trimmed)\u{201D}.")
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     // MARK: UVs and texel density
 
     /// Replaces the model's UVs with packed box projection. Existing paint stays in the

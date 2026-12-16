@@ -134,6 +134,24 @@ fragment float4 mesh_fragment(MeshOut in [[stage_in]],
     return float4(pow(c, float3(1.0 / 2.2)), 1.0);
 }
 
+// Inspect a step: a node's result shown unlit, nearest. type: 0 value (broadcast to gray),
+// 1 vector, 2 color (straight alpha, over dark gray).
+static float3 inspectColor(texture2d<float> tex, float2 uv, int type) {
+    uint2 size = uint2(tex.get_width(), tex.get_height());
+    uint2 q = min(uint2(clamp(uv, 0.0, 1.0) * float2(size)), size - uint2(1));
+    float4 v = tex.read(q);
+    if (type == 0) { return float3(clamp(v.x, 0.0, 1.0)); }
+    if (type == 1) { return clamp(v.xyz, 0.0, 1.0); }
+    return mix(float3(0.2), clamp(v.rgb, 0.0, 1.0), clamp(v.a, 0.0, 1.0));
+}
+
+// frame.params.x: the node output's type.
+fragment float4 mesh_override_fragment(MeshOut in [[stage_in]],
+                                       texture2d<float> tex [[texture(0)]],
+                                       constant FrameUniforms& frame [[buffer(1)]]) {
+    return float4(inspectColor(tex, in.uv, int(frame.params.x + 0.5)), 1.0);
+}
+
 // Picking: UV + material index in target 0, world position in target 1.
 struct PickOut {
     float4 a [[color(0)]];
@@ -175,6 +193,13 @@ fragment float4 uv_quad_fragment(UVOut in [[stage_in]],
     float4 t = tex.sample(pixelSampler, in.uv);
     if (u.viewSize.z > 0.5) { return float4(t.rgb, 1.0); }
     return float4(u.fill.rgb * (1.0 - t.a) + t.rgb, 1.0);
+}
+
+// UV view of an inspected node. u.fill.x: the node output's type.
+fragment float4 uv_override_fragment(UVOut in [[stage_in]],
+                                     texture2d<float> tex [[texture(0)]],
+                                     constant UVUniforms& u [[buffer(0)]]) {
+    return float4(inspectColor(tex, in.uv, int(u.fill.x + 0.5)), 1.0);
 }
 
 struct LineOut {

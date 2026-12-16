@@ -110,52 +110,52 @@ struct NodeCard: View {
 
     // MARK: Value unpacking
 
-    private static func float(_ v: NodeValue) -> Float {
+    static func float(_ v: NodeValue) -> Float {
         if case .float(let f) = v { return f }
         return 0
     }
 
-    private static func int(_ v: NodeValue) -> Int {
+    static func int(_ v: NodeValue) -> Int {
         if case .int(let i) = v { return i }
         return 0
     }
 
-    private static func bool(_ v: NodeValue) -> Bool {
+    static func bool(_ v: NodeValue) -> Bool {
         if case .bool(let b) = v { return b }
         return false
     }
 
-    private static func option(_ v: NodeValue, _ spec: ParamSpec) -> String {
+    static func option(_ v: NodeValue, _ spec: ParamSpec) -> String {
         if case .option(let s) = v { return s }
         return spec.options.first ?? ""
     }
 
-    private static func color(_ v: NodeValue) -> SIMD4<Float> {
+    static func color(_ v: NodeValue) -> SIMD4<Float> {
         if case .color(let c) = v { return c }
         return SIMD4<Float>(0.5, 0.5, 0.5, 1)
     }
 
-    private static func vector(_ v: NodeValue) -> SIMD3<Float> {
+    static func vector(_ v: NodeValue) -> SIMD3<Float> {
         if case .vector(let x) = v { return x }
         return .zero
     }
 
-    private static func ramp(_ v: NodeValue) -> [RampStop] {
+    static func ramp(_ v: NodeValue) -> [RampStop] {
         if case .ramp(let s) = v { return s }
         return []
     }
 
-    private static func layer(_ v: NodeValue) -> UUID? {
+    static func layer(_ v: NodeValue) -> UUID? {
         if case .layer(let id) = v { return id }
         return nil
     }
 
-    private static func palette(_ v: NodeValue) -> PaletteCopy? {
+    static func palette(_ v: NodeValue) -> PaletteCopy? {
         if case .palette(let p) = v { return p }
         return nil
     }
 
-    private static func image(_ v: NodeValue) -> UUID? {
+    static func image(_ v: NodeValue) -> UUID? {
         if case .image(let id) = v { return id }
         return nil
     }
@@ -175,7 +175,7 @@ private struct ExposeStar: View {
     }
 }
 
-private struct FloatControl: View {
+struct FloatControl: View {
     let spec: ParamSpec
     let value: Float
     let actions: ParamActions
@@ -209,7 +209,7 @@ private struct FloatControl: View {
     }
 }
 
-private struct IntControl: View {
+struct IntControl: View {
     let spec: ParamSpec
     let value: Int
     let actions: ParamActions
@@ -242,7 +242,7 @@ private struct IntControl: View {
     }
 }
 
-private struct BoolControl: View {
+struct BoolControl: View {
     let spec: ParamSpec
     let value: Bool
     let actions: ParamActions
@@ -253,7 +253,7 @@ private struct BoolControl: View {
     }
 }
 
-private struct ColorControl: View {
+struct ColorControl: View {
     let spec: ParamSpec
     let value: SIMD4<Float>
     let actions: ParamActions
@@ -269,7 +269,7 @@ private struct ColorControl: View {
     }
 }
 
-private struct OptionControl: View {
+struct OptionControl: View {
     let spec: ParamSpec
     let value: String
     let actions: ParamActions
@@ -299,7 +299,7 @@ private struct OptionControl: View {
     }
 }
 
-private struct VectorControl: View {
+struct VectorControl: View {
     let spec: ParamSpec
     let value: SIMD3<Float>
     let actions: ParamActions
@@ -332,7 +332,7 @@ private struct VectorControl: View {
     }
 }
 
-private struct LayerControl: View {
+struct LayerControl: View {
     let spec: ParamSpec
     let value: UUID?
     let rows: [LayerRowItem]
@@ -361,7 +361,7 @@ private struct LayerControl: View {
     }
 }
 
-private struct PaletteControl: View {
+struct PaletteControl: View {
     let spec: ParamSpec
     let value: PaletteCopy?
     let palettes: [Palette]
@@ -472,7 +472,7 @@ enum NodeImageImport {
 
 // MARK: - Ramp
 
-private struct RampControl: View {
+struct RampControl: View {
     let spec: ParamSpec
     let stops: [RampStop]
     let actions: ParamActions

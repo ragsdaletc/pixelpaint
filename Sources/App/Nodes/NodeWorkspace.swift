@@ -11,6 +11,8 @@ final class CanvasState: ObservableObject {
     /// The node being dragged and where it is now (the graph changes on drop).
     @Published var movingNode: (id: UUID, position: SIMD2<Float>)?
     @Published var thumbnails: [UUID: CGImage] = [:]
+    /// The node whose result the preview shows (inspect a step).
+    @Published var inspected: UUID?
 }
 
 /// State of one open node workspace: the graph being edited, its own undo history and the
@@ -73,7 +75,8 @@ final class NodeWorkspaceModel: ObservableObject {
         return (Self.allRows(m.layers, depth: 0), NodeDependencies.readable(for: layerID, in: m.layers))
     }
 
-    private static func allRows(_ tree: [LayerNode], depth: Int) -> [LayerRowItem] {
+    /// Every layer of a tree as rows (collapsed groups' children included).
+    static func allRows(_ tree: [LayerNode], depth: Int) -> [LayerRowItem] {
         var out: [LayerRowItem] = []
         for n in tree {
             out.append(LayerRowItem(node: n, depth: depth))
@@ -157,6 +160,7 @@ final class NodeWorkspaceModel: ObservableObject {
         guard g != graph else { return }
         apply(g, changed: [])
         if let s = selection, g.node(s) == nil { selection = nil }
+        syncInspect()
     }
 
     func undo() {
@@ -176,6 +180,7 @@ final class NodeWorkspaceModel: ObservableObject {
         graph = g
         doc?.setNodeGraph(g, layer: layerID, changed: [], undoable: false)
         if let s = selection, g.node(s) == nil { selection = nil }
+        syncInspect()
     }
 
     // MARK: Thumbnails
@@ -213,6 +218,22 @@ final class NodeWorkspaceModel: ObservableObject {
         menu = nil
         let gp = transform.toGraph(p)
         selection = NodeGeometry.node(at: gp, in: graph)
+        // A thumbnail also toggles showing that node's result in the preview.
+        if let id = NodeGeometry.thumbnail(at: gp, in: graph) {
+            doc?.toggleNodeInspect(layer: layerID, node: id)
+            syncInspect()
+        }
+    }
+
+    /// Mirrors the document's inspected node onto the canvas (dropped if the node is gone).
+    func syncInspect() {
+        var id: UUID?
+        if let i = doc?.nodeInspect, i.layer == layerID { id = i.node }
+        if let current = id, graph.node(current) == nil {
+            doc?.toggleNodeInspect(layer: layerID, node: current)
+            id = nil
+        }
+        if canvas.inspected != id { canvas.inspected = id }
     }
 
     /// Double-tap on empty space fits the graph.
@@ -336,7 +357,7 @@ struct NodeWorkspace: View {
                         libraryPoint = point
                         showLibrary = true
                     })
-                    if previewVisible { previewWindow }
+                    if previewVisible { previewWindow(in: geo.size) }
                     if let id = model.selection, model.graph.node(id) != nil, model.menu == nil {
                         NodeCard(model: model, nodeID: id)
                             .frame(width: 320)
@@ -358,7 +379,10 @@ struct NodeWorkspace: View {
         .background(Color(uiColor: .systemBackground))
         .overlay(alignment: .top) { toast }
         .background(shortcuts)
-        .onAppear { model.refreshThumbnails() }
+        .onAppear {
+            model.refreshThumbnails()
+            model.syncInspect()
+        }
         .onChange(of: doc.nodeThumbnailRevision) { _, _ in model.refreshThumbnails() }
         .sheet(isPresented: $showLibrary) {
             NodeLibrary(hasOutput: model.graph.outputNode != nil) { kind in
@@ -429,9 +453,9 @@ struct NodeWorkspace: View {
         .background(.bar)
     }
 
-    /// Where the floating model preview sits (built in the preview task); nothing yet.
-    @ViewBuilder private var previewWindow: some View {
-        EmptyView()
+    /// The floating live preview of the model (or UV layout).
+    private func previewWindow(in size: CGSize) -> some View {
+        NodePreviewWindow(doc: doc, container: size)
     }
 
     private var toast: some View {
@@ -467,14 +491,6 @@ struct NodeWorkspace: View {
     }
 
     private func savePreset() {
-        let name = presetName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
-        let preset = NodePreset(id: UUID(), name: name, graph: model.graph, builtIn: false)
-        do {
-            try NodePresetStore.save(preset)
-            doc.flash("Saved preset \u{201C}\(name)\u{201D}.")
-        } catch {
-            doc.errorMessage = error.localizedDescription
-        }
+        doc.saveNodePreset(named: presetName, graph: model.graph)
     }
 }

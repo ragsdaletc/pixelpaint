@@ -36,6 +36,17 @@ enum LayerThumbnail {
         return ui
     }
 
+    /// The badge on a layer row's thumbnail: none, a node layer, or a node layer with an
+    /// input that is unassigned or points at nothing (orange).
+    enum NodeBadge: Equatable {
+        case hidden, node, warning
+    }
+
+    static func nodeBadge(for node: LayerNode, in layers: [LayerNode]) -> NodeBadge {
+        guard node.isNodeLayer, let graph = node.nodeGraph else { return .hidden }
+        return NodeDependencies.unresolvedInputs(graph, in: layers).isEmpty ? .node : .warning
+    }
+
     /// A flat swatch of a value (base row, fill layers).
     static func swatch(_ c: SIMD4<Float>) -> Color {
         Color(red: Double(c.x), green: Double(c.y), blue: Double(c.z))

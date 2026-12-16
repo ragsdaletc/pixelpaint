@@ -142,6 +142,22 @@ enum NodeGeometry {
         graph.nodes.last { rect($0).contains(p) }?.id
     }
 
+    /// The 48 pt thumbnail square, centered in its block under the header (nil for Output).
+    static func thumbnailRect(_ node: GraphNode) -> CGRect? {
+        guard hasThumbnail(node.kind) else { return nil }
+        let side: CGFloat = 48
+        let x = CGFloat(node.position.x) + (width - side) / 2
+        let y = CGFloat(node.position.y) + header + (thumbBlock - side) / 2
+        return CGRect(x: x, y: y, width: side, height: side)
+    }
+
+    /// The node whose thumbnail is under `p`, if that node is the topmost there.
+    static func thumbnail(at p: CGPoint, in graph: NodeGraph) -> UUID? {
+        guard let id = node(at: p, in: graph), let n = graph.node(id),
+              let r = thumbnailRect(n), r.contains(p) else { return nil }
+        return id
+    }
+
     /// Bounds of every node, or nil for an empty graph.
     static func bounds(_ graph: NodeGraph) -> CGRect? {
         var r: CGRect?

@@ -35,7 +35,8 @@ struct GraphCanvas: View {
                 ForEach(graph.nodes) { node in
                     NodeView(node: node, connected: Self.connectedNames(node.id, connected),
                              thumbnail: canvas.thumbnails[node.id],
-                             selected: model.selection == node.id, unresolved: unresolved.contains(node.id))
+                             selected: model.selection == node.id, unresolved: unresolved.contains(node.id),
+                             inspected: canvas.inspected == node.id)
                         .scaleEffect(t.scale, anchor: .topLeading)
                         .offset(x: CGFloat(node.position.x) * t.scale + t.offset.x,
                                 y: CGFloat(node.position.y) * t.scale + t.offset.y)
@@ -167,6 +168,8 @@ private struct NodeView: View {
     let thumbnail: CGImage?
     let selected: Bool
     let unresolved: Bool
+    /// The preview shows this node's result.
+    let inspected: Bool
 
     var body: some View {
         let spec = node.kind.spec
@@ -219,6 +222,17 @@ private struct NodeView: View {
         }
         .frame(width: 48, height: 48)
         .clipShape(RoundedRectangle(cornerRadius: 4))
+        .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.accentColor, lineWidth: inspected ? 3 : 0))
+        .overlay(alignment: .topTrailing) {
+            if inspected {
+                Image(systemName: "eye.fill")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(3)
+                    .background(Color.accentColor, in: Circle())
+                    .offset(x: 6, y: -6)
+            }
+        }
     }
 
     private func socketRow(_ s: SocketSpec, index: Int, isInput: Bool) -> some View {

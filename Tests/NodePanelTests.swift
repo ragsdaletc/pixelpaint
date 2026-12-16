@@ -1,0 +1,161 @@
+import XCTest
+import Foundation
+import CoreGraphics
+@testable import PixelPaint
+
+final class NodePanelTests: XCTestCase {
+    // MARK: - Exposed parameters
+
+    /// A document with one node layer whose graph has a Value node with "value" exposed.
+    private func docWithExposedValue() throws -> (PaintDocument, UUID, UUID) {
+        let doc = PaintDocument()
+        doc.addNodeLayer(from: nil)
+        let layer = try XCTUnwrap(doc.activeMaterialObject.activeLayerID)
+        var g = try XCTUnwrap(doc.activeMaterialObject.layers.find(layer)?.nodeGraph)
+        let v = g.add(.value, at: .zero)
+        g = GraphEditing.toggleExposed(g, node: v, param: "value")
+        doc.setNodeGraph(g, layer: layer, changed: [v], undoable: false)
+        doc.undo.clear()
+        doc.refreshUndoState()
+        return (doc, layer, v)
+    }
+
+    private func value(_ doc: PaintDocument, _ layer: UUID, _ node: UUID) -> NodeValue? {
+        doc.activeMaterialObject.layers.find(layer)?.nodeGraph?.node(node)?.value("value")
+    }
+
+    func testExposedParamDragIsOneUndoStep() throws {
+        let (doc, layer, v) = try docWithExposedValue()
+        let original = value(doc, layer, v)
+        doc.beginExposedParamDrag()
+        doc.setExposedParam(layer: layer, node: v, param: "value", .float(0.1), live: true)
+        doc.setExposedParam(layer: layer, node: v, param: "value", .float(0.2), live: true)
+        doc.setExposedParam(layer: layer, node: v, param: "value", .float(0.3), live: true)
+        doc.endExposedParamDrag()
+        XCTAssertEqual(value(doc, layer, v), .float(0.3))
+        XCTAssertTrue(doc.canUndo)
+        doc.performUndo()
+        XCTAssertEqual(value(doc, layer, v), original)
+        XCTAssertFalse(doc.canUndo)
+    }
+
+    func testDiscreteExposedEditsAreOneStepEach() throws {
+        let (doc, layer, v) = try docWithExposedValue()
+        doc.setExposedParam(layer: layer, node: v, param: "value", .float(0.1), live: false)
+        doc.setExposedParam(layer: layer, node: v, param: "value", .float(0.2), live: false)
+        doc.performUndo()
+        XCTAssertEqual(value(doc, layer, v), .float(0.1))
+        XCTAssertTrue(doc.canUndo)
+    }
+
+    func testExposedEntriesFollowGraphOrderWithLabels() throws {
+        var g = NodeGraph.empty()
+        let noise = g.add(.noise, at: .zero)
+        let col = g.add(.color, at: .zero)
+        g = GraphEditing.toggleExposed(g, node: col, param: "color")
+        g = GraphEditing.toggleExposed(g, node: noise, param: "scale")
+        let entries = ExposedParams.entries(g)
+        XCTAssertEqual(entries.map { $0.key }, [GraphEditing.exposedKey(node: noise, param: "scale"),
+                                                GraphEditing.exposedKey(node: col, param: "color")])
+        let first = try XCTUnwrap(entries.first)
+        XCTAssertEqual(first.node, noise)
+        XCTAssertEqual(first.param, "scale")
+        let scaleLabel = try XCTUnwrap(NodeKind.noise.spec.params.first { $0.name == "scale" }?.label)
+        XCTAssertEqual(first.label, NodeKind.noise.spec.label + " \u{00B7} " + scaleLabel)
+        XCTAssertEqual(first.value, g.node(noise)?.value("scale"))
+    }
+
+    func testExposedEntriesSkipStaleKeys() {
+        var g = NodeGraph.empty()
+        let noise = g.add(.noise, at: .zero)
+        let i = g.nodes.firstIndex { $0.id == noise }!
+        g.nodes[i].exposed.insert(GraphEditing.exposedKey(node: noise, param: "noSuchParam"))
+        g.nodes[i].exposed.insert(GraphEditing.exposedKey(node: UUID(), param: "scale"))
+        g.nodes[i].exposed.insert("garbage")
+        XCTAssertTrue(ExposedParams.entries(g).isEmpty)
+        XCTAssertNil(ExposedParams.parseKey("garbage"))
+        XCTAssertEqual(ExposedParams.parseKey(GraphEditing.exposedKey(node: noise, param: "scale"))?.param, "scale")
+    }
+
+    // MARK: - Inspect a step
+
+    func testInspectToggles() {
+        let layer = UUID(), a = UUID(), b = UUID()
+        let first = NodeInspect.toggled(nil, layer: layer, node: a)
+        XCTAssertEqual(first, NodeInspect(layer: layer, node: a))
+        XCTAssertEqual(NodeInspect.toggled(first, layer: layer, node: b), NodeInspect(layer: layer, node: b))
+        XCTAssertNil(NodeInspect.toggled(first, layer: layer, node: a))
+    }
+
+    func testClosingWorkspaceClearsInspect() throws {
+        let (doc, layer, v) = try docWithExposedValue()
+        doc.openNodeWorkspace(layer)
+        doc.toggleNodeInspect(layer: layer, node: v)
+        XCTAssertEqual(doc.nodeInspect, NodeInspect(layer: layer, node: v))
+        doc.closeNodeWorkspace()
+        XCTAssertNil(doc.nodeInspect)
+    }
+
+    // MARK: - Preview window placement
+
+    func testPreviewDefaultsToBottomRightAt30Percent() {
+        let container = CGSize(width: 1000, height: 700)
+        let f = PreviewPlacement.frame(nil, in: container)
+        XCTAssertEqual(f.width, 300, accuracy: 0.5)
+        XCTAssertEqual(f.maxX, container.width - PreviewPlacement.margin, accuracy: 0.5)
+        XCTAssertEqual(f.maxY, container.height - PreviewPlacement.margin, accuracy: 0.5)
+    }
+
+    func testPreviewMoveStaysInside() {
+        let container = CGSize(width: 1000, height: 700)
+        let f = PreviewPlacement.frame(nil, in: container)
+        let far = PreviewPlacement.moved(f, by: CGSize(width: 5000, height: -5000), in: container)
+        XCTAssertEqual(far.maxX, container.width - PreviewPlacement.margin, accuracy: 0.5)
+        XCTAssertEqual(far.minY, PreviewPlacement.margin, accuracy: 0.5)
+        XCTAssertEqual(far.size, f.size)
+    }
+
+    func testPreviewResizeKeepsBottomRightAndClamps() {
+        let container = CGSize(width: 1000, height: 700)
+        let f = PreviewPlacement.frame(nil, in: container)
+        let small = PreviewPlacement.resized(f, by: CGSize(width: 5000, height: 5000), in: container)
+        XCTAssertEqual(small.width, PreviewPlacement.minSize.width, accuracy: 0.5)
+        XCTAssertEqual(small.height, PreviewPlacement.minSize.height, accuracy: 0.5)
+        XCTAssertEqual(small.maxX, f.maxX, accuracy: 0.5)
+        XCTAssertEqual(small.maxY, f.maxY, accuracy: 0.5)
+        let big = PreviewPlacement.resized(f, by: CGSize(width: -5000, height: -5000), in: container)
+        XCTAssertGreaterThanOrEqual(big.minX, PreviewPlacement.margin - 0.5)
+        XCTAssertGreaterThanOrEqual(big.minY, PreviewPlacement.margin - 0.5)
+    }
+
+    func testPreviewPlacementRoundTrips() throws {
+        let container = CGSize(width: 1000, height: 700)
+        let f = CGRect(x: 100, y: 80, width: 400, height: 300)
+        let stored = PreviewPlacement.encode(f, in: container)
+        let p = try XCTUnwrap(PreviewPlacement.decode(stored))
+        let back = PreviewPlacement.frame(p, in: container)
+        XCTAssertEqual(back.minX, 100, accuracy: 0.5)
+        XCTAssertEqual(back.minY, 80, accuracy: 0.5)
+        XCTAssertEqual(back.width, 400, accuracy: 0.5)
+        XCTAssertEqual(back.height, 300, accuracy: 0.5)
+        XCTAssertNil(PreviewPlacement.decode(""))
+        XCTAssertNil(PreviewPlacement.decode("nonsense"))
+        // A smaller screen (rotation) keeps it inside.
+        let narrow = PreviewPlacement.frame(p, in: CGSize(width: 400, height: 700))
+        XCTAssertLessThanOrEqual(narrow.maxX, 400 - PreviewPlacement.margin + 0.5)
+    }
+
+    // MARK: - Layers panel badge
+
+    func testNodeBadge() throws {
+        let paint = LayerNode.paint(name: "P", width: 4, height: 4)
+        let plain = LayerNode.nodeLayer(name: "N", graph: NodeGraph.empty(), width: 4, height: 4)
+        var g = NodeGraph.empty()
+        _ = g.add(.layerInput, at: .zero)
+        let missing = LayerNode.nodeLayer(name: "M", graph: g, width: 4, height: 4)
+        let tree = [missing, plain, paint]
+        XCTAssertEqual(LayerThumbnail.nodeBadge(for: paint, in: tree), .hidden)
+        XCTAssertEqual(LayerThumbnail.nodeBadge(for: plain, in: tree), .node)
+        XCTAssertEqual(LayerThumbnail.nodeBadge(for: missing, in: tree), .warning)
+    }
+}

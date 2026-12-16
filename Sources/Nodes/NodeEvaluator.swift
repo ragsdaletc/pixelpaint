@@ -534,6 +534,11 @@ final class NodeEvaluator {
         blit.endEncoding()
     }
 
+    /// A node's first output from the last run that produced it (full size), or nil.
+    func resultTexture(for id: UUID) -> MTLTexture? {
+        results[SocketKey(node: id, socket: 0)]
+    }
+
     /// A 48x48 nearest-downsampled picture of a node's first output, from the last
     /// evaluation that ran it (valid once that command buffer has completed).
     func thumbnail(for id: UUID) -> CGImage? {

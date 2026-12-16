@@ -223,14 +223,17 @@ private struct UVPane: View {
     }
 }
 
+/// The 3D view; `preview` makes the look-only copy in the node workspace's preview window.
 struct ViewportRepresentable: UIViewRepresentable {
     let doc: PaintDocument
-    func makeUIView(context: Context) -> ViewportView { ViewportView(doc: doc) }
+    var preview = false
+    func makeUIView(context: Context) -> ViewportView { ViewportView(doc: doc, preview: preview) }
     func updateUIView(_ uiView: ViewportView, context: Context) { uiView.setNeedsDisplay() }
 }
 
 struct UVRepresentable: UIViewRepresentable {
     let doc: PaintDocument
-    func makeUIView(context: Context) -> UVView { UVView(doc: doc) }
+    var preview = false
+    func makeUIView(context: Context) -> UVView { UVView(doc: doc, preview: preview) }
     func updateUIView(_ uiView: UVView, context: Context) { uiView.setNeedsDisplay() }
 }

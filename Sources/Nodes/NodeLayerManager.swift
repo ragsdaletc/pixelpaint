@@ -402,6 +402,11 @@ final class NodeLayerManager {
         return evaluators[id]?.evaluator.thumbnail(for: node)
     }
 
+    /// A node's first-output texture in a layer's evaluator (inspect a step), if it has run.
+    func resultTexture(layer: UUID, node: UUID) -> MTLTexture? {
+        evaluators[layer]?.evaluator.resultTexture(for: node)
+    }
+
     /// Node layers are waiting to evaluate or for results (export may be out of date).
     /// Layers held back inside hidden groups don't count.
     var hasPendingWork: Bool {

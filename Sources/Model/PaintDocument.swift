@@ -148,6 +148,12 @@ final class PaintDocument: ObservableObject {
     private(set) var nodeOpenSnapshot: LayerSnapshot?
     /// Bumped when the open node layer finishes an evaluation (its thumbnails are fresh).
     @Published private(set) var nodeThumbnailRevision = 0
+    /// The node whose result the workspace preview shows instead of the layer's (inspect a step).
+    private(set) var nodeInspect: NodeInspect?
+    /// The node layer whose exposed parameter is being dragged (its undo step is taken).
+    var exposedDragLayer: UUID?
+    /// Ends a drag that has no end event (color wells) shortly after its last change.
+    var exposedDragEnd: DispatchWorkItem?
     /// A brush stroke (or shape) is being drawn; node layers update at a reduced rate.
     @Published private(set) var strokeInProgress = false
     private(set) lazy var painter = Painter(doc: self)
@@ -514,6 +520,7 @@ final class PaintDocument: ObservableObject {
         floating = nil
         radialAt = nil
         editingNodeLayer = layer
+        nodeInspect = nil
         nodes.setOpenLayer(layer)
     }
 
@@ -523,6 +530,7 @@ final class PaintDocument: ObservableObject {
         let snap = nodeOpenSnapshot
         nodeOpenSnapshot = nil
         editingNodeLayer = nil
+        nodeInspect = nil
         nodes.setOpenLayer(nil)
         guard let snap, snap.material < materials.count else { return }
         let m = materials[snap.material]
@@ -542,6 +550,23 @@ final class PaintDocument: ObservableObject {
     /// The open node layer finished evaluating (called by the layer manager).
     func nodeThumbnailsChanged() {
         nodeThumbnailRevision &+= 1
+    }
+
+    /// Shows a node's result in the preview, or (same node again) the layer's result.
+    func toggleNodeInspect(layer: UUID, node: UUID) {
+        nodeInspect = NodeInspect.toggled(nodeInspect, layer: layer, node: node)
+        requestRedraw()
+    }
+
+    /// The inspected node's texture while its layer's workspace is open: its material, the
+    /// texture (the node's first output) and what kind of data it holds.
+    func inspectedNodeTexture() -> (material: Int, texture: MTLTexture, type: SocketType)? {
+        guard let inspect = nodeInspect, editingNodeLayer == inspect.layer,
+              let i = materials.firstIndex(where: { $0.layers.find(inspect.layer) != nil }),
+              let node = materials[i].layers.find(inspect.layer)?.nodeGraph?.node(inspect.node),
+              let type = node.kind.spec.outputs.first?.type,
+              let tex = nodes.resultTexture(layer: inspect.layer, node: inspect.node) else { return nil }
+        return (i, tex, type)
     }
 
     // MARK: Layers
@@ -898,5 +923,17 @@ final class PaintDocument: ObservableObject {
         UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a)
         func clamp(_ v: CGFloat) -> Float { Float(max(0, min(1, v))) }
         return SIMD4(clamp(r), clamp(g), clamp(b), 1)
+    }
+}
+
+/// Inspect a step: which node of which node layer the preview shows.
+struct NodeInspect: Equatable {
+    let layer: UUID
+    let node: UUID
+
+    /// Tapping a node's thumbnail: inspect it, or stop if it was already inspected.
+    static func toggled(_ current: NodeInspect?, layer: UUID, node: UUID) -> NodeInspect? {
+        let next = NodeInspect(layer: layer, node: node)
+        return current == next ? nil : next
     }
 }
