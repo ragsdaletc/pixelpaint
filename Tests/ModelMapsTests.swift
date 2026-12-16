@@ -10,7 +10,9 @@ final class ModelMapsTests: XCTestCase {
     /// True when some spatial neighbor of texel i has a clearly different normal.
     private func touchesEdge(_ pm: PositionMap, _ i: Int) -> Bool {
         var found = false
-        pm.forEachCandidate(near: pm.positions[i], radius: 2.5 * pm.texelWorldSize) { j in
+        let radius = 2.5 * pm.texelWorldSize
+        pm.forEachCandidate(near: pm.positions[i], radius: radius) { j in
+            if simd_length(pm.positions[j] - pm.positions[i]) > radius { return }
             if pm.covered[j], simd_dot(pm.normals[j], pm.normals[i]) < 0.5 { found = true }
         }
         return found
