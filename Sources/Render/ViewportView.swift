@@ -36,6 +36,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private let stencilPipeline: MTLRenderPipelineState
     private let overlayDepth: MTLDepthStencilState
     private let wireDepth: MTLDepthStencilState
+    private let hoverPipeline: MTLRenderPipelineState
 
     // Orbit camera
     private var target = SIMD3<Float>(repeating: 0)
@@ -72,7 +73,9 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         depthState = ds
         wirePipeline = gpu.makePipeline(vertex: "wire3d_vertex", fragment: "wire3d_fragment",
                                         colorFormats: [.bgra8Unorm], depth: .depth32Float, blending: true)
-        stencilPipeline = gpu.makePipeline(vertex: "uv_quad_vertex", fragment: "stencil_fragment",
+        hoverPipeline = gpu.makePipeline(vertex: "mesh_vertex", fragment: "hover_mesh_fragment",
+                                         colorFormats: [.bgra8Unorm], depth: .depth32Float, blending: true)
+        stencilPipeline = gpu.makePipeline(vertex: "stencil_vertex", fragment: "stencil_fragment",
                                            colorFormats: [.bgra8Unorm], depth: .depth32Float, blending: true)
         let wd = MTLDepthStencilDescriptor()
         wd.depthCompareFunction = .lessEqual
@@ -123,6 +126,9 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         addGestureRecognizer(undoTap)
         addGestureRecognizer(redoTap)
 
+        let hover = UIHoverGestureRecognizer(target: self, action: #selector(handleHover(_:)))
+        addGestureRecognizer(hover)
+
         // Finger long press opens the radial menu (a still Pencil starts a stroke instead).
         let hold = UILongPressGestureRecognizer(target: self, action: #selector(handleHold(_:)))
         hold.minimumPressDuration = 0.45
@@ -143,6 +149,39 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private var movingStencil: Stencil? {
         guard doc.stencilEditing, doc.stencilVisible, let s = doc.stencil else { return nil }
         return s
+    }
+
+    @objc private func handleHover(_ g: UIHoverGestureRecognizer) {
+        switch g.state {
+        case .began, .changed:
+            guard g.zOffset > 0, !strokeActive else { return }
+            let p = g.location(in: self)
+            doc.lastPencilPoint = g.location(in: nil)
+            var roll: Float = 0
+            if #available(iOS 17.5, *), doc.barrelRoll { roll = Float(g.rollAngle) }
+            if doc.stencilEditing, doc.barrelRoll, let s = doc.stencil {
+                s.rotation = CGFloat(roll)
+                doc.requestRedraw()
+            }
+            guard doc.tool == .brush || doc.tool == .eraser, let hit = pick(at: p) else {
+                clearHover()
+                return
+            }
+            doc.painter.brushRotation = doc.brushShape == .square ? roll : 0
+            let texels = doc.painter.previewStampWorld(hit: hit, camera: basis)
+            doc.hoverPreview.set(texels) { [doc] m in
+                m < doc.materials.count ? (doc.materials[m].width, doc.materials[m].height) : (0, 0)
+            }
+            doc.requestRedraw()
+        default:
+            clearHover()
+        }
+    }
+
+    private func clearHover() {
+        guard !doc.hoverPreview.isEmpty else { return }
+        doc.hoverPreview.clear()
+        doc.requestRedraw()
     }
 
     @objc private func handleHold(_ g: UILongPressGestureRecognizer) {
@@ -246,6 +285,23 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     // MARK: Rendering
 
+    /// Outlines the texels the hovering Pencil would paint, on top of the lit model.
+    private func encodeHover(_ enc: MTLRenderCommandEncoder) {
+        guard let vb = doc.vertexBuffer, let ib = doc.indexBuffer else { return }
+        var frame = FrameUniforms(viewProj: viewProjection(), cameraPos: SIMD4(eye, 1),
+                                  lightDir: .zero, params: .zero)
+        enc.setRenderPipelineState(hoverPipeline)
+        enc.setDepthStencilState(wireDepth)
+        enc.setVertexBuffer(vb, offset: 0, index: 0)
+        enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+        for sub in doc.mesh.submeshes where sub.indexCount > 0 && !doc.hiddenMaterials.contains(sub.materialIndex) {
+            guard let tex = doc.hoverPreview.texture(for: sub.materialIndex) else { continue }
+            enc.setFragmentTexture(tex, index: 0)
+            enc.drawIndexedPrimitives(type: .triangle, indexCount: sub.indexCount, indexType: .uint32,
+                                      indexBuffer: ib, indexBufferOffset: sub.indexStart * 4)
+        }
+    }
+
     private func encodeMesh(_ enc: MTLRenderCommandEncoder, pipeline: MTLRenderPipelineState) {
         guard let vb = doc.vertexBuffer, let ib = doc.indexBuffer else { return }
         let light = simd_normalize(SIMD3<Float>(0.45, 0.8, 0.4))
@@ -289,6 +345,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         doc.prepareFrame(commands)
         guard let enc = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
         encodeMesh(enc, pipeline: mainPipeline)
+        if !doc.hoverPreview.isEmpty { encodeHover(enc) }
         if doc.show3DWire { encodeWireframe(enc) }
         if doc.stencilVisible, let s = doc.stencil, let tex = s.texture { encodeStencil(enc, s, tex) }
         enc.endEncoding()
@@ -314,7 +371,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         let opacity = doc.stencilEditing ? max(0.6, doc.stencilOverlayOpacity) : doc.stencilOverlayOpacity
         var u = UVUniforms(
             originSize: SIMD4(Float(s.origin.x), Float(s.origin.y), Float(s.size.width), Float(s.size.height)),
-            viewSize: SIMD4(Float(bounds.width), Float(bounds.height), Float(opacity), 0),
+            viewSize: SIMD4(Float(bounds.width), Float(bounds.height), Float(opacity), Float(s.rotation)),
             fill: .zero)
         enc.setRenderPipelineState(stencilPipeline)
         enc.setDepthStencilState(overlayDepth)
@@ -446,6 +503,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches where touch.type == .pencil {
             doc.lastPencilPoint = touch.location(in: nil)
+            clearHover()
             if doc.tool.uvOnly {
                 doc.flash("Line and rectangle work in the UV view.")
                 return
@@ -513,6 +571,11 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         let cam = basis
         for sample in samples {
             let p = sample.location(in: self)
+            if #available(iOS 17.5, *), doc.barrelRoll, doc.brushShape == .square {
+                doc.painter.brushRotation = Float(sample.rollAngle)
+            } else {
+                doc.painter.brushRotation = 0
+            }
             let pressure: Float = sample.maximumPossibleForce > 0
                 ? Float(sample.force / sample.maximumPossibleForce) : 1
             if doc.tool == .eyedropper {

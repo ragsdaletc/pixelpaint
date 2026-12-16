@@ -21,6 +21,7 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     private let doc: PaintDocument
     private let quadPipeline: MTLRenderPipelineState
     private let linePipeline: MTLRenderPipelineState
+    private let hoverPipeline: MTLRenderPipelineState
 
     /// Top-left of the texture, in points, and points per texel.
     private var origin = CGPoint.zero
@@ -39,6 +40,8 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
                                         colorFormats: [.bgra8Unorm])
         linePipeline = gpu.makePipeline(vertex: "uv_line_vertex", fragment: "uv_line_fragment",
                                         colorFormats: [.bgra8Unorm], blending: true)
+        hoverPipeline = gpu.makePipeline(vertex: "uv_quad_vertex", fragment: "hover_uv_fragment",
+                                         colorFormats: [.bgra8Unorm], blending: true)
         super.init(frame: .zero, device: gpu.device)
 
         colorPixelFormat = .bgra8Unorm
@@ -71,12 +74,40 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         addGestureRecognizer(undoTap)
         addGestureRecognizer(redoTap)
 
+        let hover = UIHoverGestureRecognizer(target: self, action: #selector(handleHover(_:)))
+        addGestureRecognizer(hover)
+
         // Finger long press opens the radial menu (a still Pencil starts a stroke instead).
         let hold = UILongPressGestureRecognizer(target: self, action: #selector(handleHold(_:)))
         hold.minimumPressDuration = 0.45
         hold.allowableMovement = 10
         hold.allowedTouchTypes = fingers
         addGestureRecognizer(hold)
+    }
+
+    @objc private func handleHover(_ g: UIHoverGestureRecognizer) {
+        switch g.state {
+        case .began, .changed:
+            guard g.zOffset > 0, !strokeActive, !doc.materials.isEmpty,
+                  doc.tool == .brush || doc.tool == .eraser else { clearHover(); return }
+            doc.lastPencilPoint = g.location(in: nil)
+            var roll: Float = 0
+            if #available(iOS 17.5, *), doc.barrelRoll { roll = Float(g.rollAngle) }
+            doc.painter.brushRotation = doc.brushShape == .square ? roll : 0
+            let texels = doc.painter.previewStampUV(material: activeIndex, at: texelPoint(g.location(in: self)))
+            doc.hoverPreview.set(texels) { [doc] m in
+                m < doc.materials.count ? (doc.materials[m].width, doc.materials[m].height) : (0, 0)
+            }
+            doc.requestRedraw()
+        default:
+            clearHover()
+        }
+    }
+
+    private func clearHover() {
+        guard !doc.hoverPreview.isEmpty else { return }
+        doc.hoverPreview.clear()
+        doc.requestRedraw()
     }
 
     @objc private func handleHold(_ g: UILongPressGestureRecognizer) {
@@ -164,6 +195,13 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         enc.setFragmentTexture(texture, index: 0)
         enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
 
+        if let preview = doc.hoverPreview.texture(for: mi) {
+            enc.setRenderPipelineState(hoverPipeline)
+            enc.setVertexBytes(&u, length: MemoryLayout<UVUniforms>.stride, index: 0)
+            enc.setFragmentTexture(preview, index: 0)
+            enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+        }
+
         let wire = doc.wireframe(for: mi)
         if doc.showUVWire, let buffer = wire.buffer, wire.count > 0 {
             enc.setRenderPipelineState(linePipeline)
@@ -200,6 +238,7 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches where touch.type == .pencil {
             doc.lastPencilPoint = touch.location(in: nil)
+            clearHover()
             guard !doc.materials.isEmpty else { return }
             if doc.tool.paints, let reason = doc.paintBlockReason() {
                 doc.flash(reason)
@@ -275,6 +314,11 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         let samples = event?.coalescedTouches(for: touch) ?? [touch]
         for sample in samples {
             let t = texelPoint(sample.location(in: self))
+            if #available(iOS 17.5, *), doc.barrelRoll, doc.brushShape == .square {
+                doc.painter.brushRotation = Float(sample.rollAngle)
+            } else {
+                doc.painter.brushRotation = 0
+            }
             let pressure: Float = sample.maximumPossibleForce > 0
                 ? Float(sample.force / sample.maximumPossibleForce) : 1
             if doc.tool == .eyedropper {

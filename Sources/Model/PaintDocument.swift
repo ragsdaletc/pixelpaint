@@ -121,6 +121,12 @@ final class PaintDocument: ObservableObject {
     // Radial menu and floating panels (window coordinates).
     @Published var radialAt: CGPoint?
     @Published var floating: FloatingPanelState?
+    /// Pencil barrel roll rotates a square brush (and the stencil while placing it).
+    @Published var barrelRoll = UserDefaults.standard.bool(forKey: "pencil.roll") {
+        didSet { UserDefaults.standard.set(barrelRoll, forKey: "pencil.roll") }
+    }
+    /// What the Pencil would paint if it touched down now.
+    let hoverPreview = HoverPreview()
     /// Where the Pencil last touched or hovered, for panels opened without a menu.
     var lastPencilPoint = CGPoint(x: 400, y: 300)
 

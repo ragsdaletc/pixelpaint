@@ -46,6 +46,10 @@ final class Painter {
     private var recordingShape = false
     /// Projects a world position onto the stencil; set by the 3D view while a stencil is on.
     var stencilProject: ((SIMD3<Float>) -> SIMD4<UInt8>?)?
+    /// Square-brush rotation in radians (Pencil barrel roll); 0 when off.
+    var brushRotation: Float = 0
+    /// While set, stamps report the texels they would paint here instead of painting.
+    private var previewSink: ((Int, Int, Int) -> Void)?
 
     private var mirrorAxes: [Int] = []
     private var mirrorSets: [[Int]] = []
@@ -172,16 +176,34 @@ final class Painter {
         let half = Float(size) / 2
         let ox = Int((texel.x - half + 0.5).rounded(.down))
         let oy = Int((texel.y - half + 0.5).rounded(.down))
-        let round = doc.brushShape == .round && size > 2
-        for j in 0..<size {
-            for i in 0..<size {
-                if round {
-                    let dx = Float(i) + 0.5 - half, dy = Float(j) + 0.5 - half
-                    if dx * dx + dy * dy > half * half { continue }
-                }
-                applyTexel(m, ox + i, oy + j, opacity: opacity, stencilPos: nil)
-            }
+        for o in Footprint.square(size: size, rotation: brushRotation, round: doc.brushShape == .round) {
+            applyTexel(m, ox + o.x, oy + o.y, opacity: opacity, stencilPos: nil)
         }
+    }
+
+    // MARK: Hover preview
+
+    /// Texels (per material) a full-pressure UV-view stamp at `texel` would paint, mirrors included.
+    func previewStampUV(material m: Int, at texel: SIMD2<Float>) -> [Int: [SIMD2<Int>]] {
+        collectPreview { stampUV(material: m, at: texel, pressure: 1) }
+    }
+
+    /// Texels (per material) a full-pressure stamp on the model would paint, mirrors included.
+    func previewStampWorld(hit: PickHit, camera: CameraBasis) -> [Int: [SIMD2<Int>]] {
+        collectPreview { stampWorld(hit: hit, pressure: 1, camera: camera) }
+    }
+
+    private func collectPreview(_ body: () -> Void) -> [Int: [SIMD2<Int>]] {
+        var out: [Int: [SIMD2<Int>]] = [:]
+        let saved = (mirrorAxes, mirrorSets, mirrorCenter, stampID)
+        mirrorAxes = doc.mirrorAxes
+        mirrorSets = Self.subsets(mirrorAxes)
+        mirrorCenter = doc.mirrorCenter
+        previewSink = { m, x, y in out[m, default: []].append(SIMD2(x, y)) }
+        body()
+        previewSink = nil
+        (mirrorAxes, mirrorSets, mirrorCenter, stampID) = saved
+        return out
     }
 
     /// Stamp on the model (3D view).
@@ -213,7 +235,10 @@ final class Painter {
     /// the camera when given, otherwise against a reference normal.
     private func stampSphere(center: SIMD3<Float>, radius: Float, round: Bool, camera: CameraBasis?,
                              normal: SIMD3<Float>?, opacity: Float, nearestOnly: Bool, mirror: [Int]?) {
-        let searchRadius = nearestOnly ? radius * 2 : radius
+        // A rotated square reaches √2 further at its corners.
+        let rotated = camera != nil && !round && brushRotation != 0
+        let searchRadius = nearestOnly ? radius * 2 : (rotated ? radius * 1.4143 : radius)
+        let cosR = cos(brushRotation), sinR = sin(brushRotation)
         var best: (mi: Int, idx: Int, d: Float)?
         for mi in doc.materials.indices where !doc.hiddenMaterials.contains(mi) {
             let pm = doc.positionMap(for: mi)
@@ -222,7 +247,9 @@ final class Painter {
                 let d = p - center
                 let d2 = simd_length_squared(d)
                 if let cam = camera, !round && !nearestOnly {
-                    if abs(simd_dot(d, cam.right)) > radius || abs(simd_dot(d, cam.up)) > radius
+                    let right = cam.right * cosR + cam.up * sinR
+                    let up = cam.up * cosR - cam.right * sinR
+                    if abs(simd_dot(d, right)) > radius || abs(simd_dot(d, up)) > radius
                         || abs(simd_dot(d, cam.forward)) > radius { return }
                 } else if d2 > searchRadius * searchRadius {
                     return
@@ -444,6 +471,10 @@ final class Painter {
     }
 
     private func applyTexel(_ m: Int, _ x: Int, _ y: Int, opacity: Float, stencilPos: SIMD3<Float>?) {
+        if let sink = previewSink {
+            if x >= 0, y >= 0 { sink(m, x, y) }
+            return
+        }
         guard m < strokeTargets.count, !strokeTargets[m].isEmpty,
               x >= 0, y >= 0, x < (1 << 22), y < (1 << 22) else { return }
 

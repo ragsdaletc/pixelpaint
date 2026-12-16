@@ -203,6 +203,8 @@ final class Stencil {
     /// Top-left and size on screen, in points.
     var origin: CGPoint
     var size: CGSize
+    /// Rotation about the center, in radians (Pencil barrel roll while placing).
+    var rotation: CGFloat = 0
 
     init?(data: Data, viewSize: CGSize) {
         guard let img = PixelImage.decodeRGBA(data), img.width > 0, img.height > 0 else { return nil }
@@ -227,7 +229,17 @@ final class Stencil {
     }
 
     /// Stencil pixel under a point in view coordinates (points), or nil outside / transparent.
-    func sample(at p: CGPoint) -> SIMD4<UInt8>? {
+    /// A view point in the stencil's own unrotated frame.
+    private func unrotated(_ p: CGPoint) -> CGPoint {
+        guard rotation != 0 else { return p }
+        let c = CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
+        let dx = p.x - c.x, dy = p.y - c.y
+        let cs = cos(-rotation), sn = sin(-rotation)
+        return CGPoint(x: c.x + dx * cs - dy * sn, y: c.y + dx * sn + dy * cs)
+    }
+
+    func sample(at point: CGPoint) -> SIMD4<UInt8>? {
+        let p = unrotated(point)
         let u = (p.x - origin.x) / size.width, v = (p.y - origin.y) / size.height
         guard u >= 0, v >= 0, u < 1, v < 1 else { return nil }
         let x = min(width - 1, Int(u * CGFloat(width))), y = min(height - 1, Int(v * CGFloat(height)))
@@ -237,8 +249,9 @@ final class Stencil {
         return SIMD4(bytes[o], bytes[o + 1], bytes[o + 2], a)
     }
 
-    func contains(_ p: CGPoint) -> Bool {
-        p.x >= origin.x && p.y >= origin.y && p.x < origin.x + size.width && p.y < origin.y + size.height
+    func contains(_ point: CGPoint) -> Bool {
+        let p = unrotated(point)
+        return p.x >= origin.x && p.y >= origin.y && p.x < origin.x + size.width && p.y < origin.y + size.height
     }
 }
 

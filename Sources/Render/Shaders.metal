@@ -454,3 +454,49 @@ fragment float4 layer_adjust_fragment(FSOut in [[stage_in]],
     float k = p.a.x * m;
     return float4(mix(c, r, k) * dst.a, dst.a);
 }
+
+// MARK: - Pencil hover preview
+
+// 1 inside the hovered texels, 2 on their outer edge, 0 elsewhere.
+static int hoverState(texture2d<float> t, float2 uv) {
+    int w = int(t.get_width()), h = int(t.get_height());
+    int2 c = int2(clamp(uv * float2(w, h), float2(0.0), float2(w - 1, h - 1)));
+    if (t.read(uint2(c)).r < 0.5) { return 0; }
+    int2 n[4] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1) };
+    for (int i = 0; i < 4; i++) {
+        int2 q = c + n[i];
+        if (q.x < 0 || q.y < 0 || q.x >= w || q.y >= h || t.read(uint2(q)).r < 0.5) { return 2; }
+    }
+    return 1;
+}
+
+static float4 hoverColor(int s) {
+    if (s == 2) { return float4(0.0, 0.0, 0.0, 0.55); }
+    if (s == 1) { return float4(1.0, 1.0, 1.0, 0.35); }
+    return float4(0.0);
+}
+
+// Drawn over the lit model with the same vertices (depth equal), blended.
+fragment float4 hover_mesh_fragment(MeshOut in [[stage_in]], texture2d<float> preview [[texture(0)]]) {
+    float4 c = hoverColor(hoverState(preview, in.uv));
+    if (c.a <= 0.0) { discard_fragment(); }
+    return c;
+}
+
+fragment float4 hover_uv_fragment(UVOut in [[stage_in]], texture2d<float> preview [[texture(0)]]) {
+    float4 c = hoverColor(hoverState(preview, in.uv));
+    if (c.a <= 0.0) { discard_fragment(); }
+    return c;
+}
+
+// Stencil overlay quad, rotated about its center by viewSize.w radians.
+vertex UVOut stencil_vertex(uint vid [[vertex_id]], constant UVUniforms& u [[buffer(0)]]) {
+    UVOut o;
+    o.uv = kQuad[vid];
+    float2 center = u.originSize.xy + u.originSize.zw * 0.5;
+    float2 p = u.originSize.xy + o.uv * u.originSize.zw - center;
+    float c = cos(u.viewSize.w), s = sin(u.viewSize.w);
+    p = float2(p.x * c - p.y * s, p.x * s + p.y * c) + center;
+    o.position = float4(p.x / u.viewSize.x * 2.0 - 1.0, 1.0 - p.y / u.viewSize.y * 2.0, 0.0, 1.0);
+    return o;
+}
