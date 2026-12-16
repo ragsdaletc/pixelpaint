@@ -50,7 +50,10 @@ enum NodeCatalog {
     static var blendOptions: [String] {
         BlendMode.allCases.filter { $0 != .replace && $0 != .passthrough }.map { String(describing: $0) }
     }
-    static var ditherOptions: [String] { DitherPattern.allCases.map { String(describing: $0) } }
+    /// Brush patterns only: "off" and "pressure" are brush options and make no sense on a node.
+    static var ditherOptions: [String] {
+        DitherPattern.allCases.filter { $0 != .off && $0 != .pressure }.map { String(describing: $0) }
+    }
 
     private static func v(_ n: String) -> SocketSpec { SocketSpec(name: n, type: .value) }
     private static func vec(_ n: String) -> SocketSpec { SocketSpec(name: n, type: .vector) }

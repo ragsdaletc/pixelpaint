@@ -36,7 +36,10 @@
 //            The "seed" param goes to info.w, not to i.
 //   i[1].z   reserved: output pair base for kinds with more than two outputs (see below)
 //   i[1].w   reserved: element count of the extra buffer
-//   info     x width, y height, z input-connected bits, w seed
+//   info     x width, y height, z flag bits, w seed. z bits 0-3: input k connected; bit 8: the
+//            node's Coords input carries texel units (set by NodeEvaluator.coordsAreTexels:
+//            the link traces back to Position or Texel, directly or through Transform, Warp or
+//            Vector math). Read it with nodeTexelCoords().
 //   Ramp, layer, palette and image params are not packed into NodeParams (extra data /
 //   evaluator bindings carry them).
 //
@@ -82,6 +85,9 @@ static inline uint2 nodeSize(constant NodeParams& p) { return uint2(p.info.x, p.
 
 /// True when input socket k has a wire.
 static inline bool nodeConnected(constant NodeParams& p, uint k) { return ((p.info.z >> k) & 1u) != 0u; }
+
+/// True when the Coords input is measured in texels (Position-derived) rather than UV 0...1.
+static inline bool nodeTexelCoords(constant NodeParams& p) { return ((p.info.z >> 8u) & 1u) != 0u; }
 
 /// Int param slot n (0...5), spec order.
 static inline int nodeInt(constant NodeParams& p, uint n) { return p.i[n / 4][n % 4]; }

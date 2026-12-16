@@ -33,6 +33,12 @@ final class NodeAdjustTests: XCTestCase {
         XCTAssertEqual(data.count, 32)
     }
 
+    func testDitherOptionsExcludeBrushOnlyPatterns() {
+        XCTAssertFalse(NodeCatalog.ditherOptions.contains("off"))
+        XCTAssertFalse(NodeCatalog.ditherOptions.contains("pressure"))
+        XCTAssertTrue(NodeCatalog.ditherOptions.contains("checker"))
+    }
+
     func testPackDitherDropsBrushOnlyPatterns() {
         let checker = DitherPattern.checker.rawValue
         XCTAssertEqual(Int(NodeParams.pack(node(.dither, ["pattern": .option("rows")])).i[0].x),

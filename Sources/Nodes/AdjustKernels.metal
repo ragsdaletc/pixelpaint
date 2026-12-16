@@ -217,6 +217,7 @@ kernel void node_image(NODE_ARGS) {
         return;
     }
     float2 uv = nodeCoords(in0, nodeConnected(p, 0), gid, nodeSize(p)).xy;
+    if (nodeTexelCoords(p)) { uv /= float2(max(nodeSize(p), uint2(1))); }   // texels -> 0...1
     float2 isz = float2(in1.get_width(), in1.get_height());
     int2 q = int2(floor(uv * isz));
     q = adjustWrap(q, uint2(in1.get_width(), in1.get_height()), nodeInt(p, 0) != 0);

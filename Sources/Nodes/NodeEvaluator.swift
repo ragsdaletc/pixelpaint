@@ -208,6 +208,7 @@ final class NodeEvaluator {
                 mask |= 1 << 1
             }
         }
+        if Self.coordsAreTexels(node, graph: graph) { mask |= Self.texelCoordsBit }
         params.info.z = mask
 
         guard let maps = mapTextures(inputs, gpu: gpu), let dummy = dummyTexture(gpu) else { return }
@@ -243,6 +244,35 @@ final class NodeEvaluator {
                               commands: commands) {
                 results[SocketKey(node: node.id, socket: 7)] = cov
             }
+        }
+    }
+
+    /// Bit of `info.z` set when the node's Coords input carries texel units (NodeCommon.h).
+    static let texelCoordsBit: UInt32 = 1 << 8
+
+    /// True when the node's first input (Coords / Vector) traces upstream to a Position or Texel
+    /// node, directly or through coordinate-preserving nodes: Transform and Warp (through their
+    /// first input) and Vector math (through either input). Any other node, or no link, is UV.
+    static func coordsAreTexels(_ node: GraphNode, graph: NodeGraph) -> Bool {
+        guard let first = node.kind.spec.inputs.first else { return false }
+        return tracesToTexels(node.id, socket: first.name, graph: graph, depth: 0)
+    }
+
+    private static func tracesToTexels(_ id: UUID, socket: String, graph: NodeGraph, depth: Int) -> Bool {
+        guard depth < 64, let link = graph.link(into: id, socket: socket),
+              let src = graph.node(link.from) else { return false }
+        switch src.kind {
+        case .position, .texel:
+            return true
+        case .transform, .warp:
+            guard let first = src.kind.spec.inputs.first else { return false }
+            return tracesToTexels(src.id, socket: first.name, graph: graph, depth: depth + 1)
+        case .vectorMath:
+            return src.kind.spec.inputs.contains {
+                tracesToTexels(src.id, socket: $0.name, graph: graph, depth: depth + 1)
+            }
+        default:
+            return false
         }
     }
 

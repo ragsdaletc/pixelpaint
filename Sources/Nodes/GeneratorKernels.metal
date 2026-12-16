@@ -7,16 +7,16 @@
 // in i[], seed in info.w.
 //
 // Coordinate units: with UV coordinates `scale` is repeats across the texture; with Position
-// coordinates (texels) `scale` is the feature size in texels. The generators that take a scale
-// (noise, cells) detect Position coordinates by comparing the connected Coords wire with the
-// model position map (exact for a Position node wired directly; a Transform in between reads as UV).
+// coordinates (texels) `scale` is the feature size in texels. Whether the Coords wire carries
+// texels is decided on the CPU (nodeTexelCoords, NodeEvaluator.coordsAreTexels). Noise and cells
+// use texel coordinates directly (divided by scale). Every other coordinate generator (gradients,
+// shape, bricks, checker, stripes, splatter) is defined on 0...1, so with texel coordinates
+// genCoords divides xy by the texture size and they behave as with UV.
 
-static inline bool genTexelCoords(texture2d<float, access::read> in0, texture2d<float, access::read> position,
-                                  constant NodeParams& p, uint2 gid) {
-    if (!nodeConnected(p, 0)) { return false; }
-    if (position.get_width() <= 1) { return false; }
-    float3 d = abs(nodeIn(in0, gid).xyz - nodeIn(position, gid).xyz);
-    return d.x < 1e-3 && d.y < 1e-3 && d.z < 1e-3;
+static inline float3 genCoords(texture2d<float, access::read> in0, constant NodeParams& p, uint2 gid) {
+    float3 c = nodeCoords(in0, nodeConnected(p, 0), gid, nodeSize(p));
+    if (nodeTexelCoords(p)) { c.xy /= float2(max(nodeSize(p), uint2(1))); }
+    return c;
 }
 
 static inline float3 genScaled(float3 c, float scale, bool texel) {
@@ -46,7 +46,7 @@ static inline float valueNoise3(float3 q, uint seed) {
 
 kernel void node_noise(NODE_ARGS) {
     NODE_GUARD
-    bool texel = genTexelCoords(in0, position, p, gid);
+    bool texel = nodeTexelCoords(p);
     float3 q = genScaled(nodeCoords(in0, nodeConnected(p, 0), gid, nodeSize(p)), p.f[0].x, texel);
     int octaves = clamp(nodeInt(p, 0), 1, 6);
     float gain = clamp(p.f[1].x, 0.0, 1.0);
@@ -67,7 +67,7 @@ kernel void node_noise(NODE_ARGS) {
 
 kernel void node_cells(NODE_ARGS) {
     NODE_GUARD
-    bool texel = genTexelCoords(in0, position, p, gid);
+    bool texel = nodeTexelCoords(p);
     float3 q = genScaled(nodeCoords(in0, nodeConnected(p, 0), gid, nodeSize(p)), p.f[0].x, texel);
     // UV coordinates have z = 0: sample the plane through the feature points (z = 0.5) so a
     // texel at a cell centre can reach distance 0.
@@ -103,7 +103,7 @@ kernel void node_whiteNoise(NODE_ARGS) {
 
 kernel void node_linearGradient(NODE_ARGS) {
     NODE_GUARD
-    float3 c = nodeCoords(in0, nodeConnected(p, 0), gid, nodeSize(p));
+    float3 c = genCoords(in0, p, gid);
     float a = p.f[0].x * (M_PI_F / 180.0);
     float2 dir = float2(cos(a), sin(a));
     float t = dot(c.xy - 0.5, dir) + 0.5;
@@ -112,14 +112,14 @@ kernel void node_linearGradient(NODE_ARGS) {
 
 kernel void node_radialGradient(NODE_ARGS) {
     NODE_GUARD
-    float3 c = nodeCoords(in0, nodeConnected(p, 0), gid, nodeSize(p));
+    float3 c = genCoords(in0, p, gid);
     float d = distance(c.xy, p.f[0].xy);
     nodeWrite(out0, gid, nodeValueOut(clamp(d * 2.0, 0.0, 1.0)));
 }
 
 kernel void node_angularGradient(NODE_ARGS) {
     NODE_GUARD
-    float3 c = nodeCoords(in0, nodeConnected(p, 0), gid, nodeSize(p));
+    float3 c = genCoords(in0, p, gid);
     float2 d = c.xy - p.f[0].xy;
     float t = atan2(d.y, d.x) / (2.0 * M_PI_F) + 0.5;
     nodeWrite(out0, gid, nodeValueOut(clamp(t, 0.0, 1.0)));
@@ -157,7 +157,7 @@ static inline float2 genRotate(float2 v, float a) {
 
 kernel void node_shape(NODE_ARGS) {
     NODE_GUARD
-    float3 c = nodeCoords(in0, nodeConnected(p, 0), gid, nodeSize(p));
+    float3 c = genCoords(in0, p, gid);
     float2 q = genRotate(c.xy - 0.5, -p.f[1].x * (M_PI_F / 180.0));
     float d = genShapeSDF(q, nodeInt(p, 0), nodeInt(p, 1), p.f[0].x);
     nodeWrite(out0, gid, nodeValueOut(d >= 0.0 ? 1.0 : 0.0));
@@ -167,7 +167,7 @@ kernel void node_shape(NODE_ARGS) {
 
 kernel void node_bricks(NODE_ARGS) {
     NODE_GUARD
-    float3 c = nodeCoords(in0, nodeConnected(p, 0), gid, nodeSize(p));
+    float3 c = genCoords(in0, p, gid);
     float cols = float(max(nodeInt(p, 0), 1));
     float rows = float(max(nodeInt(p, 1), 1));
     float mortar = clamp(p.f[0].x, 0.0, 0.5);
@@ -186,7 +186,7 @@ kernel void node_bricks(NODE_ARGS) {
 
 kernel void node_checker(NODE_ARGS) {
     NODE_GUARD
-    float3 c = nodeCoords(in0, nodeConnected(p, 0), gid, nodeSize(p));
+    float3 c = genCoords(in0, p, gid);
     float n = float(max(nodeInt(p, 0), 1));
     int cx = int(floor(c.x * n));
     int cy = int(floor(c.y * n));
@@ -195,7 +195,7 @@ kernel void node_checker(NODE_ARGS) {
 
 kernel void node_stripes(NODE_ARGS) {
     NODE_GUARD
-    float3 c = nodeCoords(in0, nodeConnected(p, 0), gid, nodeSize(p));
+    float3 c = genCoords(in0, p, gid);
     float a = p.f[0].x * (M_PI_F / 180.0);
     float t = dot(c.xy, float2(cos(a), sin(a))) * float(max(nodeInt(p, 0), 1));
     nodeWrite(out0, gid, nodeValueOut((t - floor(t)) < 0.5 ? 1.0 : 0.0));
@@ -210,7 +210,7 @@ static inline int genGcd(int a, int b) {
 
 kernel void node_splatter(NODE_ARGS) {
     NODE_GUARD
-    float3 c = nodeCoords(in0, nodeConnected(p, 0), gid, nodeSize(p));
+    float3 c = genCoords(in0, p, gid);
     int count = max(nodeInt(p, 0), 1);
     int n = int(ceil(sqrt(float(count))));
     int total = n * n;
