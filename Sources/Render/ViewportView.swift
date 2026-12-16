@@ -355,7 +355,10 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
               let drawable = currentDrawable,
               let commands = GPU.shared.queue.makeCommandBuffer() else { return }
         doc.prepareFrame(commands)
-        guard let enc = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
+        guard let enc = commands.makeRenderCommandEncoder(descriptor: pass) else {
+            commands.commit()
+            return
+        }
         encodeMesh(enc, pipeline: mainPipeline)
         if !doc.hoverPreview.isEmpty { encodeHover(enc) }
         if doc.show3DWire { encodeWireframe(enc) }

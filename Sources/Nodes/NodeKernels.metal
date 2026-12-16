@@ -61,6 +61,15 @@ kernel void node_layerInput(NODE_ARGS) { LAYER_KERNEL_BODY }
 
 kernel void node_everythingBelow(NODE_ARGS) { LAYER_KERNEL_BODY }
 
+/// Premultiplied composite (a group's result, everything below) to the straight alpha the
+/// layer kernels expect. Used by the layer manager, not a node kind.
+kernel void node_unpremultiply(NODE_ARGS) {
+    NODE_GUARD
+    float4 c = nodeIn(in0, gid);
+    float3 rgb = c.a > 0.0 ? c.rgb / c.a : float3(0.0);
+    nodeWrite(out0, gid, float4(clamp(rgb, 0.0, 1.0), c.a));
+}
+
 /// Coverage of a layer = the largest alpha of its channels. Run in two passes: the second
 /// pass binds the first pass's result as in3 (it stores coverage in every component).
 kernel void node_layer_coverage(NODE_ARGS) {

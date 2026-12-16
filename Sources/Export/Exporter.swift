@@ -41,7 +41,7 @@ enum Exporter {
         let m = doc.materials[index]
         m.compositeDirty = true
         guard let commands = GPU.shared.queue.makeCommandBuffer() else { return nil }
-        doc.prepareFrame(commands)
+        doc.prepareFrame(commands, evaluateNodes: false)
         let w = m.width, h = m.height
         var buffers: [Channel: MTLBuffer] = [:]
         var normalBuffer: MTLBuffer?

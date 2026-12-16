@@ -181,7 +181,10 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
               let drawable = currentDrawable,
               let commands = GPU.shared.queue.makeCommandBuffer() else { return }
         doc.prepareFrame(commands)
-        guard let enc = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
+        guard let enc = commands.makeRenderCommandEncoder(descriptor: pass) else {
+            commands.commit()
+            return
+        }
 
         // Show the channel the view mode picks; the normal map is shown as-is.
         let mode = doc.viewMode

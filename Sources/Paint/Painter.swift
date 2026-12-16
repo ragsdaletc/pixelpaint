@@ -117,6 +117,7 @@ final class Painter {
     }
 
     func beginStroke() {
+        doc.strokeBegan()
         doc.undo.begin()
         strokeTexels.removeAll(keepingCapacity: true)
         strokeOriginals.removeAll(keepingCapacity: true)

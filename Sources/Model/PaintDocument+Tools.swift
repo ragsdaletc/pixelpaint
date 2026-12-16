@@ -203,6 +203,44 @@ extension PaintDocument {
         }
     }
 
+    // MARK: Node layers
+
+    /// Adds a node layer above the active layer (nil = an empty graph) and selects it.
+    func addNodeLayer(from preset: NodePreset?) {
+        guard !materials.isEmpty else { return }
+        let graph = preset?.graphForNewLayer() ?? NodeGraph.empty()
+        let name = preset?.name ?? "Node layer"
+        var added: LayerNode?
+        editLayers { m in
+            let node = LayerNode.nodeLayer(name: name, graph: graph, width: m.width, height: m.height)
+            m.insertAboveActive(node)
+            m.activeLayerID = node.id
+            m.editingMask = false
+            added = node
+        }
+        guard let node = added else { return }
+        nodes.layerAdded(node.id, connected: node.enabledChannels)
+        nodes.markGraphChanged(layer: node.id, nodes: Set(graph.nodes.map { $0.id }))
+        if !NodeDependencies.unresolvedInputs(graph, in: activeMaterialObject.layers).isEmpty {
+            flash("Some inputs need a layer. Open the node layer to choose them.")
+        }
+    }
+
+    /// Replaces a node layer's graph; `changed` nodes (and everything downstream) re-evaluate.
+    func setNodeGraph(_ graph: NodeGraph, layer: UUID, changed: Set<UUID>, undoable: Bool) {
+        guard let i = materials.firstIndex(where: { $0.layers.find(layer)?.isNodeLayer == true }) else { return }
+        let m = materials[i]
+        if undoable {
+            undo.push(LayerSnapshot(material: i, layers: m.layers, activeLayerID: m.activeLayerID,
+                                    editingMask: m.editingMask))
+        }
+        m.layers.update(layer) { n in n.nodeGraph = graph }
+        nodes.markGraphChanged(layer: layer, nodes: changed)
+        refreshUndoState()
+        objectWillChange.send()
+        requestRedraw()
+    }
+
     // MARK: UVs and texel density
 
     /// Replaces the model's UVs with packed box projection. Existing paint stays in the
@@ -223,6 +261,7 @@ extension PaintDocument {
                     m.compositeDirty = true
                 }
                 self.load(mesh: newMesh, name: self.modelName, width: size, height: size, materials: mats)
+                for i in self.materials.indices { self.nodes.sizeChanged(material: i) }
                 self.isLoading = false
                 self.flash("New UVs made with box projection.")
             }

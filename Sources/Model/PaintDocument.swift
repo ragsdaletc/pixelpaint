@@ -140,6 +140,10 @@ final class PaintDocument: ObservableObject {
     var lastPencilPoint = CGPoint(x: 400, y: 300)
 
     let undo = UndoStack()
+    /// When node layers re-evaluate, and with what inputs.
+    let nodes = NodeLayerManager()
+    /// A brush stroke (or shape) is being drawn; node layers update at a reduced rate.
+    @Published private(set) var strokeInProgress = false
     private(set) lazy var painter = Painter(doc: self)
     private(set) var vertexBuffer: MTLBuffer?
     private(set) var indexBuffer: MTLBuffer?
@@ -153,6 +157,7 @@ final class PaintDocument: ObservableObject {
     private var autosaveWork: DispatchWorkItem?
 
     init() {
+        nodes.attach(self)
         if let saved = AutosaveStore.shared.load() {
             apply(saved)
             DispatchQueue.main.async { self.flash("Reopened your last session.") }
@@ -214,6 +219,7 @@ final class PaintDocument: ObservableObject {
             options: .storageModeShared)
 
         undo.clear()
+        nodes.reset()
         refreshUndoState()
         meshRevision += 1
         uvFitRequest += 1
@@ -228,6 +234,7 @@ final class PaintDocument: ObservableObject {
                 let (mesh, name) = try ModelImporter.load(urls: urls)
                 DispatchQueue.main.async {
                     self.load(mesh: mesh, name: name, width: size, height: size)
+                    for i in self.materials.indices { self.nodes.sizeChanged(material: i) }
                     self.isLoading = false
                 }
             } catch {
@@ -396,7 +403,13 @@ final class PaintDocument: ObservableObject {
         if on { brush.channels.insert(channel) } else { brush.channels.remove(channel) }
     }
 
+    /// Called when a stroke starts (both canvases, via the painter).
+    func strokeBegan() {
+        if !strokeInProgress { strokeInProgress = true }
+    }
+
     func strokeEnded() {
+        strokeInProgress = false
         refreshUndoState()
     }
 
@@ -445,7 +458,9 @@ final class PaintDocument: ObservableObject {
     }
 
     /// Re-composites any changed materials into `commands`, before views draw with them.
-    func prepareFrame(_ commands: MTLCommandBuffer) {
+    /// Views also run pending node layers here (`commands` must then be committed).
+    func prepareFrame(_ commands: MTLCommandBuffer, evaluateNodes: Bool = true) {
+        if evaluateNodes { nodes.tick(self, commands: commands) }
         for m in materials where m.compositeDirty {
             Compositor.shared.encode(m, commands)
             m.compositeDirty = false
@@ -466,6 +481,9 @@ final class PaintDocument: ObservableObject {
 
     private func afterUndoRedo() {
         for m in materials { m.compositeDirty = true }
+        for (i, m) in materials.enumerated() {
+            nodes.sourcesChanged(material: i, layers: NodeLayerManager.allLayerIDs(m.layers))
+        }
         objectWillChange.send()
         requestRedraw()
     }
@@ -745,6 +763,7 @@ final class PaintDocument: ObservableObject {
 
     func resizeActive(width: Int, height: Int) {
         activeMaterialObject.resize(width: width, height: height)
+        nodes.sizeChanged(material: activeMaterial)
         undo.clear()
         refreshUndoState()
         uvFitRequest += 1
