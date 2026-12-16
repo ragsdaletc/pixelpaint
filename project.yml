@@ -10,7 +10,9 @@ targets:
     sources:
       - path: Sources
       - path: Vendor/ufbx/ufbx.c
-    scheme: {}
+    scheme:
+      testTargets:
+        - PixelPaintTests
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.pixelpaint.app
@@ -31,3 +33,16 @@ targets:
         # Show the app's Documents folder in the Files app ("On My iPad > PixelPaint").
         INFOPLIST_KEY_UIFileSharingEnabled: YES
         INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace: YES
+  PixelPaintTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: PixelPaint
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/PixelPaint.app/PixelPaint"
+        BUNDLE_LOADER: "$(TEST_HOST)"

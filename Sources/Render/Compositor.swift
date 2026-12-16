@@ -180,13 +180,13 @@ final class Compositor {
             }
             var m: Float = 1
             if let mask = node.mask, mask.contains(x, y) { m = Float(mask.get(x, y).x) / 255 }
-            dst = blendPixel(dst: dst, src: src, srcPremultiplied: premul, opacity: node.opacity * m, mode: node.blend)
+            dst = blendPixel(dst: dst, src: src, srcPremultiplied: premul, opacity: node.opacity * m, mode: node.blend, isColor: channel.isColor)
         }
         return dst
     }
 
     static func blendPixel(dst: SIMD4<Float>, src: SIMD4<Float>, srcPremultiplied: Bool,
-                           opacity k: Float, mode: BlendMode) -> SIMD4<Float> {
+                           opacity k: Float, mode: BlendMode, isColor: Bool) -> SIMD4<Float> {
         let sa = src.w
         var cs = SIMD3<Float>(src.x, src.y, src.z)
         if srcPremultiplied { cs = sa > 0 ? cs / sa : .zero }
@@ -199,16 +199,10 @@ final class Compositor {
         let ab = dst.w
         let dr = SIMD3<Float>(dst.x, dst.y, dst.z)
         let cb = ab > 0 ? dr / ab : SIMD3<Float>.zero
-        let b: SIMD3<Float>
-        switch mode {
-        case .multiply: b = cs * cb
-        case .add: b = simd_min(cs + cb, SIMD3<Float>(repeating: 1))
-        case .overlay:
-            func ov(_ base: Float, _ s: Float) -> Float { base <= 0.5 ? 2 * s * base : 1 - 2 * (1 - s) * (1 - base) }
-            b = SIMD3<Float>(ov(cb.x, cs.x), ov(cb.y, cs.y), ov(cb.z, cs.z))
-        default: b = cs
-        }
-        let co = a * (1 - ab) * cs + a * ab * b + (1 - a) * dr
-        return SIMD4<Float>(co, a + ab * (1 - a))
+        let b = BlendMath.blend(cb, cs, mode, isColor: isColor)
+        let t1: SIMD3<Float> = a * (1 - ab) * cs
+        let t2: SIMD3<Float> = a * ab * b
+        let t3: SIMD3<Float> = (1 - a) * dr
+        return SIMD4<Float>(t1 + t2 + t3, a + ab * (1 - a))
     }
 }

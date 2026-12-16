@@ -35,21 +35,6 @@ enum Channel: String, CaseIterable, Identifiable, Hashable, Codable {
     }
 }
 
-/// Raw values are passed to the compositing shader.
-enum BlendMode: Int, CaseIterable, Identifiable, Hashable {
-    case normal = 0, multiply, add, overlay, replace
-    var id: Self { self }
-    var label: String {
-        switch self {
-        case .normal: return "Normal"
-        case .multiply: return "Multiply"
-        case .add: return "Add"
-        case .overlay: return "Overlay"
-        case .replace: return "Replace"
-        }
-    }
-}
-
 /// Settings of an adjustment layer. It changes the layers below it (inside its group).
 struct Adjustment: Codable, Equatable {
     enum Kind: Int, Codable { case hueSaturation = 0, levels = 1 }
