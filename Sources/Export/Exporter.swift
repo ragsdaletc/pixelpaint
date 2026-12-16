@@ -39,9 +39,12 @@ enum Exporter {
     /// Composites every channel (if needed) and reads the results back. Main thread.
     static func readMaps(_ doc: PaintDocument, material index: Int) -> MaterialMaps? {
         let m = doc.materials[index]
+        if doc.nodes.hasPendingWork {
+            doc.flash("Node layers are still updating — export may be out of date")
+        }
         m.compositeDirty = true
         guard let commands = GPU.shared.queue.makeCommandBuffer() else { return nil }
-        doc.prepareFrame(commands)
+        doc.prepareFrame(commands, evaluateNodes: false)
         let w = m.width, h = m.height
         var buffers: [Channel: MTLBuffer] = [:]
         var normalBuffer: MTLBuffer?

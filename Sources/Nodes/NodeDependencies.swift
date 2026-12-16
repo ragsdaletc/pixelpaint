@@ -92,7 +92,8 @@ enum NodeDependencies {
         return out
     }
 
-    private static func transitiveReads(of id: UUID, in layers: [LayerNode]) -> Set<UUID> {
+    /// Everything the layer reads, directly or through other node layers and groups.
+    static func transitiveReads(of id: UUID, in layers: [LayerNode]) -> Set<UUID> {
         var seen = Set<UUID>()
         var stack = Array(reads(of: id, in: layers))
         while let next = stack.popLast() {

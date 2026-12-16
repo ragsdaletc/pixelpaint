@@ -36,6 +36,12 @@ final class NodeEvaluator {
 
     static let thumbnailSize = 48
 
+    /// Encode a thumbnail for every node that runs. Background evaluation (no workspace
+    /// open) turns this off.
+    var wantsThumbnails = true
+    /// Evaluate every node, not only those that reach Output (while the workspace is open).
+    var evaluatesAllNodes = false
+
     private struct SocketKey: Hashable {
         let node: UUID
         let socket: Int
@@ -49,6 +55,8 @@ final class NodeEvaluator {
     private struct Structure: Equatable {
         let nodes: [NodeShape]
         let links: Set<NodeLink>
+        let allNodes: Bool
+        let thumbnails: Bool
     }
 
     private let gpu: NodeGPU?
@@ -90,9 +98,10 @@ final class NodeEvaluator {
     /// pack and readback blits. Returns false when there was nothing to do.
     func evaluate(graph: NodeGraph, inputs: NodeInputs, dirty: Set<UUID>, commands: MTLCommandBuffer) -> Bool {
         guard let gpu else { return false }
-        let order = graph.evaluationOrder()
+        let order = evaluatesAllNodes ? graph.fullEvaluationOrder() : graph.evaluationOrder()
         let shape = Structure(nodes: graph.nodes.map { NodeShape(id: $0.id, kind: $0.kind) },
-                              links: Set(graph.links))
+                              links: Set(graph.links), allNodes: evaluatesAllNodes,
+                              thumbnails: wantsThumbnails)
         let structureChanged = shape != structure
         var toRun = Set<UUID>()
         if structureChanged {
@@ -110,14 +119,11 @@ final class NodeEvaluator {
         }
         lastGraph = graph
 
-        if order.isEmpty {
-            // No Output node: the layer contributes nothing.
-            guard structureChanged else { return false }
-            packedChannels = []
-            return true
-        }
+        // No Output node: the layer contributes nothing.
+        let hasOutput = graph.outputNode != nil
+        if !hasOutput && structureChanged { packedChannels = [] }
         let runList = order.filter { toRun.contains($0) }
-        if runList.isEmpty { return false }
+        if runList.isEmpty { return !hasOutput && structureChanged }
 
         for id in runList {
             guard let node = graph.node(id) else { continue }
@@ -125,13 +131,14 @@ final class NodeEvaluator {
                 encodeOutputPack(node, graph: graph, inputs: inputs, gpu: gpu, commands: commands)
             } else {
                 encodeNode(node, graph: graph, inputs: inputs, gpu: gpu, commands: commands)
-                encodeThumbnail(node, gpu: gpu, commands: commands)
+                if wantsThumbnails { encodeThumbnail(node, gpu: gpu, commands: commands) }
             }
         }
 
         pending += 1
-        commands.addCompletedHandler { [weak self] _ in
-            DispatchQueue.main.async { self?.commandsCompleted() }
+        // Strong on purpose (one-shot): a dropped evaluator still answers its waiters.
+        commands.addCompletedHandler { _ in
+            DispatchQueue.main.async { self.commandsCompleted() }
         }
         return true
     }
@@ -159,8 +166,9 @@ final class NodeEvaluator {
         pool = next
         let ids = Set(order)
         coverageScratch = coverageScratch.filter { ids.contains($0.key) }
-        thumbTextures = thumbTextures.filter { ids.contains($0.key) }
-        thumbBuffers = thumbBuffers.filter { ids.contains($0.key) }
+        let keepThumbs = wantsThumbnails
+        thumbTextures = thumbTextures.filter { keepThumbs && ids.contains($0.key) }
+        thumbBuffers = thumbBuffers.filter { keepThumbs && ids.contains($0.key) }
     }
 
     // MARK: - Nodes
@@ -469,5 +477,24 @@ final class NodeEvaluator {
                        space: CGColorSpaceCreateDeviceRGB(),
                        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+    }
+}
+
+extension NodeGraph {
+    /// Every node, dependencies first (Output, if any, after its inputs).
+    func fullEvaluationOrder() -> [UUID] {
+        var order: [UUID] = []
+        var seen = Set<UUID>()
+        func visit(_ id: UUID) {
+            if seen.contains(id) { return }
+            seen.insert(id)
+            guard let n = node(id) else { return }
+            for input in n.kind.spec.inputs {
+                if let l = link(into: id, socket: input.name) { visit(l.from) }
+            }
+            order.append(id)
+        }
+        for n in nodes { visit(n.id) }
+        return order
     }
 }
