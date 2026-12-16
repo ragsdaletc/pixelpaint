@@ -356,6 +356,8 @@ final class NodeLayerManager {
     /// A readback arrived during a stroke without telling SwiftUI; told at stroke end.
     private var changedDuringStroke = false
     private var memoryObserver: NSObjectProtocol?
+    /// When each layer's evaluator last evaluated (or was made), for the idle drop.
+    private var lastUsed: [UUID: TimeInterval] = [:]
     private var loggedForeignDevice = false
     /// Bumped by reset(): readbacks and bakes from before a load are ignored.
     private var epoch = 0
@@ -457,30 +459,43 @@ final class NodeLayerManager {
 
     // MARK: - Memory
 
-    /// After a readback, a layer whose workspace isn't open gives back its evaluator (its GPU
-    /// textures), unless a stroke is running: then it will run again soon.
-    static func dropsEvaluatorAfterReadback(layer: UUID, open: UUID?, strokeInProgress: Bool) -> Bool {
-        layer != open && !strokeInProgress
+    /// An evaluator unused this long (no evaluation) is dropped, unless its layer is open or
+    /// an exposed parameter of it is being dragged.
+    static let idleDropDelay: TimeInterval = 2
+
+    /// Whether a layer's evaluator (its GPU textures) should be dropped now. Rebuilding one at
+    /// 2048² is costly, so only evaluators left idle go: not the open layer's, not the layer
+    /// whose exposed parameter is being dragged, not one used in the last `idleDropDelay`.
+    static func dropsIdleEvaluator(layer: UUID, open: UUID?, dragging: UUID?, lastUsed: TimeInterval?,
+                                   now: TimeInterval) -> Bool {
+        if layer == open || layer == dragging { return false }
+        guard let lastUsed else { return true }
+        return now - lastUsed >= idleDropDelay
     }
 
-    /// The layer's readback was applied: drop its evaluator if the policy says so (the next
-    /// run makes a new one and runs every node).
-    func readbackFinished(_ id: UUID, strokeInProgress: Bool) {
-        if Self.dropsEvaluatorAfterReadback(layer: id, open: openLayer, strokeInProgress: strokeInProgress) {
-            evaluators[id] = nil
+    /// Drops evaluators the policy calls idle (called every frame from `tick`). Layers awaiting
+    /// a readback keep theirs. The next run of a dropped one makes a new evaluator and runs
+    /// every node.
+    func dropIdleEvaluators(now: TimeInterval) {
+        let dragging = doc?.exposedDrag?.layer
+        evaluators = evaluators.filter { id, _ in
+            busy[id] != nil || !Self.dropsIdleEvaluator(layer: id, open: openLayer, dragging: dragging,
+                                                        lastUsed: lastUsed[id], now: now)
         }
     }
 
-    /// Drops the evaluator of every layer except the open one.
-    private func dropIdleEvaluators() {
-        evaluators = evaluators.filter { $0.key == openLayer }
+    /// Drops every evaluator except the open layer's (and, unless `includingDrag`, the one
+    /// whose exposed parameter is being dragged).
+    private func dropAllIdleEvaluators(includingDrag: Bool) {
+        let dragging = includingDrag ? nil : doc?.exposedDrag?.layer
+        evaluators = evaluators.filter { $0.key == openLayer || $0.key == dragging }
     }
 
     /// A stroke ended: idle evaluators are dropped. Returns true if a readback changed the
     /// document during the stroke without telling SwiftUI (the caller sends one change).
     @discardableResult
     func strokeEnded() -> Bool {
-        dropIdleEvaluators()
+        dropAllIdleEvaluators(includingDrag: false)
         let changed = changedDuringStroke
         changedDuringStroke = false
         return changed
@@ -489,7 +504,7 @@ final class NodeLayerManager {
     /// Memory warning: drop idle evaluators and cached inputs (the compositor's are dropped
     /// by the observer).
     func releaseMemory() {
-        dropIdleEvaluators()
+        dropAllIdleEvaluators(includingDrag: true)
         straight = [:]
     }
 
@@ -551,6 +566,7 @@ final class NodeLayerManager {
         evaluators = evaluators.filter { ids.contains($0.key) }
         lastConnected = lastConnected.filter { ids.contains($0.key) }
         lastShape = lastShape.filter { ids.contains($0.key) }
+        lastUsed = lastUsed.filter { ids.contains($0.key) }
         busy = busy.filter { ids.contains($0.key) }
         straight = straight.filter { ids.contains($0.key.layer) }
     }
@@ -563,6 +579,7 @@ final class NodeLayerManager {
         }
         let ev = NodeEvaluator(width: width, height: height)
         evaluators[layer] = (material, ev)
+        lastUsed[layer] = ProcessInfo.processInfo.systemUptime
         return ev
     }
 
@@ -588,6 +605,7 @@ final class NodeLayerManager {
         guard let gpu = NodeGPU.shared else { return }
         observe(doc)
         let now = ProcessInfo.processInfo.systemUptime
+        dropIdleEvaluators(now: now)
         let sameDevice = (gpu.device as AnyObject) === (commands.device as AnyObject)
         if !sameDevice && !loggedForeignDevice {
             loggedForeignDevice = true
@@ -733,6 +751,7 @@ final class NodeLayerManager {
         guard ev.evaluate(graph: graph, inputs: inputs, dirty: dirt.dirtyNodes(in: graph), commands: commands) else {
             return
         }
+        lastUsed[id] = ProcessInfo.processInfo.systemUptime
         let token = beginEvaluation(id, material: i)
         let epoch = self.epoch
         ev.outputBytes { [weak self, weak doc, weak m] channels, _ in
@@ -740,7 +759,7 @@ final class NodeLayerManager {
             guard let doc, let m else { return }
             if self.openLayer == id { doc.nodeThumbnailsChanged() }
             self.apply(channels, layer: id, material: m, doc: doc)
-            self.readbackFinished(id, strokeInProgress: doc.strokeInProgress)
+            self.lastUsed[id] = ProcessInfo.processInfo.systemUptime
         }
     }
 

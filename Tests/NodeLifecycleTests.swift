@@ -134,10 +134,19 @@ final class NodeLifecycleTests: XCTestCase {
 
     func testEvaluatorDropPolicy() {
         let a = UUID(), b = UUID()
-        XCTAssertTrue(NodeLayerManager.dropsEvaluatorAfterReadback(layer: a, open: nil, strokeInProgress: false))
-        XCTAssertTrue(NodeLayerManager.dropsEvaluatorAfterReadback(layer: a, open: b, strokeInProgress: false))
-        XCTAssertFalse(NodeLayerManager.dropsEvaluatorAfterReadback(layer: a, open: a, strokeInProgress: false))
-        XCTAssertFalse(NodeLayerManager.dropsEvaluatorAfterReadback(layer: a, open: nil, strokeInProgress: true))
+        let delay = NodeLayerManager.idleDropDelay
+        XCTAssertEqual(delay, 2, accuracy: 0.001)
+        func drops(open: UUID? = nil, dragging: UUID? = nil, last: TimeInterval?, now: TimeInterval) -> Bool {
+            NodeLayerManager.dropsIdleEvaluator(layer: a, open: open, dragging: dragging, lastUsed: last, now: now)
+        }
+        // Idle long enough: dropped. Used recently: kept.
+        XCTAssertTrue(drops(last: 10, now: 10 + delay))
+        XCTAssertFalse(drops(last: 10, now: 10 + delay - 0.5))
+        XCTAssertTrue(drops(last: nil, now: 10))
+        // The open layer and the layer whose exposed parameter is dragged are never dropped.
+        XCTAssertFalse(drops(open: a, last: 0, now: 100))
+        XCTAssertFalse(drops(dragging: a, last: 0, now: 100))
+        XCTAssertTrue(drops(open: b, dragging: b, last: 0, now: 100))
         XCTAssertEqual(NodeLayerManager.straightCacheLimit, 16)
     }
 
@@ -145,7 +154,10 @@ final class NodeLifecycleTests: XCTestCase {
         var aid = UUID(), bid = UUID()
         let d = doc { w, h in
             let a = LayerNode.nodeLayer(name: "A", graph: NodeGraph.empty(), width: w, height: h)
-            let b = LayerNode.nodeLayer(name: "B", graph: NodeGraph.empty(), width: w, height: h)
+            var g = NodeGraph.empty()
+            let v = g.add(.value, at: .zero)
+            g = GraphEditing.toggleExposed(g, node: v, param: "value")
+            let b = LayerNode.nodeLayer(name: "B", graph: g, width: w, height: h)
             aid = a.id
             bid = b.id
             return [a, b]
@@ -157,13 +169,24 @@ final class NodeLifecycleTests: XCTestCase {
         make(aid)
         make(bid)
 
-        // After a readback: kept during a stroke, dropped otherwise; the open layer keeps its own.
-        d.nodes.readbackFinished(bid, strokeInProgress: true)
+        // Idle check: kept while recent, dropped once idle; the open layer keeps its own.
+        let t = ProcessInfo.processInfo.systemUptime
+        d.nodes.dropIdleEvaluators(now: t + 0.5)
         XCTAssertTrue(d.nodes.hasEvaluator(for: bid))
-        d.nodes.readbackFinished(bid, strokeInProgress: false)
+        d.nodes.dropIdleEvaluators(now: t + 10)
         XCTAssertFalse(d.nodes.hasEvaluator(for: bid))
-        d.nodes.readbackFinished(aid, strokeInProgress: false)
         XCTAssertTrue(d.nodes.hasEvaluator(for: aid))
+
+        // An exposed-parameter drag on B keeps its evaluator however long it lasts.
+        make(bid)
+        let node = try XCTUnwrap(m.layers.find(bid)?.nodeGraph?.nodes.first { $0.kind == .value }?.id)
+        d.setExposedParam(layer: bid, node: node, param: "value", .float(0.5), live: true)
+        XCTAssertEqual(d.exposedDrag?.layer, bid)
+        d.nodes.dropIdleEvaluators(now: t + 100)
+        XCTAssertTrue(d.nodes.hasEvaluator(for: bid))
+        d.endExposedParamDrag()
+        d.nodes.dropIdleEvaluators(now: t + 100)
+        XCTAssertFalse(d.nodes.hasEvaluator(for: bid))
 
         // Stroke end.
         make(bid)
