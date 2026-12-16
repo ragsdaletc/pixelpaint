@@ -102,6 +102,10 @@ extension PaintDocument {
         var images: [PixelImage] = []
         switch scope {
         case .layer:
+            if let id = m.activeLayerID, !m.baseSelected, m.layers.isLocked(id) {
+                flash(Self.lockedMessage)
+                return
+            }
             if m.activeLayer?.isNodeLayer == true {
                 flash(Self.nodeLayerSwapMessage)
                 return
@@ -109,7 +113,10 @@ extension PaintDocument {
             if let img = m.activeLayer?.images[.baseColor] { images = [img] }
         case .material:
             // Node layers' pixels come from their nodes (the next evaluation would undo it).
-            images = m.layers.allPaintLayers.filter { !$0.isNodeLayer }.compactMap { $0.images[.baseColor] }
+            // Locked layers are left alone.
+            let layers = m.layers
+            images = layers.allPaintLayers.filter { !$0.isNodeLayer && !layers.isLocked($0.id) }
+                .compactMap { $0.images[.baseColor] }
         }
         guard !images.isEmpty else {
             flash("Nothing painted in base color to recolor.")
@@ -181,6 +188,7 @@ extension PaintDocument {
 
     /// Replaces the active fill layer's material with the current brush.
     func setFillFromBrush() {
+        if refusedByLock(activeLayerIDForEdit) { return }
         let mat = brush
         editLayers { m in
             guard let id = m.activeLayerID, let layer = m.layers.find(id), layer.isFill else { return }
@@ -195,6 +203,7 @@ extension PaintDocument {
 
     /// Fills the active layer's mask with white (show) or black (hide).
     func setMaskEverywhere(show: Bool) {
+        if refusedByLock(activeLayerIDForEdit) { return }
         editLayers { m in
             guard let id = m.activeLayerID else { return }
             let v: UInt8 = show ? 255 : 0
@@ -215,6 +224,7 @@ extension PaintDocument {
 
     /// Live slider changes; call beginLayerPropertyEdit() when a drag starts for undo.
     func setAdjustment(_ adj: Adjustment) {
+        if refusedByLock(activeLayerIDForEdit) { return }
         editLayers(undoable: false) { m in
             guard let id = m.activeLayerID else { return }
             m.layers.update(id) { n in n.adjustment = adj }
@@ -279,6 +289,10 @@ extension PaintDocument {
     /// drag (one undo step, taken at its first change); others are an undo step each.
     func setExposedParam(layer: UUID, node: UUID, param: String, _ value: NodeValue, live: Bool) {
         guard let graph = materials.lazy.compactMap({ $0.layers.find(layer)?.nodeGraph }).first else { return }
+        if let lm = materials.first(where: { $0.layers.find(layer) != nil }), lm.layers.isLocked(layer) {
+            flash(Self.lockedMessage)
+            return
+        }
         let g = GraphEditing.setParam(graph, node: node, param: param, value)
         guard g != graph else { return }
         if live {

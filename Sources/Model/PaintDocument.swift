@@ -476,6 +476,7 @@ final class PaintDocument: ObservableObject {
         if m.baseSelected { return "Select a layer to paint." }
         guard let layer = m.activeLayer else { return "Add a layer to paint on." }
         if layer.isGroup { return "Select a paint layer, not a group." }
+        if m.layers.isLocked(layer.id) { return Self.lockedMessage }
         if !m.layers.isEffectivelyVisible(layer.id) { return "This layer is hidden." }
         if hiddenMaterials.contains(activeMaterial) { return "This material is hidden." }
         if layer.isNodeLayer && !m.editingMask {
@@ -563,6 +564,10 @@ final class PaintDocument: ObservableObject {
     /// workspace's own history; closing turns the whole session into one undo step.
     func openNodeWorkspace(_ layer: UUID) {
         if editingNodeLayer == layer { return }
+        if let lm = materials.first(where: { $0.layers.find(layer) != nil }), lm.layers.isLocked(layer) {
+            flash(Self.lockedMessage)
+            return
+        }
         // Another layer's session ends first (its undo step is kept).
         if editingNodeLayer != nil { closeNodeWorkspace() }
         guard let i = materials.firstIndex(where: { $0.layers.find(layer)?.isNodeLayer == true }) else { return }
@@ -684,20 +689,61 @@ final class PaintDocument: ObservableObject {
         }
     }
 
+    static let lockedMessage = "This layer is locked."
+
+    /// True (after flashing the lock toast) if a lock forbids editing this layer of the
+    /// active material. Nil (no layer) is never refused.
+    func refusedByLock(_ id: UUID?) -> Bool {
+        guard !materials.isEmpty, let id, activeMaterialObject.layers.isLocked(id) else { return false }
+        flash(Self.lockedMessage)
+        return true
+    }
+
+    /// Locks or unlocks a layer or group (one undo step). A layer inside a locked group
+    /// can't be changed: only the locked group can be unlocked.
+    func toggleLock(_ id: UUID) {
+        guard !materials.isEmpty, let node = activeMaterialObject.layers.find(id) else { return }
+        let layers = activeMaterialObject.layers
+        if let p = layers.location(of: id)?.parent, layers.isLocked(p) {
+            flash(Self.lockedMessage)
+            return
+        }
+        let on = !node.locked
+        editLayers { m in m.layers.update(id) { n in n.locked = on } }
+    }
+
     func duplicateActive() {
-        guard !materials.isEmpty, let layer = activeMaterialObject.activeLayer else { return }
+        guard !materials.isEmpty, let id = activeMaterialObject.activeLayerID else { return }
+        duplicateLayer(id)
+    }
+
+    /// Adds an unlocked copy just above the layer (above its group if that's locked) and
+    /// selects it.
+    func duplicateLayer(_ id: UUID) {
+        guard !materials.isEmpty, let layer = activeMaterialObject.layers.find(id) else { return }
         editLayers { m in
             let copy = layer.duplicated()
-            m.insertAboveActive(copy)
+            m.insert(copy, above: id)
             m.activeLayerID = copy.id
         }
     }
 
     func deleteActive() {
         guard !materials.isEmpty, let id = activeMaterialObject.activeLayerID else { return }
+        deleteLayer(id)
+    }
+
+    /// Deletes a layer or group. Refused if it's locked or holds a locked layer. If the
+    /// selection goes with it, the next layer is selected.
+    func deleteLayer(_ id: UUID) {
+        guard !materials.isEmpty, let node = activeMaterialObject.layers.find(id) else { return }
+        if refusedByLock(id) { return }
+        if node.children.containsLock() { flash(Self.lockedMessage); return }
         editLayers { m in
+            let selectionGoes = m.activeLayerID.map { m.layers.isSelfOrDescendant($0, of: id) } ?? true
             let loc = m.layers.location(of: id)
             m.layers.removeNode(id)
+            guard selectionGoes else { return }
             m.editingMask = false
             guard let loc = loc else { m.activeLayerID = m.layers.first?.id; return }
             let sibs = m.layers.siblings(parent: loc.parent)
@@ -715,6 +761,10 @@ final class PaintDocument: ObservableObject {
     func moveLayer(_ id: UUID, to target: UUID, _ pos: DropPosition) {
         guard !materials.isEmpty else { return }
         var probe = activeMaterialObject.layers
+        if probe.find(id) != nil, probe.find(target) != nil, !probe.canMove(id, to: target, pos) {
+            flash(Self.lockedMessage)
+            return
+        }
         guard probe.move(id, to: target, pos) else { return }
         editLayers(refusingLoops: true) { m in
             m.layers.move(id, to: target, pos)
@@ -732,11 +782,12 @@ final class PaintDocument: ObservableObject {
 
     func renameLayer(_ id: UUID, _ name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty, !refusedByLock(id) else { return }
         editLayers { m in _ = m.layers.update(id) { n in n.name = trimmed } }
     }
 
     func groupLayer(_ id: UUID) {
+        if refusedByLock(id) { return }
         editLayers(refusingLoops: true) { m in
             guard let loc = m.layers.location(of: id), let node = m.layers.removeNode(id) else { return }
             let group = LayerNode.group(name: m.nextGroupName(), children: [node])
@@ -745,6 +796,7 @@ final class PaintDocument: ObservableObject {
     }
 
     func ungroup(_ id: UUID) {
+        if refusedByLock(id) { return }
         editLayers(refusingLoops: true) { m in
             guard let loc = m.layers.location(of: id), let group = m.layers.find(id), group.isGroup else { return }
             m.layers.removeNode(id)
@@ -757,10 +809,12 @@ final class PaintDocument: ObservableObject {
 
     /// Call when a slider drag starts, so the whole drag is one undo step.
     func beginLayerPropertyEdit() {
+        if refusedByLock(activeLayerIDForEdit) { return }
         editLayers { _ in }
     }
 
     func setLayerOpacity(_ value: Float) {
+        if refusedByLock(activeLayerIDForEdit) { return }
         editLayers(undoable: false) { m in
             guard let id = m.activeLayerID else { return }
             m.layers.update(id) { n in n.opacity = value }
@@ -770,6 +824,7 @@ final class PaintDocument: ObservableObject {
     /// Live change of one channel's blend (nil = every channel). Call beginLayerPropertyEdit()
     /// first for undo.
     func setChannelBlend(_ ch: Channel?, _ b: ChannelBlend) {
+        if refusedByLock(activeLayerIDForEdit) { return }
         editLayers(undoable: false) { m in
             guard let id = m.activeLayerID else { return }
             m.layers.update(id) { n in
@@ -782,6 +837,7 @@ final class PaintDocument: ObservableObject {
     }
 
     func setLayerLockAlpha(_ on: Bool) {
+        if refusedByLock(activeLayerIDForEdit) { return }
         editLayers { m in
             guard let id = m.activeLayerID else { return }
             m.layers.update(id) { n in n.lockAlpha = on }
@@ -789,6 +845,7 @@ final class PaintDocument: ObservableObject {
     }
 
     func setLayerChannel(_ channel: Channel, _ on: Bool) {
+        if refusedByLock(activeLayerIDForEdit) { return }
         editLayers { m in
             guard let id = m.activeLayerID else { return }
             m.layers.update(id) { n in
@@ -798,6 +855,7 @@ final class PaintDocument: ObservableObject {
     }
 
     func addMask() {
+        if refusedByLock(activeLayerIDForEdit) { return }
         editLayers { m in
             guard let id = m.activeLayerID else { return }
             let mask = PixelImage(width: m.width, height: m.height, fill: SIMD4<UInt8>(255, 255, 255, 255))
@@ -807,6 +865,7 @@ final class PaintDocument: ObservableObject {
     }
 
     func removeMask() {
+        if refusedByLock(activeLayerIDForEdit) { return }
         editLayers { m in
             guard let id = m.activeLayerID else { return }
             m.layers.update(id) { n in n.mask = nil }
@@ -816,6 +875,12 @@ final class PaintDocument: ObservableObject {
 
     func setEditingMask(_ on: Bool) {
         editLayers(undoable: false) { m in m.editingMask = on }
+    }
+
+    /// The selected layer, if a layer (not the base) is selected.
+    var activeLayerIDForEdit: UUID? {
+        guard !materials.isEmpty, !activeMaterialObject.baseSelected else { return nil }
+        return activeMaterialObject.activeLayerID
     }
 
     func refreshUndoState() {

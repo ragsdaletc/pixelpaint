@@ -28,6 +28,7 @@ struct LayersPanel: View {
                         LayerRow(doc: doc, node: row.node, depth: row.depth, channel: channel,
                                  selected: isActive, maskEditing: m.editingMask && isActive,
                                  badge: LayerThumbnail.nodeBadge(for: row.node, in: m.layers),
+                                 locked: m.layers.isLocked(row.node.id),
                                  renamingID: $renamingID)
                     }
                     if rows.isEmpty {
@@ -58,7 +59,8 @@ struct LayersPanel: View {
                 Button { doc.duplicateActive() } label: { Image(systemName: "plus.square.on.square") }
                     .disabled(m.activeLayer == nil || m.baseSelected)
                 Button(role: .destructive) { doc.deleteActive() } label: { Image(systemName: "trash") }
-                    .disabled(m.activeLayer == nil || m.baseSelected)
+                    .disabled(m.activeLayer == nil || m.baseSelected
+                              || m.activeLayerID.map { m.layers.isLocked($0) } == true)
             }
             .padding(.vertical, 10)
 
@@ -71,7 +73,8 @@ struct LayersPanel: View {
             } else if let layer = m.activeLayer {
                 Divider()
                 ScrollView {
-                    LayerSettings(doc: doc, layer: layer, editingMask: m.editingMask)
+                    LayerSettings(doc: doc, layer: layer, editingMask: m.editingMask,
+                                  locked: m.layers.isLocked(layer.id))
                         .padding(12)
                 }
                 .frame(maxHeight: 420)
@@ -145,6 +148,8 @@ private struct LayerRow: View {
     let selected: Bool
     let maskEditing: Bool
     let badge: LayerThumbnail.NodeBadge
+    /// Locked itself or by a group it's in.
+    let locked: Bool
     @Binding var renamingID: UUID?
     @State private var draft = ""
     @State private var dropTargeted = false
@@ -184,7 +189,7 @@ private struct LayerRow: View {
                 Text(node.name)
                     .lineLimit(1)
                     .foregroundStyle(node.visible ? Color.primary : Color.secondary)
-                    .highPriorityGesture(TapGesture(count: 2).onEnded { renamingID = node.id })
+                    .highPriorityGesture(TapGesture(count: 2).onEnded { startRename() })
             }
             Spacer(minLength: 4)
             if node.opacity < 1 {
@@ -197,7 +202,16 @@ private struct LayerRow: View {
                     .accessibilityLabel("Custom blending")
             }
             if node.lockAlpha {
-                Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary)
+                Image(systemName: "checkerboard.rectangle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Transparent pixels locked")
+            }
+            if node.locked {
+                Image(systemName: "lock.fill")
+                    .font(.caption)
+                    .foregroundStyle(Color.primary)
+                    .accessibilityLabel("Locked")
             }
             if node.mask != nil {
                 Text("M")
@@ -234,46 +248,56 @@ private struct LayerRow: View {
                 Button("Edit nodes", systemImage: "point.3.connected.trianglepath.dotted") {
                     doc.openNodeWorkspace(node.id)
                 }
+                .disabled(locked)
                 Button("Save as node preset\u{2026}", systemImage: "square.and.arrow.down") {
                     presetName = node.name
                     savingPreset = true
                 }
             }
+            if node.locked {
+                Button("Unlock", systemImage: "lock.open") { doc.toggleLock(node.id) }
+            } else {
+                Button("Lock", systemImage: "lock") { doc.toggleLock(node.id) }
+                    .disabled(locked) // locked by its group: unlock the group
+            }
             Button("Rename", systemImage: "pencil") { renamingID = node.id }
+                .disabled(locked)
             Button("Duplicate", systemImage: "plus.square.on.square") {
-                doc.selectLayer(node.id)
-                doc.duplicateActive()
+                doc.duplicateLayer(node.id)
             }
-            if node.isGroup {
-                Button("Ungroup", systemImage: "folder.badge.minus") { doc.ungroup(node.id) }
-            } else {
-                Button("Put in a group", systemImage: "folder") { doc.groupLayer(node.id) }
-            }
-            if node.mask == nil {
-                Button("Add mask", systemImage: "circle.lefthalf.filled") {
-                    doc.selectLayer(node.id)
-                    doc.addMask()
+            Group {
+                if node.isGroup {
+                    Button("Ungroup", systemImage: "folder.badge.minus") { doc.ungroup(node.id) }
+                } else {
+                    Button("Put in a group", systemImage: "folder") { doc.groupLayer(node.id) }
                 }
-            } else {
-                Button("Remove mask", systemImage: "circle.slash") {
-                    doc.selectLayer(node.id)
-                    doc.removeMask()
+                if node.mask == nil {
+                    Button("Add mask", systemImage: "circle.lefthalf.filled") {
+                        doc.selectLayer(node.id)
+                        doc.addMask()
+                    }
+                } else {
+                    Button("Remove mask", systemImage: "circle.slash") {
+                        doc.selectLayer(node.id)
+                        doc.removeMask()
+                    }
+                }
+                if !node.isGroup && !node.isAdjustment {
+                    Button("Outline layer", systemImage: "square.dashed") {
+                        doc.selectLayer(node.id)
+                        doc.outlineActiveLayer()
+                    }
                 }
             }
-            if !node.isGroup && !node.isAdjustment {
-                Button("Outline layer", systemImage: "square.dashed") {
-                    doc.selectLayer(node.id)
-                    doc.outlineActiveLayer()
-                }
-            }
+            .disabled(locked)
             Button("Bake quick AO", systemImage: "circle.lefthalf.filled.inverse") {
                 doc.selectLayer(node.id)
                 doc.bakeQuickAO()
             }
             Button("Delete", systemImage: "trash", role: .destructive) {
-                doc.selectLayer(node.id)
-                doc.deleteActive()
+                doc.deleteLayer(node.id)
             }
+            .disabled(locked)
         }
         .alert("Save as node preset", isPresented: $savingPreset) {
             TextField("Name", text: $presetName)
@@ -294,6 +318,10 @@ private struct LayerRow: View {
         } else {
             ThumbView(node: node, channel: channel, badge: badge)
         }
+    }
+
+    private func startRename() {
+        if locked { doc.flash(PaintDocument.lockedMessage) } else { renamingID = node.id }
     }
 
     private func commitRename() {
@@ -335,8 +363,31 @@ private struct LayerSettings: View {
     @ObservedObject var doc: PaintDocument
     let layer: LayerNode
     let editingMask: Bool
+    /// Locked itself or by a group it's in: the settings are read-only.
+    let locked: Bool
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if locked { lockedBanner }
+            settings.disabled(locked)
+        }
+    }
+
+    /// Says the layer is locked; the unlock button is only there when the layer itself is
+    /// locked (a group's lock is undone on the group).
+    private var lockedBanner: some View {
+        HStack {
+            Label(layer.locked ? "Locked" : "Locked by its group", systemImage: "lock.fill")
+                .font(.subheadline)
+            Spacer()
+            if layer.locked {
+                Button("Unlock") { doc.toggleLock(layer.id) }
+                    .buttonStyle(.bordered)
+            }
+        }
+    }
+
+    private var settings: some View {
         VStack(alignment: .leading, spacing: 10) {
             if layer.isNodeLayer, let graph = layer.nodeGraph {
                 nodeControls(graph)

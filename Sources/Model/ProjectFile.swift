@@ -50,6 +50,8 @@ enum ProjectFile {
         var adjustment: Adjustment?
         /// Version 3: the node graph of a node layer.
         var nodeGraph: NodeGraph?
+        /// Full layer lock (optional: older files load unlocked).
+        var locked: Bool? = nil
     }
 
     struct MaterialRec: Codable {
@@ -124,7 +126,7 @@ enum ProjectFile {
                      channelBlend: n.channelBlend.isEmpty ? nil : Dictionary(uniqueKeysWithValues: n.channelBlend.filter { !$0.value.isDefault }.map { ($0.key.rawValue, $0.value) }),
                      lockAlpha: n.lockAlpha, enabledChannels: n.enabledChannels.map(\.rawValue).sorted(),
                      isExpanded: n.isExpanded, fill: n.fillMaterial, adjustment: n.adjustment,
-                     nodeGraph: n.isNodeLayer ? n.nodeGraph : nil)
+                     nodeGraph: n.isNodeLayer ? n.nodeGraph : nil, locked: n.locked ? true : nil)
         }
 
         let mesh = doc.mesh
@@ -282,7 +284,7 @@ enum ProjectFile {
                 var n = LayerNode(id: r.id, name: r.name, isGroup: r.isGroup, children: try r.children.map(node),
                                   images: imgs, mask: try r.mask.map(image), visible: r.visible,
                                   opacity: r.opacity, channelBlend: resolveBlend(r, fileVersion: ver),
-                                  lockAlpha: r.lockAlpha,
+                                  lockAlpha: r.lockAlpha, locked: r.locked ?? false,
                                   enabledChannels: Set(r.enabledChannels.compactMap(Channel.init(rawValue:))),
                                   isExpanded: r.isExpanded)
                 n.fillMaterial = r.fill
