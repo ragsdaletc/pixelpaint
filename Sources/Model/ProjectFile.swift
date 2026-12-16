@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 /// material's layer tree and fill values, and the brush settings.
 enum ProjectFile {
     static let magic: [UInt8] = Array("PXPT".utf8)
-    static let version: UInt32 = 1
+    static let version: UInt32 = 2
 
     enum LoadError: LocalizedError {
         case notAProject, newerVersion, damaged(String)
@@ -39,7 +39,10 @@ enum ProjectFile {
         var mask: Int?
         var visible: Bool
         var opacity: Float
-        var blend: Int
+        /// Version 1 only: one blend for the whole layer (legacy numbering).
+        var blend: Int?
+        /// Version 2: non-default per-channel blends, keyed by channel name.
+        var channelBlend: [String: ChannelBlend]?
         var lockAlpha: Bool
         var enabledChannels: [String]
         var isExpanded: Bool
@@ -113,7 +116,8 @@ enum ProjectFile {
         func rec(_ n: LayerNode) -> LayerRec {
             LayerRec(id: n.id, name: n.name, isGroup: n.isGroup, children: n.children.map(rec),
                      images: Dictionary(uniqueKeysWithValues: n.images.map { ($0.key.rawValue, addImage($0.value)) }),
-                     mask: n.mask.map(addImage), visible: n.visible, opacity: n.opacity, blend: n.blend.rawValue,
+                     mask: n.mask.map(addImage), visible: n.visible, opacity: n.opacity, blend: nil,
+                     channelBlend: n.channelBlend.isEmpty ? nil : Dictionary(uniqueKeysWithValues: n.channelBlend.filter { !$0.value.isDefault }.map { ($0.key.rawValue, $0.value) }),
                      lockAlpha: n.lockAlpha, enabledChannels: n.enabledChannels.map(\.rawValue).sorted(),
                      isExpanded: n.isExpanded, fill: n.fillMaterial, adjustment: n.adjustment)
         }
@@ -167,6 +171,22 @@ enum ProjectFile {
         out.append(json)
         out.append(body)
         return out
+    }
+
+    /// Per-channel blends for a stored layer. Version 1 files had one legacy blend for the
+    /// whole layer; it becomes the same mode on every channel.
+    static func resolveBlend(_ rec: LayerRec, fileVersion: UInt32) -> [Channel: ChannelBlend] {
+        if let cb = rec.channelBlend {
+            var out: [Channel: ChannelBlend] = [:]
+            for (k, v) in cb {
+                if let ch = Channel(rawValue: k), !v.isDefault { out[ch] = v }
+            }
+            return out
+        }
+        guard fileVersion < 2, let legacy = rec.blend else { return [:] }
+        let mode = BlendMode.fromLegacy(legacy)
+        guard mode != .normal else { return [:] }
+        return Dictionary(uniqueKeysWithValues: Channel.allCases.map { ($0, ChannelBlend(mode: mode)) })
     }
 
     struct Decoded {
@@ -254,7 +274,7 @@ enum ProjectFile {
                 }
                 var n = LayerNode(id: r.id, name: r.name, isGroup: r.isGroup, children: try r.children.map(node),
                                   images: imgs, mask: try r.mask.map(image), visible: r.visible,
-                                  opacity: r.opacity, blend: BlendMode(rawValue: r.blend) ?? .normal,
+                                  opacity: r.opacity, channelBlend: resolveBlend(r, fileVersion: ver),
                                   lockAlpha: r.lockAlpha,
                                   enabledChannels: Set(r.enabledChannels.compactMap(Channel.init(rawValue:))),
                                   isExpanded: r.isExpanded)
