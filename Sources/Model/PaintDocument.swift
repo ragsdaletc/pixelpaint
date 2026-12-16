@@ -571,14 +571,24 @@ final class PaintDocument: ObservableObject {
 
     // MARK: Layers
 
-    func editLayers(undoable: Bool = true, _ body: (PaintMaterial) -> Void) {
+    /// `refusingLoops`: if the edit would make a node layer read itself, it is undone and a
+    /// toast says why.
+    func editLayers(undoable: Bool = true, refusingLoops: Bool = false, _ body: (PaintMaterial) -> Void) {
         guard !materials.isEmpty else { return }
         let m = activeMaterialObject
-        if undoable {
-            undo.push(LayerSnapshot(material: activeMaterial, layers: m.layers,
-                                    activeLayerID: m.activeLayerID, editingMask: m.editingMask))
-        }
+        let before = LayerSnapshot(material: activeMaterial, layers: m.layers,
+                                   activeLayerID: m.activeLayerID, editingMask: m.editingMask)
+        let baseWasSelected = m.baseSelected
         body(m)
+        if refusingLoops, NodeDependencies.introducesCycle(from: before.layers, to: m.layers) {
+            m.layers = before.layers
+            m.activeLayerID = before.activeLayerID
+            m.baseSelected = baseWasSelected
+            m.editingMask = before.editingMask
+            flash(NodeDependencies.selfReadMessage)
+            return
+        }
+        if undoable { undo.push(before) }
         m.compositeDirty = true
         refreshUndoState()
         objectWillChange.send()
@@ -646,7 +656,7 @@ final class PaintDocument: ObservableObject {
         guard !materials.isEmpty else { return }
         var probe = activeMaterialObject.layers
         guard probe.move(id, to: target, pos) else { return }
-        editLayers { m in
+        editLayers(refusingLoops: true) { m in
             m.layers.move(id, to: target, pos)
             if pos == .inside { m.layers.update(target) { $0.isExpanded = true } }
         }
@@ -667,7 +677,7 @@ final class PaintDocument: ObservableObject {
     }
 
     func groupLayer(_ id: UUID) {
-        editLayers { m in
+        editLayers(refusingLoops: true) { m in
             guard let loc = m.layers.location(of: id), let node = m.layers.removeNode(id) else { return }
             let group = LayerNode.group(name: m.nextGroupName(), children: [node])
             m.layers.insertNode(group, parent: loc.parent, at: loc.index)
@@ -675,7 +685,7 @@ final class PaintDocument: ObservableObject {
     }
 
     func ungroup(_ id: UUID) {
-        editLayers { m in
+        editLayers(refusingLoops: true) { m in
             guard let loc = m.layers.location(of: id), let group = m.layers.find(id), group.isGroup else { return }
             m.layers.removeNode(id)
             for (k, child) in group.children.enumerated() {

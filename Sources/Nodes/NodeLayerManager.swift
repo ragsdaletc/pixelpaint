@@ -79,25 +79,31 @@ struct NodeSchedule {
         return Self.ordered(ids, in: tree)
     }
 
-    /// Pending layers that will evaluate (not waiting inside a hidden group).
-    func runnable(material: Int, in tree: [LayerNode]) -> [UUID] {
-        pending(material: material, in: tree).filter { !Self.insideHiddenGroup($0, in: tree) }
+    /// Pending layers that will evaluate (not waiting inside a hidden group; the `open`
+    /// layer, whose workspace is showing, always evaluates).
+    func runnable(material: Int, in tree: [LayerNode], open: UUID? = nil) -> [UUID] {
+        pending(material: material, in: tree).filter { $0 == open || !Self.insideHiddenGroup($0, in: tree) }
     }
 
     /// The layers to evaluate now; they leave pending. Nothing during a stroke if the material
     /// ran less than `throttle` ago. Layers inside hidden groups stay pending until visible.
-    /// A layer that reads another pending or `busy` (awaiting readback) node layer waits for it.
+    /// A layer that reads another pending or `busy` (awaiting readback) node layer waits for it,
+    /// except for layers on a loop with it (they would wait for each other forever). The
+    /// `open` layer is never held back by a hidden group.
     mutating func take(material: Int, in tree: [LayerNode], now: TimeInterval, strokeInProgress: Bool,
-                       busy: Set<UUID> = []) -> [(layer: UUID, dirt: Dirt)] {
+                       busy: Set<UUID> = [], open: UUID? = nil) -> [(layer: UUID, dirt: Dirt)] {
         guard var map = dirty[material], !map.isEmpty else { return [] }
         if strokeInProgress, let last = lastRun[material], now - last < Self.throttle { return [] }
         for id in Array(map.keys) where tree.find(id)?.isNodeLayer != true { map[id] = nil }
-        let runnable = Self.ordered(Set(map.keys), in: tree).filter { !Self.insideHiddenGroup($0, in: tree) }
+        let runnable = Self.ordered(Set(map.keys), in: tree)
+            .filter { $0 == open || !Self.insideHiddenGroup($0, in: tree) }
         let waiting = Set(runnable).union(busy)
+        let loops = NodeDependencies.loopPeers(in: tree)
         var out: [(layer: UUID, dirt: Dirt)] = []
         for id in runnable where !busy.contains(id) {
             var reads = NodeDependencies.transitiveReads(of: id, in: tree)
             reads.remove(id)
+            if let peers = loops[id] { reads.subtract(peers) }
             if !reads.isDisjoint(with: waiting) { continue }
             if let d = map.removeValue(forKey: id) { out.append((id, d)) }
         }
@@ -126,12 +132,18 @@ struct NodeSchedule {
         return out
     }
 
-    /// Node layers reading any of `changed`, transitively.
+    /// Node layers reading any of `changed`, transitively. A layer on a loop ignores changes
+    /// coming round the loop (its own result), or it would re-run forever.
     static func readers(of changed: Set<UUID>, in tree: [LayerNode]) -> Set<UUID> {
         guard !changed.isEmpty else { return [] }
         let ids = nodeLayerIDs(tree)
+        let loops = NodeDependencies.loopPeers(in: tree)
         var reads: [UUID: Set<UUID>] = [:]
-        for id in ids { reads[id] = NodeDependencies.directReads(of: id, in: tree) }
+        for id in ids {
+            var r = NodeDependencies.directReads(of: id, in: tree)
+            if let peers = loops[id] { r.subtract(peers) }
+            reads[id] = r
+        }
         var sources = changed
         var out = Set<UUID>()
         var grew = true

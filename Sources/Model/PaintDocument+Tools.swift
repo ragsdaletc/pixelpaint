@@ -221,7 +221,7 @@ extension PaintDocument {
         guard let node = added else { return }
         nodes.layerAdded(node.id, connected: node.enabledChannels)
         nodes.markGraphChanged(layer: node.id, nodes: Set(graph.nodes.map { $0.id }))
-        if !NodeDependencies.unresolvedInputs(graph, in: activeMaterialObject.layers).isEmpty {
+        if !NodeDependencies.unresolvedInputs(graph, in: activeMaterialObject.layers, layer: node.id).isEmpty {
             flash("Some inputs need a layer. Open the node layer to choose them.")
         }
     }

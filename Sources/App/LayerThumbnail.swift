@@ -37,14 +37,14 @@ enum LayerThumbnail {
     }
 
     /// The badge on a layer row's thumbnail: none, a node layer, or a node layer with an
-    /// input that is unassigned or points at nothing (orange).
+    /// input that is unassigned, points at nothing, or reads the layer itself (orange).
     enum NodeBadge: Equatable {
         case hidden, node, warning
     }
 
     static func nodeBadge(for node: LayerNode, in layers: [LayerNode]) -> NodeBadge {
         guard node.isNodeLayer, let graph = node.nodeGraph else { return .hidden }
-        return NodeDependencies.unresolvedInputs(graph, in: layers).isEmpty ? .node : .warning
+        return NodeDependencies.unresolvedInputs(graph, in: layers, layer: node.id).isEmpty ? .node : .warning
     }
 
     /// A flat swatch of a value (base row, fill layers).

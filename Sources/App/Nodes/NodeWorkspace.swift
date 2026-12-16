@@ -63,10 +63,17 @@ final class NodeWorkspaceModel: ObservableObject {
 
     var layerName: String { material?.layers.find(layerID)?.name ?? "Node layer" }
 
-    /// Layer inputs and images that point at nothing (orange outline).
+    /// Layer inputs and images that point at nothing, or inputs that read this layer back
+    /// (orange outline).
     var unresolved: Set<UUID> {
         guard let m = material else { return [] }
-        return Set(NodeDependencies.unresolvedInputs(graph, in: m.layers))
+        return Set(NodeDependencies.unresolvedInputs(graph, in: m.layers, layer: layerID))
+    }
+
+    /// Node kinds that can't be added: Everything below when a layer below reads this one.
+    var blockedKinds: Set<NodeKind> {
+        guard let m = material, NodeDependencies.everythingBelowMakesLoop(for: layerID, in: m.layers) else { return [] }
+        return [.everythingBelow]
     }
 
     /// Layers a Layer input may read (the rest are greyed out), and every layer to list.
@@ -143,6 +150,10 @@ final class NodeWorkspaceModel: ObservableObject {
 
     /// Adds a node with its top-left at `point` (graph points) and selects it.
     func add(_ kind: NodeKind, at point: CGPoint) {
+        if blockedKinds.contains(kind) {
+            flash(GraphEditing.loopMessage)
+            return
+        }
         var g = graph
         let id = g.add(kind, at: SIMD2<Float>(Float(point.x), Float(point.y)))
         apply(g, changed: [id])
