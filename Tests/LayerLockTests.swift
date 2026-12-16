@@ -119,6 +119,38 @@ final class LayerLockTests: XCTestCase {
         XCTAssertNotEqual(a.get(2, 2), untouchedA)
     }
 
+    func testStrokeSkipsNodeLayerInOtherMaterial() {
+        let (d, _, _) = twoMaterialDoc()
+        let m1 = d.materials[1]
+        var n = LayerNode.nodeLayer(name: "N", graph: NodeGraph.empty(), width: 8, height: 8)
+        let image = PixelImage(width: 8, height: 8, fill: SIMD4<UInt8>(80, 80, 80, 255))
+        n.images[.baseColor] = image
+        n.enabledChannels = [.baseColor]
+        m1.layers = [n]
+        m1.activeLayerID = n.id
+        m1.editingMask = false
+        XCTAssertNil(d.paintBlockReason()) // material 0 is active and paintable
+        XCTAssertTrue(Painter.targets(for: m1, brush: d.brush, erasing: false).isEmpty)
+        XCTAssertTrue(Painter.targets(for: m1, brush: d.brush, erasing: true).isEmpty)
+        let before = image.get(2, 2)
+
+        d.painter.beginStroke()
+        d.painter.stampUV(material: 1, at: SIMD2(2.5, 2.5), pressure: 1)
+        d.painter.endStroke()
+        d.tool = .eraser
+        d.painter.beginStroke()
+        d.painter.stampUV(material: 1, at: SIMD2(2.5, 2.5), pressure: 1)
+        d.painter.endStroke()
+        for y in 0..<8 { for x in 0..<8 { XCTAssertEqual(image.get(x, y), before) } }
+
+        // Editing the node layer's mask still targets the mask.
+        m1.layers[0].mask = PixelImage(width: 8, height: 8, fill: SIMD4<UInt8>(255, 255, 255, 255))
+        m1.editingMask = true
+        let targets = Painter.targets(for: m1, brush: d.brush, erasing: false)
+        XCTAssertEqual(targets.count, 1)
+        XCTAssertEqual(targets.first?.isMask, true)
+    }
+
     func testShadeSkipsNodeLayerInAnyMaterial() {
         let m = PaintMaterial(name: "N", width: 4, height: 4)
         var n = LayerNode.nodeLayer(name: "N", graph: NodeGraph.empty(), width: 4, height: 4)

@@ -97,7 +97,8 @@ final class Painter {
     /// The targets a stroke would write to in a material right now.
     static func targets(for m: PaintMaterial, brush: BrushMaterial, erasing: Bool) -> [PaintTarget] {
         guard let id = m.activeLayerID, m.layers.isEffectivelyVisible(id), !m.layers.isLocked(id),
-              let layer = m.activeLayer, !layer.isGroup else { return [] }
+              let layer = m.activeLayer, !layer.isGroup,
+              !layer.isNodeLayer || m.editingMask else { return [] } // node pixels come from nodes
         if m.editingMask || layer.isFill || layer.isAdjustment {
             guard let mask = layer.mask else { return [] }
             return [PaintTarget(image: mask, isMask: true, lockAlpha: false, channel: nil, color: .zero,
