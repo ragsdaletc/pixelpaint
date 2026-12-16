@@ -108,4 +108,52 @@ final class NodeDependencyTests: XCTestCase {
         XCTAssertEqual(doc.paintBlockReason(),
                        "Add a mask to this layer to paint where it applies.")
     }
+
+    // MARK: - Final fixes
+
+    func testFreshNodeLayerShowsNodeLayerToast() {
+        let doc = PaintDocument()
+        let m = doc.activeMaterialObject
+        let layer = nodeLayer("N")
+        m.layers = [layer]
+        m.activeLayerID = layer.id
+        m.editingMask = false
+        XCTAssertNil(layer.mask)
+        XCTAssertEqual(doc.paintBlockReason(),
+                       "This is a node layer. Paint its mask, or open it to edit nodes.")
+    }
+
+    func testReadableExcludesFillAndAdjustmentLayers() {
+        let n = nodeLayer("N")
+        let fill = LayerNode.fill(name: "F", material: BrushMaterial(name: "B"), width: 4, height: 4)
+        let adj = LayerNode.adjustment(Adjustment(kind: .levels), name: "L", width: 4, height: 4)
+        let p = LayerNode.paint(name: "P", width: 4, height: 4)
+        let g = LayerNode.group(name: "G", children: [])
+        let readable = NodeDependencies.readable(for: n.id, in: [n, fill, adj, p, g])
+        XCTAssertEqual(readable, [p.id, g.id])
+    }
+
+    func testPaletteSwapLeavesNodeLayersAlone() throws {
+        let doc = PaintDocument()
+        let m = doc.activeMaterialObject
+        let node = LayerNode.nodeLayer(name: "N", graph: NodeGraph.empty(), width: m.width, height: m.height)
+        let paint = LayerNode.paint(name: "P", width: m.width, height: m.height)
+        let red = SIMD4<UInt8>(255, 0, 0, 255)
+        let nodeImg = try XCTUnwrap(node.images[.baseColor])
+        let paintImg = try XCTUnwrap(paint.images[.baseColor])
+        nodeImg.set(0, 0, red)
+        paintImg.set(0, 0, red)
+        m.layers = [node, paint]
+        m.activeLayerID = paint.id
+        let green = Palette(name: "Green", colors: [RGB8(0, 255, 0)])
+
+        doc.paletteSwap(from: nil, to: green, mode: .nearest, scope: .material)
+        XCTAssertEqual(paintImg.get(0, 0), SIMD4<UInt8>(0, 255, 0, 255))
+        XCTAssertEqual(nodeImg.get(0, 0), red)
+
+        m.activeLayerID = node.id
+        doc.paletteSwap(from: nil, to: green, mode: .nearest, scope: .layer)
+        XCTAssertEqual(nodeImg.get(0, 0), red)
+        XCTAssertEqual(doc.toast, PaintDocument.nodeLayerSwapMessage)
+    }
 }

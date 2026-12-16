@@ -395,8 +395,15 @@ struct NodeWorkspace: View {
             model.syncInspect()
         }
         .onChange(of: doc.nodeThumbnailRevision) { _, _ in model.refreshThumbnails() }
+        .onChange(of: previewVisible) { _, visible in
+            // Inspecting a step shows in the preview; hiding it goes back to the layer.
+            if !visible {
+                doc.clearNodeInspect()
+                model.syncInspect()
+            }
+        }
         .sheet(isPresented: $showLibrary) {
-            NodeLibrary(hasOutput: model.graph.outputNode != nil) { kind in
+            NodeLibrary(hasOutput: model.graph.outputNode != nil, blocked: model.blockedKinds) { kind in
                 let point = libraryPoint ?? model.centerPoint(in: canvasSize)
                 model.add(kind, at: point)
             }

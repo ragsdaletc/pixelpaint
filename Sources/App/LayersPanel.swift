@@ -403,6 +403,8 @@ private struct LayerSettings: View {
             }
             Divider()
         }
+        // A drag with no end event (color wells) must not outlive the settings.
+        .onDisappear { d.endExposedParamDrag() }
     }
 
     @ViewBuilder

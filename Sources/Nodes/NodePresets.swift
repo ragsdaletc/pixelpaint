@@ -53,6 +53,21 @@ enum NodePresetStore {
         return NodeStarters.all + mine
     }
 
+    /// What "save as `name`" writes: a user preset with that name (any case) is replaced
+    /// (its id kept); a starter's name gets " 2", " 3"… first, as starters can't be overwritten.
+    static func preset(named name: String, graph: NodeGraph, existing: [NodePreset]) -> NodePreset {
+        func same(_ a: String, _ b: String) -> Bool { a.caseInsensitiveCompare(b) == .orderedSame }
+        let starters = existing.filter { $0.builtIn }.map { $0.name }
+        var chosen = name
+        var k = 2
+        while starters.contains(where: { same($0, chosen) }) {
+            chosen = "\(name) \(k)"
+            k += 1
+        }
+        let id = existing.first { !$0.builtIn && same($0.name, chosen) }?.id ?? UUID()
+        return NodePreset(id: id, name: chosen, graph: graph, builtIn: false)
+    }
+
     static func save(_ p: NodePreset) throws {
         if p.builtIn { return }
         try ensureDirectory()

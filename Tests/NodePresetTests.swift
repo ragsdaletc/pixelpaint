@@ -74,4 +74,36 @@ final class NodePresetTests: XCTestCase {
             }
         }
     }
+
+    // MARK: - Save under an existing name
+
+    private func mine() -> [NodePreset] {
+        NodePresetStore.load().filter { !$0.builtIn }
+    }
+
+    func testSavingUnderYourPresetNameReplacesIt() throws {
+        let doc = PaintDocument()
+        var g = NodeGraph.empty()
+        doc.saveNodePreset(named: "Rust", graph: g)
+        let first = try XCTUnwrap(mine().first)
+        g.add(.value, at: .zero)
+        doc.saveNodePreset(named: "rust ", graph: g)
+        let after = mine()
+        XCTAssertEqual(after.count, 1)
+        XCTAssertEqual(after.first?.id, first.id)
+        XCTAssertEqual(after.first?.graph, g)
+    }
+
+    func testSavingUnderAStarterNameAddsANumber() throws {
+        let starter = try XCTUnwrap(NodeStarters.all.first)
+        let p = NodePresetStore.preset(named: starter.name, graph: NodeGraph.empty(), existing: NodePresetStore.load())
+        XCTAssertEqual(p.name, starter.name + " 2")
+        XCTAssertFalse(p.builtIn)
+        XCTAssertNotEqual(p.id, starter.id)
+
+        let doc = PaintDocument()
+        doc.saveNodePreset(named: starter.name, graph: NodeGraph.empty())
+        XCTAssertEqual(mine().map { $0.name }, [starter.name + " 2"])
+        XCTAssertTrue(NodePresetStore.load().contains { $0.id == starter.id XCTAssertTrue(NodePresetStore.load().contains(starter))XCTAssertTrue(NodePresetStore.load().contains(starter)) $0.name == starter.name })
+    }
 }

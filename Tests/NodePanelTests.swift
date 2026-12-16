@@ -27,7 +27,6 @@ final class NodePanelTests: XCTestCase {
     func testExposedParamDragIsOneUndoStep() throws {
         let (doc, layer, v) = try docWithExposedValue()
         let original = value(doc, layer, v)
-        doc.beginExposedParamDrag()
         doc.setExposedParam(layer: layer, node: v, param: "value", .float(0.1), live: true)
         doc.setExposedParam(layer: layer, node: v, param: "value", .float(0.2), live: true)
         doc.setExposedParam(layer: layer, node: v, param: "value", .float(0.3), live: true)
@@ -157,5 +156,56 @@ final class NodePanelTests: XCTestCase {
         XCTAssertEqual(LayerThumbnail.nodeBadge(for: paint, in: tree), .hidden)
         XCTAssertEqual(LayerThumbnail.nodeBadge(for: plain, in: tree), .node)
         XCTAssertEqual(LayerThumbnail.nodeBadge(for: missing, in: tree), .warning)
+    }
+
+    // MARK: - Final fixes
+
+    func testExposedDragOnAnotherParamIsItsOwnUndoStep() throws {
+        let (doc, layer, v) = try docWithExposedValue()
+        var g = try XCTUnwrap(doc.activeMaterialObject.layers.find(layer)?.nodeGraph)
+        let w = g.add(.value, at: .zero)
+        g = GraphEditing.toggleExposed(g, node: w, param: "value")
+        doc.setNodeGraph(g, layer: layer, changed: [w], undoable: false)
+        let originalW = value(doc, layer, w)
+        doc.setExposedParam(layer: layer, node: v, param: "value", .float(0.1), live: true)
+        // A drag that never ended (no end event) must not take in a different parameter.
+        doc.setExposedParam(layer: layer, node: w, param: "value", .float(0.7), live: true)
+        doc.performUndo()
+        XCTAssertEqual(value(doc, layer, w), originalW)
+        XCTAssertEqual(value(doc, layer, v), .float(0.1))
+        XCTAssertTrue(doc.canUndo)
+    }
+
+    func testUndoEndsExposedDrag() throws {
+        let (doc, layer, v) = try docWithExposedValue()
+        doc.setExposedParam(layer: layer, node: v, param: "value", .float(0.1), live: true)
+        doc.performUndo()
+        XCTAssertNil(doc.exposedDrag)
+        doc.setExposedParam(layer: layer, node: v, param: "value", .float(0.4), live: true)
+        XCTAssertTrue(doc.canUndo)
+        doc.performUndo()
+        XCTAssertNotEqual(value(doc, layer, v), .float(0.4))
+    }
+
+    func testOpeningWorkspaceEndsExposedDrag() throws {
+        let (doc, layer, v) = try docWithExposedValue()
+        doc.setExposedParam(layer: layer, node: v, param: "value", .float(0.1), live: true)
+        XCTAssertNotNil(doc.exposedDrag)
+        doc.openNodeWorkspace(layer)
+        XCTAssertNil(doc.exposedDrag)
+        doc.closeNodeWorkspace()
+    }
+
+    func testHidingPreviewClearsInspect() throws {
+        let (doc, layer, v) = try docWithExposedValue()
+        doc.openNodeWorkspace(layer)
+        doc.toggleNodeInspect(layer: layer, node: v)
+        XCTAssertNotNil(doc.nodeInspect)
+        doc.clearNodeInspect()
+        XCTAssertNil(doc.nodeInspect)
+        let model = NodeWorkspaceModel(doc: doc, layerID: layer)
+        model.syncInspect()
+        XCTAssertNil(model.canvas.inspected)
+        doc.closeNodeWorkspace()
     }
 }

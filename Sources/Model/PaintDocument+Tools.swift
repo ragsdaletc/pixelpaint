@@ -82,6 +82,8 @@ extension PaintDocument {
         noteRecentColor()
     }
 
+    static let nodeLayerSwapMessage = "Node layers get their colors from their nodes. Use Snap to palette in the graph."
+
     /// Recolors base-color pixels from one palette to another (by index or nearest color).
     func paletteSwap(from: Palette?, to: Palette, mode: SwapMode, scope: SwapScope) {
         guard !materials.isEmpty, !to.colors.isEmpty else { return }
@@ -89,9 +91,14 @@ extension PaintDocument {
         var images: [PixelImage] = []
         switch scope {
         case .layer:
+            if m.activeLayer?.isNodeLayer == true {
+                flash(Self.nodeLayerSwapMessage)
+                return
+            }
             if let img = m.activeLayer?.images[.baseColor] { images = [img] }
         case .material:
-            images = m.layers.allPaintLayers.compactMap { $0.images[.baseColor] }
+            // Node layers' pixels come from their nodes (the next evaluation would undo it).
+            images = m.layers.allPaintLayers.filter { !$0.isNodeLayer }.compactMap { $0.images[.baseColor] }
         }
         guard !images.isEmpty else {
             flash("Nothing painted in base color to recolor.")
@@ -241,18 +248,12 @@ extension PaintDocument {
         requestRedraw()
     }
 
-    /// Starts an exposed-parameter slider drag: its first change becomes one undo step.
-    func beginExposedParamDrag() {
-        exposedDragEnd?.cancel()
-        exposedDragEnd = nil
-        exposedDragLayer = nil
-    }
-
-    /// Ends the drag; the next change starts a new undo step.
+    /// Ends the drag; the next change starts a new undo step. Also called when the settings
+    /// close, on undo/redo and when a workspace opens, so a stale drag never takes in later edits.
     func endExposedParamDrag() {
         exposedDragEnd?.cancel()
         exposedDragEnd = nil
-        exposedDragLayer = nil
+        exposedDrag = nil
     }
 
     /// Ends the drag shortly after the last change (controls with no end, like color wells).
@@ -272,8 +273,9 @@ extension PaintDocument {
         if live {
             exposedDragEnd?.cancel()
             exposedDragEnd = nil
-            let first = exposedDragLayer != layer
-            exposedDragLayer = layer
+            let key = ExposedDragKey(layer: layer, node: node, param: param)
+            let first = exposedDrag != key
+            exposedDrag = key
             setNodeGraph(g, layer: layer, changed: [node], undoable: first)
         } else {
             endExposedParamDrag()
@@ -281,14 +283,15 @@ extension PaintDocument {
         }
     }
 
-    /// Saves a graph as a user preset ("My presets").
+    /// Saves a graph as a user preset ("My presets"). The same name as one of yours replaces
+    /// it; a starter's name gets a number (" 2"), since starters can't be overwritten.
     func saveNodePreset(named name: String, graph: NodeGraph) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        let preset = NodePreset(id: UUID(), name: trimmed, graph: graph, builtIn: false)
+        let preset = NodePresetStore.preset(named: trimmed, graph: graph, existing: NodePresetStore.load())
         do {
             try NodePresetStore.save(preset)
-            flash("Saved preset \u{201C}\(trimmed)\u{201D}.")
+            flash("Saved preset \u{201C}\(preset.name)\u{201D}.")
         } catch {
             errorMessage = error.localizedDescription
         }

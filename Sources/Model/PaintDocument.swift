@@ -150,8 +150,8 @@ final class PaintDocument: ObservableObject {
     @Published private(set) var nodeThumbnailRevision = 0
     /// The node whose result the workspace preview shows instead of the layer's (inspect a step).
     private(set) var nodeInspect: NodeInspect?
-    /// The node layer whose exposed parameter is being dragged (its undo step is taken).
-    var exposedDragLayer: UUID?
+    /// The exposed parameter being dragged in the layer settings (its undo step is taken).
+    var exposedDrag: ExposedDragKey?
     /// Ends a drag that has no end event (color wells) shortly after its last change.
     var exposedDragEnd: DispatchWorkItem?
     /// A brush stroke (or shape) is being drawn; node layers update at a reduced rate.
@@ -440,11 +440,11 @@ final class PaintDocument: ObservableObject {
         if layer.isGroup { return "Select a paint layer, not a group." }
         if !m.layers.isEffectivelyVisible(layer.id) { return "This layer is hidden." }
         if hiddenMaterials.contains(activeMaterial) { return "This material is hidden." }
-        if (layer.isFill || layer.isAdjustment || layer.isNodeLayer) && layer.mask == nil {
-            return "Add a mask to this layer to paint where it applies."
-        }
         if layer.isNodeLayer && !m.editingMask {
             return "This is a node layer. Paint its mask, or open it to edit nodes."
+        }
+        if (layer.isFill || layer.isAdjustment || layer.isNodeLayer) && layer.mask == nil {
+            return "Add a mask to this layer to paint where it applies."
         }
         if !m.editingMask && !layer.isFill && !layer.isAdjustment && tool != .eraser {
             let usable = brush.channels.intersection(layer.enabledChannels)
@@ -519,6 +519,7 @@ final class PaintDocument: ObservableObject {
         if editingNodeLayer != nil { closeNodeWorkspace() }
         guard let i = materials.firstIndex(where: { $0.layers.find(layer)?.isNodeLayer == true }) else { return }
         let m = materials[i]
+        endExposedParamDrag()
         nodeOpenSnapshot = LayerSnapshot(material: i, layers: m.layers, activeLayerID: m.activeLayerID,
                                          editingMask: m.editingMask)
         floating = nil
@@ -554,6 +555,13 @@ final class PaintDocument: ObservableObject {
     /// The open node layer finished evaluating (called by the layer manager).
     func nodeThumbnailsChanged() {
         nodeThumbnailRevision &+= 1
+    }
+
+    /// The preview shows the layer's result again (it was hidden, say).
+    func clearNodeInspect() {
+        guard nodeInspect != nil else { return }
+        nodeInspect = nil
+        requestRedraw()
     }
 
     /// Shows a node's result in the preview, or (same node again) the layer's result.
@@ -938,6 +946,13 @@ final class PaintDocument: ObservableObject {
         func clamp(_ v: CGFloat) -> Float { Float(max(0, min(1, v))) }
         return SIMD4(clamp(r), clamp(g), clamp(b), 1)
     }
+}
+
+/// The exposed parameter a layer-settings drag is changing.
+struct ExposedDragKey: Equatable {
+    let layer: UUID
+    let node: UUID
+    let param: String
 }
 
 /// Inspect a step: which node of which node layer the preview shows.

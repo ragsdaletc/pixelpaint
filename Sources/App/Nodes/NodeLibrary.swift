@@ -4,6 +4,8 @@ import SwiftUI
 struct NodeLibrary: View {
     /// The graph already has an Output node (there's only ever one).
     let hasOutput: Bool
+    /// Kinds shown greyed out (Everything below when it would make a loop).
+    var blocked: Set<NodeKind> = []
     let onPick: (NodeKind) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -28,6 +30,8 @@ struct NodeLibrary: View {
                                     }
                                     .frame(minHeight: 44)
                                 }
+                                .disabled(blocked.contains(kind))
+                                .opacity(blocked.contains(kind) ? 0.4 : 1)
                             }
                         }
                     }
