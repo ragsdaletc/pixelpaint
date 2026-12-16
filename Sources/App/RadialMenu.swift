@@ -160,9 +160,11 @@ struct RadialMenuOverlay: View {
     var body: some View {
         GeometryReader { geo in
             if let at = doc.radialAt {
-                let origin = geo.frame(in: .global).origin
+                // `at` is a UIKit window point; the overlay ignores the safe area, so its
+                // global frame is the window's coordinate space.
+                let local = RadialLayout.localCenter(windowPoint: at, overlayFrameInWindow: geo.frame(in: .global))
                 let items = RadialAction.decode(itemsRaw)
-                let layout = RadialLayout(center: CGPoint(x: at.x - origin.x, y: at.y - origin.y), count: items.count,
+                let layout = RadialLayout(center: local, count: items.count,
                                           bounds: CGRect(origin: .zero, size: geo.size))
                 let ring = (layout.radius + layout.slot / 2 + 8) * 2
                 ZStack {
@@ -202,11 +204,17 @@ struct RadialMenuOverlay: View {
                     .accessibilityLabel("Brush color")
                     .position(layout.center)
                 }
-                .transition(.scale(scale: 0.85).combined(with: .opacity))
+                // Grow from the wheel's own center, not the screen's, so it never slides in
+                // from somewhere else.
+                .transition(.scale(scale: 0.85, anchor: Self.anchor(layout.center, in: geo.size)).combined(with: .opacity))
             }
         }
         .ignoresSafeArea()
         .allowsHitTesting(doc.radialAt != nil)
         .animation(.easeOut(duration: 0.12), value: doc.radialAt)
+    }
+
+    private static func anchor(_ p: CGPoint, in size: CGSize) -> UnitPoint {
+        UnitPoint(x: size.width > 0 ? p.x / size.width : 0.5, y: size.height > 0 ? p.y / size.height : 0.5)
     }
 }
