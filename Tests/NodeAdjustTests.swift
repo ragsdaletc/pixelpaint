@@ -173,14 +173,20 @@ final class NodeAdjustTests: XCTestCase {
             try g.wire(img, "Color", d, "Value")
             try g.wire(d, "Value", g.outputID, "Roughness")
             let r = try XCTUnwrap(try run(g.graph, inputs: NodeInputs(images: [id: tex]), size: 16)[.roughness])
-            var previous = 0
+            // Bayer and every pattern repeat every 4 columns, so a column must never have
+            // fewer texels on than the column 4 to its left (which sees a lower value).
+            var counts = [Int]()
             for x in 0..<16 {
                 var count = 0
                 for y in 0..<16 where r[(y * 16 + x) * 4] == 255 { count += 1 }
-                XCTAssertGreaterThanOrEqual(count, previous, "\(pattern) column \(x)")
-                previous = count
+                counts.append(count)
             }
+            for x in 4..<16 {
+                XCTAssertGreaterThanOrEqual(counts[x], counts[x - 4], "\(pattern) column \(x)")
+            }
+            let previous = counts[15]
             XCTAssertEqual(previous, 16)
+            XCTAssertEqual(counts[0], 0)
         }
     }
 
