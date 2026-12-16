@@ -2,3 +2,206 @@
 // warp, blur, edgeDetect, posterize, snapToPalette, dither, image. One kernel per kind, named
 // "node_" + rawValue, taking NODE_ARGS. Conventions: NodeCommon.h.
 #include "NodeCommon.h"
+#include "../Render/BlendCommon.h"
+
+// MARK: - Color adjusts
+
+/// f[0..4].x = inLow, inHigh, gamma, outLow, outHigh. Alpha unchanged.
+kernel void node_levels(NODE_ARGS) {
+    NODE_GUARD
+    float4 c = nodeInColor(in0, gid);
+    float inLow = p.f[0].x, inHigh = p.f[1].x, gamma = max(p.f[2].x, 0.01);
+    float outLow = p.f[3].x, outHigh = p.f[4].x;
+    float3 t = clamp((c.rgb - inLow) / max(inHigh - inLow, 1e-5), 0.0, 1.0);
+    t = pow(t, float3(1.0 / gamma));
+    nodeWrite(out0, gid, float4(outLow + t * (outHigh - outLow), c.a));
+}
+
+/// Stops in extra as pairs (color, position in .x), element count in i[1].w (2 per stop), sorted.
+kernel void node_colorRamp(NODE_ARGS) {
+    NODE_GUARD
+    float v = nodeInValue(in0, gid);
+    int n = p.i[1].w / 2;   // two float4 per stop
+    if (n <= 0) { nodeWrite(out0, gid, float4(v, v, v, 1.0)); return; }
+    float4 result = extra[0];
+    if (v >= extra[2 * (n - 1) + 1].x) {
+        result = extra[2 * (n - 1)];
+    } else if (v > extra[1].x) {
+        for (int k = 0; k + 1 < n; k++) {
+            float p0 = extra[2 * k + 1].x, p1 = extra[2 * (k + 1) + 1].x;
+            if (v <= p1) {
+                float t = (p1 - p0) > 1e-6 ? (v - p0) / (p1 - p0) : 1.0;
+                result = mix(extra[2 * k], extra[2 * (k + 1)], clamp(t, 0.0, 1.0));
+                break;
+            }
+        }
+    }
+    nodeWrite(out0, gid, result);
+}
+
+kernel void node_invert(NODE_ARGS) {
+    NODE_GUARD
+    float4 c = nodeInColor(in0, gid);
+    nodeWrite(out0, gid, float4(1.0 - c.rgb, c.a));
+}
+
+/// f[0].x hue shift (turns), f[1].x saturation multiplier, f[2].x value multiplier.
+kernel void node_hsvAdjust(NODE_ARGS) {
+    NODE_GUARD
+    float4 c = nodeInColor(in0, gid);
+    float3 hsv = rgb2hsvB(clamp(c.rgb, 0.0, 1.0));
+    hsv.x = fract(hsv.x + p.f[0].x);
+    hsv.y = clamp(hsv.y * p.f[1].x, 0.0, 1.0);
+    hsv.z = clamp(hsv.z * p.f[2].x, 0.0, 1.0);
+    nodeWrite(out0, gid, float4(hsv2rgbB(hsv), c.a));
+}
+
+kernel void node_threshold(NODE_ARGS) {
+    NODE_GUARD
+    nodeWrite(out0, gid, nodeValueOut(nodeInValue(in0, gid) >= p.f[0].x ? 1.0 : 0.0));
+}
+
+/// Steps levels: round(c * (n - 1)) / (n - 1). i[0].x = steps.
+kernel void node_posterize(NODE_ARGS) {
+    NODE_GUARD
+    float4 c = nodeInColor(in0, gid);
+    float m = float(max(nodeInt(p, 0), 2) - 1);
+    nodeWrite(out0, gid, float4(floor(clamp(c.rgb, 0.0, 1.0) * m + 0.5) / m, c.a));
+}
+
+/// Palette colors in extra (count i[1].w). Nearest by RGB distance; no palette passes through.
+kernel void node_snapToPalette(NODE_ARGS) {
+    NODE_GUARD
+    float4 c = nodeInColor(in0, gid);
+    int n = p.i[1].w;
+    if (n <= 0) { nodeWrite(out0, gid, c); return; }
+    float best = 1e30;
+    float3 pick = extra[0].rgb;
+    for (int k = 0; k < n; k++) {
+        float3 d = extra[k].rgb - c.rgb;
+        float dist = dot(d, d);
+        if (dist < best) { best = dist; pick = extra[k].rgb; }
+    }
+    nodeWrite(out0, gid, float4(pick, c.a));
+}
+
+// MARK: - Dither
+
+/// DitherPattern.covers(x, y, amount:) for the patterns a node offers (raw values:
+/// 1 checker, 2 quarter, 3 threeQuarter, 4 rows, 5 columns, 6 diagonal).
+static bool ditherCovers(int pattern, int x, int y) {
+    switch (pattern) {
+        case 2: return (x & 1) == 0 && (y & 1) == 0;
+        case 3: return !((x & 1) == 1 && (y & 1) == 1);
+        case 4: return (y & 1) == 0;
+        case 5: return (x & 1) == 0;
+        case 6: return (((x + y) % 4) + 4) % 4 == 0;
+        default: return ((x + y) & 1) == 0;
+    }
+}
+
+/// Texels the pattern covers turn on at value >= 0.5; the rest only at 1. So a 0.5 field
+/// reproduces the pattern, 0 is empty and 1 is full. i[0].x = DitherPattern raw value.
+kernel void node_dither(NODE_ARGS) {
+    NODE_GUARD
+    float v = nodeInValue(in0, gid);
+    bool covered = ditherCovers(nodeInt(p, 0), int(gid.x), int(gid.y));
+    float threshold = covered ? 0.5 : 1.0;
+    nodeWrite(out0, gid, nodeValueOut(v >= threshold ? 1.0 : 0.0));
+}
+
+// MARK: - Spatial
+
+/// Wraps (tile) or clamps a texel coordinate to the grid.
+static int2 adjustWrap(int2 q, uint2 size, bool tile) {
+    int2 s = int2(size);
+    if (!tile) { return clamp(q, int2(0), s - 1); }
+    int2 m = q % s;
+    return select(m, m + s, m < 0);
+}
+
+/// f[0].xy offset (texels), f[1].x rotation (degrees), f[2].x scale, i[0].x tile.
+/// Inverse-maps each texel about the grid center, then reads the nearest source texel.
+kernel void node_transform(NODE_ARGS) {
+    NODE_GUARD
+    float2 size = float2(p.info.x, p.info.y);
+    float a = p.f[1].x * (M_PI_F / 180.0);
+    float s = max(p.f[2].x, 1e-3);
+    float ca = cos(a), sa = sin(a);
+    float2 d = float2(gid) + 0.5 - size * 0.5;
+    float2 r = float2(ca * d.x + sa * d.y, -sa * d.x + ca * d.y) / s;
+    float2 src = r + size * 0.5 - p.f[0].xy;
+    int2 q = adjustWrap(int2(floor(src)), nodeSize(p), nodeInt(p, 0) != 0);
+    nodeWrite(out0, gid, nodeInAt(in0, q));
+}
+
+/// Shifts each texel by (Direction - 0.5) * 2 * amount, rounded to whole texels, clamped.
+/// An unconnected Direction does not move anything. f[0].x = amount.
+kernel void node_warp(NODE_ARGS) {
+    NODE_GUARD
+    float2 shift = float2(0.0);
+    if (nodeConnected(p, 1)) {
+        shift = (nodeInVector(in1, gid).xy - 0.5) * 2.0 * p.f[0].x;
+    }
+    int2 q = adjustWrap(int2(gid) + int2(floor(shift + 0.5)), nodeSize(p), false);
+    nodeWrite(out0, gid, nodeInAt(in0, q));
+}
+
+/// Box blur (alpha-weighted), radius f[0].x rounded to 1...4, clamp to edge.
+kernel void node_blur(NODE_ARGS) {
+    NODE_GUARD
+    int r = clamp(int(p.f[0].x + 0.5), 1, 4);
+    float3 sum = float3(0.0);
+    float alpha = 0.0;
+    for (int dy = -r; dy <= r; dy++) {
+        for (int dx = -r; dx <= r; dx++) {
+            float4 c = nodeInAt(in0, int2(gid) + int2(dx, dy));
+            sum += c.rgb * c.a;
+            alpha += c.a;
+        }
+    }
+    float count = float((2 * r + 1) * (2 * r + 1));
+    float3 rgb = alpha > 1e-6 ? sum / alpha : float3(0.0);
+    nodeWrite(out0, gid, float4(rgb, alpha / count));
+}
+
+static bool adjustIsEdge(texture2d<float, access::read> t, int2 q) {
+    float c = nodeInAt(t, q).x;
+    float m = max(max(abs(c - nodeInAt(t, q + int2(1, 0)).x), abs(c - nodeInAt(t, q + int2(-1, 0)).x)),
+                  max(abs(c - nodeInAt(t, q + int2(0, 1)).x), abs(c - nodeInAt(t, q + int2(0, -1)).x)));
+    return m >= (1.0 / 255.0) - 1e-4;
+}
+
+/// 1 where a value differs from a 4-neighbor by at least 1/255; f[0].x = width, the number
+/// of texels (width - 1 dilation steps) the edge grows outward.
+kernel void node_edgeDetect(NODE_ARGS) {
+    NODE_GUARD
+    int steps = clamp(int(p.f[0].x + 0.5), 1, 8) - 1;
+    float result = 0.0;
+    for (int dy = -steps; dy <= steps && result == 0.0; dy++) {
+        for (int dx = -steps; dx <= steps; dx++) {
+            if (adjustIsEdge(in0, int2(gid) + int2(dx, dy))) { result = 1.0; break; }
+        }
+    }
+    nodeWrite(out0, gid, nodeValueOut(result));
+}
+
+// MARK: - Image
+
+/// in0 Coords (UV when unconnected, 0...1), in1 the picture (own size), bit 1 of info.z set
+/// when it resolved. out0 color, out1 alpha. i[0].x = tile. Nearest, wrap or clamp.
+kernel void node_image(NODE_ARGS) {
+    NODE_GUARD
+    if (!nodeConnected(p, 1)) {
+        nodeWrite(out0, gid, float4(0.0));
+        nodeWrite(out1, gid, nodeValueOut(0.0));
+        return;
+    }
+    float2 uv = nodeCoords(in0, nodeConnected(p, 0), gid, nodeSize(p)).xy;
+    float2 isz = float2(in1.get_width(), in1.get_height());
+    int2 q = int2(floor(uv * isz));
+    q = adjustWrap(q, uint2(in1.get_width(), in1.get_height()), nodeInt(p, 0) != 0);
+    float4 c = in1.read(uint2(q));
+    nodeWrite(out0, gid, c);
+    nodeWrite(out1, gid, nodeValueOut(c.a));
+}
