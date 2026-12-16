@@ -33,7 +33,8 @@ final class PanelFitTests: XCTestCase {
     /// root ─┬─ listHost ─ list (UIScrollView, 20,30 300×400) ─ row ─ inner (UIScrollView, 300×44)
     ///       ├─ stray (UIScrollView, 0,0 50×50, searched first)
     ///       └─ bgHost ─ reader (20,30 300×400)
-    private func hierarchy() -> (reader: UIView, list: UIScrollView, inner: UIScrollView) {
+    /// `root` must be kept: views don't retain their superviews.
+    private func hierarchy() -> (root: UIView, reader: UIView, list: UIScrollView, inner: UIScrollView) {
         let root = UIView(frame: CGRect(x: 0, y: 0, width: 1000, height: 1000))
         let stray = UIScrollView(frame: CGRect(x: 0, y: 0, width: 50, height: 50))
         let listHost = UIView(frame: CGRect(x: 20, y: 30, width: 300, height: 400))
@@ -51,23 +52,25 @@ final class PanelFitTests: XCTestCase {
         root.addSubview(stray)
         root.addSubview(listHost)
         root.addSubview(bgHost)
-        return (reader, list, inner)
+        return (root, reader, list, inner)
     }
 
     func testFinderPicksScrollViewWithReadersFrame() {
         let h = hierarchy()
         XCTAssertTrue(PanelScrollFinder.scrollView(matching: h.reader) === h.list)
+        withExtendedLifetime(h.root) {}
     }
 
-    func testFinderIgnoresScrollViewsOfOtherFrames() {
+    func testFinderIgnoresScrollViewsOfOtherFrames() throws {
         let h = hierarchy()
         // Flattened hierarchy: the row's scroll view sits beside the reader at the same origin,
         // and the list is gone. Neither it nor the stray one has the reader's frame.
-        let host = h.list.superview!
+        let host = try XCTUnwrap(h.list.superview)
         h.list.removeFromSuperview()
         h.inner.removeFromSuperview()
         host.addSubview(h.inner)
         XCTAssertNil(PanelScrollFinder.scrollView(matching: h.reader))
+        withExtendedLifetime(h.root) {}
     }
 
     func testFinderWaitsForAFrame() {
@@ -76,6 +79,7 @@ final class PanelFitTests: XCTestCase {
         XCTAssertNil(PanelScrollFinder.scrollView(matching: h.reader))
         h.reader.frame = CGRect(x: 0.5, y: 0, width: 300, height: 400.5) // within 1pt
         XCTAssertTrue(PanelScrollFinder.scrollView(matching: h.reader) === h.list)
+        withExtendedLifetime(h.root) {}
     }
 
     func testFramesMatchTolerance() {
