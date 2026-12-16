@@ -205,7 +205,7 @@ final class NodeAdjustTests: XCTestCase {
     func testHsvAdjustHueShift() throws {
         try XCTSkipUnless(NodeGPU.isAvailable)
         // Red shifted by 1/3 turn is green.
-        let c = try adjustColor(.hsvAdjust, ["hue": .float(1.0 / 3.0)], source: SIMD4<Float>(1, 0, 0, 1))
+        let c = try adjustColor(.hsvAdjust, ["hue": .float(Float(1.0) / Float(3.0))], source: SIMD4<Float>(1, 0, 0, 1))
         XCTAssertEqual(Int(c[0]), 0, accuracy: 2)
         XCTAssertEqual(Int(c[1]), 255, accuracy: 2)
         XCTAssertEqual(Int(c[2]), 0, accuracy: 2)
