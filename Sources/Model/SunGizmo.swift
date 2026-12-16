@@ -1,3 +1,4 @@
+import Foundation
 import CoreGraphics
 import simd
 
@@ -55,5 +56,44 @@ enum SunGizmo {
         let v = SIMD3<Float>(s[0], s[1], s[2])
         let len = simd_length(v)
         return len > 1e-6 ? v / len : defaultDirection
+    }
+
+    // MARK: - Arrow gizmo
+
+    /// Drag rotation: points of finger travel per radian of arrow turn.
+    static let radiansPerPoint: Float = .pi / 120
+
+    /// The arrow as drawn: it points the way the light travels (toward bottom-left light,
+    /// it points up-right), seen from the camera.
+    struct Arrow: Equatable {
+        /// Tail and head, from the gizmo center (screen y down), at most `radius` away.
+        var tail: CGPoint
+        var head: CGPoint
+        /// The arrow points toward the viewer (its head is in front of the center).
+        var towardViewer: Bool
+        /// Pointing almost straight at or away from the viewer: drawn end-on.
+        var endOn: Bool
+    }
+
+    /// The arrow for world light direction `light` (toward the light) seen by `camera`.
+    static func arrow(light: SIMD3<Float>, camera: CameraBasis, radius: CGFloat) -> Arrow {
+        let t = toCamera(-light, camera: camera)
+        let p = CGPoint(x: CGFloat(t.x) * radius, y: -CGFloat(t.y) * radius)
+        return Arrow(tail: CGPoint(x: -p.x, y: -p.y), head: p, towardViewer: t.z > 0,
+                     endOn: (t.x * t.x + t.y * t.y).squareRoot() < 0.2)
+    }
+
+    /// The light after dragging the arrow by `drag` (screen points, y down): sideways turns it
+    /// about the camera's up axis, vertically about its right axis, so the near end of the
+    /// arrow follows the finger. Light stays fixed to the world.
+    static func rotated(_ light: SIMD3<Float>, drag: CGSize, camera: CameraBasis) -> SIMD3<Float> {
+        var t = toCamera(-light, camera: camera)
+        let a = Float(drag.width) * radiansPerPoint
+        let b = Float(drag.height) * radiansPerPoint
+        t = SIMD3<Float>(t.x * cos(a) + t.z * sin(a), t.y, -t.x * sin(a) + t.z * cos(a))
+        t = SIMD3<Float>(t.x, t.y * cos(b) - t.z * sin(b), t.y * sin(b) + t.z * cos(b))
+        let world = -toWorld(t, camera: camera)
+        let len = simd_length(world)
+        return len > 1e-6 ? world / len : light
     }
 }

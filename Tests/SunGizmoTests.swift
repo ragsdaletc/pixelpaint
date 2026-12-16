@@ -82,3 +82,46 @@ final class SunGizmoTests: XCTestCase {
         assertClose(PaintDocument().lightDirection, SunGizmo.defaultDirection)
     }
 }
+
+final class SunArrowTests: XCTestCase {
+    /// Camera looking down -z with +x right and +y up (camera space = world space).
+    private let cam = CameraBasis(eye: SIMD3<Float>(0, 0, 5), right: SIMD3<Float>(1, 0, 0),
+                                  up: SIMD3<Float>(0, 1, 0), forward: SIMD3<Float>(0, 0, -1))
+
+    func testLightFromBottomLeftPointsUpRight() {
+        let light = simd_normalize(SIMD3<Float>(-1, -1, 0)) // toward the light: bottom-left
+        let a = SunGizmo.arrow(light: light, camera: cam, radius: 20)
+        XCTAssertGreaterThan(a.head.x, 10)
+        XCTAssertLessThan(a.head.y, -10) // screen y down: up
+        XCTAssertEqual(a.tail.x, -a.head.x, accuracy: 0.001)
+        XCTAssertFalse(a.endOn)
+    }
+
+    func testEndOnWhenLightIsBehindTheViewer() {
+        let a = SunGizmo.arrow(light: SIMD3<Float>(0, 0, 1), camera: cam, radius: 20)
+        XCTAssertTrue(a.endOn)
+        XCTAssertFalse(a.towardViewer) // light behind the camera travels away from it
+    }
+
+    func testDragRightTurnsNearEndRight() {
+        // Light straight behind the model (travels toward the viewer); a quarter turn right.
+        let light = SIMD3<Float>(0, 0, -1)
+        let quarter = CGFloat(Float.pi / 2 / SunGizmo.radiansPerPoint)
+        let out = SunGizmo.rotated(light, drag: CGSize(width: quarter, height: 0), camera: cam)
+        XCTAssertEqual(out.x, -1, accuracy: 0.001) // light now from the left: arrow points right
+        XCTAssertEqual(simd_length(out), 1, accuracy: 0.001)
+    }
+
+    func testDragDownTurnsNearEndDown() {
+        let light = SIMD3<Float>(0, 0, -1)
+        let quarter = CGFloat(Float.pi / 2 / SunGizmo.radiansPerPoint)
+        let out = SunGizmo.rotated(light, drag: CGSize(width: 0, height: quarter), camera: cam)
+        XCTAssertEqual(out.y, 1, accuracy: 0.001) // light now from above: arrow points down
+    }
+
+    func testSmallDragIsSmallTurn() {
+        let light = SunGizmo.defaultDirection
+        let out = SunGizmo.rotated(light, drag: CGSize(width: 1, height: 0), camera: cam)
+        XCTAssertGreaterThan(simd_dot(out, light), 0.99)
+    }
+}
