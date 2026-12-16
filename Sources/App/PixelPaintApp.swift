@@ -98,6 +98,13 @@ struct ContentView: View {
         .overlay { FloatingPanelOverlay(doc: doc) }
         .overlay { RadialMenuOverlay(doc: doc) }
         .overlay {
+            if let id = doc.editingNodeLayer {
+                NodeWorkspace(doc: doc, layerID: id)
+                    .id(id)
+                    .transition(.opacity)
+            }
+        }
+        .overlay {
             if doc.isLoading {
                 ProgressView("Working...")
                     .padding(24)
@@ -174,6 +181,11 @@ private struct KeyboardShortcuts: View {
     @ObservedObject var doc: PaintDocument
 
     var body: some View {
+        // Off while the node workspace is open: it has its own shortcuts and history.
+        if doc.editingNodeLayer == nil { shortcuts }
+    }
+
+    private var shortcuts: some View {
         ZStack {
             Button("Undo") { doc.performUndo() }.keyboardShortcut("z", modifiers: .command)
             Button("Redo") { doc.performRedo() }.keyboardShortcut("z", modifiers: [.command, .shift])
@@ -211,14 +223,17 @@ private struct UVPane: View {
     }
 }
 
+/// The 3D view; `preview` makes the look-only copy in the node workspace's preview window.
 struct ViewportRepresentable: UIViewRepresentable {
     let doc: PaintDocument
-    func makeUIView(context: Context) -> ViewportView { ViewportView(doc: doc) }
+    var preview = false
+    func makeUIView(context: Context) -> ViewportView { ViewportView(doc: doc, preview: preview) }
     func updateUIView(_ uiView: ViewportView, context: Context) { uiView.setNeedsDisplay() }
 }
 
 struct UVRepresentable: UIViewRepresentable {
     let doc: PaintDocument
-    func makeUIView(context: Context) -> UVView { UVView(doc: doc) }
+    var preview = false
+    func makeUIView(context: Context) -> UVView { UVView(doc: doc, preview: preview) }
     func updateUIView(_ uiView: UVView, context: Context) { uiView.setNeedsDisplay() }
 }

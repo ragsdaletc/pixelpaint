@@ -82,6 +82,8 @@ extension PaintDocument {
         noteRecentColor()
     }
 
+    static let nodeLayerSwapMessage = "Node layers get their colors from their nodes. Use Snap to palette in the graph."
+
     /// Recolors base-color pixels from one palette to another (by index or nearest color).
     func paletteSwap(from: Palette?, to: Palette, mode: SwapMode, scope: SwapScope) {
         guard !materials.isEmpty, !to.colors.isEmpty else { return }
@@ -89,9 +91,14 @@ extension PaintDocument {
         var images: [PixelImage] = []
         switch scope {
         case .layer:
+            if m.activeLayer?.isNodeLayer == true {
+                flash(Self.nodeLayerSwapMessage)
+                return
+            }
             if let img = m.activeLayer?.images[.baseColor] { images = [img] }
         case .material:
-            images = m.layers.allPaintLayers.compactMap { $0.images[.baseColor] }
+            // Node layers' pixels come from their nodes (the next evaluation would undo it).
+            images = m.layers.allPaintLayers.filter { !$0.isNodeLayer }.compactMap { $0.images[.baseColor] }
         }
         guard !images.isEmpty else {
             flash("Nothing painted in base color to recolor.")
@@ -203,6 +210,93 @@ extension PaintDocument {
         }
     }
 
+    // MARK: Node layers
+
+    /// Adds a node layer above the active layer (nil = an empty graph) and selects it.
+    func addNodeLayer(from preset: NodePreset?) {
+        guard !materials.isEmpty else { return }
+        let graph = preset?.graphForNewLayer() ?? NodeGraph.empty()
+        let name = preset?.name ?? "Node layer"
+        var added: LayerNode?
+        editLayers { m in
+            let node = LayerNode.nodeLayer(name: name, graph: graph, width: m.width, height: m.height)
+            m.insertAboveActive(node)
+            m.activeLayerID = node.id
+            m.editingMask = false
+            added = node
+        }
+        guard let node = added else { return }
+        nodes.layerAdded(node.id, connected: node.enabledChannels)
+        nodes.markGraphChanged(layer: node.id, nodes: Set(graph.nodes.map { $0.id }))
+        if !NodeDependencies.unresolvedInputs(graph, in: activeMaterialObject.layers, layer: node.id).isEmpty {
+            flash("Some inputs need a layer. Open the node layer to choose them.")
+        }
+    }
+
+    /// Replaces a node layer's graph; `changed` nodes (and everything downstream) re-evaluate.
+    func setNodeGraph(_ graph: NodeGraph, layer: UUID, changed: Set<UUID>, undoable: Bool) {
+        guard let i = materials.firstIndex(where: { $0.layers.find(layer)?.isNodeLayer == true }) else { return }
+        let m = materials[i]
+        if undoable {
+            undo.push(LayerSnapshot(material: i, layers: m.layers, activeLayerID: m.activeLayerID,
+                                    editingMask: m.editingMask))
+        }
+        m.layers.update(layer) { n in n.nodeGraph = graph }
+        nodes.markGraphChanged(layer: layer, nodes: changed)
+        refreshUndoState()
+        objectWillChange.send()
+        requestRedraw()
+    }
+
+    /// Ends the drag; the next change starts a new undo step. Also called when the settings
+    /// close, on undo/redo and when a workspace opens, so a stale drag never takes in later edits.
+    func endExposedParamDrag() {
+        exposedDragEnd?.cancel()
+        exposedDragEnd = nil
+        exposedDrag = nil
+    }
+
+    /// Ends the drag shortly after the last change (controls with no end, like color wells).
+    func endExposedParamDragSoon() {
+        exposedDragEnd?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.endExposedParamDrag() }
+        exposedDragEnd = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+    }
+
+    /// Changes an exposed parameter from the layer settings. `live` changes are part of a
+    /// drag (one undo step, taken at its first change); others are an undo step each.
+    func setExposedParam(layer: UUID, node: UUID, param: String, _ value: NodeValue, live: Bool) {
+        guard let graph = materials.lazy.compactMap({ $0.layers.find(layer)?.nodeGraph }).first else { return }
+        let g = GraphEditing.setParam(graph, node: node, param: param, value)
+        guard g != graph else { return }
+        if live {
+            exposedDragEnd?.cancel()
+            exposedDragEnd = nil
+            let key = ExposedDragKey(layer: layer, node: node, param: param)
+            let first = exposedDrag != key
+            exposedDrag = key
+            setNodeGraph(g, layer: layer, changed: [node], undoable: first)
+        } else {
+            endExposedParamDrag()
+            setNodeGraph(g, layer: layer, changed: [node], undoable: true)
+        }
+    }
+
+    /// Saves a graph as a user preset ("My presets"). The same name as one of yours replaces
+    /// it; a starter's name gets a number (" 2"), since starters can't be overwritten.
+    func saveNodePreset(named name: String, graph: NodeGraph) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let preset = NodePresetStore.preset(named: trimmed, graph: graph, existing: NodePresetStore.load())
+        do {
+            try NodePresetStore.save(preset)
+            flash("Saved preset \u{201C}\(preset.name)\u{201D}.")
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     // MARK: UVs and texel density
 
     /// Replaces the model's UVs with packed box projection. Existing paint stays in the
@@ -218,10 +312,12 @@ extension PaintDocument {
             DispatchQueue.main.async {
                 for m in mats {
                     m.positionMap = nil
+                    m.invalidateModelMaps()
                     m.wireframe = nil
                     m.compositeDirty = true
                 }
                 self.load(mesh: newMesh, name: self.modelName, width: size, height: size, materials: mats)
+                for i in self.materials.indices { self.nodes.sizeChanged(material: i) }
                 self.isLoading = false
                 self.flash("New UVs made with box projection.")
             }

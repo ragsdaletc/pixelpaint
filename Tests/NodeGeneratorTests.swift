@@ -1,0 +1,130 @@
+import XCTest
+import Metal
+import simd
+@testable import PixelPaint
+
+final class NodeGeneratorTests: XCTestCase {
+    private func node(_ kind: NodeKind, _ params: [String: NodeValue] = [:]) -> GraphNode {
+        GraphNode(id: UUID(), kind: kind, position: .zero, params: params, exposed: [])
+    }
+
+    /// Runs one generator wired into the Roughness channel and returns its red bytes.
+    private func roughnessBytes(_ kind: NodeKind, _ params: [String: NodeValue], size: Int,
+                                socket: String = "Value") throws -> [UInt8] {
+        var graph = NodeGraph.empty()
+        let id = graph.add(kind, at: .zero)
+        let i = graph.nodes.firstIndex { $0.id == id }!
+        graph.nodes[i].params = params
+        try graph.connect(NodeLink(from: id, fromSocket: socket, to: graph.outputNode!.id, toSocket: "Roughness"))
+        let gpu = try XCTUnwrap(NodeGPU.shared)
+        let ev = NodeEvaluator(width: size, height: size)
+        let cb = try XCTUnwrap(gpu.queue.makeCommandBuffer())
+        XCTAssertTrue(ev.evaluate(graph: graph, inputs: NodeInputs(), dirty: [], commands: cb))
+        cb.commit()
+        cb.waitUntilCompleted()
+        XCTAssertNil(cb.error)
+        let done = expectation(description: "bytes")
+        var result: [UInt8] = []
+        ev.outputBytes { channels, _ in
+            result = channels[.roughness] ?? []
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 10)
+        return result
+    }
+
+    func testPackNoiseParams() {
+        let p = NodeParams.pack(node(.noise, ["scale": .float(16), "octaves": .int(4),
+                                              "roughness": .float(0.25), "seed": .int(7)]))
+        XCTAssertEqual(p.f[0].x, 16)
+        XCTAssertEqual(Int(p.i[0].x), 4)
+        XCTAssertEqual(p.f[1].x, 0.25)
+        XCTAssertEqual(p.info.w, 7)
+    }
+
+    func testPackShapeAndSplatterParams() {
+        let s = NodeParams.pack(node(.shape, ["shape": .option("star"), "size": .float(0.8),
+                                              "sides": .int(6), "rotation": .float(45)]))
+        XCTAssertEqual(Int(s.i[0].x), NodeCatalog.shapes.firstIndex(of: "star"))
+        XCTAssertEqual(Int(s.i[0].y), 6)
+        XCTAssertEqual(s.f[0].x, 0.8)
+        XCTAssertEqual(s.f[1].x, 45)
+        let sp = NodeParams.pack(node(.splatter, ["count": .int(50), "shape": .option("circle")]))
+        XCTAssertEqual(Int(sp.i[0].x), 50)
+        XCTAssertEqual(Int(sp.i[0].y), NodeCatalog.shapes.firstIndex(of: "circle"))
+    }
+
+    func testWhiteNoiseDeterministic() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        let a = try roughnessBytes(.whiteNoise, ["seed": .int(1)], size: 8)
+        let b = try roughnessBytes(.whiteNoise, ["seed": .int(1)], size: 8)
+        let c = try roughnessBytes(.whiteNoise, ["seed": .int(2)], size: 8)
+        XCTAssertEqual(a.count, 8 * 8 * 4)
+        XCTAssertEqual(a, b)
+        XCTAssertNotEqual(a, c)
+    }
+
+    func testNoiseDeterministicAndVaried() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        let a = try roughnessBytes(.noise, ["seed": .int(3)], size: 16)
+        let b = try roughnessBytes(.noise, ["seed": .int(3)], size: 16)
+        XCTAssertEqual(a, b)
+        let reds = Set(stride(from: 0, to: a.count, by: 4).map { a[$0] })
+        XCTAssertGreaterThan(reds.count, 4)
+    }
+
+    func testCheckerAlternates() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        let r = try roughnessBytes(.checker, ["count": .int(8)], size: 8)
+        XCTAssertNotEqual(r[0], r[4])   // (0,0) vs (1,0)
+        XCTAssertEqual(r[0], r[8])      // (0,0) vs (2,0)
+    }
+
+    func testShapeHasHardEdges() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        let r = try roughnessBytes(.shape, ["shape": .option("circle"), "size": .float(0.5)], size: 16)
+        var inside = 0
+        for t in 0..<(16 * 16) {
+            XCTAssertTrue(r[t * 4] == 0 || r[t * 4] == 255)
+            if r[t * 4] == 255 { inside += 1 }
+        }
+        XCTAssertGreaterThan(inside, 0)
+        XCTAssertLessThan(inside, 16 * 16)
+    }
+
+    func testStripesAndBricksAreHardEdged() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        let stripes = try roughnessBytes(.stripes, ["count": .int(4)], size: 16)
+        let bricks = try roughnessBytes(.bricks, [:], size: 32)
+        for r in [stripes, bricks] {
+            for t in 0..<(r.count / 4) { XCTAssertTrue(r[t * 4] == 0 || r[t * 4] == 255) }
+        }
+        XCTAssertTrue(stripes.contains(0) && stripes.contains(255))
+    }
+
+    func testSplatterAndCellsRun() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        let splat = try roughnessBytes(.splatter, ["count": .int(16), "scale": .float(0.3)], size: 32)
+        XCTAssertTrue(stride(from: 0, to: splat.count, by: 4).contains { splat[$0] > 0 })
+        let cellsA = try roughnessBytes(.cells, ["seed": .int(1)], size: 16, socket: "Cell")
+        let cellsB = try roughnessBytes(.cells, ["seed": .int(1)], size: 16, socket: "Cell")
+        XCTAssertEqual(cellsA, cellsB)
+        XCTAssertGreaterThan(Set(stride(from: 0, to: cellsA.count, by: 4).map { cellsA[$0] }).count, 2)
+    }
+
+    func testCellsDistanceReachesZeroInUVMode() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        // 16x16 texels, scale 16: one cell per texel; with jitter 0 the feature point is at the
+        // texel centre, so Distance is 0 there only if the sample plane passes through it.
+        let r = try roughnessBytes(.cells, ["scale": .float(16), "jitter": .float(0)], size: 16, socket: "Distance")
+        let minimum = stride(from: 0, to: r.count, by: 4).map { r[$0] }.min() ?? 255
+        XCTAssertLessThan(Int(minimum), 13)   // < 0.05 of 255
+    }
+
+    func testLargeSplatterInstancesCoverEverything() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        let r = try roughnessBytes(.splatter, ["count": .int(16), "scale": .float(1), "scaleJitter": .float(0),
+                                               "rotationJitter": .float(0), "valueJitter": .float(0)], size: 16)
+        for t in 0..<(16 * 16) { XCTAssertEqual(r[t * 4], 255) }
+    }
+}

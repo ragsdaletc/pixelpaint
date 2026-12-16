@@ -140,6 +140,22 @@ final class PaintDocument: ObservableObject {
     var lastPencilPoint = CGPoint(x: 400, y: 300)
 
     let undo = UndoStack()
+    /// When node layers re-evaluate, and with what inputs.
+    let nodes = NodeLayerManager()
+    /// The node layer whose full-screen workspace is open.
+    @Published private(set) var editingNodeLayer: UUID?
+    /// The material's layers when the workspace opened: the session's one undo step.
+    private(set) var nodeOpenSnapshot: LayerSnapshot?
+    /// Bumped when the open node layer finishes an evaluation (its thumbnails are fresh).
+    @Published private(set) var nodeThumbnailRevision = 0
+    /// The node whose result the workspace preview shows instead of the layer's (inspect a step).
+    private(set) var nodeInspect: NodeInspect?
+    /// The exposed parameter being dragged in the layer settings (its undo step is taken).
+    var exposedDrag: ExposedDragKey?
+    /// Ends a drag that has no end event (color wells) shortly after its last change.
+    var exposedDragEnd: DispatchWorkItem?
+    /// A brush stroke (or shape) is being drawn; node layers update at a reduced rate.
+    @Published private(set) var strokeInProgress = false
     private(set) lazy var painter = Painter(doc: self)
     private(set) var vertexBuffer: MTLBuffer?
     private(set) var indexBuffer: MTLBuffer?
@@ -153,6 +169,7 @@ final class PaintDocument: ObservableObject {
     private var autosaveWork: DispatchWorkItem?
 
     init() {
+        nodes.attach(self)
         if let saved = AutosaveStore.shared.load() {
             apply(saved)
             DispatchQueue.main.async { self.flash("Reopened your last session.") }
@@ -214,6 +231,9 @@ final class PaintDocument: ObservableObject {
             options: .storageModeShared)
 
         undo.clear()
+        nodes.reset()
+        editingNodeLayer = nil
+        nodeOpenSnapshot = nil
         refreshUndoState()
         meshRevision += 1
         uvFitRequest += 1
@@ -228,6 +248,7 @@ final class PaintDocument: ObservableObject {
                 let (mesh, name) = try ModelImporter.load(urls: urls)
                 DispatchQueue.main.async {
                     self.load(mesh: mesh, name: name, width: size, height: size)
+                    for i in self.materials.indices { self.nodes.sizeChanged(material: i) }
                     self.isLoading = false
                 }
             } catch {
@@ -247,6 +268,49 @@ final class PaintDocument: ObservableObject {
         let pm = PositionMap(mesh: mesh, materialIndex: index, width: m.width, height: m.height)
         m.positionMap = pm
         return pm
+    }
+
+    /// Model maps (position in texels, normal, curvature, AO, island, coverage) for node
+    /// inputs. Cached per material; the completion runs on the main thread. Concurrent
+    /// requests for one material share a single bake.
+    func modelMaps(for index: Int, completion: @escaping (ModelMapData) -> Void) {
+        guard let m = materials[safe: index] else { return }
+        if let cached = m.modelMaps {
+            completion(cached)
+            return
+        }
+        m.modelMapWaiters.append(completion)
+        startModelMapBake(m, index: index)
+    }
+
+    private func startModelMapBake(_ m: PaintMaterial, index: Int) {
+        guard !m.modelMapBaking else { return }
+        m.modelMapBaking = true
+        let generation = m.modelMapGeneration
+        let pm = positionMap(for: index)
+        let meshCopy = mesh
+        DispatchQueue.global(qos: .userInitiated).async {
+            let data = ModelMapData.build(mesh: meshCopy, positionMap: pm)
+            DispatchQueue.main.async {
+                m.modelMapBaking = false
+                if generation != m.modelMapGeneration {
+                    // Mesh, UVs or size changed while baking; the result is stale.
+                    if !m.modelMapWaiters.isEmpty, let i = self.materials.firstIndex(where: { $0 === m }) {
+                        self.startModelMapBake(m, index: i)
+                    }
+                    return
+                }
+                m.modelMaps = data
+                let waiters = m.modelMapWaiters
+                m.modelMapWaiters = []
+                for w in waiters { w(data) }
+            }
+        }
+    }
+
+    /// Drops every cached model map (curvature, AO, ...) so the next request re-bakes.
+    func rebakeModelMaps() {
+        for m in materials { m.invalidateModelMaps() }
     }
 
     /// UV wireframe as a line list (pairs of UV points) for a material.
@@ -353,7 +417,17 @@ final class PaintDocument: ObservableObject {
         if on { brush.channels.insert(channel) } else { brush.channels.remove(channel) }
     }
 
+    /// Called when a stroke starts (both canvases, via the painter).
+    func strokeBegan() {
+        if !strokeInProgress { strokeInProgress = true }
+    }
+
     func strokeEnded() {
+        strokeInProgress = false
+        // Readbacks during the stroke didn't tell SwiftUI; one change now.
+        if nodes.strokeEnded() { objectWillChange.send() }
+        // The throttled final evaluation needs a frame to run in.
+        if nodes.hasPendingWork { requestRedraw() }
         refreshUndoState()
     }
 
@@ -366,7 +440,10 @@ final class PaintDocument: ObservableObject {
         if layer.isGroup { return "Select a paint layer, not a group." }
         if !m.layers.isEffectivelyVisible(layer.id) { return "This layer is hidden." }
         if hiddenMaterials.contains(activeMaterial) { return "This material is hidden." }
-        if (layer.isFill || layer.isAdjustment) && layer.mask == nil {
+        if layer.isNodeLayer && !m.editingMask {
+            return "This is a node layer. Paint its mask, or open it to edit nodes."
+        }
+        if (layer.isFill || layer.isAdjustment || layer.isNodeLayer) && layer.mask == nil {
             return "Add a mask to this layer to paint where it applies."
         }
         if !m.editingMask && !layer.isFill && !layer.isAdjustment && tool != .eraser {
@@ -399,7 +476,9 @@ final class PaintDocument: ObservableObject {
     }
 
     /// Re-composites any changed materials into `commands`, before views draw with them.
-    func prepareFrame(_ commands: MTLCommandBuffer) {
+    /// Views also run pending node layers here (`commands` must then be committed).
+    func prepareFrame(_ commands: MTLCommandBuffer, evaluateNodes: Bool = true) {
+        if evaluateNodes { nodes.tick(self, commands: commands) }
         for m in materials where m.compositeDirty {
             Compositor.shared.encode(m, commands)
             m.compositeDirty = false
@@ -409,31 +488,119 @@ final class PaintDocument: ObservableObject {
     // MARK: Undo
 
     func performUndo() {
+        // The node workspace has its own history; its session becomes one step on close.
+        if editingNodeLayer != nil { return }
+        endExposedParamDrag()
         if undo.undo(materials) { afterUndoRedo() }
         refreshUndoState()
     }
 
     func performRedo() {
+        if editingNodeLayer != nil { return }
+        endExposedParamDrag()
         if undo.redo(materials) { afterUndoRedo() }
         refreshUndoState()
     }
 
+    /// Node layers that read what changed are found by the per-frame comparison.
     private func afterUndoRedo() {
         for m in materials { m.compositeDirty = true }
         objectWillChange.send()
         requestRedraw()
     }
 
+    // MARK: Node workspace
+
+    /// Opens the full-screen node workspace for a node layer. Edits inside it use the
+    /// workspace's own history; closing turns the whole session into one undo step.
+    func openNodeWorkspace(_ layer: UUID) {
+        if editingNodeLayer == layer { return }
+        // Another layer's session ends first (its undo step is kept).
+        if editingNodeLayer != nil { closeNodeWorkspace() }
+        guard let i = materials.firstIndex(where: { $0.layers.find(layer)?.isNodeLayer == true }) else { return }
+        let m = materials[i]
+        endExposedParamDrag()
+        nodeOpenSnapshot = LayerSnapshot(material: i, layers: m.layers, activeLayerID: m.activeLayerID,
+                                         editingMask: m.editingMask)
+        floating = nil
+        radialAt = nil
+        editingNodeLayer = layer
+        nodeInspect = nil
+        nodes.setOpenLayer(layer)
+    }
+
+    /// Closes the workspace with the layer selected; one undo step if the graph changed.
+    func closeNodeWorkspace() {
+        guard let layer = editingNodeLayer else { return }
+        let snap = nodeOpenSnapshot
+        nodeOpenSnapshot = nil
+        editingNodeLayer = nil
+        nodeInspect = nil
+        nodes.setOpenLayer(nil)
+        guard let snap, snap.material < materials.count else { return }
+        let m = materials[snap.material]
+        let before = snap.layers.find(layer)?.nodeGraph
+        let after = m.layers.find(layer)?.nodeGraph
+        if before != after { undo.push(snap) }
+        if m.layers.find(layer) != nil {
+            activeMaterial = snap.material
+            m.baseSelected = false
+            m.activeLayerID = layer
+        }
+        refreshUndoState()
+        objectWillChange.send()
+        requestRedraw()
+    }
+
+    /// The open node layer finished evaluating (called by the layer manager).
+    func nodeThumbnailsChanged() {
+        nodeThumbnailRevision &+= 1
+    }
+
+    /// The preview shows the layer's result again (it was hidden, say).
+    func clearNodeInspect() {
+        guard nodeInspect != nil else { return }
+        nodeInspect = nil
+        requestRedraw()
+    }
+
+    /// Shows a node's result in the preview, or (same node again) the layer's result.
+    func toggleNodeInspect(layer: UUID, node: UUID) {
+        nodeInspect = NodeInspect.toggled(nodeInspect, layer: layer, node: node)
+        requestRedraw()
+    }
+
+    /// The inspected node's texture while its layer's workspace is open: its material, the
+    /// texture (the node's first output) and what kind of data it holds.
+    func inspectedNodeTexture() -> (material: Int, texture: MTLTexture, type: SocketType)? {
+        guard let inspect = nodeInspect, editingNodeLayer == inspect.layer,
+              let i = materials.firstIndex(where: { $0.layers.find(inspect.layer) != nil }),
+              let node = materials[i].layers.find(inspect.layer)?.nodeGraph?.node(inspect.node),
+              let type = node.kind.spec.outputs.first?.type,
+              let tex = nodes.resultTexture(layer: inspect.layer, node: inspect.node) else { return nil }
+        return (i, tex, type)
+    }
+
     // MARK: Layers
 
-    func editLayers(undoable: Bool = true, _ body: (PaintMaterial) -> Void) {
+    /// `refusingLoops`: if the edit would make a node layer read itself, it is undone and a
+    /// toast says why.
+    func editLayers(undoable: Bool = true, refusingLoops: Bool = false, _ body: (PaintMaterial) -> Void) {
         guard !materials.isEmpty else { return }
         let m = activeMaterialObject
-        if undoable {
-            undo.push(LayerSnapshot(material: activeMaterial, layers: m.layers,
-                                    activeLayerID: m.activeLayerID, editingMask: m.editingMask))
-        }
+        let before = LayerSnapshot(material: activeMaterial, layers: m.layers,
+                                   activeLayerID: m.activeLayerID, editingMask: m.editingMask)
+        let baseWasSelected = m.baseSelected
         body(m)
+        if refusingLoops, NodeDependencies.introducesCycle(from: before.layers, to: m.layers) {
+            m.layers = before.layers
+            m.activeLayerID = before.activeLayerID
+            m.baseSelected = baseWasSelected
+            m.editingMask = before.editingMask
+            flash(NodeDependencies.selfReadMessage)
+            return
+        }
+        if undoable { undo.push(before) }
         m.compositeDirty = true
         refreshUndoState()
         objectWillChange.send()
@@ -501,7 +668,7 @@ final class PaintDocument: ObservableObject {
         guard !materials.isEmpty else { return }
         var probe = activeMaterialObject.layers
         guard probe.move(id, to: target, pos) else { return }
-        editLayers { m in
+        editLayers(refusingLoops: true) { m in
             m.layers.move(id, to: target, pos)
             if pos == .inside { m.layers.update(target) { $0.isExpanded = true } }
         }
@@ -522,7 +689,7 @@ final class PaintDocument: ObservableObject {
     }
 
     func groupLayer(_ id: UUID) {
-        editLayers { m in
+        editLayers(refusingLoops: true) { m in
             guard let loc = m.layers.location(of: id), let node = m.layers.removeNode(id) else { return }
             let group = LayerNode.group(name: m.nextGroupName(), children: [node])
             m.layers.insertNode(group, parent: loc.parent, at: loc.index)
@@ -530,7 +697,7 @@ final class PaintDocument: ObservableObject {
     }
 
     func ungroup(_ id: UUID) {
-        editLayers { m in
+        editLayers(refusingLoops: true) { m in
             guard let loc = m.layers.location(of: id), let group = m.layers.find(id), group.isGroup else { return }
             m.layers.removeNode(id)
             for (k, child) in group.children.enumerated() {
@@ -699,7 +866,10 @@ final class PaintDocument: ObservableObject {
 
     func resizeActive(width: Int, height: Int) {
         activeMaterialObject.resize(width: width, height: height)
+        nodes.sizeChanged(material: activeMaterial)
         undo.clear()
+        // Undo is gone, so an open node workspace no longer adds its step on close.
+        nodeOpenSnapshot = nil
         refreshUndoState()
         uvFitRequest += 1
         objectWillChange.send()
@@ -775,5 +945,24 @@ final class PaintDocument: ObservableObject {
         UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a)
         func clamp(_ v: CGFloat) -> Float { Float(max(0, min(1, v))) }
         return SIMD4(clamp(r), clamp(g), clamp(b), 1)
+    }
+}
+
+/// The exposed parameter a layer-settings drag is changing.
+struct ExposedDragKey: Equatable {
+    let layer: UUID
+    let node: UUID
+    let param: String
+}
+
+/// Inspect a step: which node of which node layer the preview shows.
+struct NodeInspect: Equatable {
+    let layer: UUID
+    let node: UUID
+
+    /// Tapping a node's thumbnail: inspect it, or stop if it was already inspected.
+    static func toggled(_ current: NodeInspect?, layer: UUID, node: UUID) -> NodeInspect? {
+        let next = NodeInspect(layer: layer, node: node)
+        return current == next ? nil : next
     }
 }

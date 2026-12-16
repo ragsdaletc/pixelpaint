@@ -1,0 +1,82 @@
+import Foundation
+
+struct NodePreset: Codable, Identifiable, Equatable {
+    var id: UUID
+    var name: String
+    var graph: NodeGraph
+    var builtIn: Bool
+}
+
+extension NodePreset {
+    /// A copy of the graph for a new layer: fresh node ids, layer inputs unassigned, images kept.
+    func graphForNewLayer() -> NodeGraph {
+        var g = graph.withFreshIDs()
+        for i in g.nodes.indices {
+            for (key, value) in g.nodes[i].params {
+                if case .layer = value { g.nodes[i].params[key] = .layer(nil) }
+            }
+        }
+        return g
+    }
+}
+
+/// App-wide presets, one JSON file per preset. Built-ins are never written or deleted.
+enum NodePresetStore {
+    /// Tests point this at a temporary folder.
+    static var directoryOverride: URL?
+
+    static var directory: URL {
+        if let d = directoryOverride { return d }
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return base.appendingPathComponent("NodePresets")
+    }
+
+    private static func ensureDirectory() throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    private static func fileURL(_ id: UUID) -> URL {
+        directory.appendingPathComponent(id.uuidString + ".json")
+    }
+
+    /// Built-in starters first, then the user's presets sorted by name.
+    static func load() -> [NodePreset] {
+        var mine: [NodePreset] = []
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        for url in files where url.pathExtension == "json" {
+            guard let data = try? Data(contentsOf: url),
+                  let p = try? JSONDecoder().decode(NodePreset.self, from: data),
+                  !p.builtIn else { continue }
+            mine.append(p)
+        }
+        mine.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        return NodeStarters.all + mine
+    }
+
+    /// What "save as `name`" writes: a user preset with that name (any case) is replaced
+    /// (its id kept); a starter's name gets " 2", " 3"… first, as starters can't be overwritten.
+    static func preset(named name: String, graph: NodeGraph, existing: [NodePreset]) -> NodePreset {
+        func same(_ a: String, _ b: String) -> Bool { a.caseInsensitiveCompare(b) == .orderedSame }
+        let starters = existing.filter { $0.builtIn }.map { $0.name }
+        var chosen = name
+        var k = 2
+        while starters.contains(where: { same($0, chosen) }) {
+            chosen = "\(name) \(k)"
+            k += 1
+        }
+        let id = existing.first { !$0.builtIn && same($0.name, chosen) }?.id ?? UUID()
+        return NodePreset(id: id, name: chosen, graph: graph, builtIn: false)
+    }
+
+    static func save(_ p: NodePreset) throws {
+        if p.builtIn { return }
+        try ensureDirectory()
+        let data = try JSONEncoder().encode(p)
+        try data.write(to: fileURL(p.id), options: .atomic)
+    }
+
+    static func delete(_ id: UUID) {
+        if NodeStarters.all.contains(where: { $0.id == id }) { return }
+        try? FileManager.default.removeItem(at: fileURL(id))
+    }
+}

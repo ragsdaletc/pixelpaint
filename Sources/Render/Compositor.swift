@@ -174,6 +174,57 @@ final class Compositor {
         }
     }
 
+    // MARK: - Node layer inputs
+
+    private struct InputKey: Hashable {
+        let layer: UUID
+        let channel: Channel
+        let below: Bool
+    }
+
+    /// One target per (layer, channel, kind), so several inputs encoded into one command
+    /// buffer don't overwrite each other.
+    private var inputTargets: [InputKey: MTLTexture] = [:]
+    /// Most node-input targets kept (each can be 2048² half-float).
+    static let inputTargetLimit = 16
+
+    /// Memory warning: the targets are remade on next use.
+    func releaseInputTargets() {
+        inputTargets.removeAll()
+    }
+
+    private func inputTarget(_ key: InputKey, width: Int, height: Int) -> MTLTexture {
+        if let t = inputTargets[key], t.width == width, t.height == height { return t }
+        if inputTargets.count >= Self.inputTargetLimit { inputTargets.removeAll() }
+        let t = Self.makeTarget(width: width, height: height)
+        inputTargets[key] = t
+        return t
+    }
+
+    /// A group's own combined result for one channel (its children composited, before the
+    /// group's mask, opacity and blend), premultiplied rgba16Float, encoded into `commands`.
+    func composeLayer(_ group: LayerNode, channel: Channel, width: Int, height: Int,
+                      commands: MTLCommandBuffer) -> MTLTexture {
+        let target = inputTarget(InputKey(layer: group.id, channel: channel, below: false),
+                                 width: width, height: height)
+        compose(group.children, channel: channel, into: target, depth: 0, commands)
+        return target
+    }
+
+    /// The layers beneath `layerID` within its parent, composited the way the parent would
+    /// (premultiplied rgba16Float), encoded into `commands`.
+    func composeBelow(_ layerID: UUID, in material: PaintMaterial, channel: Channel,
+                      commands: MTLCommandBuffer) -> MTLTexture {
+        let target = inputTarget(InputKey(layer: layerID, channel: channel, below: true),
+                                 width: material.width, height: material.height)
+        var below: [LayerNode] = []
+        if let loc = material.layers.location(of: layerID) {
+            below = Array(material.layers.siblings(parent: loc.parent).dropFirst(loc.index + 1))
+        }
+        compose(below, channel: channel, into: target, depth: 0, commands)
+        return target
+    }
+
     // MARK: - CPU mirror (eyedropper)
 
     /// Premultiplied RGBA (0...1) of a channel's composite at one texel.

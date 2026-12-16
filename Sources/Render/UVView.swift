@@ -10,6 +10,8 @@ struct UVUniforms {
 
 /// 2D view of the active material's texture with its UV wireframe.
 /// Fingers pan and pinch-zoom; Apple Pencil paints texels directly.
+/// As the node workspace's preview (`isPreview`) it only looks, and shows an inspected
+/// node's result instead of the composite.
 final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     private struct FitKey: Equatable {
         var material: Int
@@ -19,7 +21,9 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     }
 
     private let doc: PaintDocument
+    let isPreview: Bool
     private let quadPipeline: MTLRenderPipelineState
+    private let overridePipeline: MTLRenderPipelineState
     private let linePipeline: MTLRenderPipelineState
     private let hoverPipeline: MTLRenderPipelineState
 
@@ -33,11 +37,14 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     /// Start texel of a line/rectangle being drawn.
     private var shapeStart: SIMD2<Int>?
 
-    init(doc: PaintDocument) {
+    init(doc: PaintDocument, preview: Bool = false) {
         self.doc = doc
+        isPreview = preview
         let gpu = GPU.shared
         quadPipeline = gpu.makePipeline(vertex: "uv_quad_vertex", fragment: "uv_quad_fragment",
                                         colorFormats: [.bgra8Unorm])
+        overridePipeline = gpu.makePipeline(vertex: "uv_quad_vertex", fragment: "uv_override_fragment",
+                                            colorFormats: [.bgra8Unorm])
         linePipeline = gpu.makePipeline(vertex: "uv_line_vertex", fragment: "uv_line_fragment",
                                         colorFormats: [.bgra8Unorm], blending: true)
         hoverPipeline = gpu.makePipeline(vertex: "uv_quad_vertex", fragment: "hover_uv_fragment",
@@ -63,6 +70,16 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         addGestureRecognizer(pan)
         addGestureRecognizer(pinch)
 
+        // One-finger double-tap fits the texture.
+        let fitTap = UITapGestureRecognizer(target: self, action: #selector(handleFitTap(_:)))
+        fitTap.numberOfTapsRequired = 2
+        fitTap.numberOfTouchesRequired = 1
+        fitTap.allowedTouchTypes = fingers
+        addGestureRecognizer(fitTap)
+
+        // The preview only looks: the rest belongs to the main UV view.
+        if preview { return }
+
         let undoTap = UITapGestureRecognizer(target: self, action: #selector(handleUndoTap))
         undoTap.numberOfTouchesRequired = 2
         undoTap.allowedTouchTypes = fingers
@@ -73,13 +90,6 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         redoTap.delegate = self
         addGestureRecognizer(undoTap)
         addGestureRecognizer(redoTap)
-
-        // One-finger double-tap reframes (on empty space in the 3D view).
-        let fitTap = UITapGestureRecognizer(target: self, action: #selector(handleFitTap(_:)))
-        fitTap.numberOfTapsRequired = 2
-        fitTap.numberOfTouchesRequired = 1
-        fitTap.allowedTouchTypes = fingers
-        addGestureRecognizer(fitTap)
 
         let hover = UIHoverGestureRecognizer(target: self, action: #selector(handleHover(_:)))
         addGestureRecognizer(hover)
@@ -93,7 +103,12 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     }
 
     @objc private func handleFitTap(_ g: UITapGestureRecognizer) {
-        doc.requestUVFit()
+        if isPreview {
+            fitKey = nil
+            setNeedsDisplay()
+        } else {
+            doc.requestUVFit()
+        }
     }
 
     @objc private func handleHover(_ g: UIHoverGestureRecognizer) {
@@ -181,7 +196,10 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
               let drawable = currentDrawable,
               let commands = GPU.shared.queue.makeCommandBuffer() else { return }
         doc.prepareFrame(commands)
-        guard let enc = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
+        guard let enc = commands.makeRenderCommandEncoder(descriptor: pass) else {
+            commands.commit()
+            return
+        }
 
         // Show the channel the view mode picks; the normal map is shown as-is.
         let mode = doc.viewMode
@@ -200,13 +218,22 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
             viewSize: SIMD4(Float(bounds.width), Float(bounds.height), showRaw ? 1 : 0, 0),
             fill: fill)
 
-        enc.setRenderPipelineState(quadPipeline)
-        enc.setVertexBytes(&u, length: MemoryLayout<UVUniforms>.stride, index: 0)
-        enc.setFragmentBytes(&u, length: MemoryLayout<UVUniforms>.stride, index: 0)
-        enc.setFragmentTexture(texture, index: 0)
+        if let inspect = inspectedTexture(material: mi) {
+            var o = u
+            o.fill = SIMD4<Float>(Float(inspect.type), 0, 0, 0)
+            enc.setRenderPipelineState(overridePipeline)
+            enc.setVertexBytes(&o, length: MemoryLayout<UVUniforms>.stride, index: 0)
+            enc.setFragmentBytes(&o, length: MemoryLayout<UVUniforms>.stride, index: 0)
+            enc.setFragmentTexture(inspect.texture, index: 0)
+        } else {
+            enc.setRenderPipelineState(quadPipeline)
+            enc.setVertexBytes(&u, length: MemoryLayout<UVUniforms>.stride, index: 0)
+            enc.setFragmentBytes(&u, length: MemoryLayout<UVUniforms>.stride, index: 0)
+            enc.setFragmentTexture(texture, index: 0)
+        }
         enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
 
-        if let preview = doc.hoverPreview.texture(for: mi) {
+        if !isPreview, let preview = doc.hoverPreview.texture(for: mi) {
             enc.setRenderPipelineState(hoverPipeline)
             enc.setVertexBytes(&u, length: MemoryLayout<UVUniforms>.stride, index: 0)
             enc.setFragmentTexture(preview, index: 0)
@@ -224,6 +251,13 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         enc.endEncoding()
         commands.present(drawable)
         commands.commit()
+    }
+
+    /// The preview shows the inspected node when it belongs to the material on screen.
+    private func inspectedTexture(material: Int) -> (texture: MTLTexture, type: Int32)? {
+        guard isPreview, let inspect = doc.inspectedNodeTexture(), inspect.material == material,
+              (inspect.texture.device as AnyObject) === (GPU.shared.device as AnyObject) else { return nil }
+        return (inspect.texture, inspect.type.gpuIndex)
     }
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
@@ -247,6 +281,7 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if isPreview { return }
         for touch in touches where touch.type == .pencil {
             doc.lastPencilPoint = touch.location(in: nil)
             clearHover()

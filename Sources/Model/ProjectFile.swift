@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 /// material's layer tree and fill values, and the brush settings.
 enum ProjectFile {
     static let magic: [UInt8] = Array("PXPT".utf8)
-    static let version: UInt32 = 2
+    static let version: UInt32 = 3
 
     enum LoadError: LocalizedError {
         case notAProject, newerVersion, damaged(String)
@@ -48,6 +48,8 @@ enum ProjectFile {
         var isExpanded: Bool
         var fill: BrushMaterial?
         var adjustment: Adjustment?
+        /// Version 3: the node graph of a node layer.
+        var nodeGraph: NodeGraph?
     }
 
     struct MaterialRec: Codable {
@@ -119,7 +121,8 @@ enum ProjectFile {
                      mask: n.mask.map(addImage), visible: n.visible, opacity: n.opacity, blend: nil,
                      channelBlend: n.channelBlend.isEmpty ? nil : Dictionary(uniqueKeysWithValues: n.channelBlend.filter { !$0.value.isDefault }.map { ($0.key.rawValue, $0.value) }),
                      lockAlpha: n.lockAlpha, enabledChannels: n.enabledChannels.map(\.rawValue).sorted(),
-                     isExpanded: n.isExpanded, fill: n.fillMaterial, adjustment: n.adjustment)
+                     isExpanded: n.isExpanded, fill: n.fillMaterial, adjustment: n.adjustment,
+                     nodeGraph: n.isNodeLayer ? n.nodeGraph : nil)
         }
 
         let mesh = doc.mesh
@@ -280,6 +283,7 @@ enum ProjectFile {
                                   isExpanded: r.isExpanded)
                 n.fillMaterial = r.fill
                 n.adjustment = r.adjustment
+                n.nodeGraph = r.nodeGraph
                 return n
             }
             let m = PaintMaterial(name: mr.name, width: mr.width, height: mr.height)

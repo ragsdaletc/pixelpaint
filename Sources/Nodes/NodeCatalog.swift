@@ -1,0 +1,207 @@
+import Foundation
+import simd
+
+enum NodeCategory: String, CaseIterable {
+    case inputs, generators, math, adjust, output
+}
+
+/// Raw values are the stable names saved to disk.
+enum NodeKind: String, Codable, CaseIterable {
+    case uv, position, texel, normal, curvature, ambientOcclusion, islandID
+    case layerInput, everythingBelow, value, color, image
+    case noise, cells, whiteNoise, linearGradient, radialGradient, angularGradient
+    case shape, bricks, checker, stripes, splatter
+    case math, vectorMath, mapRange, clamp, splitColor, combineColor
+    case blend, levels, colorRamp, invert, hsvAdjust, threshold
+    case transform, warp, blur, edgeDetect, posterize, snapToPalette, dither
+    case output
+}
+
+struct SocketSpec {
+    let name: String
+    let type: SocketType
+}
+
+struct ParamSpec {
+    let name: String
+    let label: String
+    let defaultValue: NodeValue
+    let range: ClosedRange<Float>?
+    let options: [String]
+}
+
+struct NodeSpec {
+    let kind: NodeKind
+    let label: String
+    let category: NodeCategory
+    let inputs: [SocketSpec]
+    let outputs: [SocketSpec]
+    let params: [ParamSpec]
+}
+
+enum NodeCatalog {
+    static let outputChannels = ["Color", "Roughness", "Metal", "Opacity", "Height", "Emissive", "AO", "Mask"]
+    static let mathOps = ["add", "subtract", "multiply", "divide", "min", "max", "power",
+                          "abs", "floor", "modulo", "step", "smoothstep"]
+    static let vectorOps = ["add", "multiply", "dot", "length", "normalize"]
+    static let shapes = ["square", "circle", "polygon", "star", "ring"]
+    /// Layer blend modes except replace and passthrough (they only make sense in the stack).
+    /// The Blend node packs the option index in i[0].x and the BlendMode raw value in i[0].y.
+    static var blendOptions: [String] {
+        BlendMode.allCases.filter { $0 != .replace && $0 != .passthrough }.map { String(describing: $0) }
+    }
+    /// Brush patterns only: "off" and "pressure" are brush options and make no sense on a node.
+    static var ditherOptions: [String] {
+        DitherPattern.allCases.filter { $0 != .off && $0 != .pressure }.map { String(describing: $0) }
+    }
+
+    private static func v(_ n: String) -> SocketSpec { SocketSpec(name: n, type: .value) }
+    private static func vec(_ n: String) -> SocketSpec { SocketSpec(name: n, type: .vector) }
+    private static func col(_ n: String) -> SocketSpec { SocketSpec(name: n, type: .color) }
+
+    private static func p(_ name: String, _ label: String, _ def: NodeValue,
+                          range: ClosedRange<Float>? = nil, options: [String] = []) -> ParamSpec {
+        ParamSpec(name: name, label: label, defaultValue: def, range: range, options: options)
+    }
+
+    private static func f(_ name: String, _ label: String, _ def: Float,
+                          _ range: ClosedRange<Float>? = nil) -> ParamSpec {
+        p(name, label, .float(def), range: range)
+    }
+
+    private static func seed() -> ParamSpec { p("seed", "Seed", .int(0), range: 0...999) }
+
+    private static let layerChannels: [SocketSpec] = [
+        col("Color"), v("Roughness"), v("Metal"), v("Opacity"), v("Height"), v("Emissive"), v("AO"), v("Coverage")
+    ]
+
+    static func make(_ kind: NodeKind) -> NodeSpec {
+        func s(_ label: String, _ cat: NodeCategory, _ ins: [SocketSpec], _ outs: [SocketSpec],
+               _ params: [ParamSpec] = []) -> NodeSpec {
+            NodeSpec(kind: kind, label: label, category: cat, inputs: ins, outputs: outs, params: params)
+        }
+        let coords = vec("Coords")
+        switch kind {
+        case .uv: return s("UV", .inputs, [], [vec("Vector")])
+        case .position: return s("Position", .inputs, [], [vec("Vector")])
+        case .texel: return s("Texel", .inputs, [], [vec("Vector")])
+        case .normal: return s("Normal", .inputs, [], [vec("Vector")])
+        case .curvature: return s("Curvature", .inputs, [], [v("Value")])
+        case .ambientOcclusion: return s("Ambient occlusion", .inputs, [], [v("Value")])
+        case .islandID: return s("Island ID", .inputs, [], [v("Value")])
+        case .layerInput:
+            return s("Layer input", .inputs, [], layerChannels, [p("layer", "Layer", .layer(nil))])
+        case .everythingBelow:
+            return s("Everything below", .inputs, [], layerChannels)
+        case .value: return s("Value", .inputs, [], [v("Value")], [f("value", "Value", 0.5, 0...1)])
+        case .color:
+            return s("Color", .inputs, [], [col("Color")],
+                     [p("color", "Color", .color(SIMD4<Float>(0.5, 0.5, 0.5, 1)))])
+        case .image:
+            return s("Image", .inputs, [coords], [col("Color"), v("Alpha")],
+                     [p("image", "Image", .image(nil)), p("tile", "Tile", .bool(true))])
+        case .noise:
+            return s("Noise", .generators, [coords], [v("Value")],
+                     [f("scale", "Scale", 8, 1...256), p("octaves", "Octaves", .int(3), range: 1...6),
+                      f("roughness", "Roughness", 0.5, 0...1), seed()])
+        case .cells:
+            return s("Cells", .generators, [coords], [v("Distance"), v("Cell")],
+                     [f("scale", "Scale", 8, 1...256), f("jitter", "Jitter", 1, 0...1), seed()])
+        case .whiteNoise: return s("White noise", .generators, [], [v("Value")], [seed()])
+        case .linearGradient:
+            return s("Linear gradient", .generators, [coords], [v("Value")],
+                     [f("angle", "Angle", 0, 0...360)])
+        case .radialGradient:
+            return s("Radial gradient", .generators, [coords], [v("Value")],
+                     [p("center", "Center", .vector(SIMD3<Float>(0.5, 0.5, 0)))])
+        case .angularGradient:
+            return s("Angular gradient", .generators, [coords], [v("Value")],
+                     [p("center", "Center", .vector(SIMD3<Float>(0.5, 0.5, 0)))])
+        case .shape:
+            return s("Shape", .generators, [coords], [v("Value")],
+                     [p("shape", "Shape", .option("square"), options: shapes),
+                      f("size", "Size", 0.5, 0...1), p("sides", "Sides", .int(5), range: 3...12),
+                      f("rotation", "Rotation", 0, 0...360)])
+        case .bricks:
+            return s("Bricks", .generators, [coords], [v("Value"), v("Cell")],
+                     [p("columns", "Columns", .int(4), range: 1...64), p("rows", "Rows", .int(8), range: 1...64),
+                      f("mortar", "Mortar", 0.05, 0...0.5), f("offset", "Offset", 0.5, 0...1), seed()])
+        case .checker:
+            return s("Checker", .generators, [coords], [v("Value")],
+                     [p("count", "Count", .int(8), range: 1...128)])
+        case .stripes:
+            return s("Stripes", .generators, [coords], [v("Value")],
+                     [p("count", "Count", .int(8), range: 1...128), f("angle", "Angle", 0, 0...360)])
+        case .splatter:
+            return s("Splatter", .generators, [coords, v("Pattern")], [v("Value")],
+                     [p("count", "Count", .int(32), range: 1...512), f("scale", "Scale", 0.1, 0.01...1),
+                      f("scaleJitter", "Scale jitter", 0.5, 0...1), f("rotationJitter", "Rotation jitter", 1, 0...1),
+                      f("valueJitter", "Value jitter", 0.5, 0...1),
+                      p("shape", "Shape", .option("square"), options: shapes), seed()])
+        case .math:
+            return s("Math", .math, [v("A"), v("B")], [v("Value")],
+                     [p("op", "Operation", .option("add"), options: mathOps), f("b", "B", 0.5, 0...1)])
+        case .vectorMath:
+            return s("Vector math", .math, [vec("A"), vec("B")], [vec("Vector"), v("Value")],
+                     [p("op", "Operation", .option("add"), options: vectorOps)])
+        case .mapRange:
+            return s("Map range", .math, [v("Value")], [v("Value")],
+                     [f("fromMin", "From min", 0), f("fromMax", "From max", 1),
+                      f("toMin", "To min", 0), f("toMax", "To max", 1)])
+        case .clamp:
+            return s("Clamp", .math, [v("Value")], [v("Value")], [f("min", "Min", 0), f("max", "Max", 1)])
+        case .splitColor:
+            return s("Split color", .math, [col("Color")], [v("R"), v("G"), v("B"), v("A")])
+        case .combineColor:
+            return s("Combine color", .math, [v("R"), v("G"), v("B"), v("A")], [col("Color")])
+        case .blend:
+            return s("Blend", .adjust, [col("A"), col("B"), v("Factor")], [col("Color")],
+                     [p("mode", "Mode", .option(String(describing: BlendMode.normal)), options: blendOptions),
+                      f("factor", "Factor", 1, 0...1)])
+        case .levels:
+            return s("Levels", .adjust, [col("Color")], [col("Color")],
+                     [f("inLow", "In low", 0, 0...1), f("inHigh", "In high", 1, 0...1),
+                      f("gamma", "Gamma", 1, 0.1...4), f("outLow", "Out low", 0, 0...1),
+                      f("outHigh", "Out high", 1, 0...1)])
+        case .colorRamp:
+            let ramp = [RampStop(position: 0, color: SIMD4<Float>(0, 0, 0, 1)),
+                        RampStop(position: 1, color: SIMD4<Float>(1, 1, 1, 1))]
+            return s("Color ramp", .adjust, [v("Value")], [col("Color")], [p("ramp", "Ramp", .ramp(ramp))])
+        case .invert: return s("Invert", .adjust, [col("Color")], [col("Color")])
+        case .hsvAdjust:
+            return s("HSV adjust", .adjust, [col("Color")], [col("Color")],
+                     [f("hue", "Hue", 0, -0.5...0.5), f("saturation", "Saturation", 1, 0...2),
+                      f("value", "Value", 1, 0...2)])
+        case .threshold:
+            return s("Threshold", .adjust, [v("Value")], [v("Value")], [f("threshold", "Threshold", 0.5, 0...1)])
+        case .transform:
+            return s("Transform", .adjust, [col("Color")], [col("Color")],
+                     [p("offset", "Offset", .vector(SIMD3<Float>(0, 0, 0))), f("rotation", "Rotation", 0, 0...360),
+                      f("scale", "Scale", 1, 0.1...8), p("tile", "Tile", .bool(true))])
+        case .warp:
+            return s("Warp", .adjust, [col("Color"), vec("Direction")], [col("Color")],
+                     [f("amount", "Amount", 4, 0...64)])
+        case .blur:
+            return s("Blur", .adjust, [col("Color")], [col("Color")], [f("radius", "Radius", 1, 1...4)])
+        case .edgeDetect:
+            return s("Edge detect", .adjust, [v("Value")], [v("Value")], [f("width", "Width", 1, 1...8)])
+        case .posterize:
+            return s("Posterize", .adjust, [col("Color")], [col("Color")],
+                     [p("steps", "Steps", .int(4), range: 2...32)])
+        case .snapToPalette:
+            return s("Snap to palette", .adjust, [col("Color")], [col("Color")],
+                     [p("palette", "Palette", .palette(nil))])
+        case .dither:
+            return s("Dither", .adjust, [v("Value")], [v("Value")],
+                     [p("pattern", "Pattern", .option(String(describing: DitherPattern.checker)),
+                        options: ditherOptions)])
+        case .output:
+            let ins = outputChannels.map { $0 == "Color" ? col($0) : v($0) }
+            return s("Output", .output, ins, [])
+        }
+    }
+}
+
+extension NodeKind {
+    var spec: NodeSpec { NodeCatalog.make(self) }
+}

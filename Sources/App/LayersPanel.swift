@@ -5,6 +5,7 @@ import SwiftUI
 struct LayersPanel: View {
     @ObservedObject var doc: PaintDocument
     @State private var renamingID: UUID?
+    @State private var pickingNodePreset = false
 
     var body: some View {
         let m = doc.activeMaterialObject
@@ -26,6 +27,7 @@ struct LayersPanel: View {
                         let isActive = !m.baseSelected && row.node.id == m.activeLayerID
                         LayerRow(doc: doc, node: row.node, depth: row.depth, channel: channel,
                                  selected: isActive, maskEditing: m.editingMask && isActive,
+                                 badge: LayerThumbnail.nodeBadge(for: row.node, in: m.layers),
                                  renamingID: $renamingID)
                     }
                     if rows.isEmpty {
@@ -47,6 +49,9 @@ struct LayersPanel: View {
                     Button("Fill layer (current brush)", systemImage: "drop.halffull") { doc.addFillLayer() }
                     Button("Hue / saturation", systemImage: "paintpalette") { doc.addAdjustment(.hueSaturation) }
                     Button("Levels", systemImage: "chart.bar") { doc.addAdjustment(.levels) }
+                    Button("Node layer\u{2026}", systemImage: "point.3.connected.trianglepath.dotted") {
+                        pickingNodePreset = true
+                    }
                 } label: {
                     Image(systemName: "square.stack.3d.down.right")
                 }
@@ -73,6 +78,9 @@ struct LayersPanel: View {
             }
         }
         .background(Color(uiColor: .secondarySystemBackground))
+        .sheet(isPresented: $pickingNodePreset) {
+            NodePresetPicker { preset in doc.addNodeLayer(from: preset) }
+        }
     }
 }
 
@@ -80,6 +88,7 @@ struct LayersPanel: View {
 private struct ThumbView: View {
     let node: LayerNode
     let channel: Channel
+    var badge: LayerThumbnail.NodeBadge = .hidden
 
     var body: some View {
         let s = CGFloat(LayerThumbnail.size)
@@ -101,6 +110,30 @@ private struct ThumbView: View {
         .frame(width: s, height: s)
         .clipShape(RoundedRectangle(cornerRadius: 3))
         .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.secondary.opacity(0.4), lineWidth: 0.5))
+        .overlay(alignment: .bottomTrailing) { badgeView }
+    }
+
+    @ViewBuilder private var badgeView: some View {
+        switch badge {
+        case .hidden:
+            EmptyView()
+        case .node:
+            Image(systemName: "point.3.connected.trianglepath.dotted")
+                .font(.system(size: 8, weight: .bold))
+                .foregroundStyle(.white)
+                .padding(2)
+                .background(Color.accentColor, in: Circle())
+                .offset(x: 4, y: 4)
+                .accessibilityLabel("Node layer")
+        case .warning:
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(.white)
+                .padding(2)
+                .background(Color.orange, in: Circle())
+                .offset(x: 4, y: 4)
+                .accessibilityLabel("Node layer: an input needs a layer")
+        }
     }
 }
 
@@ -111,9 +144,12 @@ private struct LayerRow: View {
     let channel: Channel
     let selected: Bool
     let maskEditing: Bool
+    let badge: LayerThumbnail.NodeBadge
     @Binding var renamingID: UUID?
     @State private var draft = ""
     @State private var dropTargeted = false
+    @State private var savingPreset = false
+    @State private var presetName = ""
     @FocusState private var nameFocused: Bool
 
     static let height: CGFloat = 46
@@ -136,7 +172,7 @@ private struct LayerRow: View {
                     .foregroundStyle(node.visible ? Color.primary : Color.secondary)
             }
             .buttonStyle(.plain)
-            ThumbView(node: node, channel: channel)
+            thumb
             if renamingID == node.id {
                 TextField("Name", text: $draft)
                     .textFieldStyle(.roundedBorder)
@@ -194,6 +230,15 @@ private struct LayerRow: View {
             return true
         } isTargeted: { dropTargeted = $0 }
         .contextMenu {
+            if node.isNodeLayer {
+                Button("Edit nodes", systemImage: "point.3.connected.trianglepath.dotted") {
+                    doc.openNodeWorkspace(node.id)
+                }
+                Button("Save as node preset\u{2026}", systemImage: "square.and.arrow.down") {
+                    presetName = node.name
+                    savingPreset = true
+                }
+            }
             Button("Rename", systemImage: "pencil") { renamingID = node.id }
             Button("Duplicate", systemImage: "plus.square.on.square") {
                 doc.selectLayer(node.id)
@@ -229,6 +274,25 @@ private struct LayerRow: View {
                 doc.selectLayer(node.id)
                 doc.deleteActive()
             }
+        }
+        .alert("Save as node preset", isPresented: $savingPreset) {
+            TextField("Name", text: $presetName)
+            Button("Save") {
+                if let graph = node.nodeGraph { doc.saveNodePreset(named: presetName, graph: graph) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Presets are kept on this iPad and can be added to any project.")
+        }
+    }
+
+    /// The thumbnail; double-tapping a node layer's opens its workspace.
+    @ViewBuilder private var thumb: some View {
+        if node.isNodeLayer {
+            ThumbView(node: node, channel: channel, badge: badge)
+                .highPriorityGesture(TapGesture(count: 2).onEnded { doc.openNodeWorkspace(node.id) })
+        } else {
+            ThumbView(node: node, channel: channel, badge: badge)
         }
     }
 
@@ -274,6 +338,9 @@ private struct LayerSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if layer.isNodeLayer, let graph = layer.nodeGraph {
+                nodeControls(graph)
+            }
             HStack {
                 Text("Opacity")
                 Spacer()
@@ -303,7 +370,7 @@ private struct LayerSettings: View {
                     Button("Nowhere") { doc.setMaskEverywhere(show: false) }
                 }
                 .buttonStyle(.bordered)
-            } else if !layer.isGroup {
+            } else if !layer.isGroup && !layer.isNodeLayer {
                 Toggle("Lock transparent pixels", isOn: Binding(get: { layer.lockAlpha },
                                                                 set: { doc.setLayerLockAlpha($0) }))
             }
@@ -312,6 +379,32 @@ private struct LayerSettings: View {
                 maskControls
             }
         }
+    }
+
+    /// "Edit nodes" and the exposed parameters, above opacity.
+    private func nodeControls(_ graph: NodeGraph) -> some View {
+        let m = doc.activeMaterialObject
+        let layerID = layer.id
+        let d = doc
+        return VStack(alignment: .leading, spacing: 10) {
+            Button("Edit nodes", systemImage: "point.3.connected.trianglepath.dotted") {
+                d.openNodeWorkspace(layerID)
+            }
+            .buttonStyle(.bordered)
+            ExposedParamsView(graph: graph,
+                              layerRows: NodeWorkspaceModel.allRows(m.layers, depth: 0),
+                              readable: NodeDependencies.readable(for: layerID, in: m.layers),
+                              palettes: d.allPalettes) { e in
+                ParamActions(set: { value, record in
+                                 d.setExposedParam(layer: layerID, node: e.node, param: e.param, value, live: !record)
+                             },
+                             commit: { d.endExposedParamDrag() },
+                             commitSoon: { d.endExposedParamDragSoon() })
+            }
+            Divider()
+        }
+        // A drag with no end event (color wells) must not outlive the settings.
+        .onDisappear { d.endExposedParamDrag() }
     }
 
     @ViewBuilder

@@ -27,6 +27,13 @@ final class PixelImage {
         dirty = (0, 0, width - 1, height - 1)
     }
 
+    /// Replaces every pixel. `bytes` must be exactly width * height * 4 long.
+    func replacePixels(_ bytes: [UInt8]) {
+        precondition(bytes.count == width * height * 4, "replacePixels: size mismatch")
+        pixels = bytes
+        markDirtyRect(0, 0, width - 1, height - 1)
+    }
+
     func copy() -> PixelImage {
         let c = PixelImage(width: width, height: height)
         c.pixels = pixels
