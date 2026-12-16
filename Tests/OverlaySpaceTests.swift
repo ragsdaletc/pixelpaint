@@ -8,10 +8,14 @@ final class OverlaySpaceTests: XCTestCase {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1000, height: 700))
         let root = UIViewController()
         window.rootViewController = root
+        // A window installs its root view only once shown.
+        window.isHidden = false
+        defer { window.isHidden = true }
         root.view.frame = window.bounds
         let child = UIView(frame: CGRect(x: 120, y: 80, width: 300, height: 200))
         root.view.addSubview(child)
         XCTAssertNotNil(child.window)
+        XCTAssertTrue(root.view.superview === window)
         let p = child.overlayPoint(CGPoint(x: 10, y: 20))
         XCTAssertEqual(p.x, 130, accuracy: 0.001)
         XCTAssertEqual(p.y, 100, accuracy: 0.001)
