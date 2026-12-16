@@ -6,6 +6,8 @@ struct LayersPanel: View {
     @ObservedObject var doc: PaintDocument
     @State private var renamingID: UUID?
     @State private var pickingNodePreset = false
+    /// The row swiped open to show Lock / Duplicate / Delete (one at a time).
+    @State private var openRowID: UUID?
 
     var body: some View {
         let m = doc.activeMaterialObject
@@ -24,12 +26,7 @@ struct LayersPanel: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(rows) { row in
-                        let isActive = !m.baseSelected && row.node.id == m.activeLayerID
-                        LayerRow(doc: doc, node: row.node, depth: row.depth, channel: channel,
-                                 selected: isActive, maskEditing: m.editingMask && isActive,
-                                 badge: LayerThumbnail.nodeBadge(for: row.node, in: m.layers),
-                                 locked: m.layers.isLocked(row.node.id),
-                                 renamingID: $renamingID)
+                        swipeRow(row, m, channel)
                     }
                     if rows.isEmpty {
                         Text("No layers. Tap + to add one.")
@@ -81,8 +78,28 @@ struct LayersPanel: View {
             }
         }
         .background(Color(uiColor: .secondarySystemBackground))
+        .onChange(of: rows.map(\.node.id)) { _, _ in openRowID = nil }
         .sheet(isPresented: $pickingNodePreset) {
             NodePresetPicker { preset in doc.addNodeLayer(from: preset) }
+        }
+    }
+
+    /// A layer row over its swipe actions.
+    private func swipeRow(_ row: LayerRowItem, _ m: PaintMaterial, _ channel: Channel) -> some View {
+        let id = row.node.id
+        let isActive = !m.baseSelected && id == m.activeLayerID
+        let d = doc
+        return LayerSwipeRow(isOpen: openRowID == id, anyOpen: openRowID != nil,
+                             ownLock: row.node.locked,
+                             setOpen: { open in openRowID = open ? id : nil },
+                             onLock: { d.toggleLock(id) },
+                             onDuplicate: { d.duplicateLayer(id) },
+                             onDelete: { d.deleteLayer(id) }) {
+            LayerRow(doc: d, node: row.node, depth: row.depth, channel: channel,
+                     selected: isActive, maskEditing: m.editingMask && isActive,
+                     badge: LayerThumbnail.nodeBadge(for: row.node, in: m.layers),
+                     locked: m.layers.isLocked(id),
+                     renamingID: $renamingID)
         }
     }
 }
