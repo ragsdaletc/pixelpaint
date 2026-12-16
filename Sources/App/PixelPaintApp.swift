@@ -5,7 +5,13 @@ import UniformTypeIdentifiers
 struct PixelPaintApp: App {
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            // Unit tests only need the app as a host; CI's simulator can't build the
+            // programmable-blending pipelines, so don't start the GPU there.
+            if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+                Color.clear
+            } else {
+                ContentView()
+            }
         }
     }
 }
