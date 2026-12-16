@@ -1,4 +1,5 @@
 import Combine
+import simd
 import Metal
 import SwiftUI
 import UIKit
@@ -136,6 +137,24 @@ final class PaintDocument: ObservableObject {
         if recentColors.count > 16 { recentColors.removeLast() }
     }
     @Published var layout: ViewLayout = .split
+    /// World-space direction toward the light. Not published (the gizmo listens to `sunChanged`)
+    /// and not an undo step; the 3D views redraw.
+    var lightDirection: SIMD3<Float> = SunGizmo.defaultDirection {
+        didSet {
+            requestRedraw()
+            sunChanged.send()
+        }
+    }
+    /// The main 3D view's camera, kept current for the sun gizmo.
+    private(set) var cameraBasis = CameraBasis(eye: .zero, right: SIMD3<Float>(1, 0, 0),
+                                               up: SIMD3<Float>(0, 1, 0), forward: SIMD3<Float>(0, 0, -1))
+    /// Fires when the light or the main camera changes.
+    let sunChanged = PassthroughSubject<Void, Never>()
+
+    func publishCamera(_ basis: CameraBasis) {
+        cameraBasis = basis
+        sunChanged.send()
+    }
     @Published var importTextureSize = 256
     @Published private(set) var modelName = ""
     @Published private(set) var canUndo = false
@@ -235,6 +254,7 @@ final class PaintDocument: ObservableObject {
         materials = mats
         activeMaterial = 0
         modelName = name
+        lightDirection = SunGizmo.defaultDirection
         hiddenMaterials = []
         wire3DCache = [:]
         let b = mesh.bounds()
@@ -856,6 +876,7 @@ final class PaintDocument: ObservableObject {
         pressureMode = PressureMode(rawValue: st.pressureMode) ?? .size
         activeMaterial = min(max(0, st.activeMaterial), max(0, materials.count - 1))
         viewMode = ViewMode(rawValue: st.viewMode) ?? .lit
+        lightDirection = d.lightDirection
     }
 
     /// Adds an image file as a new layer on one channel of the active material.

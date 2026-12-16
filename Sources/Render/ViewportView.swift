@@ -254,6 +254,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     private func cameraChanged() {
         pickValid = false
+        if !isPreview { doc.publishCamera(basis) }
         setNeedsDisplay()
     }
 
@@ -333,7 +334,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private func encodeMesh(_ enc: MTLRenderCommandEncoder, pipeline: MTLRenderPipelineState,
                             override: MTLTexture? = nil) {
         guard let vb = doc.vertexBuffer, let ib = doc.indexBuffer else { return }
-        let light = simd_normalize(SIMD3<Float>(0.45, 0.8, 0.4))
+        let light = doc.lightDirection
         let typeIndex = Float(overrideType)
         var frame = FrameUniforms(viewProj: viewProjection(), cameraPos: SIMD4(eye, 1),
                                   lightDir: SIMD4(light, 0), params: SIMD4<Float>(typeIndex, 0, 0, 0))

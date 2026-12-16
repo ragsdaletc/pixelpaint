@@ -144,6 +144,12 @@ struct CanvasArea: View {
         HStack(spacing: 1) {
             ViewportRepresentable(doc: doc)
                 .frame(maxWidth: doc.layout == .uv ? 0 : .infinity)
+                .overlay(alignment: .topTrailing) {
+                    if doc.layout != .uv {
+                        SunGizmoView(doc: doc)
+                            .padding(10)
+                    }
+                }
                 .overlay(alignment: .bottomLeading) {
                     if !doc.mesh.hasUVs {
                         HStack(spacing: 12) {

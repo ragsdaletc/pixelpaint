@@ -92,6 +92,8 @@ enum ProjectFile {
         var materials: [MaterialRec]
         var settings: Settings
         var blobs: [BlobInfo]
+        /// World-space direction toward the light (optional: older files have none).
+        var lightDir: [Float]?
     }
 
     // MARK: Snapshot (taken on the main thread; encoding can then run anywhere)
@@ -148,7 +150,8 @@ enum ProjectFile {
                                 indexBlob: ib,
                                 submeshes: mesh.submeshes.map { SubmeshRec(start: $0.indexStart, count: $0.indexCount, material: $0.materialIndex) },
                                 materialNames: mesh.materialNames, hasUVs: mesh.hasUVs, materials: mats,
-                                settings: settings, blobs: [])
+                                settings: settings, blobs: [],
+                                lightDir: [doc.lightDirection.x, doc.lightDirection.y, doc.lightDirection.z])
         return Snapshot(manifest: manifest, rawBlobs: blobs)
     }
 
@@ -197,6 +200,7 @@ enum ProjectFile {
         var materials: [PaintMaterial]
         var settings: Settings
         var modelName: String
+        var lightDirection = SunGizmo.defaultDirection
     }
 
     static func decode(_ data: Data) throws -> Decoded {
@@ -299,7 +303,8 @@ enum ProjectFile {
             }
             materials.append(m)
         }
-        return Decoded(mesh: mesh, materials: materials, settings: manifest.settings, modelName: manifest.modelName)
+        return Decoded(mesh: mesh, materials: materials, settings: manifest.settings, modelName: manifest.modelName,
+                       lightDirection: SunGizmo.direction(saved: manifest.lightDir))
     }
 
     private static func appendU32(_ d: inout Data, _ v: UInt32) {
