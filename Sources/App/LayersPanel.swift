@@ -114,9 +114,6 @@ private struct LayerRow: View {
                 .lineLimit(1)
                 .foregroundStyle(node.visible ? Color.primary : Color.secondary)
             Spacer(minLength: 4)
-            if node.blend != .normal {
-                Text(node.blend.label).font(.caption2).foregroundStyle(.secondary)
-            }
             if node.opacity < 1 {
                 Text("\(Int((node.opacity * 100).rounded()))%").font(.caption2).foregroundStyle(.secondary)
             }
@@ -184,17 +181,6 @@ private struct LayerSettings: View {
                                   set: { doc.setLayerOpacity(Float($0)) }),
                    in: 0...1,
                    onEditingChanged: { editing in if editing { doc.beginLayerPropertyEdit() } })
-
-            if !layer.isAdjustment {
-                HStack {
-                    Text("Blend")
-                    Spacer()
-                    Picker("Blend", selection: Binding(get: { layer.blend }, set: { doc.setLayerBlend($0) })) {
-                        ForEach(BlendMode.allCases) { mode in Text(mode.label).tag(mode) }
-                    }
-                    .labelsHidden()
-                }
-            }
 
             if let fill = layer.fillMaterial {
                 FillLayerSettings(doc: doc, fill: fill)

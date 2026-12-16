@@ -108,7 +108,8 @@ struct LayerNode: Identifiable {
     var mask: PixelImage?
     var visible = true
     var opacity: Float = 1
-    var blend: BlendMode = .normal
+    /// Per-channel blend mode and opacity; a missing entry is Normal at 100%.
+    var channelBlend: [Channel: ChannelBlend] = [:]
     var lockAlpha = false
     var enabledChannels: Set<Channel> = Set(Channel.allCases)
     var isExpanded = true
@@ -116,6 +117,8 @@ struct LayerNode: Identifiable {
     var fillMaterial: BrushMaterial?
     /// Set for an adjustment layer.
     var adjustment: Adjustment?
+
+    func blend(for ch: Channel) -> ChannelBlend { channelBlend[ch] ?? .normal }
 
     var isFill: Bool { fillMaterial != nil }
     var isAdjustment: Bool { adjustment != nil }
@@ -164,7 +167,7 @@ struct LayerNode: Identifiable {
         c.mask = mask?.copy()
         c.visible = visible
         c.opacity = opacity
-        c.blend = blend
+        c.channelBlend = channelBlend
         c.lockAlpha = lockAlpha
         c.enabledChannels = enabledChannels
         c.isExpanded = isExpanded

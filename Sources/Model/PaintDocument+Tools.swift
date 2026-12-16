@@ -287,7 +287,7 @@ extension PaintDocument {
                 self.editLayers { mat in
                     var node = LayerNode.paint(name: "Quick AO", width: mat.width, height: mat.height)
                     node.images = [.ao: ao, .baseColor: shade]
-                    node.blend = .multiply
+                    node.channelBlend = [.ao: ChannelBlend(mode: .multiply), .baseColor: ChannelBlend(mode: .multiply)]
                     mat.insertAboveActive(node)
                     mat.activeLayerID = node.id
                     mat.editingMask = false

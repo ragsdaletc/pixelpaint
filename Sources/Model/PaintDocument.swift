@@ -504,10 +504,17 @@ final class PaintDocument: ObservableObject {
         }
     }
 
-    func setLayerBlend(_ mode: BlendMode) {
-        editLayers { m in
+    /// Live change of one channel's blend (nil = every channel). Call beginLayerPropertyEdit()
+    /// first for undo.
+    func setChannelBlend(_ ch: Channel?, _ b: ChannelBlend) {
+        editLayers(undoable: false) { m in
             guard let id = m.activeLayerID else { return }
-            m.layers.update(id) { n in n.blend = mode }
+            m.layers.update(id) { n in
+                for c in ch.map({ [$0] }) ?? Channel.allCases {
+                    if b.isDefault { n.channelBlend[c] = nil } else { n.channelBlend[c] = b }
+                }
+            }
+            m.dirtyChannels.formUnion(ch.map { [$0] } ?? Set(Channel.allCases))
         }
     }
 
