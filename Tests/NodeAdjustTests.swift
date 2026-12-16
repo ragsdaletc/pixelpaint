@@ -111,9 +111,7 @@ final class NodeAdjustTests: XCTestCase {
         return try XCTUnwrap(try run(g.graph, inputs: inputs)[.baseColor])
     }
 
-    /// A horizontal ramp (texel x / (size-1)) from a Texel-free source: noise-free Linear
-    /// gradient is Task 7's, so build it from Texel -> Split color is not needed; use
-    /// an image texture instead.
+    /// A size x size picture whose grey level rises left to right (0 to 255), opaque.
     private func gradientImage(size: Int) throws -> (UUID, MTLTexture) {
         let gpu = try XCTUnwrap(NodeGPU.shared)
         var bytes = [UInt8]()
@@ -130,21 +128,59 @@ final class NodeAdjustTests: XCTestCase {
         return (UUID(), tex)
     }
 
+    private func ditherField(_ value: Float, _ pattern: DitherPattern, size: Int = 8) throws -> [UInt8] {
+        var g = Built()
+        let v = g.add(.value, ["value": .float(value)])
+        let d = g.add(.dither, ["pattern": .option(String(describing: pattern))])
+        try g.wire(v, "Value", d, "Value")
+        try g.wire(d, "Value", g.outputID, "Roughness")
+        let rough = try XCTUnwrap(try run(g.graph, size: size)[.roughness])
+        return (0..<(size * size)).map { rough[$0 * 4] }
+    }
+
+    private static let ditherCoverage: [DitherPattern: Float] = [
+        .checker: 0.5, .quarter: 0.25, .threeQuarter: 0.75, .rows: 0.5, .columns: 0.5, .diagonal: 0.25
+    ]
+
     func testDitherMatchesCPU() throws {
         try XCTSkipUnless(NodeGPU.isAvailable)
-        for pattern in [DitherPattern.checker, .quarter, .rows, .diagonal] {
-            var g = Built()
-            let v = g.add(.value, ["value": .float(0.5)])
-            let d = g.add(.dither, ["pattern": .option(String(describing: pattern))])
-            try g.wire(v, "Value", d, "Value")
-            try g.wire(d, "Value", g.outputID, "Roughness")
-            let rough = try XCTUnwrap(try run(g.graph, size: 8)[.roughness])
+        for (pattern, c) in Self.ditherCoverage {
+            let field = try ditherField(c, pattern)
             for y in 0..<8 {
                 for x in 0..<8 {
                     let expected: UInt8 = pattern.covers(x, y, amount: 1) ? 255 : 0
-                    XCTAssertEqual(rough[(y * 8 + x) * 4], expected, "\(pattern) at \(x),\(y)")
+                    XCTAssertEqual(field[y * 8 + x], expected, "\(pattern) at \(x),\(y)")
                 }
             }
+        }
+    }
+
+    func testDitherEndpointsAreEmptyAndFull() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        for pattern in Self.ditherCoverage.keys {
+            XCTAssertEqual(Set(try ditherField(0, pattern)), [0], "\(pattern) at 0")
+            XCTAssertEqual(Set(try ditherField(1, pattern)), [255], "\(pattern) at 1")
+        }
+    }
+
+    func testDitherDensityRisesAlongGradient() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        let (id, tex) = try gradientImage(size: 16)
+        for pattern in [DitherPattern.checker, .threeQuarter, .diagonal] {
+            var g = Built()
+            let img = g.add(.image, ["image": .image(id), "tile": .bool(false)])
+            let d = g.add(.dither, ["pattern": .option(String(describing: pattern))])
+            try g.wire(img, "Color", d, "Value")
+            try g.wire(d, "Value", g.outputID, "Roughness")
+            let r = try XCTUnwrap(try run(g.graph, inputs: NodeInputs(images: [id: tex]), size: 16)[.roughness])
+            var previous = 0
+            for x in 0..<16 {
+                var count = 0
+                for y in 0..<16 where r[(y * 16 + x) * 4] == 255 { count += 1 }
+                XCTAssertGreaterThanOrEqual(count, previous, "\(pattern) column \(x)")
+                previous = count
+            }
+            XCTAssertEqual(previous, 16)
         }
     }
 
@@ -159,17 +195,16 @@ final class NodeAdjustTests: XCTestCase {
         let color = try XCTUnwrap(try run(g.graph, inputs: NodeInputs(images: [id: tex]), size: 16)[.baseColor])
         var distinct = Set<UInt8>()
         for t in 0..<256 { distinct.insert(color[t * 4]) }
-        XCTAssertGreaterThan(distinct.count, 1)
-        XCTAssertLessThanOrEqual(distinct.count, 4)
+        XCTAssertEqual(distinct, [0, 85, 170, 255])
     }
 
     func testSnapToPaletteUsesOnlyPaletteColors() throws {
         try XCTSkipUnless(NodeGPU.isAvailable)
         let (id, tex) = try gradientImage(size: 16)
-        let red = SIMD4<Float>(1, 0, 0, 1), blue = SIMD4<Float>(1, 1, 1, 1)
+        let red = SIMD4<Float>(1, 0, 0, 1), white = SIMD4<Float>(1, 1, 1, 1)
         var g = Built()
         let img = g.add(.image, ["image": .image(id), "tile": .bool(false)])
-        let s = g.add(.snapToPalette, ["palette": .palette(PaletteCopy(name: "t", colors: [red, blue]))])
+        let s = g.add(.snapToPalette, ["palette": .palette(PaletteCopy(name: "t", colors: [red, white]))])
         try g.wire(img, "Color", s, "Color")
         try g.wire(s, "Color", g.outputID, "Color")
         let color = try XCTUnwrap(try run(g.graph, inputs: NodeInputs(images: [id: tex]), size: 16)[.baseColor])
@@ -286,6 +321,65 @@ final class NodeAdjustTests: XCTestCase {
         XCTAssertEqual(flat[0], 0)
         XCTAssertEqual(Int(flat[1]), 128, accuracy: 1)
         XCTAssertEqual(flat[2], 255)
+    }
+
+    func testBlurSpreadsSingleDot() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        let gpu = try XCTUnwrap(NodeGPU.shared)
+        // 9x9 black picture with one white texel in the middle; radius 1 averages 3x3.
+        var px = [UInt8](repeating: 0, count: 9 * 9 * 4)
+        for t in 0..<81 { px[t * 4 + 3] = 255 }
+        let mid = (4 * 9 + 4) * 4
+        px[mid] = 255; px[mid + 1] = 255; px[mid + 2] = 255
+        let tex = try px.withUnsafeBytes { raw in
+            try XCTUnwrap(gpu.makeTexture(width: 9, height: 9, format: .rgba8Unorm, bytes: raw, bytesPerRow: 36))
+        }
+        let id = UUID()
+        var g = Built()
+        let img = g.add(.image, ["image": .image(id)])
+        let b = g.add(.blur, ["radius": .float(1)])
+        try g.wire(img, "Color", b, "Color")
+        try g.wire(b, "Color", g.outputID, "Color")
+        let c = try XCTUnwrap(try run(g.graph, inputs: NodeInputs(images: [id: tex]), size: 9)[.baseColor])
+        // Centre and its neighbours are 1/9 grey (28); two texels away stays black.
+        XCTAssertEqual(Int(c[mid]), 28, accuracy: 2)
+        XCTAssertEqual(Int(c[(4 * 9 + 5) * 4]), 28, accuracy: 2)
+        XCTAssertEqual(Int(c[(3 * 9 + 3) * 4]), 28, accuracy: 2)
+        XCTAssertEqual(c[(4 * 9 + 6) * 4], 0)
+        XCTAssertEqual(c[mid + 3], 255)
+    }
+
+    private func warpResult(direction: Float?) throws -> [UInt8] {
+        let gpu = try XCTUnwrap(NodeGPU.shared)
+        var px = [UInt8]()
+        for _ in 0..<8 {
+            for x in 0..<8 { let v = UInt8(x * 10); px += [v, 0, 0, 255] }
+        }
+        let tex = try px.withUnsafeBytes { raw in
+            try XCTUnwrap(gpu.makeTexture(width: 8, height: 8, format: .rgba8Unorm, bytes: raw, bytesPerRow: 32))
+        }
+        let id = UUID()
+        var g = Built()
+        let img = g.add(.image, ["image": .image(id)])
+        let w = g.add(.warp, ["amount": .float(2)])
+        try g.wire(img, "Color", w, "Color")
+        if let direction {
+            let d = g.add(.value, ["value": .float(direction)])
+            try g.wire(d, "Value", w, "Direction")
+        }
+        try g.wire(w, "Color", g.outputID, "Color")
+        return try XCTUnwrap(try run(g.graph, inputs: NodeInputs(images: [id: tex]), size: 8)[.baseColor])
+    }
+
+    func testWarpUnconnectedDoesNotShiftAndDirectionOneShiftsAmount() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        let none = try warpResult(direction: nil)
+        // Direction 1.0 gives (1 - 0.5) * 2 * 2 = +2 texels: texel x reads from x + 2, clamped.
+        let shifted = try warpResult(direction: 1)
+        for x in 0..<8 {
+            XCTAssertEqual(none[x * 4], UInt8(x * 10), "unconnected x=\(x)")
+            XCTAssertEqual(shifted[x * 4], UInt8(min(x + 2, 7) * 10), "shifted x=\(x)")
+        }
     }
 
     func testEdgeDetectFindsStep() throws {

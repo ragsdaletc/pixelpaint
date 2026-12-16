@@ -100,14 +100,32 @@ static bool ditherCovers(int pattern, int x, int y) {
     }
 }
 
-/// Texels the pattern covers turn on at value >= 0.5; the rest only at 1. So a 0.5 field
-/// reproduces the pattern, 0 is empty and 1 is full. i[0].x = DitherPattern raw value.
+/// Fraction of texels the pattern covers over its tile.
+static float ditherCoverage(int pattern) {
+    switch (pattern) {
+        case 2: return 0.25;
+        case 3: return 0.75;
+        case 6: return 0.25;
+        default: return 0.5;   // checker, rows, columns
+    }
+}
+
+/// Ordered dither from value to density. The chosen pattern is the slice at its own
+/// coverage c: covered texels turn on at v >= c * bq, uncovered ones at v > c + (1 - c) * bq,
+/// bq being the 4x4 Bayer threshold. v = c reproduces the pattern, v <= 0 is empty, v >= 1
+/// is full, and density rises monotonically. i[0].x = DitherPattern raw value.
 kernel void node_dither(NODE_ARGS) {
     NODE_GUARD
+    const float bayer[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
     float v = nodeInValue(in0, gid);
-    bool covered = ditherCovers(nodeInt(p, 0), int(gid.x), int(gid.y));
-    float threshold = covered ? 0.5 : 1.0;
-    nodeWrite(out0, gid, nodeValueOut(v >= threshold ? 1.0 : 0.0));
+    int pattern = nodeInt(p, 0);
+    float c = ditherCoverage(pattern);
+    float bq = (bayer[(gid.y & 3u) * 4u + (gid.x & 3u)] + 0.5) / 16.0;
+    bool covered = ditherCovers(pattern, int(gid.x), int(gid.y));
+    bool on = covered ? (v >= c * bq) : (v > c + (1.0 - c) * bq);
+    if (v <= 0.0) { on = false; }
+    if (v >= 1.0) { on = true; }
+    nodeWrite(out0, gid, nodeValueOut(on ? 1.0 : 0.0));
 }
 
 // MARK: - Spatial
@@ -136,6 +154,7 @@ kernel void node_transform(NODE_ARGS) {
 }
 
 /// Shifts each texel by (Direction - 0.5) * 2 * amount, rounded to whole texels, clamped.
+/// Direction is centered at 0.5 (so a 0...1 field such as noise pushes both ways).
 /// An unconnected Direction does not move anything. f[0].x = amount.
 kernel void node_warp(NODE_ARGS) {
     NODE_GUARD
