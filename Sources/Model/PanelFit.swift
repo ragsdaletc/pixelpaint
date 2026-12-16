@@ -4,9 +4,12 @@ import CoreGraphics
 enum PanelFit {
     /// A panel shows its whole content when it fits inside `available` minus a margin on
     /// each side; otherwise it takes that maximum height and scrolls.
-    static func height(content: CGFloat, available: CGFloat, margin: CGFloat = 16) -> (height: CGFloat, scrolls: Bool) {
+    /// `minimum` guards against a premature tiny measurement; the available limit still wins.
+    static func height(content: CGFloat, available: CGFloat, margin: CGFloat = 16,
+                       minimum: CGFloat = 160) -> (height: CGFloat, scrolls: Bool) {
         let limit = available - 2 * margin
-        if content <= limit { return (content, false) }
+        let wanted = max(content, minimum)
+        if wanted <= limit { return (wanted, false) }
         return (limit, true)
     }
 

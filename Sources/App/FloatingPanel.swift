@@ -4,14 +4,14 @@ import SwiftUI
 struct FloatingPanelOverlay: View {
     @ObservedObject var doc: PaintDocument
     /// Ideal content height reported by the open panel's list; nil until measured.
-    @State private var contentHeight: CGFloat?
+    @State private var measured: (kind: FloatingPanelState.Kind, height: CGFloat)?
 
     var body: some View {
         GeometryReader { geo in
             if let state = doc.floating {
                 let origin = geo.frame(in: .global).origin
                 let base = Self.size(state.kind)
-                let fit = PanelFit.height(content: contentHeight ?? base.height, available: geo.size.height)
+                let fit = PanelFit.height(content: measured.flatMap { $0.kind == state.kind ? $0.height : nil } ?? base.height, available: geo.size.height)
                 let size = CGSize(width: base.width, height: fit.height)
                 let anchor = CGPoint(x: state.anchor.x - origin.x, y: state.anchor.y - origin.y)
                 let pos = Self.place(size: size, anchor: anchor, bounds: geo.size)
@@ -20,7 +20,7 @@ struct FloatingPanelOverlay: View {
                         .contentShape(Rectangle())
                         .onTapGesture { doc.floating = nil }
                     content(state.kind)
-                        .environment(\.panelContentHeight, $contentHeight)
+                        .environment(\.panelContentHeight, heightBinding(for: state.kind))
                         .frame(width: size.width, height: size.height)
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
                         .clipShape(RoundedRectangle(cornerRadius: 14))
@@ -31,7 +31,12 @@ struct FloatingPanelOverlay: View {
         }
         .ignoresSafeArea()
         .allowsHitTesting(doc.floating != nil)
-        .onChange(of: doc.floating?.kind) { _ in contentHeight = nil }
+    }
+
+    /// Heights are stored with their panel kind, so a new panel never sizes from the last one's.
+    private func heightBinding(for kind: FloatingPanelState.Kind) -> Binding<CGFloat?> {
+        Binding(get: { measured.flatMap { $0.kind == kind ? $0.height : nil } },
+                set: { h in measured = h.map { (kind, $0) } })
     }
 
     @ViewBuilder
@@ -120,11 +125,9 @@ private struct PanelHeightReader: UIViewRepresentable {
 
         func attach() {
             guard window != nil, scroll == nil else { return }
-            var ancestor = superview
-            while let a = ancestor, scroll == nil {
-                scroll = Self.firstScrollView(in: a, skipping: self)
-                ancestor = a.superview
-            }
+            // The background is a sibling of the List's host: only look in our own superview.
+            guard let parent = superview else { return }
+            scroll = Self.firstScrollView(in: parent, skipping: self)
             guard let sv = scroll else { return }
             observation = sv.observe(\.contentSize, options: [.initial, .new]) { [weak self] _, _ in
                 DispatchQueue.main.async { self?.report() }

@@ -15,6 +15,12 @@ final class PanelFitTests: XCTestCase {
         XCTAssertTrue(r.scrolls)
     }
 
+    func testTinyMeasurementIsFloored() {
+        let r = PanelFit.height(content: 20, available: 800)
+        XCTAssertEqual(r.height, 160)
+        XCTAssertFalse(r.scrolls)
+    }
+
     func testChipRows() {
         XCTAssertEqual(PanelFit.chipRows(Array(1...7)).map(\.count), [4, 3])
         XCTAssertEqual(PanelFit.chipRows(Array(1...4)).map(\.count), [4])
