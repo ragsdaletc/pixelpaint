@@ -218,6 +218,7 @@ extension PaintDocument {
             DispatchQueue.main.async {
                 for m in mats {
                     m.positionMap = nil
+                    m.invalidateModelMaps()
                     m.wireframe = nil
                     m.compositeDirty = true
                 }

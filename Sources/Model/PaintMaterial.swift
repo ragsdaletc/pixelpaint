@@ -43,6 +43,11 @@ final class PaintMaterial {
     }
 
     var positionMap: PositionMap?
+    /// Cached model maps for node inputs, plus bake bookkeeping (main thread only).
+    var modelMaps: ModelMapData?
+    var modelMapWaiters: [(ModelMapData) -> Void] = []
+    var modelMapBaking = false
+    var modelMapGeneration = 0
     var wireframe: (buffer: MTLBuffer?, count: Int)?
 
     var layerCounter = 1
@@ -127,5 +132,11 @@ final class PaintMaterial {
         normalTexture = nil
         compositeDirty = true
         positionMap = nil
+        invalidateModelMaps()
+    }
+
+    func invalidateModelMaps() {
+        modelMaps = nil
+        modelMapGeneration += 1
     }
 }

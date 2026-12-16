@@ -249,6 +249,49 @@ final class PaintDocument: ObservableObject {
         return pm
     }
 
+    /// Model maps (position in texels, normal, curvature, AO, island, coverage) for node
+    /// inputs. Cached per material; the completion runs on the main thread. Concurrent
+    /// requests for one material share a single bake.
+    func modelMaps(for index: Int, completion: @escaping (ModelMapData) -> Void) {
+        guard let m = materials[safe: index] else { return }
+        if let cached = m.modelMaps {
+            completion(cached)
+            return
+        }
+        m.modelMapWaiters.append(completion)
+        startModelMapBake(m, index: index)
+    }
+
+    private func startModelMapBake(_ m: PaintMaterial, index: Int) {
+        guard !m.modelMapBaking else { return }
+        m.modelMapBaking = true
+        let generation = m.modelMapGeneration
+        let pm = positionMap(for: index)
+        let meshCopy = mesh
+        DispatchQueue.global(qos: .userInitiated).async {
+            let data = ModelMapData.build(mesh: meshCopy, positionMap: pm)
+            DispatchQueue.main.async {
+                m.modelMapBaking = false
+                if generation != m.modelMapGeneration {
+                    // Mesh, UVs or size changed while baking; the result is stale.
+                    if !m.modelMapWaiters.isEmpty, let i = self.materials.firstIndex(where: { $0 === m }) {
+                        self.startModelMapBake(m, index: i)
+                    }
+                    return
+                }
+                m.modelMaps = data
+                let waiters = m.modelMapWaiters
+                m.modelMapWaiters = []
+                for w in waiters { w(data) }
+            }
+        }
+    }
+
+    /// Drops every cached model map (curvature, AO, ...) so the next request re-bakes.
+    func rebakeModelMaps() {
+        for m in materials { m.invalidateModelMaps() }
+    }
+
     /// UV wireframe as a line list (pairs of UV points) for a material.
     func wireframe(for index: Int) -> (buffer: MTLBuffer?, count: Int) {
         let m = materials[index]
