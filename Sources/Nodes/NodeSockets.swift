@@ -40,7 +40,7 @@ enum NodeSockets {
         var bare = n
         bare.inputValues = [:]
         var out: [SocketSpec] = []
-        for s in n.kind.spec.inputs {
+        for s in n.kind.spec.inputs where s.isVisible(in: n) {
             let comps = components(s.type)
             guard !comps.isEmpty, n.split.contains("in:" + s.name) else {
                 out.append(s)

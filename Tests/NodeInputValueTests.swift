@@ -85,4 +85,57 @@ final class NodeInputValueTests: XCTestCase {
         g = GraphEditing.toggleExposed(g, node: w, param: "in:A.x")
         XCTAssertEqual(ExposedParams.entries(g).map { $0.param }, ["in:A.x"])
     }
+
+    private func names(_ n: GraphNode) -> [String] { NodeSockets.visibleInputs(n).map { $0.name } }
+
+    func testMathFactorOnlyForLerp() {
+        var g = NodeGraph.empty()
+        let m = g.add(.math, at: .zero)
+        var node = g.node(m)!
+        node.set("op", .option("add"))
+        XCTAssertEqual(names(node), ["A", "B"])
+        node.set("op", .option("lerp"))
+        XCTAssertEqual(names(node), ["A", "B", "Factor"])
+    }
+
+    func testVectorAmountOnlyForScaleRotate() {
+        var g = NodeGraph.empty()
+        let m = g.add(.vectorMath, at: .zero)
+        var node = g.node(m)!
+        node.set("op", .option("dot"))
+        XCTAssertFalse(names(node).contains("Amount"))
+        for op in ["scale", "rotate"] {
+            node.set("op", .option(op))
+            XCTAssertTrue(names(node).contains("Amount"), op)
+        }
+    }
+
+    func testHiddenInputKeepsItsWire() throws {
+        var g = NodeGraph.empty()
+        let m = g.add(.math, at: .zero)
+        let v = g.add(.value, at: .zero)
+        func setOp(_ op: String) {
+            let i = g.nodes.firstIndex { $0.id == m }!
+            g.nodes[i].set("op", .option(op))
+        }
+        setOp("lerp")
+        try g.connect(NodeLink(from: v, fromSocket: "Value", to: m, toSocket: "Factor"))
+        setOp("add")
+        XCTAssertEqual(g.links.count, 1)
+        XCTAssertFalse(names(g.node(m)!).contains("Factor"))
+        XCTAssertNil(NodeGeometry.socketCenter(g.node(m)!, socket: "Factor", isInput: true))
+        setOp("lerp")
+        XCTAssertNotNil(NodeGeometry.socketCenter(g.node(m)!, socket: "Factor", isInput: true))
+    }
+
+    func testConnectRefusesHiddenInput() {
+        var g = NodeGraph.empty()
+        let m = g.add(.math, at: .zero)
+        let v = g.add(.value, at: .zero)
+        let i = g.nodes.firstIndex { $0.id == m }!
+        g.nodes[i].set("op", .option("add"))
+        XCTAssertThrowsError(try g.connect(NodeLink(from: v, fromSocket: "Value", to: m, toSocket: "Factor"))) {
+            XCTAssertEqual($0 as? NodeGraphError, .unknownSocket)
+        }
+    }
 }
