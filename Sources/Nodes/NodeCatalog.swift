@@ -10,7 +10,7 @@ enum NodeKind: String, Codable, CaseIterable {
     case uv, position, texel, normal, curvature, ambientOcclusion, islandID
     case layerInput, everythingBelow, value, color, image
     case noise, gradient
-    case shape, bricks, checker, stripes, splatter
+    case shape, bricks, checker, stripes, splatter, uvMapping
     case math, vectorMath, mapRange, clamp, splitColor, combineColor, splitVector, combineVector
     case blend, levels, colorRamp, invert, hsvAdjust, threshold
     case transform, warp, blur, edgeDetect, posterize, snapToPalette, dither
@@ -83,6 +83,7 @@ enum NodeCatalog {
     static let noiseTypes = ["perlin", "simplex", "value", "cells", "white", "ridged", "billow"]
     static let cellOutputs = ["distance", "second", "edge", "random"]
     static let gradientTypes = ["linear", "radial", "angular", "diamond", "square"]
+    static let edgeModes = ["none", "repeat", "clamp", "mirror"]
     static let shapes = ["square", "circle", "polygon", "star", "ring"]
     /// Layer blend modes except replace and passthrough (they only make sense in the stack).
     /// The Blend node packs the option index in i[0].x and the BlendMode raw value in i[0].y.
@@ -197,6 +198,24 @@ enum NodeCatalog {
                       f("scaleJitter", "Scale jitter", 0.5, 0...1), f("rotationJitter", "Rotation jitter", 1, 0...1),
                       f("valueJitter", "Value jitter", 0.5, 0...1),
                       p("shape", "Shape", .option("square"), options: shapes), seed()])
+        case .uvMapping:
+            func polarOnly(_ name: String, _ label: String, _ def: NodeValue,
+                           _ range: ClosedRange<Float>?) -> ParamSpec {
+                ParamSpec(name: name, label: label, defaultValue: def, range: range, options: [],
+                          clamp: true, visibleWhen: VisibleWhen(param: "polar", values: ["true"]))
+            }
+            return s("UV mapping", .generators, [coords], [vec("Coords"), v("Cropped")],
+                     [ParamSpec(name: "scale", label: "Scale", defaultValue: .vector(SIMD3<Float>(1, 1, 0)),
+                                range: nil, options: [], clamp: false),
+                      p("offset", "Offset", .vector(SIMD3<Float>(0, 0, 0))),
+                      ParamSpec(name: "rotation", label: "Rotation", defaultValue: .float(0), range: 0...360,
+                                options: [], clamp: false),
+                      p("edge", "Edge", .option("none"), options: edgeModes),
+                      f("cropLeft", "Crop left", 0, 0...1), f("cropRight", "Crop right", 0, 0...1),
+                      f("cropTop", "Crop top", 0, 0...1), f("cropBottom", "Crop bottom", 0, 0...1),
+                      p("polar", "Polar", .bool(false)),
+                      polarOnly("polarCenter", "Polar center", .vector(SIMD3<Float>(0.5, 0.5, 0)), nil),
+                      polarOnly("polarRepeat", "Polar repeat", .int(1), 1...64)])
         case .math:
             return s("Math", .math, [v("A"), SocketSpec("B", .value, default: SIMD4<Float>(repeating: 0.5)),
                                      SocketSpec("Factor", .value, default: SIMD4<Float>(repeating: 0.5))],

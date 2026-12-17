@@ -342,3 +342,35 @@ kernel void node_splatter(NODE_ARGS) {
     }
     nodeWrite(out0, gid, nodeValueOut(clamp(result, 0.0, 1.0)));
 }
+
+// MARK: - UV mapping
+
+/// Slots (spec order): f[0].xy scale, f[1].xy offset, f[2].x rotation (degrees), f[3..6].x crop
+/// left/right/top/bottom, f[7].xy polar center; i: 0 edge (none, repeat, clamp, mirror), 1 polar,
+/// 2 polar repeat. Mirrors NodeMath.uvMap. Reads the raw Coords (texel units stay texels).
+kernel void node_uvMapping(NODE_ARGS) {
+    NODE_GUARD
+    bool texel = nodeTexelCoords(p);
+    float2 c = nodeCoords(in0, nodeConnected(p, 0), gid, nodeSize(p)).xy;
+    bool inside = c.x >= p.f[3].x && c.x <= 1.0 - p.f[4].x && c.y >= p.f[5].x && c.y <= 1.0 - p.f[6].x;
+    if (nodeInt(p, 1) != 0) {
+        float2 d = c - p.f[7].xy;
+        d.x *= float(p.info.x) / float(max(p.info.y, 1u));
+        float t = (atan2(d.y, d.x) / (2.0 * M_PI_F) + 0.5) * float(max(nodeInt(p, 2), 1));
+        c = float2(t - floor(t), length(d));
+    }
+    float pivot = texel ? 0.0 : 0.5;
+    c = genRotate(c - pivot, p.f[2].x * (M_PI_F / 180.0)) * p.f[0].xy + pivot + p.f[1].xy;
+    if (!texel) {
+        int edge = nodeInt(p, 0);
+        if (edge == 1) {
+            c = c - floor(c);
+        } else if (edge == 2) {
+            c = clamp(c, 0.0, 1.0);
+        } else if (edge == 3) {
+            c = 1.0 - fabs(fmod(c, 2.0) - 1.0);
+        }
+    }
+    nodeWrite(out0, gid, float4(c, 0.0, 1.0));
+    nodeWrite(out1, gid, nodeValueOut(inside ? 1.0 : 0.0));
+}

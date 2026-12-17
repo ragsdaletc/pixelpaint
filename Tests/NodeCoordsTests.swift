@@ -78,6 +78,21 @@ final class NodeCoordsTests: XCTestCase {
         }
     }
 
+    func testPolarOutputIsNotTexel() throws {
+        for (polar, expected) in [(true, false), (false, true)] {
+            var g = NodeGraph.empty()
+            let pos = g.add(.position, at: .zero)
+            let map = g.add(.uvMapping, at: .zero)
+            let i = g.nodes.firstIndex { $0.id == map }!
+            g.nodes[i].params = ["polar": .bool(polar)]
+            try g.connect(NodeLink(from: pos, fromSocket: "Vector", to: map, toSocket: "Coords"))
+            let shape = g.add(.shape, at: .zero)
+            try g.connect(NodeLink(from: map, fromSocket: "Coords", to: shape, toSocket: "Coords"))
+            XCTAssertEqual(NodeEvaluator.coordsAreTexels(try XCTUnwrap(g.node(shape)), graph: g), expected,
+                           "polar \(polar)")
+        }
+    }
+
     // MARK: - GPU
 
     private func mapData(size: Int) -> ModelMapData {

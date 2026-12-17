@@ -294,6 +294,7 @@ final class NodeEvaluator {
 
     private static func carriesTexels(_ link: NodeLink, graph: NodeGraph, texelNodes: Set<UUID>) -> Bool {
         guard texelNodes.contains(link.from), let src = graph.node(link.from) else { return false }
+        if src.kind == .uvMapping { return link.fromSocket == "Coords" }
         return src.kind != .vectorMath || link.fromSocket == "Vector"
     }
 
@@ -315,21 +316,27 @@ final class NodeEvaluator {
                 if let first = n.kind.spec.inputs.first, let l = graph.link(into: id, socket: first.name) {
                     result = visit(l.from)
                 }
+            case .uvMapping:
+                // Texel units pass through the first input unless polar mode turns them into angle/distance.
+                var polar = false
+                if case .bool(let b) = n.value("polar") { polar = b }
+                if !polar, let first = n.kind.spec.inputs.first, let l = graph.link(into: id, socket: first.name),
+                   visit(l.from) {
+                    result = carriesTexels(l, graph: graph, texelNodes: [l.from])
+                }
             case .vectorMath:
                 var op = "add"
                 if case .option(let name) = n.value("op") { op = name }
                 if componentWiseOps.contains(op) {
                     for input in n.kind.spec.inputs {
-                        guard let l = graph.link(into: id, socket: input.name), visit(l.from),
-                              let src = graph.node(l.from) else { continue }
-                        if src.kind != .vectorMath || l.fromSocket == "Vector" { result = true }
+                        guard let l = graph.link(into: id, socket: input.name), visit(l.from) else { continue }
+                        if carriesTexels(l, graph: graph, texelNodes: [l.from]) { result = true }
                     }
                 }
             case .splitVector, .combineVector:
                 for input in n.kind.spec.inputs {
-                    guard let l = graph.link(into: id, socket: input.name), visit(l.from),
-                          let src = graph.node(l.from) else { continue }
-                    if src.kind != .vectorMath || l.fromSocket == "Vector" { result = true }
+                    guard let l = graph.link(into: id, socket: input.name), visit(l.from) else { continue }
+                    if carriesTexels(l, graph: graph, texelNodes: [l.from]) { result = true }
                 }
             default:
                 break
