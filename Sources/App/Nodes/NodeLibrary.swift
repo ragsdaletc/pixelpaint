@@ -56,6 +56,7 @@ struct NodeLibrary: View {
         case .math: return "Math"
         case .adjust: return "Adjust"
         case .output: return "Output"
+        case .group: return "Group"
         }
     }
 

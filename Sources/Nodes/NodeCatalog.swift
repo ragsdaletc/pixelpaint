@@ -2,7 +2,7 @@ import Foundation
 import simd
 
 enum NodeCategory: String, CaseIterable {
-    case inputs, generators, math, adjust, output
+    case inputs, generators, math, adjust, output, group
 }
 
 /// Raw values are the stable names saved to disk.
@@ -15,6 +15,7 @@ enum NodeKind: String, Codable, CaseIterable {
     case blend, levels, colorRamp, invert, hsvAdjust, threshold
     case transform, warp, blur, edgeDetect, posterize, snapToPalette, dither
     case output
+    case group, groupInputs, groupOutputs
 }
 
 struct SocketSpec {
@@ -340,6 +341,10 @@ enum NodeCatalog {
             // Unwired Output channels mean "don't write this channel": no typed-in values.
             let ins = outputChannels.map { SocketSpec($0, $0 == "Color" ? .color : .value, editable: false) }
             return s("Output", .output, ins, [])
+        case .group, .groupInputs, .groupOutputs:
+            // Sockets come from `GraphNode.spec` (the group's pins), not the catalog.
+            return NodeSpec(kind: kind, label: kind == .group ? "Group" : kind == .groupInputs ? "Group inputs" : "Group outputs",
+                            category: .group, inputs: [], outputs: [], params: [], listed: false)
         }
     }
 }

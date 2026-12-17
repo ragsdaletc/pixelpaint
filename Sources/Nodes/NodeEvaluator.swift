@@ -157,7 +157,7 @@ final class NodeEvaluator {
         var needed: [SocketKey: MTLPixelFormat] = [:]
         for id in order {
             guard let node = graph.node(id) else { continue }
-            let outs = node.kind.spec.outputs
+            let outs = node.spec.outputs
             for (s, socket) in outs.enumerated() {
                 let read = graph.links.contains { $0.from == id && $0.fromSocket == socket.name }
                 if s == 0 || read {
@@ -185,7 +185,7 @@ final class NodeEvaluator {
 
     private func encodeNode(_ node: GraphNode, graph: NodeGraph, inputs: NodeInputs, gpu: NodeGPU,
                             commands: MTLCommandBuffer) {
-        for s in node.kind.spec.outputs.indices { results[SocketKey(node: node.id, socket: s)] = nil }
+        for s in node.spec.outputs.indices { results[SocketKey(node: node.id, socket: s)] = nil }
         guard let pipe = gpu.pipeline(node.kind) else {
             if !Self.loggedMissing.contains(node.kind) {
                 Self.loggedMissing.insert(node.kind)
@@ -201,7 +201,7 @@ final class NodeEvaluator {
 
         var ins: [MTLTexture] = []
         var mask: UInt32 = 0
-        let sockets = node.kind.spec.inputs
+        let sockets = node.spec.inputs
         for k in 0..<4 {
             if k < sockets.count, let t = resolveInput(node, k, graph: graph, gpu: gpu, commands: commands) {
                 ins.append(t)
@@ -227,7 +227,7 @@ final class NodeEvaluator {
         guard let maps = mapTextures(inputs, gpu: gpu), let dummy = dummyTexture(gpu) else { return }
         let isLayer = node.kind == .layerInput || node.kind == .everythingBelow
         let channels = isLayer ? layerChannels(node, inputs: inputs) : [:]
-        let count = node.kind.spec.outputs.count
+        let count = node.spec.outputs.count
 
         // More than two outputs: one dispatch per pair of sockets (NodeCommon.h).
         for base in stride(from: 0, to: max(count, 1), by: 2) {
@@ -263,7 +263,7 @@ final class NodeEvaluator {
     /// The typed-in value an unconnected input binds as a constant; nil when the socket is wired
     /// (or doesn't exist).
     static func unconnectedValue(_ node: GraphNode, socket: String, graph: NodeGraph) -> SIMD4<Float>? {
-        guard node.kind.spec.inputs.contains(where: { $0.name == socket }),
+        guard node.spec.inputs.contains(where: { $0.name == socket }),
               graph.link(into: node.id, socket: socket) == nil else { return nil }
         return node.inputDefault(socket)
     }
@@ -289,7 +289,7 @@ final class NodeEvaluator {
     }
 
     static func coordsAreTexels(_ node: GraphNode, graph: NodeGraph, texelNodes: Set<UUID>) -> Bool {
-        guard let first = node.kind.spec.inputs.first, first.name == "Coords",
+        guard let first = node.spec.inputs.first, first.name == "Coords",
               let link = graph.link(into: node.id, socket: first.name) else { return false }
         return carriesTexels(link, graph: graph, texelNodes: texelNodes)
     }
@@ -318,14 +318,14 @@ final class NodeEvaluator {
             case .position, .texel:
                 result = true
             case .transform, .warp:
-                if let first = n.kind.spec.inputs.first, let l = graph.link(into: id, socket: first.name) {
+                if let first = n.spec.inputs.first, let l = graph.link(into: id, socket: first.name) {
                     result = visit(l.from)
                 }
             case .uvMapping:
                 // Texel units pass through the first input unless polar mode turns them into angle/distance.
                 var polar = false
                 if case .bool(let b) = n.value("polar") { polar = b }
-                if !polar, let first = n.kind.spec.inputs.first, let l = graph.link(into: id, socket: first.name),
+                if !polar, let first = n.spec.inputs.first, let l = graph.link(into: id, socket: first.name),
                    visit(l.from) {
                     result = carriesTexels(l, graph: graph, texelNodes: [l.from])
                 }
@@ -333,14 +333,14 @@ final class NodeEvaluator {
                 var op = "add"
                 if case .option(let name) = n.value("op") { op = name }
                 if componentWiseOps.contains(op) || singleVectorOps.contains(op) {
-                    for input in n.kind.spec.inputs where input.type == .vector {
+                    for input in n.spec.inputs where input.type == .vector {
                         if singleVectorOps.contains(op) && input.name != "A" { continue }
                         guard let l = graph.link(into: id, socket: input.name), visit(l.from) else { continue }
                         if carriesTexels(l, graph: graph, texelNodes: [l.from]) { result = true }
                     }
                 }
             case .splitVector, .combineVector:
-                for input in n.kind.spec.inputs {
+                for input in n.spec.inputs {
                     guard let l = graph.link(into: id, socket: input.name), visit(l.from) else { continue }
                     if carriesTexels(l, graph: graph, texelNodes: [l.from]) { result = true }
                 }
@@ -357,12 +357,12 @@ final class NodeEvaluator {
     /// The texture feeding input k, converted to the socket's type; nil = unconnected.
     private func resolveInput(_ node: GraphNode, _ k: Int, graph: NodeGraph, gpu: NodeGPU,
                               commands: MTLCommandBuffer) -> MTLTexture? {
-        let socket = node.kind.spec.inputs[k]
+        let socket = node.spec.inputs[k]
         guard let link = graph.link(into: node.id, socket: socket.name),
               let src = graph.node(link.from),
-              let si = src.kind.spec.outputs.firstIndex(where: { $0.name == link.fromSocket }),
+              let si = src.spec.outputs.firstIndex(where: { $0.name == link.fromSocket }),
               let tex = results[SocketKey(node: src.id, socket: si)] else { return nil }
-        let fromType = src.kind.spec.outputs[si].type
+        let fromType = src.spec.outputs[si].type
         if fromType == socket.type { return tex }
         let key = SocketKey(node: node.id, socket: k)
         let format: MTLPixelFormat = socket.type == .vector ? .rgba32Float : .rgba16Float
@@ -455,7 +455,7 @@ final class NodeEvaluator {
         guard let pipe = gpu.pipeline(named: "node_output_pack"), ensurePackTargets(gpu),
               let coverage = coverageTexture, let coverageBuffer,
               let maps = mapTextures(inputs, gpu: gpu) else { return }
-        let sockets = node.kind.spec.inputs
+        let sockets = node.spec.inputs
         var ins: [MTLTexture] = []
         var mask: UInt32 = 0
         for k in sockets.indices {
@@ -557,7 +557,7 @@ final class NodeEvaluator {
 
     private func encodeThumbnail(_ node: GraphNode, gpu: NodeGPU, commands: MTLCommandBuffer) {
         let key = SocketKey(node: node.id, socket: 0)
-        guard let src = results[key], let type = node.kind.spec.outputs.first?.type,
+        guard let src = results[key], let type = node.spec.outputs.first?.type,
               let pipe = gpu.pipeline(named: "node_thumbnail") else { return }
         let s = Self.thumbnailSize
         if thumbTextures[node.id] == nil {

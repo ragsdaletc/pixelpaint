@@ -631,7 +631,7 @@ final class PaintDocument: ObservableObject {
         guard let inspect = nodeInspect, editingNodeLayer == inspect.layer,
               let i = materials.firstIndex(where: { $0.layers.find(inspect.layer) != nil }),
               let node = materials[i].layers.find(inspect.layer)?.nodeGraph?.node(inspect.node),
-              let type = node.kind.spec.outputs.first?.type,
+              let type = node.spec.outputs.first?.type,
               let tex = nodes.resultTexture(layer: inspect.layer, node: inspect.node) else { return nil }
         return (i, tex, type)
     }

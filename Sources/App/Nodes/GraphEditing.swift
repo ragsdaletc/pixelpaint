@@ -58,7 +58,7 @@ enum NodeGeometry {
     /// Socket touch radius in screen points (44 pt targets).
     static let socketHitRadius: CGFloat = 22
 
-    static func hasThumbnail(_ kind: NodeKind) -> Bool { kind != .output }
+    static func hasThumbnail(_ kind: NodeKind) -> Bool { kind != .output && kind != .groupInputs && kind != .groupOutputs }
 
     /// The sockets a node shows, split pins included.
     static func visibleSockets(_ node: GraphNode, isInput: Bool) -> [SocketSpec] {

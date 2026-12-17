@@ -21,7 +21,7 @@ struct NodeCard: View {
 
     var body: some View {
         if let node = model.graph.node(nodeID) {
-            let spec = node.kind.spec
+            let spec = node.spec
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Circle().fill(SocketStyle.header(spec.category)).frame(width: 10, height: 10)

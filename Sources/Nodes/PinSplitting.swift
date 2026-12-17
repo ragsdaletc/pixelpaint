@@ -39,7 +39,7 @@ extension NodeGraph {
     /// No-op on value pins, unknown pins and pins already split.
     mutating func splitPin(_ node: UUID, _ pin: String, isInput: Bool) {
         guard let i = nodes.firstIndex(where: { $0.id == node }) else { return }
-        let spec = nodes[i].kind.spec
+        let spec = nodes[i].spec
         guard let socket = (isInput ? spec.inputs : spec.outputs).first(where: { $0.name == pin }) else { return }
         let comps = NodeSockets.components(socket.type)
         let key = Self.pinKey(pin, isInput: isInput)
@@ -71,7 +71,7 @@ extension NodeGraph {
             links.removeAll { $0.from == node && isComponent($0.fromSocket) }
         }
         guard isInput else { return }
-        let spec = nodes[i].kind.spec
+        let spec = nodes[i].spec
         guard let socket = spec.inputs.first(where: { $0.name == pin }) else { return }
         let comps = NodeSockets.components(socket.type)
         var whole = SIMD4<Float>(0, 0, 0, 1)
@@ -98,7 +98,7 @@ extension NodeGraph {
         var g = self
         var owner: [UUID: UUID] = [:]
         for (ni, n) in nodes.enumerated() where !n.split.isEmpty {
-            let spec = n.kind.spec
+            let spec = n.spec
             for out in spec.outputs where n.split.contains("out:" + out.name) {
                 let comps = NodeSockets.components(out.type)
                 guard !comps.isEmpty else { continue }

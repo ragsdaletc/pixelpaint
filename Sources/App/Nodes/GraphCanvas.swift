@@ -154,6 +154,7 @@ enum SocketStyle {
         case .math: return .purple
         case .adjust: return .pink
         case .output: return .gray
+        case .group: return .teal
         }
     }
 }
@@ -172,7 +173,7 @@ private struct NodeView: View {
     let inspected: Bool
 
     var body: some View {
-        let spec = node.kind.spec
+        let spec = node.spec
         let size = NodeGeometry.size(node)
         ZStack(alignment: .topLeading) {
             VStack(spacing: 0) {

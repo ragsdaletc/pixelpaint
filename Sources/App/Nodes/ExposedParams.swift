@@ -29,7 +29,7 @@ enum ExposedParams {
     static func entries(_ graph: NodeGraph) -> [Entry] {
         var out: [Entry] = []
         for node in graph.nodes where !node.exposed.isEmpty {
-            let spec = node.kind.spec
+            let spec = node.spec
             for p in spec.params where p.isVisible(in: node) {
                 let key = GraphEditing.exposedKey(node: node.id, param: p.name)
                 guard node.exposed.contains(key) else { continue }
@@ -76,7 +76,7 @@ enum ExposedParams {
         guard let node = graph.node(entry.node) else { return nil }
         if entry.param.hasPrefix("in:") {
             let socket = String(entry.param.dropFirst(3))
-            guard let pin = node.kind.spec.inputs.first(where: { $0.name == pinName(socket) }) else { return nil }
+            guard let pin = node.spec.inputs.first(where: { $0.name == pinName(socket) }) else { return nil }
             let def: NodeValue
             if socket != pin.name {
                 var bare = node
@@ -93,7 +93,7 @@ enum ExposedParams {
             return ParamSpec(name: entry.param, label: entry.label, defaultValue: def,
                              range: nil, options: [], clamp: false)
         }
-        guard let p = node.kind.spec.params.first(where: { $0.name == entry.param }) else { return nil }
+        guard let p = node.spec.params.first(where: { $0.name == entry.param }) else { return nil }
         return ParamSpec(name: p.name, label: entry.label, defaultValue: p.defaultValue,
                          range: p.range, options: p.options, clamp: p.clamp)
     }
