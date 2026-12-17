@@ -344,6 +344,11 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         enc.setRenderPipelineState(pipeline)
         enc.setDepthStencilState(depthState)
         enc.setCullMode(.none)
+        // Imported meshes (glTF, OBJ, FBX via ufbx right-handed) wind front faces
+        // counter-clockwise; Metal's default is clockwise, which made the shader treat every
+        // visible face as a back face, flip its normal, and light the model from the
+        // opposite side of the light.
+        enc.setFrontFacing(.counterClockwise)
         enc.setVertexBuffer(vb, offset: 0, index: 0)
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
         enc.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
