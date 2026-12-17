@@ -336,18 +336,6 @@ final class NodeGraphTests: XCTestCase {
         XCTAssertNil(RampEditing.insert(at: 0.5, into: full))
     }
 
-    func testLibraryFiltersByCategoryAndQuery() {
-        XCTAssertEqual(NodeLibrary.kinds(in: .output, matching: "", hasOutput: true), [])
-        XCTAssertEqual(NodeLibrary.kinds(in: .output, matching: "", hasOutput: false), [.output])
-        XCTAssertEqual(NodeLibrary.kinds(in: .generators, matching: "GRAD", hasOutput: true),
-                       [.gradient])
-        XCTAssertTrue(NodeLibrary.kinds(in: .math, matching: "noise", hasOutput: true).isEmpty)
-        let all = NodeCategory.allCases.flatMap { NodeLibrary.kinds(in: $0, matching: "", hasOutput: false) }
-        XCTAssertEqual(Set(all), Set(NodeKind.allCases.filter { $0.spec.listed }))
-        for hidden in [NodeKind.splitColor, .combineColor, .splitVector, .combineVector] {
-            XCTAssertFalse(all.contains(hidden), "\(hidden)")
-        }
-    }
 
     // MARK: - Workspace fix round 1
 

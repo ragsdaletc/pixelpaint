@@ -613,4 +613,69 @@ final class NodePanelTests: XCTestCase {
         XCTAssertEqual(model.graph.node(group)?.kind, .group)
         doc.closeNodeWorkspace()
     }
+
+    // MARK: - Add-node wheel
+
+    private func wheelKinds(_ slice: WheelSlice, hasOutput: Bool = true, wire: WireDrop? = nil) -> [NodeKind] {
+        NodeWheel.items(slice, hasOutput: hasOutput, blocked: [], custom: [], wire: wire).compactMap {
+            if case .kind(let k) = $0 { return k }
+            return nil
+        }
+    }
+
+    func testWheelSlicesAndTitles() {
+        XCTAssertEqual(WheelSlice.allCases.map(\.title), ["Inputs", "Generators", "Math", "Adjust", "My nodes"])
+    }
+
+    func testWheelItemsMatchCategories() {
+        XCTAssertEqual(wheelKinds(.generators).count, 8)
+        XCTAssertEqual(wheelKinds(.math).count, 4)
+        XCTAssertEqual(wheelKinds(.adjust).count, 13)
+        let all = WheelSlice.allCases.flatMap { wheelKinds($0, hasOutput: false) }
+        XCTAssertEqual(Set(all), Set(NodeKind.allCases.filter { $0.spec.listed }))
+        for hidden in [NodeKind.splitColor, .combineColor, .splitVector, .combineVector, .group, .groupInputs, .groupOutputs] {
+            XCTAssertFalse(all.contains(hidden), "\(hidden)")
+        }
+    }
+
+    func testWheelHidesOutputWhenPresent() {
+        XCTAssertFalse(wheelKinds(.inputs, hasOutput: true).contains(.output))
+        XCTAssertEqual(wheelKinds(.inputs, hasOutput: false).last, .output)
+    }
+
+    func testWheelMyNodesListsCustomNodesByName() {
+        let node = NodeGraph.empty().nodes[0]
+        let custom = ["b", "A"].map { CustomNode(id: UUID(), name: $0, node: node, images: [:]) }
+        let items = NodeWheel.items(.myNodes, hasOutput: true, blocked: [], custom: custom, wire: nil)
+        XCTAssertEqual(items.map(\.title), ["A", "b"])
+    }
+
+    func testWireDropFiltersToCompatible() {
+        let wire = WireDrop(source: SocketRef(node: UUID(), socket: "Color", isInput: false), type: .color)
+        let kinds = wheelKinds(.inputs, wire: wire)
+        for k in [NodeKind.uv, .position, .value, .color] {
+            XCTAssertFalse(kinds.contains(k), "\(k)")
+        }
+        XCTAssertTrue(wheelKinds(.adjust, wire: wire).contains(.colorRamp))
+    }
+
+    func testAddFromWireConnects() throws {
+        let doc = PaintDocument()
+        doc.addNodeLayer(from: nil)
+        let layer = try XCTUnwrap(doc.activeMaterialObject.activeLayerID)
+        var g = try XCTUnwrap(doc.activeMaterialObject.layers.find(layer)?.nodeGraph)
+        let noise = g.add(.noise, at: .zero)
+        doc.setNodeGraph(g, layer: layer, changed: [noise], undoable: false)
+        let model = NodeWorkspaceModel(doc: doc, layerID: layer)
+        let source = SocketRef(node: noise, socket: "Value", isInput: false)
+        let type = try XCTUnwrap(NodeGeometry.socketType(source, in: model.graph))
+        model.add(.kind(.colorRamp), at: CGPoint(x: 300, y: 0), wire: WireDrop(source: source, type: type))
+        let ramp = try XCTUnwrap(model.graph.nodes.first { $0.kind == .colorRamp })
+        let l = try XCTUnwrap(model.graph.link(into: ramp.id, socket: "Value"))
+        XCTAssertEqual(l.from, noise)
+        XCTAssertEqual(l.fromSocket, "Value")
+        model.undo()
+        XCTAssertFalse(model.graph.nodes.contains { $0.kind == .colorRamp })
+        XCTAssertTrue(model.graph.links.isEmpty || !model.graph.links.contains { $0.from == noise })
+    }
 }

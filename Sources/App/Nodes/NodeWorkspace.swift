@@ -62,6 +62,8 @@ final class NodeWorkspaceModel: ObservableObject {
     @Published var menu: (node: UUID, at: CGPoint)?
     /// The pin whose Split / Combine menu is showing.
     @Published var pinMenu: PinMenu?
+    /// The add-node wheel, while open.
+    @Published var wheel: WheelState?
 
     private enum Drag {
         case node(UUID, grab: CGPoint)
@@ -203,14 +205,57 @@ final class NodeWorkspaceModel: ObservableObject {
 
     /// Adds a node with its top-left at `point` (graph points) and selects it.
     func add(_ kind: NodeKind, at point: CGPoint) {
-        if blockedKinds.contains(kind) {
+        add(.kind(kind), at: point, wire: nil)
+    }
+
+    /// Adds a wheel item (a custom node as an independent copy). With a dropped wire, links it
+    /// to the new node's first compatible socket in the same undo step.
+    func add(_ item: WheelItem, at point: CGPoint, wire: WireDrop?) {
+        if case .kind(let kind) = item, blockedKinds.contains(kind) {
             flash(GraphEditing.loopMessage)
             return
         }
         var g = graph
-        let id = g.add(kind, at: SIMD2<Float>(Float(point.x), Float(point.y)))
+        let at = SIMD2<Float>(Float(point.x), Float(point.y))
+        let id: UUID
+        switch item {
+        case .kind(let kind):
+            id = g.add(kind, at: at)
+        case .custom(let c):
+            let r = g.inserting(c, at: at)
+            g = r.graph
+            id = r.id
+        }
+        if let wire, let node = g.node(id) {
+            if wire.source.isInput {
+                if let out = GraphEditing.firstCompatibleOutput(of: node, for: wire.type) {
+                    var linked = g
+                    if (try? linked.connect(NodeLink(from: id, fromSocket: out,
+                                                     to: wire.source.node, toSocket: wire.source.socket))) != nil {
+                        g = linked
+                    }
+                }
+            } else if let input = GraphEditing.firstCompatibleInput(of: node, for: wire.type),
+                      case .connected(let linked) = GraphEditing.connect(
+                        from: wire.source, to: SocketRef(node: id, socket: input, isInput: true), in: g) {
+                g = linked
+            }
+        }
         apply(g, changed: [id])
         selection = id
+    }
+
+    /// Opens the add-node wheel (`screen` in canvas points, `graph` where the node goes).
+    func openWheel(screen: CGPoint, graph point: CGPoint, wire: WireDrop? = nil) {
+        menu = nil
+        pinMenu = nil
+        wheel = WheelState(screen: screen, graph: point, wire: wire)
+    }
+
+    /// Closes the wheel; a dropped wire stays removed (as a drop on nothing always did).
+    func dismissWheel() {
+        wheel = nil
+        if graph != root.subgraph(at: path) { apply(graph, changed: []) }
     }
 
     /// Group inputs / Group outputs stand for the open group's pins: never copied or removed.
@@ -664,6 +709,11 @@ final class NodeWorkspaceModel: ObservableObject {
             }
         case .wire(let source):
             let target = NodeGeometry.socket(at: transform.toGraph(p), in: graph, scale: transform.scale)
+            if target == nil, NodeGeometry.node(at: transform.toGraph(p), in: graph) == nil,
+               let type = NodeGeometry.socketType(source, in: graph) {
+                openWheel(screen: p, graph: transform.toGraph(p), wire: WireDrop(source: source, type: type))
+                return
+            }
             switch GraphEditing.connect(from: source, to: target, in: graph) {
             case .connected(let g):
                 apply(g, changed: Set([target?.node].compactMap { $0 }))
@@ -697,8 +747,6 @@ struct NodeWorkspace: View {
     @ObservedObject var doc: PaintDocument
     @StateObject private var model: NodeWorkspaceModel
     @AppStorage("nodes.previewVisible") private var previewVisible = true
-    @State private var libraryPoint: CGPoint?
-    @State private var showLibrary = false
     @State private var savingPreset = false
     @State private var presetName = ""
     @State private var canvasSize: CGSize = .zero
@@ -715,8 +763,7 @@ struct NodeWorkspace: View {
             GeometryReader { geo in
                 ZStack(alignment: .topLeading) {
                     GraphCanvas(model: model, onAddNode: { point in
-                        libraryPoint = point
-                        showLibrary = true
+                        model.openWheel(screen: model.transform.toScreen(point), graph: point)
                     })
                     if previewVisible { previewWindow(in: geo.size) }
                     if model.boxSelection.isEmpty, let id = model.selection, model.graph.node(id) != nil,
@@ -731,6 +778,20 @@ struct NodeWorkspace: View {
                         SelectionBar(model: model)
                             .padding(.top, 12)
                             .frame(maxWidth: .infinity, alignment: .top)
+                    }
+                    if let w = model.wheel {
+                        NodeWheelView(
+                            state: w, size: geo.size,
+                            // Inside a group there is no Output to add (the group's outputs take its place).
+                            hasOutput: model.graph.outputNode != nil || !model.path.isEmpty,
+                            blocked: model.blockedKinds, custom: doc.customNodes,
+                            onPick: { item in
+                                model.wheel = nil
+                                model.add(item, at: w.graph, wire: w.wire)
+                            },
+                            onDismiss: { model.dismissWheel() },
+                            onRename: { c, name in doc.renameCustomNode(c.id, to: name) },
+                            onDelete: { c in doc.deleteCustomNode(c.id) })
                     }
                     if let pin = model.pinMenu {
                         PinMenuView(model: model, menu: pin)
@@ -763,13 +824,6 @@ struct NodeWorkspace: View {
                 model.syncInspect()
             }
         }
-        .sheet(isPresented: $showLibrary) {
-            // Inside a group there is no Output to add (the group's outputs take its place).
-            NodeLibrary(hasOutput: model.graph.outputNode != nil || !model.path.isEmpty, blocked: model.blockedKinds) { kind in
-                let point = libraryPoint ?? model.centerPoint(in: canvasSize)
-                model.add(kind, at: point)
-            }
-        }
         .alert("Save as node preset", isPresented: $savingPreset) {
             TextField("Name", text: $presetName)
             Button("Save") { savePreset() }
@@ -800,11 +854,12 @@ struct NodeWorkspace: View {
             .disabled(!model.history.canRedo)
             .accessibilityLabel("Redo")
             Button {
-                libraryPoint = nil
-                showLibrary = true
+                model.openWheel(screen: CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2),
+                                graph: model.centerPoint(in: canvasSize))
             } label: {
-                Label("Node", systemImage: "plus").frame(minHeight: 44)
+                Image(systemName: "plus").frame(width: 44, height: 44)
             }
+            .accessibilityLabel("Add node")
             Button {
                 presetName = model.layerName
                 savingPreset = true
