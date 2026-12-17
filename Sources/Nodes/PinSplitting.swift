@@ -92,6 +92,8 @@ extension NodeGraph {
     /// leave from its outputs; each split input gets a hidden Combine vector / Combine color
     /// node (salt "in:P") feeding N.P, holding the component typed-in values. In the result no
     /// pin is split and every link names a spec socket (stale links are dropped).
+    /// A split Coords pin (`NodeSockets.fallsBackToUV`) also gets a hidden UV node (salt
+    /// "uv:in:P") and Split vector (salt "uvsplit:in:P") feeding its unwired components.
     func expandedForEvaluation() -> EvaluationGraph {
         var g = self
         var owner: [UUID: UUID] = [:]
@@ -136,6 +138,27 @@ extension NodeGraph {
                     g.links[li].toSocket = hspec.inputs[ci].name
                 }
                 g.links.append(NodeLink(from: hid, fromSocket: hspec.outputs[0].name, to: n.id, toSocket: input.name))
+                if NodeSockets.fallsBackToUV(input) {
+                    let unwired = hspec.inputs.indices.filter { ci in
+                        !g.links.contains { $0.to == hid && $0.toSocket == hspec.inputs[ci].name }
+                    }
+                    if !unwired.isEmpty {
+                        let uvID = UUID.derived(from: n.id, salt: "uv:in:" + input.name)
+                        let uvSplitID = UUID.derived(from: n.id, salt: "uvsplit:in:" + input.name)
+                        let sspec = NodeKind.splitVector.spec
+                        g.nodes.append(GraphNode(id: uvID, kind: .uv, position: n.position, params: [:], exposed: []))
+                        g.nodes.append(GraphNode(id: uvSplitID, kind: .splitVector, position: n.position,
+                                                 params: [:], exposed: []))
+                        owner[uvID] = n.id
+                        owner[uvSplitID] = n.id
+                        g.links.append(NodeLink(from: uvID, fromSocket: "Vector", to: uvSplitID,
+                                                toSocket: sspec.inputs[0].name))
+                        for ci in unwired where ci < sspec.outputs.count {
+                            g.links.append(NodeLink(from: uvSplitID, fromSocket: sspec.outputs[ci].name,
+                                                    to: hid, toSocket: hspec.inputs[ci].name))
+                        }
+                    }
+                }
             }
             g.nodes[ni].split = []
         }

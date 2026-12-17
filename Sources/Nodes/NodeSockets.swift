@@ -26,8 +26,15 @@ enum NodeSockets {
         return (pin, component)
     }
 
-    /// Inputs in spec order; a split pin is replaced by its components (editable value
-    /// sockets, defaulting like `GraphNode.inputDefault`: 0, alpha 1).
+    /// True for a non-editable vector input (Coords): unconnected means mesh UV, so the unwired
+    /// components of the split pin read that component of mesh UV and take no typed-in value.
+    static func fallsBackToUV(_ s: SocketSpec) -> Bool {
+        s.type == .vector && !s.editable
+    }
+
+    /// Inputs in spec order; a split pin is replaced by its components (value sockets,
+    /// defaulting like `GraphNode.inputDefault`: 0, alpha 1). Components are editable except
+    /// on pins that fall back to mesh UV.
     static func visibleInputs(_ n: GraphNode) -> [SocketSpec] {
         var bare = n
         bare.inputValues = [:]
@@ -40,7 +47,7 @@ enum NodeSockets {
             }
             for c in comps {
                 let name = componentSocket(s.name, c)
-                out.append(SocketSpec(name, .value, default: bare.inputDefault(name), editable: true))
+                out.append(SocketSpec(name, .value, default: bare.inputDefault(name), editable: !fallsBackToUV(s)))
             }
         }
         return out

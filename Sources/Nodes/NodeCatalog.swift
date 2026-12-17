@@ -242,7 +242,8 @@ enum NodeCatalog {
                      [p("pattern", "Pattern", .option(String(describing: DitherPattern.checker)),
                         options: ditherOptions)])
         case .output:
-            let ins = outputChannels.map { $0 == "Color" ? col($0) : v($0) }
+            // Unwired Output channels mean "don't write this channel": no typed-in values.
+            let ins = outputChannels.map { SocketSpec($0, $0 == "Color" ? .color : .value, editable: false) }
             return s("Output", .output, ins, [])
         }
     }

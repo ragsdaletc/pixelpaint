@@ -205,6 +205,48 @@ final class PinSplittingTests: XCTestCase {
         XCTAssertFalse(edited.node(out)?.split.contains("in:Color") ?? true)
     }
 
+    func testSplitCoordsFallsBackToMeshUV() throws {
+        var g = NodeGraph.empty()
+        let value = g.add(.value, at: .zero)
+        let shape = g.add(.shape, at: .zero)
+        g.splitPin(shape, "Coords", isInput: true)
+        let n = try XCTUnwrap(g.node(shape))
+        let comps = NodeSockets.visibleInputs(n).filter { $0.name.hasPrefix("Coords.") }
+        XCTAssertEqual(comps.map { $0.name }, ["Coords.x", "Coords.y", "Coords.z"])
+        XCTAssertTrue(comps.allSatisfy { !$0.editable })
+        try g.connect(NodeLink(from: value, fromSocket: "Value", to: shape, toSocket: "Coords.x"))
+
+        let e = g.expandedForEvaluation()
+        XCTAssertEqual(e.graph, g.expandedForEvaluation().graph)   // stable hidden ids
+        let combineID = UUID.derived(from: shape, salt: "in:Coords")
+        let uvID = UUID.derived(from: shape, salt: "uv:in:Coords")
+        let uvSplitID = UUID.derived(from: shape, salt: "uvsplit:in:Coords")
+        XCTAssertEqual(e.owner, [combineID: shape, uvID: shape, uvSplitID: shape])
+        let eg = e.graph
+        XCTAssertEqual(eg.node(combineID)?.kind, .combineVector)
+        XCTAssertEqual(eg.node(uvID)?.kind, .uv)
+        XCTAssertEqual(eg.node(uvSplitID)?.kind, .splitVector)
+        XCTAssertEqual(eg.link(into: uvSplitID, socket: "Vector")?.from, uvID)
+        XCTAssertEqual(eg.link(into: combineID, socket: "X")?.from, value)
+        XCTAssertEqual(eg.link(into: combineID, socket: "Y")?.from, uvSplitID)
+        XCTAssertEqual(eg.link(into: combineID, socket: "Y")?.fromSocket, "Y")
+        XCTAssertEqual(eg.link(into: combineID, socket: "Z")?.from, uvSplitID)
+        XCTAssertEqual(eg.link(into: combineID, socket: "Z")?.fromSocket, "Z")
+        assertLinksResolve(eg)
+    }
+
+    func testOutputWholeInputsAreNotEditable() throws {
+        var g = NodeGraph.empty()
+        let out = try XCTUnwrap(g.outputNode)
+        XCTAssertTrue(NodeSockets.visibleInputs(out).allSatisfy { !$0.editable })
+        // Components of a split Output pin keep typed values.
+        g.splitPin(out.id, "Color", isInput: true)
+        let split = try XCTUnwrap(g.node(out.id))
+        let ins = NodeSockets.visibleInputs(split)
+        XCTAssertTrue(ins.prefix(4).allSatisfy { $0.editable })
+        XCTAssertTrue(ins.dropFirst(4).allSatisfy { !$0.editable })
+    }
+
     func testTexelUnitsFollowSplitVector() throws {
         let cases: [(NodeKind, Bool)] = [(.texel, true), (.uv, false)]
         for (kind, texels) in cases {
