@@ -34,15 +34,19 @@ struct NodeColorPicker: View {
         var id: String { rawValue }
     }
 
-    init(color: Binding<SIMD4<Float>>) {
+    /// Called when a slider is released, so the owner can record one undo step.
+    private let onEnd: (() -> Void)?
+
+    init(color: Binding<SIMD4<Float>>, onEnd: (() -> Void)? = nil) {
         _color = color
+        self.onEnd = onEnd
     }
 
     private var rgb: SIMD3<Float> { SIMD3(color.x, color.y, color.z) }
 
     private var hsv: SIMD3<Float> {
         var c = ColorConvert.hsv(rgb)
-        if c.y <= 0 || c.z <= 0 { c.x = hueMemory }
+        c.x = ColorConvert.rememberedHue(previous: hueMemory, rgb: rgb)
         return c
     }
 
@@ -77,10 +81,13 @@ struct NodeColorPicker: View {
         .padding(14)
         .frame(width: 300)
         .onAppear {
-            hueMemory = ColorConvert.hsv(rgb).x
+            hueMemory = ColorConvert.rememberedHue(previous: hueMemory, rgb: rgb)
             hexText = ColorConvert.hex(rgb)
         }
-        .onChange(of: color) { _, _ in hexText = ColorConvert.hex(rgb) }
+        .onChange(of: color) { _, _ in
+            hexText = ColorConvert.hex(rgb)
+            hueMemory = ColorConvert.rememberedHue(previous: hueMemory, rgb: rgb)
+        }
     }
 
     // MARK: Tabs
@@ -89,7 +96,7 @@ struct NodeColorPicker: View {
         VStack(spacing: 6) {
             slider("Hue", value: Binding(get: { Double(hsv.x) },
                                          set: { setHSV(h: Float($0), s: nil, v: nil) }),
-                   range: 0...360, format: "%.0f°")
+                   range: 0...359.9, format: "%.0f°")
             slider("Saturation", value: Binding(get: { Double(hsv.y) * 100 },
                                                 set: { setHSV(h: nil, s: Float($0 / 100), v: nil) }),
                    range: 0...100, format: "%.0f%%")
@@ -158,7 +165,9 @@ struct NodeColorPicker: View {
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
-            Slider(value: value, in: range)
+            Slider(value: value, in: range, onEditingChanged: { editing in
+                if !editing { onEnd?() }
+            })
         }
     }
 
@@ -168,6 +177,7 @@ struct NodeColorPicker: View {
         if h != nil { hueMemory = nh }
         let out = ColorConvert.rgb(h: nh, s: s ?? cur.y, v: v ?? cur.z)
         color = SIMD4(out.x, out.y, out.z, color.w)
+        hueMemory = ColorConvert.rememberedHue(previous: hueMemory, rgb: out)
     }
 
     private func applyHex() {
@@ -176,7 +186,6 @@ struct NodeColorPicker: View {
             return
         }
         color = SIMD4(c.x, c.y, c.z, color.w)
-        let hh = ColorConvert.hsv(c)
-        if hh.y > 0 { hueMemory = hh.x }
+        hueMemory = ColorConvert.rememberedHue(previous: hueMemory, rgb: c)
     }
 }

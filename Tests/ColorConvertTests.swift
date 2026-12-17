@@ -22,4 +22,24 @@ final class ColorConvertTests: XCTestCase {
         XCTAssertNotNil(ColorConvert.parseHex("FF8800"))
         XCTAssertNil(ColorConvert.parseHex("zz"))
     }
+
+    func testRememberedHue() {
+        XCTAssertEqual(ColorConvert.rememberedHue(previous: 10, rgb: SIMD3(0, 0, 1)), 240, accuracy: 1e-3)
+        XCTAssertEqual(ColorConvert.rememberedHue(previous: 123, rgb: SIMD3(0.5, 0.5, 0.5)), 123)
+        XCTAssertEqual(ColorConvert.rememberedHue(previous: 123, rgb: SIMD3(0, 0, 0)), 123)
+    }
+
+    func testHueWrapAndBlack() {
+        let a = ColorConvert.rgb(h: 360, s: 1, v: 1), b = ColorConvert.rgb(h: 0, s: 1, v: 1)
+        XCTAssertEqual(a.x, b.x, accuracy: 1e-6)
+        XCTAssertEqual(a.y, b.y, accuracy: 1e-6)
+        XCTAssertEqual(a.z, b.z, accuracy: 1e-6)
+        XCTAssertEqual(ColorConvert.rgb(h: 200, s: 0.7, v: 0), SIMD3<Float>(0, 0, 0))
+    }
+
+    func testParseHexRejectsBadLengths() {
+        XCTAssertNil(ColorConvert.parseHex("ABCD"))
+        XCTAssertNil(ColorConvert.parseHex("ABCDE"))
+        XCTAssertNotNil(ColorConvert.parseHex("  #ff8800 "))
+    }
 }

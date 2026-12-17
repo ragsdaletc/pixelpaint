@@ -338,7 +338,7 @@ struct ColorControl: View {
                     set: { c in
                         actions.set(.color(c), false)
                         actions.commitSoon()
-                    }))
+                    }), onEnd: { actions.commit() })
             }
         }
         .frame(minHeight: 44)
@@ -629,7 +629,7 @@ struct RampEditor: View {
                     Text("Stop color")
                     Spacer()
                     ColorSwatchButton(color: stops[i].color, open: $pickerOpen) {
-                        NodeColorPicker(color: stopColor(i))
+                        NodeColorPicker(color: stopColor(i), onEnd: { onChange(stops, true) })
                     }
                 }
                 .frame(minHeight: 44)

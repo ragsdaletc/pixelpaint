@@ -54,4 +54,11 @@ enum ColorConvert {
         guard t.count == 6, let v = UInt32(t, radix: 16) else { return nil }
         return SIMD3(Float((v >> 16) & 0xFF), Float((v >> 8) & 0xFF), Float(v & 0xFF)) / 255
     }
+
+    /// The hue a picker should remember: the color's own hue while it has hue (s > 0 and v > 0),
+    /// else the previous one (grey and black have no hue).
+    static func rememberedHue(previous: Float, rgb: SIMD3<Float>) -> Float {
+        let c = hsv(rgb)
+        return (c.y > 0 && c.z > 0) ? c.x : previous
+    }
 }
