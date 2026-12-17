@@ -96,8 +96,13 @@ final class NodeEvaluator {
     /// Encodes the nodes that need to run (all of them after a structure change, else the
     /// dirty nodes, nodes whose params changed, and everything downstream) plus the output
     /// pack and readback blits. Returns false when there was nothing to do.
-    func evaluate(graph: NodeGraph, inputs: NodeInputs, dirty: Set<UUID>, commands: MTLCommandBuffer) -> Bool {
+    /// Runs on `graph.expandedForEvaluation()`: split pins become hidden split/combine nodes,
+    /// which are dirty whenever their owner is (and get no thumbnails).
+    func evaluate(graph source: NodeGraph, inputs: NodeInputs, dirty: Set<UUID>, commands: MTLCommandBuffer) -> Bool {
         guard let gpu else { return false }
+        let expanded = source.expandedForEvaluation()
+        let graph = expanded.graph
+        let owner = expanded.owner
         let order = evaluatesAllNodes ? graph.fullEvaluationOrder() : graph.evaluationOrder()
         let shape = Structure(nodes: graph.nodes.map { NodeShape(id: $0.id, kind: $0.kind) },
                               links: Set(graph.links), allNodes: evaluatesAllNodes,
@@ -118,6 +123,7 @@ final class NodeEvaluator {
                     if old?.params != n.params || old?.inputValues != n.inputValues { changed.insert(n.id) }
                 }
             }
+            for (hidden, ownerID) in owner where changed.contains(ownerID) { changed.insert(hidden) }
             for id in changed where graph.node(id) != nil { toRun.formUnion(graph.downstream(of: id)) }
         }
         lastGraph = graph
@@ -135,7 +141,7 @@ final class NodeEvaluator {
                 encodeOutputPack(node, graph: graph, inputs: inputs, gpu: gpu, commands: commands)
             } else {
                 encodeNode(node, graph: graph, inputs: inputs, gpu: gpu, commands: commands)
-                if wantsThumbnails { encodeThumbnail(node, gpu: gpu, commands: commands) }
+                if wantsThumbnails && owner[id] == nil { encodeThumbnail(node, gpu: gpu, commands: commands) }
             }
         }
 
@@ -272,9 +278,12 @@ final class NodeEvaluator {
     /// - Vector math passes it only for component-wise ops (add, subtract, multiply, divide, min,
     ///   max; either input) and only through its Vector output; normalize, dot, length, cross etc.
     ///   and the Value output read as UV.
+    /// - Split vector outputs carry it when their input does; Combine vector's output when any
+    ///   connected input does (split pins, through the expanded graph).
     /// Kinds without a Coords input are always false.
     static func coordsAreTexels(_ node: GraphNode, graph: NodeGraph) -> Bool {
-        coordsAreTexels(node, graph: graph, texelNodes: texelNodes(in: graph))
+        let expanded = graph.expandedForEvaluation().graph
+        return coordsAreTexels(node, graph: expanded, texelNodes: texelNodes(in: expanded))
     }
 
     static func coordsAreTexels(_ node: GraphNode, graph: NodeGraph, texelNodes: Set<UUID>) -> Bool {
@@ -291,7 +300,7 @@ final class NodeEvaluator {
     private static let componentWiseOps: Set<String> = ["add", "subtract", "multiply", "divide", "min", "max"]
 
     /// Nodes whose vector output holds texel coordinates, computed once per graph (memoised, so
-    /// fan-in chains stay linear).
+    /// fan-in chains stay linear). `graph` is the expanded graph the evaluator runs.
     static func texelNodes(in graph: NodeGraph) -> Set<UUID> {
         var memo: [UUID: Bool] = [:]
         func visit(_ id: UUID) -> Bool {
@@ -315,6 +324,12 @@ final class NodeEvaluator {
                               let src = graph.node(l.from) else { continue }
                         if src.kind != .vectorMath || l.fromSocket == "Vector" { result = true }
                     }
+                }
+            case .splitVector, .combineVector:
+                for input in n.kind.spec.inputs {
+                    guard let l = graph.link(into: id, socket: input.name), visit(l.from),
+                          let src = graph.node(l.from) else { continue }
+                    if src.kind != .vectorMath || l.fromSocket == "Vector" { result = true }
                 }
             default:
                 break

@@ -44,7 +44,7 @@
 //   Ramp, layer, palette and image params are not packed into NodeParams (extra data /
 //   evaluator bindings carry them).
 //
-// MORE THAN TWO OUTPUTS (splitColor, layerInput, everythingBelow)
+// MORE THAN TWO OUTPUTS (splitColor, splitVector, layerInput, everythingBelow)
 //   The kernel is dispatched once per pair of used outputs. NODE_PAIR_BASE(p) holds the index of the
 //   first output in the pair (0, 2, 4, ...): out0 = socket base, out1 = socket base + 1.
 //   Layer channels arrive per pair as in0 (socket base) and in1 (socket base + 1). The

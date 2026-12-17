@@ -1,0 +1,62 @@
+import Foundation
+import simd
+
+/// The sockets a node shows once split pins are taken into account. A split vector or color
+/// pin is replaced in place by one value socket per component, named "<pin>.<component>".
+enum NodeSockets {
+    /// Component names of a pin type: vector x/y/z, color r/g/b/a; values don't split.
+    static func components(_ t: SocketType) -> [String] {
+        switch t {
+        case .vector: return ["x", "y", "z"]
+        case .color: return ["r", "g", "b", "a"]
+        case .value: return []
+        }
+    }
+
+    static func componentSocket(_ pin: String, _ c: String) -> String {
+        "\(pin).\(c)"
+    }
+
+    /// The pin and component of a component socket ("Vector.x"), or nil for a whole pin.
+    static func parent(of socket: String) -> (pin: String, component: String)? {
+        guard let dot = socket.firstIndex(of: ".") else { return nil }
+        let pin = String(socket[socket.startIndex..<dot])
+        let component = String(socket[socket.index(after: dot)...])
+        if pin.isEmpty || component.isEmpty { return nil }
+        return (pin, component)
+    }
+
+    /// Inputs in spec order; a split pin is replaced by its components (editable value
+    /// sockets, defaulting like `GraphNode.inputDefault`: 0, alpha 1).
+    static func visibleInputs(_ n: GraphNode) -> [SocketSpec] {
+        var bare = n
+        bare.inputValues = [:]
+        var out: [SocketSpec] = []
+        for s in n.kind.spec.inputs {
+            let comps = components(s.type)
+            guard !comps.isEmpty, n.split.contains("in:" + s.name) else {
+                out.append(s)
+                continue
+            }
+            for c in comps {
+                let name = componentSocket(s.name, c)
+                out.append(SocketSpec(name, .value, default: bare.inputDefault(name), editable: true))
+            }
+        }
+        return out
+    }
+
+    /// Outputs in spec order; a split pin is replaced by its component value sockets.
+    static func visibleOutputs(_ n: GraphNode) -> [SocketSpec] {
+        var out: [SocketSpec] = []
+        for s in n.kind.spec.outputs {
+            let comps = components(s.type)
+            guard !comps.isEmpty, n.split.contains("out:" + s.name) else {
+                out.append(s)
+                continue
+            }
+            for c in comps { out.append(SocketSpec(componentSocket(s.name, c), .value)) }
+        }
+        return out
+    }
+}

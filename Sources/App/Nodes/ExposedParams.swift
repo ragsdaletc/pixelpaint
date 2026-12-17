@@ -62,14 +62,11 @@ enum ExposedParams {
         return spec.inputs.firstIndex { $0.name == pin } ?? Int.max
     }
 
-    /// True while the typed-in input is on the node, editable, unwired and showing. Until
-    /// NodeSockets exists (Task 4), a whole pin shows unless split and a component only when
-    /// its pin is split; Task 4 swaps this for NodeSockets.visibleInputs.
+    /// True while the typed-in input is one of the node's visible inputs (split pins show
+    /// their components instead), editable and unwired.
     static func isEditableInput(_ socket: String, of node: GraphNode, in graph: NodeGraph) -> Bool {
-        let pin = pinName(socket)
-        guard let spec = node.kind.spec.inputs.first(where: { $0.name == pin }), spec.editable else { return false }
-        let isSplit = node.split.contains("in:" + pin)
-        if socket == pin ? isSplit : !isSplit { return false }
+        guard let spec = NodeSockets.visibleInputs(node).first(where: { $0.name == socket }),
+              spec.editable else { return false }
         return graph.link(into: node.id, socket: socket) == nil
     }
 

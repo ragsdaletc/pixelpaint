@@ -183,6 +183,23 @@ kernel void node_combineColor(NODE_ARGS) {
     nodeWrite(out0, gid, c);
 }
 
+/// Three outputs (X, Y, Z), dispatched in pairs (base = NODE_PAIR_BASE(p)): base 0 writes X and Y,
+/// base 2 writes Z only. Inserted by the evaluator for split vector outputs.
+kernel void node_splitVector(NODE_ARGS) {
+    NODE_GUARD
+    float3 v = nodeInVector(in0, gid);
+    int base = NODE_PAIR_BASE(p);
+    nodeWrite(out0, gid, nodeValueOut(v[base]));
+    if (base + 1 < 3) { nodeWrite(out1, gid, nodeValueOut(v[base + 1])); }
+}
+
+/// Inserted by the evaluator for split vector inputs. Unconnected inputs are bound to their
+/// typed-in constants (default 0).
+kernel void node_combineVector(NODE_ARGS) {
+    NODE_GUARD
+    nodeWrite(out0, gid, float4(nodeInValue(in0, gid), nodeInValue(in1, gid), nodeInValue(in2, gid), 0.0));
+}
+
 /// A is the base, B is composited on top (straight alpha, like the layer compositor):
 /// k = factor x B.alpha; where A is transparent B shows unblended. i[0].y = BlendMode raw
 /// value, f[0].x = factor (multiplied by the Factor input, whose unwired default is 1).

@@ -178,7 +178,8 @@ struct NodeParams: Equatable {
     static let coreKinds: Set<NodeKind> = [
         .uv, .position, .texel, .normal, .curvature, .ambientOcclusion, .islandID,
         .layerInput, .everythingBelow, .value, .color,
-        .math, .vectorMath, .mapRange, .clamp, .splitColor, .combineColor, .blend, .output
+        .math, .vectorMath, .mapRange, .clamp, .splitColor, .combineColor, .splitVector, .combineVector,
+        .blend, .output
     ]
 
     /// Params for a node's kernel. `info.x/y/z` are filled in by the evaluator.

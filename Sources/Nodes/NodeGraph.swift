@@ -110,11 +110,12 @@ struct NodeGraph: Codable, Equatable {
         return n.id
     }
 
+    /// Socket names must be visible ones: a split pin connects only through its components.
     mutating func connect(_ link: NodeLink) throws {
         if link.from == link.to { throw NodeGraphError.sameNode }
         guard let src = node(link.from), let dst = node(link.to),
-              src.kind.spec.outputs.contains(where: { $0.name == link.fromSocket }),
-              dst.kind.spec.inputs.contains(where: { $0.name == link.toSocket }) else {
+              NodeSockets.visibleOutputs(src).contains(where: { $0.name == link.fromSocket }),
+              NodeSockets.visibleInputs(dst).contains(where: { $0.name == link.toSocket }) else {
             throw NodeGraphError.unknownSocket
         }
         var trial = self

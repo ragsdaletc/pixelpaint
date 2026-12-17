@@ -11,7 +11,7 @@ enum NodeKind: String, Codable, CaseIterable {
     case layerInput, everythingBelow, value, color, image
     case noise, cells, whiteNoise, linearGradient, radialGradient, angularGradient
     case shape, bricks, checker, stripes, splatter
-    case math, vectorMath, mapRange, clamp, splitColor, combineColor
+    case math, vectorMath, mapRange, clamp, splitColor, combineColor, splitVector, combineVector
     case blend, levels, colorRamp, invert, hsvAdjust, threshold
     case transform, warp, blur, edgeDetect, posterize, snapToPalette, dither
     case output
@@ -116,6 +116,10 @@ enum NodeCatalog {
                _ params: [ParamSpec] = []) -> NodeSpec {
             NodeSpec(kind: kind, label: label, category: cat, inputs: ins, outputs: outs, params: params)
         }
+        /// Internal helper kinds the evaluator inserts for split pins; not in the library.
+        func hidden(_ label: String, _ ins: [SocketSpec], _ outs: [SocketSpec]) -> NodeSpec {
+            NodeSpec(kind: kind, label: label, category: .math, inputs: ins, outputs: outs, params: [], listed: false)
+        }
         let coords = SocketSpec("Coords", .vector, editable: false)
         switch kind {
         case .uv: return s("UV", .inputs, [], [vec("Vector")])
@@ -188,10 +192,14 @@ enum NodeCatalog {
         case .clamp:
             return s("Clamp", .math, [v("Value")], [v("Value")], [f("min", "Min", 0), f("max", "Max", 1)])
         case .splitColor:
-            return s("Split color", .math, [col("Color")], [v("R"), v("G"), v("B"), v("A")])
+            return hidden("Split color", [col("Color")], [v("R"), v("G"), v("B"), v("A")])
         case .combineColor:
-            return s("Combine color", .math, [v("R"), v("G"), v("B"), SocketSpec("A", .value, default: SIMD4<Float>(repeating: 1))],
-                     [col("Color")])
+            return hidden("Combine color", [v("R"), v("G"), v("B"), SocketSpec("A", .value, default: SIMD4<Float>(repeating: 1))],
+                          [col("Color")])
+        case .splitVector:
+            return hidden("Split vector", [vec("Vector")], [v("X"), v("Y"), v("Z")])
+        case .combineVector:
+            return hidden("Combine vector", [v("X"), v("Y"), v("Z")], [vec("Vector")])
         case .blend:
             return s("Blend", .adjust, [col("A"), col("B"), SocketSpec("Factor", .value, default: SIMD4<Float>(repeating: 1))], [col("Color")],
                      [p("mode", "Mode", .option(String(describing: BlendMode.normal)), options: blendOptions),

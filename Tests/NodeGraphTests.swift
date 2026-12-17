@@ -88,7 +88,7 @@ final class NodeGraphTests: XCTestCase {
         }
         XCTAssertEqual(NodeKind.output.spec.inputs.map(\.name),
                        ["Color", "Roughness", "Metal", "Opacity", "Height", "Emissive", "AO", "Mask"])
-        XCTAssertEqual(NodeKind.allCases.count, 43)
+        XCTAssertEqual(NodeKind.allCases.count, 45)
     }
 
     func testOptionParamDefaultsAreListed() {
@@ -343,7 +343,10 @@ final class NodeGraphTests: XCTestCase {
                        [.linearGradient, .radialGradient, .angularGradient])
         XCTAssertTrue(NodeLibrary.kinds(in: .math, matching: "noise", hasOutput: true).isEmpty)
         let all = NodeCategory.allCases.flatMap { NodeLibrary.kinds(in: $0, matching: "", hasOutput: false) }
-        XCTAssertEqual(Set(all), Set(NodeKind.allCases))
+        XCTAssertEqual(Set(all), Set(NodeKind.allCases.filter { $0.spec.listed }))
+        for hidden in [NodeKind.splitColor, .combineColor, .splitVector, .combineVector] {
+            XCTAssertFalse(all.contains(hidden), "\(hidden)")
+        }
     }
 
     // MARK: - Workspace fix round 1
