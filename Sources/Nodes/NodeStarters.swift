@@ -88,7 +88,7 @@ enum NodeStarters {
         var b = Builder(prefix: "A0000003")
         let out = b.add(1, .output, 1000, 0)
         let normal = b.add(2, .normal, 0, 0)
-        let split = b.add(3, .splitColor, 160, 0)
+        b.graph.splitPin(normal, "Vector", isInput: false)
         let map = b.add(4, .mapRange, 320, 0, ["fromMin": .float(0.5), "fromMax": .float(0.9),
                                                "toMin": .float(0), "toMax": .float(1)])
         let pos = b.add(5, .position, 0, 180)
@@ -99,8 +99,7 @@ enum NodeStarters {
                              ["ramp": ramp(SIMD4<Float>(0.18, 0.32, 0.12, 1), SIMD4<Float>(0.35, 0.50, 0.18, 1))],
                              exposed: ["ramp"])
         let rough = b.add(10, .value, 680, 340, ["value": .float(0.95)])
-        b.link(normal, "Vector", split, "Color")
-        b.link(split, "G", map, "Value")
+        b.link(normal, "Vector.y", map, "Value")
         b.link(pos, "Vector", noise, "Coords")
         b.link(map, "Value", mul, "A")
         b.link(noise, "Value", mul, "B")
@@ -136,5 +135,50 @@ enum NodeStarters {
         return preset("B0000005-0000-0000-0000-000000000001", "Pixel noise", b.graph)
     }
 
-    static let all: [NodePreset] = [edgeWear(), creviceDirt(), moss(), islandColor(), pixelNoise()]
+    private static func woodGrain() -> NodePreset {
+        var b = Builder(prefix: "A0000006")
+        let out = b.add(1, .output, 800, 0)
+        let map = b.add(2, .uvMapping, 0, 0, ["scale": .vector(SIMD3<Float>(1, 12, 0))], exposed: ["scale"])
+        let noise = b.add(3, .noise, 200, 0, ["type": .option("perlin"), "octaves": .int(4)], exposed: ["seed"])
+        let rampNode = b.add(4, .colorRamp, 420, 0,
+                             ["ramp": ramp(SIMD4<Float>(0.30, 0.18, 0.09, 1), SIMD4<Float>(0.55, 0.36, 0.18, 1))])
+        let rough = b.add(5, .value, 420, 200, ["value": .float(0.7)])
+        b.link(map, "Coords", noise, "Coords")
+        b.link(noise, "Value", rampNode, "Value")
+        b.link(rampNode, "Color", out, "Color")
+        b.link(rough, "Value", out, "Roughness")
+        return preset("B0000006-0000-0000-0000-000000000001", "Wood grain", b.graph)
+    }
+
+    private static func tileGrid() -> NodePreset {
+        var b = Builder(prefix: "A0000007")
+        let out = b.add(1, .output, 700, 0)
+        let splat = b.add(2, .splatter, 0, 0,
+                          ["layout": .option("grid"), "columns": .int(8), "rows": .int(8),
+                           "positionJitter": .float(0), "scaleJitter": .float(0),
+                           "rotationJitter": .float(0), "valueJitter": .float(0),
+                           "shape": .option("square"), "scale": .float(0.1)],
+                          exposed: ["columns", "rows"])
+        let thr = b.add(3, .threshold, 280, 0)
+        let col = b.add(4, .color, 280, 200, ["color": .color(SIMD4<Float>(0.62, 0.60, 0.56, 1))])
+        b.link(splat, "Value", thr, "Value")
+        b.link(thr, "Value", out, "Mask")
+        b.link(col, "Color", out, "Color")
+        return preset("B0000007-0000-0000-0000-000000000001", "Tile grid", b.graph)
+    }
+
+    private static func radialOrnament() -> NodePreset {
+        var b = Builder(prefix: "A0000008")
+        let out = b.add(1, .output, 560, 0)
+        let map = b.add(2, .uvMapping, 0, 0, ["polar": .bool(true), "polarRepeat": .int(8)],
+                        exposed: ["polarRepeat"])
+        let shape = b.add(3, .shape, 280, 0,
+                          ["shape": .option("circle"), "width": .float(0.3), "height": .float(0.15)])
+        b.link(map, "Coords", shape, "Coords")
+        b.link(shape, "Value", out, "Color")
+        return preset("B0000008-0000-0000-0000-000000000001", "Radial ornament", b.graph)
+    }
+
+    static let all: [NodePreset] = [edgeWear(), creviceDirt(), moss(), islandColor(), pixelNoise(),
+                                    woodGrain(), tileGrid(), radialOrnament()]
 }
