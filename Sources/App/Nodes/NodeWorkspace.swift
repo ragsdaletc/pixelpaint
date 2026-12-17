@@ -218,13 +218,19 @@ final class NodeWorkspaceModel: ObservableObject {
         var g = graph
         let at = SIMD2<Float>(Float(point.x), Float(point.y))
         let id: UUID
+        var customImages: [UUID: Data] = [:]
         switch item {
         case .kind(let kind):
             id = g.add(kind, at: at)
         case .custom(let c):
-            let r = g.inserting(c, at: at)
+            // Images live in the root graph only, so the level gets the node without them.
+            var lvl = g
+            lvl.images = [:]
+            let r = lvl.inserting(c, at: at)
             g = r.graph
+            g.images = graph.images
             id = r.id
+            customImages = c.images
         }
         if let wire, let node = g.node(id) {
             if wire.source.isInput {
@@ -241,7 +247,9 @@ final class NodeWorkspaceModel: ObservableObject {
                 g = linked
             }
         }
-        apply(g, changed: [id])
+        var newRoot = root.updatingSubgraph(at: path) { $0 = g }
+        for (k, v) in customImages where newRoot.images[k] == nil { newRoot.images[k] = v }
+        applyRoot(newRoot, changed: [id])
         selection = id
     }
 
@@ -249,6 +257,7 @@ final class NodeWorkspaceModel: ObservableObject {
     func openWheel(screen: CGPoint, graph point: CGPoint, wire: WireDrop? = nil) {
         menu = nil
         pinMenu = nil
+        boxSelection = []
         wheel = WheelState(screen: screen, graph: point, wire: wire)
     }
 
@@ -367,6 +376,7 @@ final class NodeWorkspaceModel: ObservableObject {
         boxSelection = []
         menu = nil
         pinMenu = nil
+        wheel = nil
         if canvasSize.width > 0, canvasSize.height > 0 { fit(in: canvasSize) }
         refreshThumbnails()
         syncInspect()
@@ -456,6 +466,7 @@ final class NodeWorkspaceModel: ObservableObject {
         if levelChanged {
             menu = nil
             pinMenu = nil
+            wheel = nil
             if canvasSize.width > 0, canvasSize.height > 0 { fit(in: canvasSize) }
             refreshThumbnails()
         }
@@ -643,6 +654,7 @@ final class NodeWorkspaceModel: ObservableObject {
         if let s = NodeGeometry.socket(at: gp, in: graph, scale: transform.scale),
            let w = GraphEditing.beginWire(at: s, in: graph) {
             if w.graph != graph { graph = w.graph }
+            boxSelection = []
             drag = .wire(w.source)
             canvas.liveWire = (w.source, gp)
         } else if let id = NodeGeometry.node(at: gp, in: graph), let n = graph.node(id) {

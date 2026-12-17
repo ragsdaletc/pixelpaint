@@ -678,4 +678,41 @@ final class NodePanelTests: XCTestCase {
         XCTAssertFalse(model.graph.nodes.contains { $0.kind == .colorRamp })
         XCTAssertTrue(model.graph.links.isEmpty || !model.graph.links.contains { $0.from == noise })
     }
+
+    // MARK: - Final fixes
+
+    func testCustomNodeFromWheelInsideGroupKeepsImagesInRoot() throws {
+        let (doc, model, _, group, _) = try groupedRampWorkspace()
+        model.open(group)
+        let key = UUID()
+        let inner = try XCTUnwrap(model.root.node(group))
+        let c = CustomNode(id: UUID(), name: "Mine", node: inner, images: [key: Data([1, 2, 3])])
+        let path = model.path
+        let before = model.root
+        model.add(.custom(c), at: .zero, wire: nil)
+        XCTAssertNotNil(model.root.images[key])
+        XCTAssertTrue(try XCTUnwrap(model.root.subgraph(at: path)).images.isEmpty)
+        model.undo()
+        XCTAssertNil(model.root.images[key])
+        XCTAssertEqual(model.root, before)
+        doc.closeNodeWorkspace()
+    }
+
+    func testWheelClosesWhenLevelChanges() throws {
+        let (doc, model, _, group, _) = try groupedRampWorkspace()
+        model.open(group)
+        model.openWheel(screen: .zero, graph: .zero)
+        XCTAssertNotNil(model.wheel)
+        model.goUp(toDepth: 0)
+        XCTAssertNil(model.wheel)
+        doc.closeNodeWorkspace()
+    }
+
+    func testOpeningWheelClearsBoxSelection() throws {
+        let (doc, model, _, _, ramp) = try groupedRampWorkspace()
+        model.boxSelection = [ramp]
+        model.openWheel(screen: .zero, graph: .zero)
+        XCTAssertTrue(model.boxSelection.isEmpty)
+        doc.closeNodeWorkspace()
+    }
 }
