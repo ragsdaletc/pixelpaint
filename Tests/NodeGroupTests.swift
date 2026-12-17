@@ -458,6 +458,31 @@ final class NodeGroupTests: XCTestCase {
         XCTAssertEqual(r.index, 0)
     }
 
+    func testResolveComponentOutputInsideGroups() throws {
+        // A split Image inside G, and G inside H: the component resolves to the flattened hidden split.
+        var image = GraphNode(id: UUID(), kind: .image, position: .zero, params: [:], exposed: [])
+        image.split = ["out:Color"]
+        let g = GraphNode.makeGroup(name: "Group", subgraph: NodeGraph(nodes: [image], links: [], images: [:]), at: .zero)
+        var root = NodeGraph.empty()
+        root.nodes.append(g)
+        let e = root.expandedForEvaluation()
+        let hidden = UUID.flat(UUID.derived(from: image.id, salt: "out:Color"), group: g.id)
+        XCTAssertEqual(e.graph.node(hidden)?.kind, .splitColor)
+        let r = try XCTUnwrap(e.resolve(OutputRef(node: NodeGraph.flatID(image.id, path: [g.id]), socket: "Color.g")))
+        XCTAssertEqual(r.node, hidden)
+        XCTAssertEqual(r.index, 1)
+
+        let h = GraphNode.makeGroup(name: "Group", subgraph: NodeGraph(nodes: [g], links: [], images: [:]), at: .zero)
+        var nested = NodeGraph.empty()
+        nested.nodes.append(h)
+        let ne = nested.expandedForEvaluation()
+        let deep = try XCTUnwrap(ne.resolve(OutputRef(node: NodeGraph.flatID(image.id, path: [h.id, g.id]),
+                                                     socket: "Color.r")))
+        XCTAssertEqual(deep.node, NodeGraph.flatID(UUID.derived(from: image.id, salt: "out:Color"), path: [h.id, g.id]))
+        XCTAssertEqual(ne.graph.node(deep.node)?.kind, .splitColor)
+        XCTAssertEqual(deep.index, 0)
+    }
+
     func testPreviewAllocatesUnreadSocket() {
         var g = NodeGraph.empty()
         let bricks = g.add(.bricks, at: .zero)
