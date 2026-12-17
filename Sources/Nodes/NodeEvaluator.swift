@@ -188,7 +188,7 @@ final class NodeEvaluator {
         params.info.x = UInt32(width)
         params.info.y = UInt32(height)
         let extra = Array(NodeParams.extraData(for: node, inputs: inputs).prefix(256))
-        params.setInt(7, Int32(extra.count))
+        params.setInt(NodeParams.extraCountSlot, Int32(extra.count))
 
         var ins: [MTLTexture] = []
         var mask: UInt32 = 0
@@ -226,7 +226,7 @@ final class NodeEvaluator {
             let o1 = (isLayer && base + 1 == 7) ? nil : pool[k1]
             if count > 2 && o0 == nil && o1 == nil { continue }
             var p = params
-            p.setInt(6, Int32(base))
+            p.setInt(NodeParams.pairBaseSlot, Int32(base))
             var bound = ins
             if isLayer {
                 guard let c0 = layerTexture(channels, base, gpu: gpu),

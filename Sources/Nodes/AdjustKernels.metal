@@ -21,7 +21,7 @@ kernel void node_levels(NODE_ARGS) {
 kernel void node_colorRamp(NODE_ARGS) {
     NODE_GUARD
     float v = nodeInValue(in0, gid);
-    int n = p.i[1].w / 2;   // two float4 per stop
+    int n = NODE_EXTRA_COUNT(p) / 2;   // two float4 per stop
     if (n <= 0) { nodeWrite(out0, gid, float4(v, v, v, 1.0)); return; }
     float4 result = extra[0];
     if (v >= extra[2 * (n - 1) + 1].x) {
@@ -73,7 +73,7 @@ kernel void node_posterize(NODE_ARGS) {
 kernel void node_snapToPalette(NODE_ARGS) {
     NODE_GUARD
     float4 c = nodeInColor(in0, gid);
-    int n = p.i[1].w;
+    int n = NODE_EXTRA_COUNT(p);
     if (n <= 0) { nodeWrite(out0, gid, c); return; }
     float best = 1e30;
     float3 pick = extra[0].rgb;

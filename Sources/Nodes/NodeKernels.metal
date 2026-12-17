@@ -53,7 +53,7 @@ static float4 layerSocket(int s, float4 t) {
 
 #define LAYER_KERNEL_BODY \
     NODE_GUARD \
-    int base = p.i[1].z; \
+    int base = NODE_PAIR_BASE(p); \
     nodeWrite(out0, gid, layerSocket(base, nodeIn(in0, gid))); \
     nodeWrite(out1, gid, layerSocket(base + 1, nodeIn(in1, gid)));
 
@@ -165,11 +165,11 @@ kernel void node_clamp(NODE_ARGS) {
     nodeWrite(out0, gid, nodeValueOut(min(max(v, p.f[0].x), p.f[1].x)));
 }
 
-/// Four outputs, dispatched in pairs (base = p.i[1].z).
+/// Four outputs, dispatched in pairs (base = NODE_PAIR_BASE(p)).
 kernel void node_splitColor(NODE_ARGS) {
     NODE_GUARD
     float4 c = nodeInColor(in0, gid);
-    int base = p.i[1].z;
+    int base = NODE_PAIR_BASE(p);
     nodeWrite(out0, gid, nodeValueOut(c[base]));
     if (base + 1 < 4) { nodeWrite(out1, gid, nodeValueOut(c[base + 1])); }
 }

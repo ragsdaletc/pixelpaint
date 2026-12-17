@@ -50,10 +50,40 @@ final class NodeGPUTests: XCTestCase {
         XCTAssertEqual(b.count, NodeParams.byteCount)
         let f = b.withUnsafeBytes { $0.load(fromByteOffset: 16 + 8, as: Float.self) }
         XCTAssertEqual(f, 3)
-        let i = b.withUnsafeBytes { $0.load(fromByteOffset: 128 + 16 + 4, as: Int32.self) }
+        let i = b.withUnsafeBytes { $0.load(fromByteOffset: 256 + 16 + 4, as: Int32.self) }
         XCTAssertEqual(i, 7)
-        let w = b.withUnsafeBytes { $0.load(fromByteOffset: 160 + 12, as: UInt32.self) }
+        let w = b.withUnsafeBytes { $0.load(fromByteOffset: 320 + 12, as: UInt32.self) }
         XCTAssertEqual(w, 9)
+    }
+
+    func testParamsLayoutIs336Bytes() {
+        XCTAssertEqual(NodeParams().bytes.count, 336)
+    }
+
+    func testReservedSlotsAreLast() {
+        XCTAssertEqual(NodeParams.paramIntSlots, 14)
+        XCTAssertEqual(NodeParams.pairBaseSlot, 14)
+        XCTAssertEqual(NodeParams.extraCountSlot, 15)
+        var p = NodeParams()
+        p.setInt(NodeParams.extraCountSlot, 7)
+        let b = p.bytes
+        // f is 256 bytes, i is 64 (256..<320), info 320..<336: slot 15 is bytes 316..<320,
+        // the last int just before info.
+        let slot = b.withUnsafeBytes { $0.load(fromByteOffset: 316, as: Int32.self) }
+        XCTAssertEqual(slot, 7)
+        let infoFirst = b.withUnsafeBytes { $0.load(fromByteOffset: 320, as: UInt32.self) }
+        XCTAssertEqual(infoFirst, 0)
+    }
+
+    func testGenericPackingFillsUpTo16Floats() {
+        let specs = (0..<12).map {
+            ParamSpec(name: "p\($0)", label: "P", defaultValue: .float(0), range: nil, options: [])
+        }
+        var values: [String: NodeValue] = [:]
+        for k in 0..<12 { values["p\(k)"] = .float(Float(k) + 1) }
+        let p = NodeParams.packGeneric(params: specs, values: values)
+        XCTAssertEqual(p.f[11].x, 12)
+        XCTAssertEqual(p.f[0].x, 1)
     }
 
     func testSeedGoesToInfo() {

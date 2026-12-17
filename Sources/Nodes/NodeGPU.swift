@@ -140,16 +140,20 @@ extension SocketType {
 }
 
 /// Per-node kernel parameters. Layout identical to `NodeParams` in NodeCommon.h
-/// (float4 f[8]; int4 i[2]; uint4 info — 176 bytes); `bytes` serializes it. Slot rules
+/// (float4 f[16]; int4 i[4]; uint4 info — 336 bytes); `bytes` serializes it. Slot rules
 /// are documented in NodeCommon.h.
 struct NodeParams: Equatable {
-    var f = [SIMD4<Float>](repeating: .zero, count: 8)
-    var i = [SIMD4<Int32>](repeating: .zero, count: 2)
+    var f = [SIMD4<Float>](repeating: .zero, count: 16)
+    var i = [SIMD4<Int32>](repeating: .zero, count: 4)
     var info = SIMD4<UInt32>.zero
 
-    static let byteCount = 176
-    /// Int slots 0..5 are for params; i[1].z and i[1].w are reserved for the evaluator.
-    static let paramIntSlots = 6
+    static let byteCount = 336
+    /// Int slots 0..13 are for params; slots 14 and 15 (i[3].z, i[3].w) are reserved for the evaluator.
+    static let paramIntSlots = 14
+    /// Reserved slot: output pair base for kinds with more than two outputs (NODE_PAIR_BASE).
+    static let pairBaseSlot = 14
+    /// Reserved slot: element count of the extra buffer (NODE_EXTRA_COUNT).
+    static let extraCountSlot = 15
 
     func int(_ slot: Int) -> Int32 { i[slot / 4][slot % 4] }
 
@@ -159,7 +163,7 @@ struct NodeParams: Equatable {
 
     /// The Metal struct's bytes.
     var bytes: [UInt8] {
-        precondition(f.count == 8 && i.count == 2, "NodeParams needs exactly 8 f and 2 i slots")
+        precondition(f.count == 16 && i.count == 4, "NodeParams needs exactly 16 f and 4 i slots")
         var out: [UInt8] = []
         out.reserveCapacity(Self.byteCount)
         for v in f { withUnsafeBytes(of: v) { out.append(contentsOf: $0) } }
@@ -223,22 +227,36 @@ struct NodeParams: Equatable {
     /// types, so a param always lands in the same slot.
     static func packGeneric(_ node: GraphNode) -> NodeParams {
         var p = infoOnly(node)
+        p.packGenericSlots(params: node.kind.spec.params) { node.value($0) }
+        return p
+    }
+
+    /// The packing loop of `packGeneric(_:)` for an explicit param list (tests use it
+    /// without a catalog kind). Values missing from `values` read as the spec default.
+    static func packGeneric(params: [ParamSpec], values: [String: NodeValue]) -> NodeParams {
+        var p = NodeParams()
+        p.packGenericSlots(params: params) { name in
+            values[name] ?? params.first(where: { $0.name == name })?.defaultValue ?? .float(0)
+        }
+        return p
+    }
+
+    private mutating func packGenericSlots(params: [ParamSpec], valueOf: (String) -> NodeValue) {
         var fi = 0
         var ii = 0
-        for spec in node.kind.spec.params where spec.name != "seed" {
-            let value = node.value(spec.name)
+        for spec in params where spec.name != "seed" {
+            let value = valueOf(spec.name)
             switch spec.defaultValue {
             case .float, .vector, .color:
-                if fi < 8 { p.f[fi] = floatSlot(value, default: spec.defaultValue) }
+                if fi < 16 { f[fi] = floatSlot(value, default: spec.defaultValue) }
                 fi += 1
             case .int, .bool, .option:
-                if ii < paramIntSlots { p.setInt(ii, intSlot(value, spec: spec)) }
+                if ii < paramIntSlots { setInt(ii, intSlot(value, spec: spec)) }
                 ii += 1
             case .ramp, .layer, .palette, .image:
                 break
             }
         }
-        return p
     }
 
     private static func floatSlot(_ v: NodeValue, default d: NodeValue) -> SIMD4<Float> {

@@ -22,20 +22,21 @@
 //                             scalar (0.5, 1, 0, 1))
 //   p          buffer(0)      NodeParams (below)
 //   extra      buffer(1)      per-kind float4 data (ramp stops, palette colors), count in
-//                             p.i[1].w; always bound (one zero element when empty)
+//                             NODE_EXTRA_COUNT(p); always bound (one zero element when empty)
 //   gid                       thread position; start every kernel with NODE_GUARD.
 //
 // VALUES ON WIRES
 // All socket types travel as float4: value in .x (kernels write float4(v, v, v, 1) so
 // thumbnails show grey), vector in .xyz, color as straight-alpha rgba.
 //
-// PARAMS (NodeParams, identical layout to Swift NodeParams.bytes, 176 bytes)
-//   f[0..7]  one float4 per float/vector/color param, in spec order (float in .x)
+// PARAMS (NodeParams, identical layout to Swift NodeParams.bytes, 336 bytes)
+//   f[0..15] one float4 per float/vector/color param, in spec order (float in .x)
 //   i[..]    one int per int/bool/option param, in spec order, flattened (slot n is
-//            i[n / 4][n % 4]); options are indices into ParamSpec.options. Slots 0..5 only.
+//            i[n / 4][n % 4]); options are indices into ParamSpec.options. Slots 0..13 only.
 //            The "seed" param goes to info.w, not to i.
-//   i[1].z   reserved: output pair base for kinds with more than two outputs (see below)
-//   i[1].w   reserved: element count of the extra buffer
+//   i[3].z   reserved (int slot 14): output pair base for kinds with more than two outputs
+//            (see below). Read it with NODE_PAIR_BASE(p).
+//   i[3].w   reserved (int slot 15): element count of the extra buffer. NODE_EXTRA_COUNT(p).
 //   info     x width, y height, z flag bits, w seed. z bits 0-3: input k connected; bit 8: the
 //            node's Coords input carries texel units (set by NodeEvaluator.coordsAreTexels:
 //            the link traces back to Position or Texel, directly or through Transform, Warp or
@@ -44,7 +45,7 @@
 //   evaluator bindings carry them).
 //
 // MORE THAN TWO OUTPUTS (splitColor, layerInput, everythingBelow)
-//   The kernel is dispatched once per pair of used outputs. p.i[1].z holds the index of the
+//   The kernel is dispatched once per pair of used outputs. NODE_PAIR_BASE(p) holds the index of the
 //   first output in the pair (0, 2, 4, ...): out0 = socket base, out1 = socket base + 1.
 //   Layer channels arrive per pair as in0 (socket base) and in1 (socket base + 1). The
 //   layers' Coverage socket is computed by the evaluator (node_layer_coverage), not by the
@@ -59,8 +60,8 @@
 using namespace metal;
 
 struct NodeParams {
-    float4 f[8];
-    int4 i[2];
+    float4 f[16];
+    int4 i[4];
     uint4 info;
 };
 
@@ -78,6 +79,10 @@ struct NodeParams {
     constant float4* extra [[buffer(1)]], \
     uint2 gid [[thread_position_in_grid]]
 
+/// Reserved int slots (see PARAMS above); keep in step with NodeParams.pairBaseSlot / extraCountSlot.
+#define NODE_PAIR_BASE(p) ((p).i[3].z)
+#define NODE_EXTRA_COUNT(p) ((p).i[3].w)
+
 #define NODE_GUARD if (gid.x >= p.info.x || gid.y >= p.info.y) { return; }
 
 /// Grid size of this evaluation.
@@ -89,7 +94,7 @@ static inline bool nodeConnected(constant NodeParams& p, uint k) { return ((p.in
 /// True when the Coords input is measured in texels (Position-derived) rather than UV 0...1.
 static inline bool nodeTexelCoords(constant NodeParams& p) { return ((p.info.z >> 8u) & 1u) != 0u; }
 
-/// Int param slot n (0...5), spec order.
+/// Int param slot n (0...13), spec order.
 static inline int nodeInt(constant NodeParams& p, uint n) { return p.i[n / 4][n % 4]; }
 
 /// Reads a texture at q, clamped to its size (1x1 defaults return their value everywhere).

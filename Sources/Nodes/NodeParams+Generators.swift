@@ -9,7 +9,7 @@ extension NodeParams {
         packGeneric(node)
     }
 
-    /// buffer(1) data for generator kinds; element count goes to i[1].w automatically.
+    /// buffer(1) data for generator kinds; element count goes to the extra-count slot automatically.
     static func generatorExtraData(for node: GraphNode, inputs: NodeInputs) -> [SIMD4<Float>] {
         []
     }
