@@ -8,6 +8,9 @@ struct EvaluationGraph {
     let graph: NodeGraph
     let owner: [UUID: UUID]
     var outputAlias: [OutputRef: OutputRef] = [:]
+    /// The hidden split node standing for each split output (owner's flat id, pin name).
+    /// Inside groups it is the flattened hidden id, not one derived from the owner's flat id.
+    var splitOutputs: [OutputRef: UUID] = [:]
 }
 
 extension UUID {
@@ -101,6 +104,7 @@ extension NodeGraph {
     func expandedForEvaluation() -> EvaluationGraph {
         var g = self
         var owner: [UUID: UUID] = [:]
+        var splits: [OutputRef: UUID] = [:]
         for (ni, n) in nodes.enumerated() where !n.split.isEmpty {
             let spec = n.spec
             for out in spec.outputs where n.split.contains("out:" + out.name) {
@@ -111,6 +115,7 @@ extension NodeGraph {
                 let hid = UUID.derived(from: n.id, salt: "out:" + out.name)
                 g.nodes.append(GraphNode(id: hid, kind: kind, position: n.position, params: [:], exposed: []))
                 owner[hid] = n.id
+                splits[OutputRef(node: n.id, socket: out.name)] = hid
                 g.links.removeAll { $0.from == n.id && $0.fromSocket == out.name }
                 for li in g.links.indices where g.links[li].from == n.id {
                     guard let p = NodeSockets.parent(of: g.links[li].fromSocket), p.pin == out.name,
@@ -172,7 +177,7 @@ extension NodeGraph {
         }
         // Stage 2: groups (inside-out) become their inner nodes under flattened ids.
         var alias: [OutputRef: OutputRef] = [:]
-        NodeGraph.spliceGroups(&g, owner: &owner, alias: &alias)
+        NodeGraph.spliceGroups(&g, owner: &owner, alias: &alias, splits: &splits)
         // Drop links whose ends or sockets don't exist (e.g. component links on unsplit pins).
         // Group inputs / outputs (left in a subgraph's own expansion) take sockets from their pins.
         var specs: [NodeKind: NodeSpec] = [:]
@@ -195,6 +200,6 @@ extension NodeGraph {
             guard let src = nodeSpecs[l.from], let dst = nodeSpecs[l.to] else { return true }
             return !src.outputs.contains { $0.name == l.fromSocket } || !dst.inputs.contains { $0.name == l.toSocket }
         }
-        return EvaluationGraph(graph: g, owner: owner, outputAlias: alias)
+        return EvaluationGraph(graph: g, owner: owner, outputAlias: alias, splitOutputs: splits)
     }
 }

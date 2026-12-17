@@ -91,7 +91,7 @@ extension NodeGraph {
     /// Stage 2 of `expandedForEvaluation`: replaces each `.group` node in `g` with its
     /// (recursively expanded) inner nodes under flattened ids, rewiring its pins.
     static func spliceGroups(_ g: inout NodeGraph, owner: inout [UUID: UUID],
-                             alias: inout [OutputRef: OutputRef]) {
+                             alias: inout [OutputRef: OutputRef], splits: inout [OutputRef: UUID]) {
         let groups = g.nodes.filter { $0.kind == .group }
         for G in groups {
             let inner = G.subgraph?.expandedForEvaluation()
@@ -115,6 +115,7 @@ extension NodeGraph {
                 g.links.append(NodeLink(from: f(l.from), fromSocket: l.fromSocket, to: f(l.to), toSocket: l.toSocket))
             }
             for (hidden, o) in inner.owner { owner[f(hidden)] = f(o) }
+            for (k, hidden) in inner.splitOutputs { splits[OutputRef(node: f(k.node), socket: k.socket)] = f(hidden) }
 
             // What feeds group input P from outside: the outer wire, a constant holding the
             // typed-in value, or nothing.
@@ -178,12 +179,12 @@ extension NodeGraph {
 extension EvaluationGraph {
     /// The node and output index the evaluator holds `ref` in: group output pins follow
     /// `outputAlias`; a component socket ("Color.r") of a split output is the hidden split
-    /// node's output; otherwise the socket's index in the node's outputs. Nil if it doesn't exist.
+    /// node's output (`splitOutputs`); otherwise the socket's index in the node's outputs.
+    /// Nil if it doesn't exist.
     func resolve(_ ref: OutputRef) -> (node: UUID, index: Int)? {
         let r = outputAlias[ref] ?? ref
         if let p = NodeSockets.parent(of: r.socket) {
-            let hid = UUID.derived(from: r.node, salt: "out:" + p.pin)
-            guard let h = graph.node(hid) else { return nil }
+            guard let hid = splitOutputs[OutputRef(node: r.node, socket: p.pin)], let h = graph.node(hid) else { return nil }
             let type: SocketType
             switch h.kind {
             case .splitColor: type = .color

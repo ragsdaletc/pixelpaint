@@ -74,6 +74,8 @@ final class NodeEvaluator {
     private var lastGraph: NodeGraph?
     /// `outputAlias` of the expanded graph last evaluated (for `resultTexture(for:)`).
     private var lastAlias: [OutputRef: OutputRef] = [:]
+    /// `splitOutputs` of the expanded graph last evaluated.
+    private var lastSplits: [OutputRef: UUID] = [:]
     private var dummyOut: MTLTexture?
 
     private var channelTextures: [MTLTexture] = []
@@ -134,6 +136,7 @@ final class NodeEvaluator {
         }
         lastGraph = graph
         lastAlias = expanded.outputAlias
+        lastSplits = expanded.splitOutputs
 
         // No Output node: the layer contributes nothing.
         let hasOutput = graph.outputNode != nil
@@ -600,7 +603,8 @@ final class NodeEvaluator {
     /// socket 0 or `previewSocket` has a texture.
     func resultTexture(for ref: OutputRef) -> (texture: MTLTexture, type: SocketType)? {
         guard let g = lastGraph,
-              let r = EvaluationGraph(graph: g, owner: [:], outputAlias: lastAlias).resolve(ref) else { return nil }
+              let r = EvaluationGraph(graph: g, owner: [:], outputAlias: lastAlias, splitOutputs: lastSplits)
+                .resolve(ref) else { return nil }
         return result(r.node, r.index)
     }
 
