@@ -200,6 +200,7 @@ private struct KeyboardShortcuts: View {
             Button("Eyedropper") { doc.tool = .eyedropper }.keyboardShortcut("i", modifiers: [])
             Button("Fill") { doc.tool = .fill }.keyboardShortcut("g", modifiers: [])
             Button("Island fill") { doc.tool = .islandFill }.keyboardShortcut("f", modifiers: [])
+            Button("Triangle fill") { doc.tool = .triangleFill }
             Button("Line") { doc.tool = .line }.keyboardShortcut("l", modifiers: [])
             Button("Rectangle") { doc.tool = .rect }.keyboardShortcut("r", modifiers: [])
             Button("Cycle dither") {

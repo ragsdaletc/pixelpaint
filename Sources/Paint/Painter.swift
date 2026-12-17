@@ -377,6 +377,20 @@ final class Painter {
         return paintList(material: m, list, width: pm.width)
     }
 
+    /// Fills the UV footprints of mesh triangles (indices into `doc.mesh`). Returns false if nothing was painted.
+    @discardableResult
+    func fillTriangles(material m: Int, _ triangles: [Int]) -> Bool {
+        guard m < doc.materials.count, !triangles.isEmpty else { return false }
+        let pm = doc.materials[m]
+        var seen = Set<Int>()
+        var list: [Int] = []
+        for t in triangles {
+            for i in TriangleFill.texels(ofTriangle: t, in: doc.mesh, width: pm.width, height: pm.height)
+            where seen.insert(i).inserted { list.append(i) }
+        }
+        return paintList(material: m, list, width: pm.width)
+    }
+
     private func paintList(material m: Int, _ list: [Int], width w: Int) -> Bool {
         guard !list.isEmpty else { return false }
         stampID += 2

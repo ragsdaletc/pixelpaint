@@ -4,7 +4,7 @@ import Metal
 import SwiftUI
 import UIKit
 
-enum Tool: Hashable { case brush, eraser, eyedropper, fill, islandFill, line, rect, shade
+enum Tool: Hashable { case brush, eraser, eyedropper, fill, islandFill, triangleFill, line, rect, shade
 
     /// Tools that paint (and so need a paintable layer).
     var paints: Bool { self != .eyedropper }

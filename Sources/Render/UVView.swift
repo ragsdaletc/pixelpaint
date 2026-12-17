@@ -309,6 +309,9 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
                 if !ok { doc.flash(doc.tool == .islandFill ? "No UV island there." : "Nothing to fill there.") }
                 doc.requestRedraw()
                 return
+            case .triangleFill:
+                doc.flash("Triangle fill works in the 3D view.")
+                return
             case .line, .rect:
                 strokeActive = true
                 shapeStart = t

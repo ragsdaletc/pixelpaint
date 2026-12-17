@@ -67,6 +67,9 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     /// Where the current lone finger went down (window coordinates), so a hold opens the wheel there.
     private var fingerDown: CGPoint?
     private var lastPoint: CGPoint?
+    /// Triangles already filled in the current triangle-fill stroke, per material.
+    private var trianglesFilled: [Int: Set<Int>] = [:]
+    private var triangleFillAny = false
 
     init(doc: PaintDocument, preview: Bool = false) {
         self.doc = doc
@@ -581,6 +584,17 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
                 fillTap(at: touch.location(in: self))
                 return
             }
+            if doc.tool == .triangleFill {
+                strokeActive = true
+                lastPoint = nil
+                trianglesFilled.removeAll(keepingCapacity: true)
+                triangleFillAny = false
+                doc.painter.beginStroke()
+                fillTriangle(at: touch.location(in: self))
+                lastPoint = touch.location(in: self)
+                doc.requestRedraw()
+                return
+            }
             strokeActive = true
             lastPoint = nil
             if doc.tool != .eyedropper {
@@ -607,8 +621,34 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches where touch.type == .pencil && strokeActive {
+            if doc.tool == .triangleFill {
+                let samples = event?.coalescedTouches(for: touch) ?? [touch]
+                for sample in samples { fillTriangleSegment(to: sample.location(in: self)) }
+                doc.requestRedraw()
+                continue
+            }
             process(touch, event)
         }
+    }
+
+    /// Fills the triangle under a point unless this stroke already filled it.
+    private func fillTriangle(at p: CGPoint) {
+        guard let hit = pick(at: p), hit.material < doc.materials.count,
+              let t = TriangleFill.triangle(in: doc.mesh, material: hit.material, uv: hit.uv, position: hit.position),
+              trianglesFilled[hit.material, default: []].insert(t).inserted else { return }
+        if doc.painter.fillTriangles(material: hit.material, [t]) { triangleFillAny = true }
+    }
+
+    /// Samples every screen pixel from the last point to `p`, so fast strokes skip no triangles.
+    private func fillTriangleSegment(to p: CGPoint) {
+        let from = lastPoint ?? p
+        let dist = hypot(p.x - from.x, p.y - from.y) * contentScaleFactor
+        let steps = max(1, Int(dist.rounded(.up)))
+        for k in 1...steps {
+            let f = CGFloat(k) / CGFloat(steps)
+            fillTriangle(at: CGPoint(x: from.x + (p.x - from.x) * f, y: from.y + (p.y - from.y) * f))
+        }
+        lastPoint = p
     }
 
     /// Remembers where a lone finger went down; a second finger means no hold point.
@@ -630,6 +670,12 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         guard strokeActive, touches.contains(where: { $0.type == .pencil }) else { return }
         strokeActive = false
         lastPoint = nil
+        if doc.tool == .triangleFill {
+            doc.painter.endStroke()
+            if !triangleFillAny { doc.flash("Nothing to fill there.") }
+            doc.requestRedraw()
+            return
+        }
         if doc.tool == .eyedropper {
             doc.noteRecentColor()
             doc.tool = .brush

@@ -137,7 +137,7 @@ struct ToolbarView: View {
     @ViewBuilder
     private var toolOptions: some View {
         switch doc.tool {
-        case .fill, .islandFill:
+        case .fill, .islandFill, .triangleFill:
             Divider().frame(height: 28)
             Menu {
                 Toggle("Only connected texels", isOn: $doc.fillContiguous)
