@@ -45,6 +45,34 @@ final class NodeDependencyTests: XCTestCase {
         XCTAssertFalse(NodeDependencies.readable(for: b.id, in: layers).contains(a.id))
     }
 
+    /// A root graph whose only Layer input sits inside a group.
+    private func groupedGraph(reading layer: UUID?) -> (graph: NodeGraph, group: UUID) {
+        var inner = NodeGraph(nodes: [], links: [], images: [:])
+        inner.add(.layerInput, at: .zero)
+        inner.nodes[0].params["layer"] = .layer(layer)
+        var g = NodeGraph.empty()
+        let grp = GraphNode.makeGroup(name: "Group", subgraph: inner, at: .zero)
+        g.nodes.append(grp)
+        return (g, grp.id)
+    }
+
+    func testLayerInputInsideGroupCountsForReadsAndLoops() {
+        let b = nodeLayer("B")
+        let a = nodeLayer("A", groupedGraph(reading: b.id).graph)
+        XCTAssertTrue(NodeDependencies.directReads(of: a.id, in: [a, b]).contains(b.id))
+
+        // Loop: A's grouped Layer input reads B, B reads A.
+        var b2 = nodeLayer("B2")
+        let a2 = nodeLayer("A2", groupedGraph(reading: b2.id).graph)
+        b2.nodeGraph = graph(reading: a2.id)
+        XCTAssertEqual(NodeDependencies.formsCycle([a2, b2]), [a2.id, b2.id])
+
+        // Unassigned Layer input inside the group marks the group node.
+        let (ug, gid) = groupedGraph(reading: nil)
+        XCTAssertEqual(NodeDependencies.unresolvedInputs(ug, in: []), [gid])
+        XCTAssertTrue(NodeDependencies.unresolvedInputs(groupedGraph(reading: b.id).graph, in: [a, b]).isEmpty)
+    }
+
     func testMissingLayerInputIsUnresolved() {
         let g = graph(reading: UUID())
         let layer = nodeLayer("A", g)
