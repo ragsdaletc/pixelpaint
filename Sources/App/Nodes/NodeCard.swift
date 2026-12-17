@@ -252,21 +252,12 @@ struct FloatControl: View {
     var integer: Bool = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Text(spec.label)
-                Spacer()
-                NumberField(value: Binding(get: { value }, set: { actions.set(.float($0), false) }),
-                            range: spec.range, clamp: spec.clamp, integer: integer,
-                            onEnd: actions.commit)
-            }
-            if let range = spec.range {
-                Slider(value: Binding(get: { value }, set: { actions.set(.float($0), false) }),
-                       in: range,
-                       onEditingChanged: { editing in
-                           if !editing { actions.commit() }
-                       })
-            }
+        HStack {
+            Text(spec.label)
+            Spacer()
+            NumberField(value: Binding(get: { value }, set: { actions.set(.float($0), false) }),
+                        range: spec.range, clamp: spec.clamp, integer: integer,
+                        onEnd: actions.commit)
         }
     }
 }
@@ -276,37 +267,18 @@ struct IntControl: View {
     let value: Int
     let actions: ParamActions
 
-    private var bounds: ClosedRange<Int> {
-        guard let r = spec.range else { return 0...100 }
-        return Int(r.lowerBound)...Int(r.upperBound)
-    }
-
-    private var intBinding: Binding<Int> {
-        Binding(get: { value }, set: { actions.set(.int($0), true) })
-    }
-
     private var numberBinding: Binding<Float> {
         Binding(get: { Float(value) }, set: { actions.set(.int(Int($0.rounded())), false) })
     }
 
     var body: some View {
-        let b = bounds
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Stepper(spec.label, value: intBinding, in: b)
-                NumberField(value: numberBinding, range: spec.range, clamp: spec.clamp, integer: true,
-                            onEnd: actions.commit)
-            }
-            .frame(minHeight: 44)
-            if b.upperBound - b.lowerBound > 16 {
-                Slider(value: Binding(get: { Double(value) },
-                                      set: { actions.set(.int(Int($0.rounded())), false) }),
-                       in: Double(b.lowerBound)...Double(b.upperBound), step: 1,
-                       onEditingChanged: { editing in
-                           if !editing { actions.commit() }
-                       })
-            }
+        HStack {
+            Text(spec.label)
+            Spacer()
+            NumberField(value: numberBinding, range: spec.range, clamp: spec.clamp, integer: true,
+                        onEnd: actions.commit)
         }
+        .frame(minHeight: 44)
     }
 }
 
@@ -427,17 +399,7 @@ struct VectorControl: View {
         }), range: typedOnly ? nil : range, clamp: spec.clamp && !typedOnly, onEnd: actions.commit)
         return HStack {
             Text(label).foregroundStyle(.secondary).frame(width: 16)
-            if !typedOnly {
-                Slider(value: Binding(get: { v[k] }, set: { x in
-                    var nv = v
-                    nv[k] = x
-                    actions.set(.vector(nv), false)
-                }), in: range, onEditingChanged: { editing in
-                    if !editing { actions.commit() }
-                })
-            } else {
-                Spacer()
-            }
+            Spacer()
             number
         }
     }
