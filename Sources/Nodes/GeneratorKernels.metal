@@ -1,4 +1,4 @@
-// Generator node kernels (Task 7): noise, cells, whiteNoise, linear/radial/angular gradients,
+// Generator node kernels (Task 7): noise, cells, whiteNoise, gradient,
 // shape, bricks, checker, stripes, splatter. One kernel per kind, named "node_" + rawValue,
 // taking NODE_ARGS. Conventions: NodeCommon.h.
 #include "NodeCommon.h"
@@ -101,28 +101,35 @@ kernel void node_whiteNoise(NODE_ARGS) {
 
 // MARK: - Gradients
 
-kernel void node_linearGradient(NODE_ARGS) {
+/// Slots (spec order): f[0].x angle, f[1].xy center; i: 0 type (linear, radial, angular, diamond,
+/// square), 1 repeat, 2 mirror. Repeat formula mirrors NodeMath.gradientRepeat.
+kernel void node_gradient(NODE_ARGS) {
     NODE_GUARD
     float3 c = genCoords(in0, p, gid);
-    float a = p.f[0].x * (M_PI_F / 180.0);
-    float2 dir = float2(cos(a), sin(a));
-    float t = dot(c.xy - 0.5, dir) + 0.5;
-    nodeWrite(out0, gid, nodeValueOut(clamp(t, 0.0, 1.0)));
-}
-
-kernel void node_radialGradient(NODE_ARGS) {
-    NODE_GUARD
-    float3 c = genCoords(in0, p, gid);
-    float d = distance(c.xy, p.f[0].xy);
-    nodeWrite(out0, gid, nodeValueOut(clamp(d * 2.0, 0.0, 1.0)));
-}
-
-kernel void node_angularGradient(NODE_ARGS) {
-    NODE_GUARD
-    float3 c = genCoords(in0, p, gid);
-    float2 d = c.xy - p.f[0].xy;
-    float t = atan2(d.y, d.x) / (2.0 * M_PI_F) + 0.5;
-    nodeWrite(out0, gid, nodeValueOut(clamp(t, 0.0, 1.0)));
+    int type = nodeInt(p, 0);
+    float2 d = c.xy - p.f[1].xy;
+    float t;
+    if (type == 1) {
+        t = 2.0 * length(d);
+    } else if (type == 2) {
+        t = atan2(d.y, d.x) / (2.0 * M_PI_F) + 0.5;
+    } else if (type == 3) {
+        t = 2.0 * (fabs(d.x) + fabs(d.y));
+    } else if (type == 4) {
+        t = 2.0 * max(fabs(d.x), fabs(d.y));
+    } else {
+        float a = p.f[0].x * (M_PI_F / 180.0);
+        t = dot(c.xy - 0.5, float2(cos(a), sin(a))) + 0.5;
+    }
+    int count = clamp(nodeInt(p, 1), 1, 32);
+    float g = clamp(t, 0.0, 1.0) * float(count);
+    float r;
+    if (nodeInt(p, 2) != 0) {
+        r = 1.0 - fabs(fmod(g, 2.0) - 1.0);
+    } else {
+        r = g >= float(count) ? 1.0 : fract(g);
+    }
+    nodeWrite(out0, gid, nodeValueOut(r));
 }
 
 // MARK: - Shape

@@ -127,4 +127,39 @@ final class NodeGeneratorTests: XCTestCase {
                                                "rotationJitter": .float(0), "valueJitter": .float(0)], size: 16)
         for t in 0..<(16 * 16) { XCTAssertEqual(r[t * 4], 255) }
     }
+
+    // MARK: - Gradient
+
+    func testGradientRepeatSaw() {
+        XCTAssertEqual(NodeMath.gradientRepeat(0.25, count: 2, mirror: false), 0.5, accuracy: 1e-6)
+        XCTAssertEqual(NodeMath.gradientRepeat(1, count: 2, mirror: false), 1, accuracy: 1e-6)
+    }
+
+    func testGradientRepeatMirror() {
+        XCTAssertEqual(NodeMath.gradientRepeat(0.75, count: 2, mirror: true), 0.5, accuracy: 1e-6)
+        XCTAssertEqual(NodeMath.gradientRepeat(0.3, count: 1, mirror: true), 0.3, accuracy: 1e-6)
+        XCTAssertEqual(NodeMath.gradientRepeat(0.3, count: 1, mirror: false), 0.3, accuracy: 1e-6)
+    }
+
+    func testGradientParamsVisibility() throws {
+        let spec = NodeKind.gradient.spec
+        let angle = try XCTUnwrap(spec.params.first { $0.name == "angle" })
+        let center = try XCTUnwrap(spec.params.first { $0.name == "center" })
+        XCTAssertFalse(angle.clamp)
+        for type in NodeCatalog.gradientTypes {
+            let n = node(.gradient, ["type": .option(type)])
+            XCTAssertEqual(angle.isVisible(in: n), type == "linear", type)
+            XCTAssertEqual(center.isVisible(in: n), type != "linear", type)
+        }
+        // Default type is linear.
+        XCTAssertTrue(angle.isVisible(in: node(.gradient)))
+        XCTAssertFalse(center.isVisible(in: node(.gradient)))
+    }
+
+    func testOldGradientKindsGone() {
+        for name in ["linearGradient", "radialGradient", "angularGradient"] {
+            XCTAssertNil(NodeKind(rawValue: name), name)
+        }
+        XCTAssertNotNil(NodeKind(rawValue: "gradient"))
+    }
 }

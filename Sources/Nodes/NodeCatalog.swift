@@ -9,7 +9,7 @@ enum NodeCategory: String, CaseIterable {
 enum NodeKind: String, Codable, CaseIterable {
     case uv, position, texel, normal, curvature, ambientOcclusion, islandID
     case layerInput, everythingBelow, value, color, image
-    case noise, cells, whiteNoise, linearGradient, radialGradient, angularGradient
+    case noise, cells, whiteNoise, gradient
     case shape, bricks, checker, stripes, splatter
     case math, vectorMath, mapRange, clamp, splitColor, combineColor, splitVector, combineVector
     case blend, levels, colorRamp, invert, hsvAdjust, threshold
@@ -80,6 +80,7 @@ enum NodeCatalog {
     static let mathOps = ["add", "subtract", "multiply", "divide", "min", "max", "power",
                           "abs", "floor", "modulo", "step", "smoothstep"]
     static let vectorOps = ["add", "multiply", "dot", "length", "normalize"]
+    static let gradientTypes = ["linear", "radial", "angular", "diamond", "square"]
     static let shapes = ["square", "circle", "polygon", "star", "ring"]
     /// Layer blend modes except replace and passthrough (they only make sense in the stack).
     /// The Blend node packs the option index in i[0].x and the BlendMode raw value in i[0].y.
@@ -148,15 +149,19 @@ enum NodeCatalog {
             return s("Cells", .generators, [coords], [v("Distance"), v("Cell")],
                      [f("scale", "Scale", 8, 1...256), f("jitter", "Jitter", 1, 0...1), seed()])
         case .whiteNoise: return s("White noise", .generators, [], [v("Value")], [seed()])
-        case .linearGradient:
-            return s("Linear gradient", .generators, [coords], [v("Value")],
-                     [f("angle", "Angle", 0, 0...360)])
-        case .radialGradient:
-            return s("Radial gradient", .generators, [coords], [v("Value")],
-                     [p("center", "Center", .vector(SIMD3<Float>(0.5, 0.5, 0)))])
-        case .angularGradient:
-            return s("Angular gradient", .generators, [coords], [v("Value")],
-                     [p("center", "Center", .vector(SIMD3<Float>(0.5, 0.5, 0)))])
+        case .gradient:
+            return s("Gradient", .generators, [coords], [v("Value")],
+                     [p("type", "Type", .option("linear"), options: gradientTypes),
+                      ParamSpec(name: "angle", label: "Angle", defaultValue: .float(0), range: 0...360,
+                                options: [], clamp: false,
+                                visibleWhen: VisibleWhen(param: "type", values: ["linear"])),
+                      ParamSpec(name: "center", label: "Center",
+                                defaultValue: .vector(SIMD3<Float>(0.5, 0.5, 0)), range: nil,
+                                options: [], clamp: true,
+                                visibleWhen: VisibleWhen(param: "type",
+                                                         values: ["radial", "angular", "diamond", "square"])),
+                      p("repeat", "Repeat", .int(1), range: 1...32),
+                      p("mirror", "Mirror", .bool(false))])
         case .shape:
             return s("Shape", .generators, [coords], [v("Value")],
                      [p("shape", "Shape", .option("square"), options: shapes),

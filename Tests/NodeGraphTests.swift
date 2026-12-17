@@ -340,7 +340,7 @@ final class NodeGraphTests: XCTestCase {
         XCTAssertEqual(NodeLibrary.kinds(in: .output, matching: "", hasOutput: true), [])
         XCTAssertEqual(NodeLibrary.kinds(in: .output, matching: "", hasOutput: false), [.output])
         XCTAssertEqual(NodeLibrary.kinds(in: .generators, matching: "GRAD", hasOutput: true),
-                       [.linearGradient, .radialGradient, .angularGradient])
+                       [.gradient])
         XCTAssertTrue(NodeLibrary.kinds(in: .math, matching: "noise", hasOutput: true).isEmpty)
         let all = NodeCategory.allCases.flatMap { NodeLibrary.kinds(in: $0, matching: "", hasOutput: false) }
         XCTAssertEqual(Set(all), Set(NodeKind.allCases.filter { $0.spec.listed }))
