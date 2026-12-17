@@ -127,7 +127,7 @@ enum NodeStarters {
     private static func pixelNoise() -> NodePreset {
         var b = Builder(prefix: "A0000005")
         let out = b.add(1, .output, 600, 0)
-        let white = b.add(2, .whiteNoise, 0, 0)
+        let white = b.add(2, .noise, 0, 0, ["type": .option("white")])
         let post = b.add(3, .posterize, 200, 0, ["steps": .int(4)], exposed: ["steps"])
         let rampNode = b.add(4, .colorRamp, 400, 0, [:], exposed: ["ramp"])
         b.link(white, "Value", post, "Color")

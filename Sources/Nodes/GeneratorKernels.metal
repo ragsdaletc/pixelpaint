@@ -1,4 +1,4 @@
-// Generator node kernels (Task 7): noise, cells, whiteNoise, gradient,
+// Generator node kernels (Task 7): noise (all types), gradient,
 // shape, bricks, checker, stripes, splatter. One kernel per kind, named "node_" + rawValue,
 // taking NODE_ARGS. Conventions: NodeCommon.h.
 #include "NodeCommon.h"
@@ -44,59 +44,138 @@ static inline float valueNoise3(float3 q, uint seed) {
     return mix(mix(x00, x10, w.y), mix(x01, x11, w.y), w.z);
 }
 
+/// Random unit gradient for a lattice point.
+static inline float3 genGrad(int3 c, uint seed) {
+    float3 h = hash3(c, seed) * 2.0 - 1.0;
+    float l = length(h);
+    return l > 1e-4 ? h / l : float3(1.0, 0.0, 0.0);
+}
+
+/// Signed Perlin gradient noise, about -1...1.
+static inline float perlin3(float3 q, uint seed) {
+    float3 fl = floor(q);
+    int3 c = int3(fl);
+    float3 f = q - fl;
+    float3 w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    float v[8];
+    for (int k = 0; k < 8; k++) {
+        int3 o = int3(k & 1, (k >> 1) & 1, (k >> 2) & 1);
+        v[k] = dot(genGrad(c + o, seed), f - float3(o));
+    }
+    float x00 = mix(v[0], v[1], w.x);
+    float x10 = mix(v[2], v[3], w.x);
+    float x01 = mix(v[4], v[5], w.x);
+    float x11 = mix(v[6], v[7], w.x);
+    return clamp(mix(mix(x00, x10, w.y), mix(x01, x11, w.y), w.z) * 1.2, -1.0, 1.0);
+}
+
+/// Signed 3D simplex noise, about -1...1.
+static inline float simplex3(float3 v, uint seed) {
+    const float F3 = 1.0 / 3.0;
+    const float G3 = 1.0 / 6.0;
+    float s = (v.x + v.y + v.z) * F3;
+    int3 i = int3(floor(v + s));
+    float t0 = float(i.x + i.y + i.z) * G3;
+    float3 x0 = v - (float3(i) - t0);
+    int3 i1;
+    int3 i2;
+    if (x0.x >= x0.y) {
+        if (x0.y >= x0.z) { i1 = int3(1, 0, 0); i2 = int3(1, 1, 0); }
+        else if (x0.x >= x0.z) { i1 = int3(1, 0, 0); i2 = int3(1, 0, 1); }
+        else { i1 = int3(0, 0, 1); i2 = int3(1, 0, 1); }
+    } else {
+        if (x0.y < x0.z) { i1 = int3(0, 0, 1); i2 = int3(0, 1, 1); }
+        else if (x0.x < x0.z) { i1 = int3(0, 1, 0); i2 = int3(0, 1, 1); }
+        else { i1 = int3(0, 1, 0); i2 = int3(1, 1, 0); }
+    }
+    float3 xs[4];
+    int3 offs[4];
+    xs[0] = x0;
+    xs[1] = x0 - float3(i1) + G3;
+    xs[2] = x0 - float3(i2) + 2.0 * G3;
+    xs[3] = x0 - 1.0 + 3.0 * G3;
+    offs[0] = int3(0);
+    offs[1] = i1;
+    offs[2] = i2;
+    offs[3] = int3(1);
+    float n = 0.0;
+    for (int k = 0; k < 4; k++) {
+        float t = 0.6 - dot(xs[k], xs[k]);
+        if (t > 0.0) {
+            t *= t;
+            n += t * t * dot(genGrad(i + offs[k], seed), xs[k]);
+        }
+    }
+    return clamp(45.0 * n, -1.0, 1.0);
+}
+
+/// One octave of a fractal type, 0...1. Types: 0 perlin, 1 simplex, 2 value, 5 ridged, 6 billow.
+static inline float genOctave(int type, float3 q, uint seed) {
+    if (type == 1) { return simplex3(q, seed) * 0.5 + 0.5; }
+    if (type == 2) { return valueNoise3(q, seed); }
+    float n = perlin3(q, seed);
+    if (type == 5) { return 1.0 - fabs(n); }
+    if (type == 6) { return fabs(n); }
+    return n * 0.5 + 0.5;
+}
+
+/// Slots (spec order): f[0].x scale, f[1].xyz offset, f[2].x roughness, f[3].x lacunarity,
+/// f[4].x jitter; i: 0 type (perlin, simplex, value, cells, white, ridged, billow), 1 octaves,
+/// 2 cellOutput (distance, second, edge, random).
 kernel void node_noise(NODE_ARGS) {
     NODE_GUARD
+    int type = nodeInt(p, 0);
+    if (type == 4) {
+        nodeWrite(out0, gid, nodeValueOut(hash3(gid, p.info.w).x));
+        return;
+    }
     bool texel = nodeTexelCoords(p);
-    float3 q = genScaled(nodeCoords(in0, nodeConnected(p, 0), gid, nodeSize(p)), p.f[0].x, texel);
-    int octaves = clamp(nodeInt(p, 0), 1, 6);
-    float gain = clamp(p.f[1].x, 0.0, 1.0);
+    float3 c = nodeCoords(in0, nodeConnected(p, 0), gid, nodeSize(p)) + p.f[1].xyz;
+    float3 q = genScaled(c, p.f[0].x, texel);
+    if (type == 3) {
+        // UV coordinates have z = 0: sample the plane through the feature points (z = 0.5) so a
+        // texel at a cell centre can reach distance 0.
+        if (!texel) { q.z = 0.5; }
+        float jitter = clamp(p.f[4].x, 0.0, 1.0);
+        int3 base = int3(floor(q));
+        float f1 = 1e9;
+        float f2 = 1e9;
+        int3 bestCell = base;
+        for (int z = -1; z <= 1; z++) {
+            for (int y = -1; y <= 1; y++) {
+                for (int x = -1; x <= 1; x++) {
+                    int3 cell = base + int3(x, y, z);
+                    float3 h = hash3(cell, p.info.w);
+                    float3 pt = float3(cell) + 0.5 + (h - 0.5) * jitter;
+                    float d = distance(q, pt);
+                    if (d < f1) { f2 = f1; f1 = d; bestCell = cell; }
+                    else if (d < f2) { f2 = d; }
+                }
+            }
+        }
+        int co = nodeInt(p, 2);
+        float r = f1;
+        if (co == 1) { r = f2; }
+        else if (co == 2) { r = f2 - f1; }
+        else if (co == 3) { r = hash1(bestCell, p.info.w + 1u); }
+        nodeWrite(out0, gid, nodeValueOut(clamp(r, 0.0, 1.0)));
+        return;
+    }
+    if (!texel) { q.z += 0.5; }
+    int octaves = clamp(nodeInt(p, 1), 1, 8);
+    float gain = clamp(p.f[2].x, 0.0, 1.0);
+    float lac = clamp(p.f[3].x, 1.0, 4.0);
     float sum = 0.0;
     float norm = 0.0;
     float amp = 1.0;
     for (int o = 0; o < octaves; o++) {
-        sum += amp * valueNoise3(q, p.info.w + uint(o) * 101u);
+        sum += amp * genOctave(type, q, p.info.w + uint(o) * 101u);
         norm += amp;
         amp *= gain;
-        q = q * 2.0 + float3(17.0, 31.0, 7.0);
+        q *= lac;
     }
     float v = norm > 0.0 ? sum / norm : 0.0;
     nodeWrite(out0, gid, nodeValueOut(clamp(v, 0.0, 1.0)));
-}
-
-// MARK: - Cells
-
-kernel void node_cells(NODE_ARGS) {
-    NODE_GUARD
-    bool texel = nodeTexelCoords(p);
-    float3 q = genScaled(nodeCoords(in0, nodeConnected(p, 0), gid, nodeSize(p)), p.f[0].x, texel);
-    // UV coordinates have z = 0: sample the plane through the feature points (z = 0.5) so a
-    // texel at a cell centre can reach distance 0.
-    if (!texel) { q.z = 0.5; }
-    float jitter = clamp(p.f[1].x, 0.0, 1.0);
-    int3 base = int3(floor(q));
-    float best = 1e9;
-    int3 bestCell = base;
-    for (int z = -1; z <= 1; z++) {
-        for (int y = -1; y <= 1; y++) {
-            for (int x = -1; x <= 1; x++) {
-                int3 c = base + int3(x, y, z);
-                float3 h = hash3(c, p.info.w);
-                float3 pt = float3(c) + 0.5 + (h - 0.5) * jitter;
-                float d = distance(q, pt);
-                if (d < best) { best = d; bestCell = c; }
-            }
-        }
-    }
-    float cell = hash1(bestCell, p.info.w + 1u);
-    nodeWrite(out0, gid, nodeValueOut(clamp(best, 0.0, 1.0)));
-    nodeWrite(out1, gid, nodeValueOut(cell));
-}
-
-// MARK: - White noise
-
-kernel void node_whiteNoise(NODE_ARGS) {
-    NODE_GUARD
-    nodeWrite(out0, gid, nodeValueOut(hash3(gid, p.info.w).x));
 }
 
 // MARK: - Gradients

@@ -34,11 +34,17 @@ final class NodeGeneratorTests: XCTestCase {
     }
 
     func testPackNoiseParams() {
-        let p = NodeParams.pack(node(.noise, ["scale": .float(16), "octaves": .int(4),
-                                              "roughness": .float(0.25), "seed": .int(7)]))
+        let p = NodeParams.pack(node(.noise, ["type": .option("ridged"), "scale": .float(16),
+                                              "octaves": .int(4), "roughness": .float(0.25),
+                                              "lacunarity": .float(3), "jitter": .float(0.5),
+                                              "cellOutput": .option("edge"), "seed": .int(7)]))
+        XCTAssertEqual(Int(p.i[0].x), NodeCatalog.noiseTypes.firstIndex(of: "ridged"))
+        XCTAssertEqual(Int(p.i[0].y), 4)
+        XCTAssertEqual(Int(p.i[0].z), NodeCatalog.cellOutputs.firstIndex(of: "edge"))
         XCTAssertEqual(p.f[0].x, 16)
-        XCTAssertEqual(Int(p.i[0].x), 4)
-        XCTAssertEqual(p.f[1].x, 0.25)
+        XCTAssertEqual(p.f[2].x, 0.25)
+        XCTAssertEqual(p.f[3].x, 3)
+        XCTAssertEqual(p.f[4].x, 0.5)
         XCTAssertEqual(p.info.w, 7)
     }
 
@@ -56,9 +62,9 @@ final class NodeGeneratorTests: XCTestCase {
 
     func testWhiteNoiseDeterministic() throws {
         try XCTSkipUnless(NodeGPU.isAvailable)
-        let a = try roughnessBytes(.whiteNoise, ["seed": .int(1)], size: 8)
-        let b = try roughnessBytes(.whiteNoise, ["seed": .int(1)], size: 8)
-        let c = try roughnessBytes(.whiteNoise, ["seed": .int(2)], size: 8)
+        let a = try roughnessBytes(.noise, ["type": .option("white"), "seed": .int(1)], size: 8)
+        let b = try roughnessBytes(.noise, ["type": .option("white"), "seed": .int(1)], size: 8)
+        let c = try roughnessBytes(.noise, ["type": .option("white"), "seed": .int(2)], size: 8)
         XCTAssertEqual(a.count, 8 * 8 * 4)
         XCTAssertEqual(a, b)
         XCTAssertNotEqual(a, c)
@@ -106,8 +112,10 @@ final class NodeGeneratorTests: XCTestCase {
         try XCTSkipUnless(NodeGPU.isAvailable)
         let splat = try roughnessBytes(.splatter, ["count": .int(16), "scale": .float(0.3)], size: 32)
         XCTAssertTrue(stride(from: 0, to: splat.count, by: 4).contains { splat[$0] > 0 })
-        let cellsA = try roughnessBytes(.cells, ["seed": .int(1)], size: 16, socket: "Cell")
-        let cellsB = try roughnessBytes(.cells, ["seed": .int(1)], size: 16, socket: "Cell")
+        let cellsA = try roughnessBytes(.noise, ["type": .option("cells"), "cellOutput": .option("random"),
+                                                  "seed": .int(1)], size: 16)
+        let cellsB = try roughnessBytes(.noise, ["type": .option("cells"), "cellOutput": .option("random"),
+                                                  "seed": .int(1)], size: 16)
         XCTAssertEqual(cellsA, cellsB)
         XCTAssertGreaterThan(Set(stride(from: 0, to: cellsA.count, by: 4).map { cellsA[$0] }).count, 2)
     }
@@ -116,7 +124,7 @@ final class NodeGeneratorTests: XCTestCase {
         try XCTSkipUnless(NodeGPU.isAvailable)
         // 16x16 texels, scale 16: one cell per texel; with jitter 0 the feature point is at the
         // texel centre, so Distance is 0 there only if the sample plane passes through it.
-        let r = try roughnessBytes(.cells, ["scale": .float(16), "jitter": .float(0)], size: 16, socket: "Distance")
+        let r = try roughnessBytes(.noise, ["type": .option("cells"), "scale": .float(16), "jitter": .float(0)], size: 16)
         let minimum = stride(from: 0, to: r.count, by: 4).map { r[$0] }.min() ?? 255
         XCTAssertLessThan(Int(minimum), 13)   // < 0.05 of 255
     }
@@ -154,6 +162,41 @@ final class NodeGeneratorTests: XCTestCase {
         // Default type is linear.
         XCTAssertTrue(angle.isVisible(in: node(.gradient)))
         XCTAssertFalse(center.isVisible(in: node(.gradient)))
+    }
+
+    // MARK: - Noise
+
+    private func noiseParam(_ name: String) throws -> ParamSpec {
+        try XCTUnwrap(NodeKind.noise.spec.params.first { $0.name == name })
+    }
+
+    func testNoiseTypeOptions() throws {
+        XCTAssertEqual(try noiseParam("type").options,
+                       ["perlin", "simplex", "value", "cells", "white", "ridged", "billow"])
+        XCTAssertEqual(try noiseParam("type").defaultValue, .option("perlin"))
+        XCTAssertEqual(try noiseParam("cellOutput").options, ["distance", "second", "edge", "random"])
+    }
+
+    func testNoiseVisibility() throws {
+        let jitter = try noiseParam("jitter"), octaves = try noiseParam("octaves")
+        let scale = try noiseParam("scale")
+        for type in NodeCatalog.noiseTypes {
+            let n = node(.noise, ["type": .option(type)])
+            XCTAssertEqual(jitter.isVisible(in: n), type == "cells", type)
+            XCTAssertEqual(octaves.isVisible(in: n), !["cells", "white"].contains(type), type)
+            XCTAssertEqual(scale.isVisible(in: n), type != "white", type)
+        }
+        XCTAssertTrue(octaves.isVisible(in: node(.noise)))
+    }
+
+    func testNoiseScaleUnclamped() throws {
+        XCTAssertFalse(try noiseParam("scale").clamp)
+    }
+
+    func testCellsAndWhiteKindsGone() {
+        XCTAssertNil(NodeKind(rawValue: "cells"))
+        XCTAssertNil(NodeKind(rawValue: "whiteNoise"))
+        XCTAssertNotNil(NodeKind(rawValue: "noise"))
     }
 
     func testOldGradientKindsGone() {

@@ -86,9 +86,9 @@ final class NodeGPUTests: XCTestCase {
     }
 
     func testSeedGoesToInfo() {
-        let p = NodeParams.packGeneric(node(.whiteNoise, ["seed": .int(42)]))
+        let p = NodeParams.packGeneric(node(.noise, ["type": .option("white"), "seed": .int(42)]))
         XCTAssertEqual(p.info.w, 42)
-        XCTAssertEqual(p.i[0], .zero)
+        XCTAssertEqual(p.i[0].x, Int32(NodeCatalog.noiseTypes.firstIndex(of: "white")!))
     }
 
     func testHalfBits() {

@@ -32,7 +32,7 @@ final class NodeCoordsTests: XCTestCase {
         var g = NodeGraph.empty()
         XCTAssertTrue(try texels(.noise, through: .transform, graph: &g, source: .position))
         var h = NodeGraph.empty()
-        XCTAssertTrue(try texels(.cells, through: .warp, graph: &h, source: .position))
+        XCTAssertTrue(try texels(.noise, through: .warp, graph: &h, source: .position))
     }
 
     func testUVAndUnconnectedAreNotTexels() throws {

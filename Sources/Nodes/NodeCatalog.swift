@@ -9,7 +9,7 @@ enum NodeCategory: String, CaseIterable {
 enum NodeKind: String, Codable, CaseIterable {
     case uv, position, texel, normal, curvature, ambientOcclusion, islandID
     case layerInput, everythingBelow, value, color, image
-    case noise, cells, whiteNoise, gradient
+    case noise, gradient
     case shape, bricks, checker, stripes, splatter
     case math, vectorMath, mapRange, clamp, splitColor, combineColor, splitVector, combineVector
     case blend, levels, colorRamp, invert, hsvAdjust, threshold
@@ -80,6 +80,8 @@ enum NodeCatalog {
     static let mathOps = ["add", "subtract", "multiply", "divide", "min", "max", "power",
                           "abs", "floor", "modulo", "step", "smoothstep"]
     static let vectorOps = ["add", "multiply", "dot", "length", "normalize"]
+    static let noiseTypes = ["perlin", "simplex", "value", "cells", "white", "ridged", "billow"]
+    static let cellOutputs = ["distance", "second", "edge", "random"]
     static let gradientTypes = ["linear", "radial", "angular", "diamond", "square"]
     static let shapes = ["square", "circle", "polygon", "star", "ring"]
     /// Layer blend modes except replace and passthrough (they only make sense in the stack).
@@ -142,13 +144,25 @@ enum NodeCatalog {
             return s("Image", .inputs, [coords], [col("Color"), v("Alpha")],
                      [p("image", "Image", .image(nil)), p("tile", "Tile", .bool(true))])
         case .noise:
+            let fractal = ["perlin", "simplex", "value", "ridged", "billow"]
+            let notWhite = noiseTypes.filter { $0 != "white" }
+            func gated(_ name: String, _ label: String, _ def: NodeValue, _ range: ClosedRange<Float>?,
+                       _ values: [String], clamp: Bool = true) -> ParamSpec {
+                ParamSpec(name: name, label: label, defaultValue: def, range: range, options: [],
+                          clamp: clamp, visibleWhen: VisibleWhen(param: "type", values: values))
+            }
             return s("Noise", .generators, [coords], [v("Value")],
-                     [f("scale", "Scale", 8, 1...256), p("octaves", "Octaves", .int(3), range: 1...6),
-                      f("roughness", "Roughness", 0.5, 0...1), seed()])
-        case .cells:
-            return s("Cells", .generators, [coords], [v("Distance"), v("Cell")],
-                     [f("scale", "Scale", 8, 1...256), f("jitter", "Jitter", 1, 0...1), seed()])
-        case .whiteNoise: return s("White noise", .generators, [], [v("Value")], [seed()])
+                     [p("type", "Type", .option("perlin"), options: noiseTypes),
+                      gated("scale", "Scale", .float(8), 1...256, notWhite, clamp: false),
+                      gated("offset", "Offset", .vector(SIMD3<Float>(0, 0, 0)), nil, notWhite),
+                      gated("octaves", "Octaves", .int(3), 1...8, fractal),
+                      gated("roughness", "Roughness", .float(0.5), 0...1, fractal),
+                      gated("lacunarity", "Lacunarity", .float(2), 1...4, fractal),
+                      gated("jitter", "Jitter", .float(1), 0...1, ["cells"]),
+                      ParamSpec(name: "cellOutput", label: "Cell output", defaultValue: .option("distance"),
+                                range: nil, options: cellOutputs, clamp: true,
+                                visibleWhen: VisibleWhen(param: "type", values: ["cells"])),
+                      seed()])
         case .gradient:
             return s("Gradient", .generators, [coords], [v("Value")],
                      [p("type", "Type", .option("linear"), options: gradientTypes),

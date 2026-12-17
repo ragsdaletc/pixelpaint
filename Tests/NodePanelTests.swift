@@ -64,6 +64,22 @@ final class NodePanelTests: XCTestCase {
         XCTAssertEqual(first.value, g.node(noise)?.value("scale"))
     }
 
+    func testExposedParamHiddenWhileTypeHidesIt() throws {
+        var g = NodeGraph.empty()
+        let noise = g.add(.noise, at: .zero)
+        let i = try XCTUnwrap(g.nodes.firstIndex { $0.id == noise })
+        g.nodes[i].params["type"] = .option("cells")
+        g.nodes[i].params["jitter"] = .float(0.25)
+        g = GraphEditing.toggleExposed(g, node: noise, param: "jitter")
+        XCTAssertEqual(ExposedParams.entries(g).map { $0.param }, ["jitter"])
+        g.nodes[i].params["type"] = .option("perlin")
+        XCTAssertTrue(ExposedParams.entries(g).isEmpty)
+        g.nodes[i].params["type"] = .option("cells")
+        let back = try XCTUnwrap(ExposedParams.entries(g).first)
+        XCTAssertEqual(back.param, "jitter")
+        XCTAssertEqual(back.value, .float(0.25))
+    }
+
     func testExposedEntriesSkipStaleKeys() {
         var g = NodeGraph.empty()
         let noise = g.add(.noise, at: .zero)
