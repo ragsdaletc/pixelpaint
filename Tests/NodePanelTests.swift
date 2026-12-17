@@ -92,6 +92,51 @@ final class NodePanelTests: XCTestCase {
         XCTAssertEqual(ExposedParams.parseKey(GraphEditing.exposedKey(node: noise, param: "scale"))?.param, "scale")
     }
 
+    // MARK: - Exposed parameters through groups
+
+    private func groupedNoise() throws -> (graph: NodeGraph, noise: UUID, group: UUID) {
+        var g = NodeGraph.empty()
+        let noise = g.add(.noise, at: .zero)
+        g = GraphEditing.toggleExposed(g, node: noise, param: "scale")
+        g = GraphEditing.setParam(g, node: noise, param: "scale", .float(7))
+        let r = try XCTUnwrap(GraphEditing.group([noise], in: g))
+        return (r.graph, noise, r.group)
+    }
+
+    func testExposedParamSurvivesGrouping() throws {
+        let (g, noise, group) = try groupedNoise()
+        let entries = ExposedParams.entries(g)
+        XCTAssertEqual(entries.count, 1)
+        let e = try XCTUnwrap(entries.first)
+        XCTAssertEqual(e.path, [group])
+        XCTAssertEqual(e.node, noise)
+        XCTAssertEqual(e.param, "scale")
+        XCTAssertEqual(e.value, .float(7))
+        XCTAssertTrue(e.label.hasPrefix("Group \u{203A} Noise"), e.label)
+        XCTAssertNotNil(ExposedParams.spec(for: e, in: g))
+    }
+
+    func testExposedParamEditsInnerNode() throws {
+        let (g, noise, group) = try groupedNoise()
+        let doc = PaintDocument()
+        doc.addNodeLayer(from: nil)
+        let layer = try XCTUnwrap(doc.activeMaterialObject.activeLayerID)
+        doc.setNodeGraph(g, layer: layer, changed: [], undoable: false)
+        doc.setExposedParam(layer: layer, path: [group], node: noise, param: "scale", .float(20), live: false)
+        let stored = try XCTUnwrap(doc.activeMaterialObject.layers.find(layer)?.nodeGraph)
+        XCTAssertEqual(stored.subgraph(at: [group])?.node(noise)?.value("scale"), .float(20))
+        XCTAssertEqual(ExposedParams.entries(stored).first?.value, .float(20))
+    }
+
+    func testExposedParamSurvivesUngroup() throws {
+        let (g, noise, group) = try groupedNoise()
+        let back = GraphEditing.ungroup(group, in: g)
+        let e = try XCTUnwrap(ExposedParams.entries(back).first)
+        XCTAssertEqual(e.path, [])
+        XCTAssertEqual(e.node, noise)
+        XCTAssertEqual(e.value, .float(7))
+    }
+
     // MARK: - Inspect a step
 
     func testInspectToggles() {
@@ -109,6 +154,44 @@ final class NodePanelTests: XCTestCase {
         XCTAssertEqual(doc.nodeInspect, NodeInspect(layer: layer, node: v))
         doc.closeNodeWorkspace()
         XCTAssertNil(doc.nodeInspect)
+    }
+
+    func testInspectToggleBySocket() {
+        let layer = UUID(), n = UUID()
+        let red = NodeInspect.toggled(nil, layer: layer, node: n, socket: "Color.r")
+        XCTAssertEqual(red, NodeInspect(layer: layer, node: n, socket: "Color.r"))
+        XCTAssertNil(NodeInspect.toggled(red, layer: layer, node: n, socket: "Color.r"))
+        XCTAssertEqual(NodeInspect.toggled(red, layer: layer, node: n, socket: "Alpha"),
+                       NodeInspect(layer: layer, node: n, socket: "Alpha"))
+        // The whole node is a different target from one of its pins.
+        XCTAssertEqual(NodeInspect.toggled(red, layer: layer, node: n, socket: nil),
+                       NodeInspect(layer: layer, node: n, socket: nil))
+    }
+
+    func testPinInspectSetsLayerPreviewSocket() throws {
+        let (doc, layer, v) = try docWithExposedValue()
+        doc.openNodeWorkspace(layer)
+        doc.toggleNodeInspect(layer: layer, node: v, socket: "Value")
+        XCTAssertEqual(doc.nodes.previewSocket(layer: layer), OutputRef(node: v, socket: "Value"))
+        // Whole-node inspect reads socket 0, which is always kept.
+        doc.toggleNodeInspect(layer: layer, node: v)
+        XCTAssertNil(doc.nodes.previewSocket(layer: layer))
+        doc.toggleNodeInspect(layer: layer, node: v, socket: "Value")
+        doc.closeNodeWorkspace()
+        XCTAssertNil(doc.nodes.previewSocket(layer: layer))
+    }
+
+    func testInspectTargetExists() {
+        var g = NodeGraph.empty()
+        let image = g.add(.image, at: .zero)
+        let layer = UUID()
+        let red = NodeInspect(layer: layer, node: image, socket: "Color.r")
+        XCTAssertFalse(NodeWorkspaceModel.inspectTargetExists(red, in: g))
+        g.splitPin(image, "Color", isInput: false)
+        XCTAssertTrue(NodeWorkspaceModel.inspectTargetExists(red, in: g))
+        XCTAssertTrue(NodeWorkspaceModel.inspectTargetExists(NodeInspect(layer: layer, node: image, socket: "Alpha"), in: g))
+        XCTAssertTrue(NodeWorkspaceModel.inspectTargetExists(NodeInspect(layer: layer, node: image), in: g))
+        XCTAssertFalse(NodeWorkspaceModel.inspectTargetExists(NodeInspect(layer: layer, node: UUID()), in: g))
     }
 
     // MARK: - Preview window placement
@@ -321,9 +404,11 @@ final class NodePanelTests: XCTestCase {
         let value = g.add(.value, at: .zero)
         let math = g.add(.math, at: SIMD2<Float>(200, 0))
         try g.connect(NodeLink(from: value, fromSocket: "Value", to: math, toSocket: "A"))
-        let node = try XCTUnwrap(g.node(math))
-        let names = NodeCard.editableInputs(node, graph: g).map { $0.name }
-        XCTAssertEqual(names, ["B", "Factor"])
+        var node = try XCTUnwrap(g.node(math))
+        // Factor only shows for lerp; the default op (add) doesn't use it.
+        XCTAssertEqual(NodeCard.editableInputs(node, graph: g).map { $0.name }, ["B"])
+        node.set("op", .option("lerp"))
+        XCTAssertEqual(NodeCard.editableInputs(node, graph: g).map { $0.name }, ["B", "Factor"])
     }
 
     func testTypedInVectorShowsZAxisParamsDoNot() throws {
@@ -331,5 +416,303 @@ final class NodePanelTests: XCTestCase {
         XCTAssertEqual(VectorControl.axisLabels(for: typed), ["X", "Y", "Z"])
         let offset = NodeKind.noise.spec.params.first { $0.name == "offset" }
         XCTAssertEqual(VectorControl.axisLabels(for: try XCTUnwrap(offset)), ["X", "Y"])
+    }
+
+    // MARK: - Groups in the workspace
+
+    /// A document with one node layer: Value -> Color ramp -> Output.Color, the ramp grouped
+    /// into G (renamed `groupName`), and a workspace model on it.
+    private func groupedRampWorkspace(groupName: String = "G") throws
+        -> (doc: PaintDocument, model: NodeWorkspaceModel, layer: UUID, group: UUID, ramp: UUID) {
+        let doc = PaintDocument()
+        doc.addNodeLayer(from: nil)
+        let layer = try XCTUnwrap(doc.activeMaterialObject.activeLayerID)
+        var g = try XCTUnwrap(doc.activeMaterialObject.layers.find(layer)?.nodeGraph)
+        let out = try XCTUnwrap(g.outputNode?.id)
+        let v = g.add(.value, at: SIMD2<Float>(-600, 0))
+        let ramp = g.add(.colorRamp, at: SIMD2<Float>(-300, 0))
+        try g.connect(NodeLink(from: v, fromSocket: "Value", to: ramp, toSocket: "Value"))
+        try g.connect(NodeLink(from: ramp, fromSocket: "Color", to: out, toSocket: "Color"))
+        let r = try XCTUnwrap(GraphEditing.group([ramp], in: g))
+        g = r.graph
+        let gi = try XCTUnwrap(g.nodes.firstIndex { $0.id == r.group })
+        g.nodes[gi].name = groupName
+        doc.setNodeGraph(g, layer: layer, changed: [], undoable: false)
+        doc.openNodeWorkspace(layer)
+        let model = NodeWorkspaceModel(doc: doc, layerID: layer)
+        return (doc, model, layer, r.group, ramp)
+    }
+
+    private func storedGraph(_ doc: PaintDocument, _ layer: UUID) -> NodeGraph? {
+        doc.activeMaterialObject.layers.find(layer)?.nodeGraph
+    }
+
+    func testOpenEditCloseWritesIntoRoot() throws {
+        let (doc, model, layer, group, ramp) = try groupedRampWorkspace()
+        let before = try XCTUnwrap(storedGraph(doc, layer))
+        model.open(group)
+        XCTAssertEqual(model.path, [group])
+        XCTAssertNotNil(model.graph.node(ramp))
+        let stops = [RampStop(position: 0, color: SIMD4<Float>(1, 0, 0, 1)),
+                     RampStop(position: 1, color: SIMD4<Float>(0, 0, 1, 1))]
+        model.setParam(ramp, "ramp", .ramp(stops), record: true)
+        model.goUp(toDepth: 0)
+        XCTAssertEqual(model.path, [])
+        XCTAssertEqual(model.graph, model.root)
+        let stored = try XCTUnwrap(storedGraph(doc, layer))
+        XCTAssertEqual(stored.subgraph(at: [group])?.node(ramp)?.value("ramp"), .ramp(stops))
+        XCTAssertEqual(model.root, stored)
+        model.undo()
+        XCTAssertEqual(storedGraph(doc, layer), before)
+        doc.closeNodeWorkspace()
+    }
+
+    func testUndoPastGroupCreationPopsPath() throws {
+        let doc = PaintDocument()
+        doc.addNodeLayer(from: nil)
+        let layer = try XCTUnwrap(doc.activeMaterialObject.activeLayerID)
+        var g = try XCTUnwrap(storedGraph(doc, layer))
+        let a = g.add(.value, at: SIMD2<Float>(-600, 0))
+        let b = g.add(.colorRamp, at: SIMD2<Float>(-300, 0))
+        try g.connect(NodeLink(from: a, fromSocket: "Value", to: b, toSocket: "Value"))
+        doc.setNodeGraph(g, layer: layer, changed: [], undoable: false)
+        doc.openNodeWorkspace(layer)
+        let model = NodeWorkspaceModel(doc: doc, layerID: layer)
+        let group = try XCTUnwrap(model.group([a, b]))
+        XCTAssertEqual(model.graph.node(group)?.kind, .group)
+        model.open(group)
+        XCTAssertEqual(model.path, [group])
+        model.undo()
+        XCTAssertEqual(model.path, [])
+        XCTAssertEqual(model.graph, model.root)
+        XCTAssertNil(model.graph.node(group))
+        XCTAssertNotNil(model.graph.node(a))
+        doc.closeNodeWorkspace()
+    }
+
+    func testBreadcrumbNames() throws {
+        let (doc, model, _, inner, _) = try groupedRampWorkspace()
+        let outer = try XCTUnwrap(model.group([inner]))
+        model.renameGroup(outer, "H")
+        model.open(outer)
+        model.open(inner)
+        XCTAssertEqual(model.path, [outer, inner])
+        XCTAssertEqual(model.breadcrumb.map { $0.title }, [model.layerName, "H", "G"])
+        XCTAssertEqual(model.breadcrumb.map { $0.depth }, [0, 1, 2])
+        model.goUp(toDepth: 1)
+        XCTAssertEqual(model.path, [outer])
+        XCTAssertEqual(model.breadcrumb.map { $0.title }, [model.layerName, "H"])
+        doc.closeNodeWorkspace()
+    }
+
+    func testAddPinInsideGroupShowsOnGroupNode() throws {
+        let (doc, model, layer, group, _) = try groupedRampWorkspace()
+        model.open(group)
+        model.addPin(isInput: true, name: "Tint", type: .color)
+        let node = try XCTUnwrap(model.root.node(group))
+        XCTAssertEqual(node.spec.inputs.first { $0.name == "Tint" }?.type, .color)
+        XCTAssertEqual(storedGraph(doc, layer)?.node(group)?.spec.inputs.first { $0.name == "Tint" }?.type, .color)
+        // The level shown is the group's inner graph, with the pin on Group inputs.
+        XCTAssertTrue(model.graph.nodes.contains { $0.kind == .groupInputs && $0.pins.contains { $0.name == "Tint" } })
+        doc.closeNodeWorkspace()
+    }
+
+    func testGroupThumbnailComesFromNodeFeedingFirstOutput() throws {
+        let (doc, model, _, group, ramp) = try groupedRampWorkspace()
+        let node = try XCTUnwrap(model.root.node(group))
+        let source = NodeWorkspaceModel.groupSource(node, flat: group, in: model.root.expandedForEvaluation())
+        XCTAssertEqual(source, UUID.flat(ramp, group: group))
+        doc.closeNodeWorkspace()
+    }
+
+    // MARK: - Box selection
+
+    /// A workspace on a node layer with two Value nodes (and Output), at scale 1, offset 0.
+    private func twoNodeWorkspace() throws -> (PaintDocument, NodeWorkspaceModel, UUID, UUID, UUID) {
+        let doc = PaintDocument()
+        doc.addNodeLayer(from: nil)
+        let layer = try XCTUnwrap(doc.activeMaterialObject.activeLayerID)
+        var g = try XCTUnwrap(storedGraph(doc, layer))
+        let a = g.add(.value, at: SIMD2<Float>(-600, 0))
+        let b = g.add(.value, at: SIMD2<Float>(-300, 0))
+        doc.setNodeGraph(g, layer: layer, changed: [], undoable: false)
+        doc.openNodeWorkspace(layer)
+        let model = NodeWorkspaceModel(doc: doc, layerID: layer)
+        model.transform = CanvasTransform()
+        return (doc, model, layer, a, b)
+    }
+
+    func testMoveSelectionIsOneUndoStep() throws {
+        let (doc, model, _, a, b) = try twoNodeWorkspace()
+        let out = try XCTUnwrap(model.graph.outputNode)
+        let before = model.root
+        let pa = try XCTUnwrap(model.graph.node(a)).position
+        let pb = try XCTUnwrap(model.graph.node(b)).position
+        model.boxSelection = [a, b]
+        let start = model.transform.toScreen(CGPoint(x: CGFloat(pa.x) + 20, y: CGFloat(pa.y) + 10))
+        let end = CGPoint(x: start.x + 50, y: start.y + 30)
+        model.dragBegan(at: start, isPencil: false)
+        model.dragChanged(to: CGPoint(x: start.x + 20, y: start.y + 10), translation: CGSize(width: 20, height: 10))
+        // Both move while dragging, before anything is applied.
+        XCTAssertEqual(model.canvas.movingSelection?.ids, [a, b])
+        model.dragChanged(to: end, translation: CGSize(width: 50, height: 30))
+        model.dragEnded(at: end)
+        XCTAssertNil(model.canvas.movingSelection)
+        XCTAssertEqual(model.graph.node(a)?.position, pa + SIMD2<Float>(50, 30))
+        XCTAssertEqual(model.graph.node(b)?.position, pb + SIMD2<Float>(50, 30))
+        XCTAssertEqual(model.graph.node(out.id)?.position, out.position)
+        XCTAssertEqual(model.boxSelection, [a, b])
+        model.undo()
+        XCTAssertEqual(model.root, before)
+        XCTAssertEqual(model.graph.node(a)?.position, pa)
+        XCTAssertEqual(model.graph.node(b)?.position, pb)
+        doc.closeNodeWorkspace()
+    }
+
+    func testPencilDragOnEmptyCanvasBoxSelectsFingerPans() throws {
+        let (doc, model, _, a, b) = try twoNodeWorkspace()
+        let ra = try XCTUnwrap(model.graph.node(a)).position
+        // From above-left of a to the middle of b: touches a and b, not Output.
+        let start = model.transform.toScreen(CGPoint(x: CGFloat(ra.x) - 40, y: CGFloat(ra.y) - 40))
+        let rb = try XCTUnwrap(model.graph.node(b)).position
+        let end = model.transform.toScreen(CGPoint(x: CGFloat(rb.x) + 40, y: CGFloat(rb.y) + 40))
+        model.dragBegan(at: start, isPencil: true)
+        model.dragChanged(to: end, translation: CGSize(width: end.x - start.x, height: end.y - start.y))
+        XCTAssertNotNil(model.canvas.box)
+        model.dragEnded(at: end)
+        XCTAssertNil(model.canvas.box)
+        XCTAssertEqual(model.boxSelection, [a, b])
+        // A finger drag on empty canvas pans and keeps the selection.
+        let offset = model.transform.offset
+        model.dragBegan(at: start, isPencil: false)
+        model.dragChanged(to: CGPoint(x: start.x + 15, y: start.y), translation: CGSize(width: 15, height: 0))
+        model.dragEnded(at: CGPoint(x: start.x + 15, y: start.y))
+        XCTAssertEqual(model.transform.offset.x, offset.x + 15)
+        XCTAssertEqual(model.boxSelection, [a, b])
+        // Tapping empty canvas clears it.
+        model.tap(at: start)
+        XCTAssertTrue(model.boxSelection.isEmpty)
+        doc.closeNodeWorkspace()
+    }
+
+    func testSelectionBarActions() throws {
+        let (doc, model, _, a, b) = try twoNodeWorkspace()
+        let count = model.graph.nodes.count
+        model.boxSelection = [a, b]
+        model.duplicateBoxSelection()
+        XCTAssertEqual(model.graph.nodes.count, count + 2)
+        XCTAssertEqual(model.boxSelection.count, 2)
+        XCTAssertTrue(model.boxSelection.isDisjoint(with: [a, b]))
+        model.deleteBoxSelection()
+        XCTAssertEqual(model.graph.nodes.count, count)
+        XCTAssertTrue(model.boxSelection.isEmpty)
+        model.boxSelection = [a, b]
+        model.groupBoxSelection()
+        XCTAssertTrue(model.boxSelection.isEmpty)
+        let group = try XCTUnwrap(model.selection)
+        XCTAssertEqual(model.graph.node(group)?.kind, .group)
+        doc.closeNodeWorkspace()
+    }
+
+    // MARK: - Add-node wheel
+
+    private func wheelKinds(_ slice: WheelSlice, hasOutput: Bool = true, wire: WireDrop? = nil) -> [NodeKind] {
+        NodeWheel.items(slice, hasOutput: hasOutput, blocked: [], custom: [], wire: wire).compactMap {
+            if case .kind(let k) = $0 { return k }
+            return nil
+        }
+    }
+
+    func testWheelSlicesAndTitles() {
+        XCTAssertEqual(WheelSlice.allCases.map(\.title), ["Inputs", "Generators", "Math", "Adjust", "My nodes"])
+    }
+
+    func testWheelItemsMatchCategories() {
+        XCTAssertEqual(wheelKinds(.generators).count, 8)
+        XCTAssertEqual(wheelKinds(.math).count, 4)
+        XCTAssertEqual(wheelKinds(.adjust).count, 13)
+        let all = WheelSlice.allCases.flatMap { wheelKinds($0, hasOutput: false) }
+        XCTAssertEqual(Set(all), Set(NodeKind.allCases.filter { $0.spec.listed }))
+        for hidden in [NodeKind.splitColor, .combineColor, .splitVector, .combineVector, .group, .groupInputs, .groupOutputs] {
+            XCTAssertFalse(all.contains(hidden), "\(hidden)")
+        }
+    }
+
+    func testWheelHidesOutputWhenPresent() {
+        XCTAssertFalse(wheelKinds(.inputs, hasOutput: true).contains(.output))
+        XCTAssertEqual(wheelKinds(.inputs, hasOutput: false).last, .output)
+    }
+
+    func testWheelMyNodesListsCustomNodesByName() {
+        let node = NodeGraph.empty().nodes[0]
+        let custom = ["b", "A"].map { CustomNode(id: UUID(), name: $0, node: node, images: [:]) }
+        let items = NodeWheel.items(.myNodes, hasOutput: true, blocked: [], custom: custom, wire: nil)
+        XCTAssertEqual(items.map(\.title), ["A", "b"])
+    }
+
+    func testWireDropFiltersToCompatible() {
+        let wire = WireDrop(source: SocketRef(node: UUID(), socket: "Color", isInput: false), type: .color)
+        let kinds = wheelKinds(.inputs, wire: wire)
+        for k in [NodeKind.uv, .position, .value, .color] {
+            XCTAssertFalse(kinds.contains(k), "\(k)")
+        }
+        XCTAssertTrue(wheelKinds(.adjust, wire: wire).contains(.colorRamp))
+    }
+
+    func testAddFromWireConnects() throws {
+        let doc = PaintDocument()
+        doc.addNodeLayer(from: nil)
+        let layer = try XCTUnwrap(doc.activeMaterialObject.activeLayerID)
+        var g = try XCTUnwrap(doc.activeMaterialObject.layers.find(layer)?.nodeGraph)
+        let noise = g.add(.noise, at: .zero)
+        doc.setNodeGraph(g, layer: layer, changed: [noise], undoable: false)
+        let model = NodeWorkspaceModel(doc: doc, layerID: layer)
+        let source = SocketRef(node: noise, socket: "Value", isInput: false)
+        let type = try XCTUnwrap(NodeGeometry.socketType(source, in: model.graph))
+        model.add(.kind(.colorRamp), at: CGPoint(x: 300, y: 0), wire: WireDrop(source: source, type: type))
+        let ramp = try XCTUnwrap(model.graph.nodes.first { $0.kind == .colorRamp })
+        let l = try XCTUnwrap(model.graph.link(into: ramp.id, socket: "Value"))
+        XCTAssertEqual(l.from, noise)
+        XCTAssertEqual(l.fromSocket, "Value")
+        model.undo()
+        XCTAssertFalse(model.graph.nodes.contains { $0.kind == .colorRamp })
+        XCTAssertTrue(model.graph.links.isEmpty || !model.graph.links.contains { $0.from == noise })
+    }
+
+    // MARK: - Final fixes
+
+    func testCustomNodeFromWheelInsideGroupKeepsImagesInRoot() throws {
+        let (doc, model, _, group, _) = try groupedRampWorkspace()
+        model.open(group)
+        let key = UUID()
+        let inner = try XCTUnwrap(model.root.node(group))
+        let c = CustomNode(id: UUID(), name: "Mine", node: inner, images: [key: Data([1, 2, 3])])
+        let path = model.path
+        let before = model.root
+        model.add(.custom(c), at: .zero, wire: nil)
+        XCTAssertNotNil(model.root.images[key])
+        XCTAssertTrue(try XCTUnwrap(model.root.subgraph(at: path)).images.isEmpty)
+        model.undo()
+        XCTAssertNil(model.root.images[key])
+        XCTAssertEqual(model.root, before)
+        doc.closeNodeWorkspace()
+    }
+
+    func testWheelClosesWhenLevelChanges() throws {
+        let (doc, model, _, group, _) = try groupedRampWorkspace()
+        model.open(group)
+        model.openWheel(screen: .zero, graph: .zero)
+        XCTAssertNotNil(model.wheel)
+        model.goUp(toDepth: 0)
+        XCTAssertNil(model.wheel)
+        doc.closeNodeWorkspace()
+    }
+
+    func testOpeningWheelClearsBoxSelection() throws {
+        let (doc, model, _, _, ramp) = try groupedRampWorkspace()
+        model.boxSelection = [ramp]
+        model.openWheel(screen: .zero, graph: .zero)
+        XCTAssertTrue(model.boxSelection.isEmpty)
+        doc.closeNodeWorkspace()
     }
 }

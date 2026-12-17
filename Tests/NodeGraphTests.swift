@@ -88,7 +88,7 @@ final class NodeGraphTests: XCTestCase {
         }
         XCTAssertEqual(NodeKind.output.spec.inputs.map(\.name),
                        ["Color", "Roughness", "Metal", "Opacity", "Height", "Emissive", "AO", "Mask"])
-        XCTAssertEqual(NodeKind.allCases.count, 42)
+        XCTAssertEqual(NodeKind.allCases.count, 45)
     }
 
     func testOptionParamDefaultsAreListed() {
@@ -336,18 +336,6 @@ final class NodeGraphTests: XCTestCase {
         XCTAssertNil(RampEditing.insert(at: 0.5, into: full))
     }
 
-    func testLibraryFiltersByCategoryAndQuery() {
-        XCTAssertEqual(NodeLibrary.kinds(in: .output, matching: "", hasOutput: true), [])
-        XCTAssertEqual(NodeLibrary.kinds(in: .output, matching: "", hasOutput: false), [.output])
-        XCTAssertEqual(NodeLibrary.kinds(in: .generators, matching: "GRAD", hasOutput: true),
-                       [.gradient])
-        XCTAssertTrue(NodeLibrary.kinds(in: .math, matching: "noise", hasOutput: true).isEmpty)
-        let all = NodeCategory.allCases.flatMap { NodeLibrary.kinds(in: $0, matching: "", hasOutput: false) }
-        XCTAssertEqual(Set(all), Set(NodeKind.allCases.filter { $0.spec.listed }))
-        for hidden in [NodeKind.splitColor, .combineColor, .splitVector, .combineVector] {
-            XCTAssertFalse(all.contains(hidden), "\(hidden)")
-        }
-    }
 
     // MARK: - Workspace fix round 1
 
@@ -397,6 +385,10 @@ final class NodeGraphTests: XCTestCase {
         XCTAssertNotNil(model.canvas.liveWire)
         model.dragEnded(at: CGPoint(x: -1000, y: -1000))
         XCTAssertNil(model.canvas.liveWire)
+        // The wire-drop wheel opens; dismissing it leaves the wire removed.
+        XCTAssertNotNil(model.wheel)
+        model.dismissWheel()
+        XCTAssertNil(model.wheel)
         XCTAssertNil(model.graph.link(into: out.id, socket: "Height"))
         XCTAssertNil(doc.activeMaterialObject.layers.find(id)?.nodeGraph?.link(into: out.id, socket: "Height"))
         model.undo()
@@ -556,5 +548,69 @@ final class NodeGraphTests: XCTestCase {
         g.links.append(link(v, "Value", out, "Color.r"))
         XCTAssertEqual(g.evaluationOrder(), [v, out])
         XCTAssertEqual(g.fullEvaluationOrder(), [v, out])
+    }
+
+    // MARK: - Groups
+
+    private func woodGroup() -> GraphNode {
+        var inner = NodeGraph(nodes: [], links: [], images: [:])
+        var gi = GraphNode(id: UUID(), kind: .groupInputs, position: .zero, params: [:], exposed: [])
+        gi.pins = [GroupPin(name: "Coords", type: .vector, defaultValue: .zero, editable: false),
+                   GroupPin(name: "Scale", type: .value, defaultValue: SIMD4<Float>(4, 4, 4, 1), editable: true)]
+        var go = GraphNode(id: UUID(), kind: .groupOutputs, position: .zero, params: [:], exposed: [])
+        go.pins = [GroupPin(name: "Color", type: .color, defaultValue: SIMD4<Float>(0, 0, 0, 1), editable: false)]
+        inner.nodes = [gi, go]
+        return GraphNode.makeGroup(name: "Wood", subgraph: inner, at: .zero)
+    }
+
+    func testGroupSpecComesFromInnerPins() {
+        let g = woodGroup()
+        XCTAssertEqual(g.spec.label, "Wood")
+        XCTAssertEqual(g.spec.inputs.map(\.name), ["Coords", "Scale"])
+        XCTAssertEqual(g.spec.outputs.map(\.name), ["Color"])
+        XCTAssertFalse(NodeGeometry.hasThumbnail(.groupInputs))
+        XCTAssertFalse(NodeGeometry.hasThumbnail(.groupOutputs))
+    }
+
+    func testGroupTypedInValueUsesPinDefault() {
+        var g = woodGroup()
+        XCTAssertEqual(g.inputDefault("Scale"), SIMD4<Float>(4, 4, 4, 1))
+        g.set("in:Scale", .float(9))
+        XCTAssertEqual(g.value("in:Scale"), .float(9))
+    }
+
+    func testGroupRoundTripsThroughJSON() throws {
+        var outer = woodGroup()
+        var inner = outer.subgraph!
+        inner.nodes.append(GraphNode.makeGroup(name: "Deep", subgraph: NodeGraph.empty(), at: .zero))
+        outer.subgraph = inner
+        let graph = NodeGraph(nodes: [outer], links: [], images: [:])
+        let data = try JSONEncoder().encode(graph)
+        let back = try JSONDecoder().decode(NodeGraph.self, from: data)
+        XCTAssertEqual(back, graph)
+        XCTAssertEqual(back.nodes[0].name, "Wood")
+        XCTAssertEqual(back.nodes[0].subgraph?.nodes[0].pins.map(\.name), ["Coords", "Scale"])
+    }
+
+    func testOldNodeJSONWithoutGroupFieldsDecodes() throws {
+        let n = GraphNode(id: UUID(), kind: .noise, position: .zero, params: [:], exposed: [])
+        let data = try JSONEncoder().encode(n)
+        let obj = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        XCTAssertNil(obj["name"]); XCTAssertNil(obj["pins"]); XCTAssertNil(obj["subgraph"])
+        let back = try JSONDecoder().decode(GraphNode.self, from: data)
+        XCTAssertNil(back.name)
+        XCTAssertTrue(back.pins.isEmpty)
+        XCTAssertNil(back.subgraph)
+    }
+
+    func testConnectToGroupPin() throws {
+        var g = NodeGraph.empty()
+        let noise = g.add(.noise, at: .zero)
+        let grp = woodGroup()
+        g.nodes.append(grp)
+        try g.connect(link(noise, "Value", grp.id, "Scale"))
+        XCTAssertThrowsError(try g.connect(link(noise, "Value", grp.id, "Nope"))) {
+            XCTAssertEqual($0 as? NodeGraphError, .unknownSocket)
+        }
     }
 }

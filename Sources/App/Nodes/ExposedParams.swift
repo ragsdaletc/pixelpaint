@@ -5,13 +5,15 @@ import SwiftUI
 /// Keys are "<node UUID>/<param name>" and live in each node's `exposed` set.
 enum ExposedParams {
     struct Entry: Identifiable, Equatable {
+        /// The group nodes from the root down to the level the node lives in (empty at the root).
+        let path: [UUID]
         let key: String
         let node: UUID
         let param: String
         /// "<node label> · <param label>".
         let label: String
         let value: NodeValue
-        var id: String { key }
+        var id: String { (path.map(\.uuidString) + ["|" + key]).joined(separator: "/") }
     }
 
     /// The node id and parameter name in a key, or nil if it isn't one.
@@ -27,26 +29,45 @@ enum ExposedParams {
     /// exists, params hidden by their node's type, and inputs that are wired, not editable or
     /// not currently visible.
     static func entries(_ graph: NodeGraph) -> [Entry] {
+        entries(graph, path: [], prefix: "")
+    }
+
+    /// Entries of the level at `path`, then (for each group, in graph order) its inner levels.
+    /// Labels get "<group name> › " for each enclosing group.
+    private static func entries(_ graph: NodeGraph, path: [UUID], prefix: String) -> [Entry] {
         var out: [Entry] = []
-        for node in graph.nodes where !node.exposed.isEmpty {
-            let spec = node.kind.spec
+        for node in graph.nodes {
+            if !node.exposed.isEmpty {
+                out += levelEntries(node, in: graph, path: path, prefix: prefix)
+            }
+            if node.kind == .group, let sub = node.subgraph {
+                out += entries(sub, path: path + [node.id], prefix: prefix + node.spec.label + " \u{203A} ")
+            }
+        }
+        return out
+    }
+
+    private static func levelEntries(_ node: GraphNode, in graph: NodeGraph, path: [UUID], prefix: String) -> [Entry] {
+        var out: [Entry] = []
+        let spec = node.spec
+        do {
             for p in spec.params where p.isVisible(in: node) {
                 let key = GraphEditing.exposedKey(node: node.id, param: p.name)
                 guard node.exposed.contains(key) else { continue }
-                out.append(Entry(key: key, node: node.id, param: p.name,
-                                 label: spec.label + " \u{00B7} " + p.label, value: node.value(p.name)))
+                out.append(Entry(path: path, key: key, node: node.id, param: p.name,
+                                 label: prefix + spec.label + " \u{00B7} " + p.label, value: node.value(p.name)))
             }
-            let prefix = node.id.uuidString + "/in:"
-            let names = node.exposed.filter { $0.hasPrefix(prefix) }
-                .map { String($0.dropFirst(prefix.count)) }
+            let inPrefix = node.id.uuidString + "/in:"
+            let names = node.exposed.filter { $0.hasPrefix(inPrefix) }
+                .map { String($0.dropFirst(inPrefix.count)) }
                 .sorted { a, b in
                     let ia = inputIndex(a, spec), ib = inputIndex(b, spec)
                     return ia != ib ? ia < ib : a < b
                 }
             for socket in names where isEditableInput(socket, of: node, in: graph) {
-                out.append(Entry(key: GraphEditing.exposedKey(node: node.id, param: "in:" + socket),
+                out.append(Entry(path: path, key: GraphEditing.exposedKey(node: node.id, param: "in:" + socket),
                                  node: node.id, param: "in:" + socket,
-                                 label: spec.label + " \u{00B7} " + socket, value: node.value("in:" + socket)))
+                                 label: prefix + spec.label + " \u{00B7} " + socket, value: node.value("in:" + socket)))
             }
         }
         return out
@@ -73,10 +94,10 @@ enum ExposedParams {
     /// The entry's parameter spec with the combined label (so the shared controls show it).
     /// Typed-in inputs get a synthesized spec: no range, no clamping.
     static func spec(for entry: Entry, in graph: NodeGraph) -> ParamSpec? {
-        guard let node = graph.node(entry.node) else { return nil }
+        guard let node = graph.subgraph(at: entry.path)?.node(entry.node) else { return nil }
         if entry.param.hasPrefix("in:") {
             let socket = String(entry.param.dropFirst(3))
-            guard let pin = node.kind.spec.inputs.first(where: { $0.name == pinName(socket) }) else { return nil }
+            guard let pin = node.spec.inputs.first(where: { $0.name == pinName(socket) }) else { return nil }
             let def: NodeValue
             if socket != pin.name {
                 var bare = node
@@ -93,7 +114,7 @@ enum ExposedParams {
             return ParamSpec(name: entry.param, label: entry.label, defaultValue: def,
                              range: nil, options: [], clamp: false)
         }
-        guard let p = node.kind.spec.params.first(where: { $0.name == entry.param }) else { return nil }
+        guard let p = node.spec.params.first(where: { $0.name == entry.param }) else { return nil }
         return ParamSpec(name: p.name, label: entry.label, defaultValue: p.defaultValue,
                          range: p.range, options: p.options, clamp: p.clamp)
     }
@@ -133,7 +154,7 @@ struct ExposedParamsView: View {
         switch spec.defaultValue {
         case .float:
             FloatControl(spec: spec, value: NodeCard.float(v), actions: act,
-                         integer: graph.node(e.node).map { NodeCard.isInteger($0, param: e.param) } ?? false)
+                         integer: graph.subgraph(at: e.path)?.node(e.node).map { NodeCard.isInteger($0, param: e.param) } ?? false)
         case .int:
             IntControl(spec: spec, value: NodeCard.int(v), actions: act)
         case .bool:

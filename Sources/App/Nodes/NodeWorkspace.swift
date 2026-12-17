@@ -10,39 +10,67 @@ final class CanvasState: ObservableObject {
     @Published var liveWire: (source: SocketRef, end: CGPoint)?
     /// The node being dragged and where it is now (the graph changes on drop).
     @Published var movingNode: (id: UUID, position: SIMD2<Float>)?
+    /// The box-selected nodes being dragged and how far they have moved (graph points).
+    @Published var movingSelection: (ids: Set<UUID>, delta: SIMD2<Float>)?
+    /// The Pencil selection box while it is being drawn (screen points).
+    @Published var box: CGRect?
     @Published var thumbnails: [UUID: CGImage] = [:]
-    /// The node whose result the preview shows (inspect a step).
-    @Published var inspected: UUID?
+    /// The node or output pin whose result the preview shows (inspect a step; flat node id).
+    @Published var inspected: NodeInspect?
 }
 
-/// The Split / Combine menu of a long-pressed pin; `point` is in canvas screen points.
+/// The Split / Combine / Preview menu of a long-pressed pin; `point` is in canvas screen points.
 struct PinMenu: Identifiable {
     let id = UUID()
     let node: UUID
+    /// The whole pin (the parent of a component).
     let pin: String
+    /// The pressed socket: `pin`, or a component ("Color.r").
+    let socket: String
     let isInput: Bool
+    /// Split or Combine is offered (vector and color pins and their components).
+    let showsSplit: Bool
+    /// Split (whole pin) rather than Combine (a component).
     let canSplit: Bool
+    /// Preview is offered (outputs).
+    let canPreview: Bool
     let point: CGPoint
 }
 
 /// State of one open node workspace: the graph being edited, its own undo history and the
 /// selection. Edits go straight to the layer (`setNodeGraph(undoable: false)`) so the
 /// result stays live; the painter gets one undo step when the workspace closes.
+/// One level is shown at a time: the root graph, or the inner graph of the group at `path`.
 final class NodeWorkspaceModel: ObservableObject {
     let layerID: UUID
     let canvas = CanvasState()
     private weak var doc: PaintDocument?
 
+    /// The whole graph, as the layer stores it.
+    @Published private(set) var root: NodeGraph
+    /// The groups opened to reach the level shown (outermost first); empty is the root.
+    @Published private(set) var path: [UUID] = []
+    /// The level shown and edited: always `root.subgraph(at: path)` (apart from a wire
+    /// being detached, which only becomes part of `root` when it is dropped).
     @Published private(set) var graph: NodeGraph
+    /// Snapshots of `root`.
     @Published private(set) var history = GraphHistory()
     @Published var selection: UUID?
+    /// Nodes picked with a Pencil box (the selection bar acts on them; the node card hides).
+    @Published var boxSelection: Set<UUID> = []
     /// The node whose Duplicate / Delete menu is showing, and where (screen points).
     @Published var menu: (node: UUID, at: CGPoint)?
     /// The pin whose Split / Combine menu is showing.
     @Published var pinMenu: PinMenu?
+    /// The add-node wheel, while open.
+    @Published var wheel: WheelState?
 
     private enum Drag {
         case node(UUID, grab: CGPoint)
+        /// A box-selected node dragging the whole selection; `start` is where it was.
+        case selection(UUID, grab: CGPoint, start: SIMD2<Float>)
+        /// A Pencil selection box from `start` (screen points).
+        case box(start: CGPoint)
         case wire(SocketRef)
         case canvas(start: CGPoint)
     }
@@ -50,6 +78,8 @@ final class NodeWorkspaceModel: ObservableObject {
     private var pinchBase: CanvasTransform?
     private var pendingCommit: DispatchWorkItem?
     private var fitted = false
+    /// The canvas size last fitted to (opening a group fits its level).
+    private var canvasSize: CGSize = .zero
 
     init(doc: PaintDocument, layerID: UUID) {
         self.doc = doc
@@ -58,6 +88,7 @@ final class NodeWorkspaceModel: ObservableObject {
         for m in doc.materials {
             if let found = m.layers.find(layerID)?.nodeGraph { g = found }
         }
+        root = g
         graph = g
         history.record(g)
     }
@@ -79,7 +110,10 @@ final class NodeWorkspaceModel: ObservableObject {
     /// (orange outline).
     var unresolved: Set<UUID> {
         guard let m = material else { return [] }
-        return Set(NodeDependencies.unresolvedInputs(graph, in: m.layers, layer: layerID))
+        // Images live in the root graph, whatever level is shown.
+        var level = graph
+        level.images = root.images
+        return Set(NodeDependencies.unresolvedInputs(level, in: m.layers, layer: layerID))
     }
 
     /// Node kinds that can't be added: Everything below when a layer below reads this one.
@@ -117,11 +151,19 @@ final class NodeWorkspaceModel: ObservableObject {
 
     // MARK: Editing
 
-    /// Shows the graph, re-evaluates `changed` (plus whatever the evaluator finds changed),
-    /// and, with `record`, makes it a workspace undo step.
-    func apply(_ g: NodeGraph, changed: Set<UUID>, record: Bool = true) {
-        graph = g
-        doc?.setNodeGraph(g, layer: layerID, changed: changed, undoable: false)
+    /// Shows `level` as the graph at `path`, writes it into `root` and the layer, re-evaluates
+    /// `changed` (ids at this level; plus whatever the evaluator finds changed), and, with
+    /// `record`, makes it a workspace undo step.
+    func apply(_ level: NodeGraph, changed: Set<UUID>, record: Bool = true) {
+        applyRoot(root.updatingSubgraph(at: path) { $0 = level }, changed: changed, record: record)
+    }
+
+    /// Like `apply`, for an edit made on the whole root graph (group pins, images).
+    private func applyRoot(_ newRoot: NodeGraph, changed: Set<UUID>, record: Bool = true) {
+        root = newRoot
+        graph = newRoot.subgraph(at: path) ?? newRoot
+        let flat = Set(changed.map { NodeGraph.flatID($0, path: path) })
+        doc?.setNodeGraph(newRoot, layer: layerID, changed: flat, undoable: false)
         if record { commit() }
     }
 
@@ -129,7 +171,7 @@ final class NodeWorkspaceModel: ObservableObject {
     func commit() {
         pendingCommit?.cancel()
         pendingCommit = nil
-        history.record(graph)
+        history.record(root)
     }
 
     /// Records shortly after the last call (color wells change continuously, with no end).
@@ -151,10 +193,10 @@ final class NodeWorkspaceModel: ObservableObject {
             return
         }
         let id = UUID()
-        var g = graph
-        g.images[id] = png
-        g = GraphEditing.setParam(g, node: node, param: name, .image(id))
-        apply(GraphEditing.pruneImages(g), changed: [node])
+        // Images live in the root graph, whatever level the Image node is at.
+        var r = root.updatingSubgraph(at: path) { $0 = GraphEditing.setParam($0, node: node, param: name, .image(id)) }
+        r.images[id] = png
+        applyRoot(GraphEditing.pruneImages(r), changed: [node])
     }
 
     func toggleExposed(_ node: UUID, _ name: String) {
@@ -163,27 +205,219 @@ final class NodeWorkspaceModel: ObservableObject {
 
     /// Adds a node with its top-left at `point` (graph points) and selects it.
     func add(_ kind: NodeKind, at point: CGPoint) {
-        if blockedKinds.contains(kind) {
+        add(.kind(kind), at: point, wire: nil)
+    }
+
+    /// Adds a wheel item (a custom node as an independent copy). With a dropped wire, links it
+    /// to the new node's first compatible socket in the same undo step.
+    func add(_ item: WheelItem, at point: CGPoint, wire: WireDrop?) {
+        if case .kind(let kind) = item, blockedKinds.contains(kind) {
             flash(GraphEditing.loopMessage)
             return
         }
         var g = graph
-        let id = g.add(kind, at: SIMD2<Float>(Float(point.x), Float(point.y)))
-        apply(g, changed: [id])
+        let at = SIMD2<Float>(Float(point.x), Float(point.y))
+        let id: UUID
+        var customImages: [UUID: Data] = [:]
+        switch item {
+        case .kind(let kind):
+            id = g.add(kind, at: at)
+        case .custom(let c):
+            // Images live in the root graph only, so the level gets the node without them.
+            var lvl = g
+            lvl.images = [:]
+            let r = lvl.inserting(c, at: at)
+            g = r.graph
+            g.images = graph.images
+            id = r.id
+            customImages = c.images
+        }
+        if let wire, let node = g.node(id) {
+            if wire.source.isInput {
+                if let out = GraphEditing.firstCompatibleOutput(of: node, for: wire.type) {
+                    var linked = g
+                    if (try? linked.connect(NodeLink(from: id, fromSocket: out,
+                                                     to: wire.source.node, toSocket: wire.source.socket))) != nil {
+                        g = linked
+                    }
+                }
+            } else if let input = GraphEditing.firstCompatibleInput(of: node, for: wire.type),
+                      case .connected(let linked) = GraphEditing.connect(
+                        from: wire.source, to: SocketRef(node: id, socket: input, isInput: true), in: g) {
+                g = linked
+            }
+        }
+        var newRoot = root.updatingSubgraph(at: path) { $0 = g }
+        for (k, v) in customImages where newRoot.images[k] == nil { newRoot.images[k] = v }
+        applyRoot(newRoot, changed: [id])
         selection = id
     }
 
+    /// Opens the add-node wheel (`screen` in canvas points, `graph` where the node goes).
+    func openWheel(screen: CGPoint, graph point: CGPoint, wire: WireDrop? = nil) {
+        menu = nil
+        pinMenu = nil
+        boxSelection = []
+        wheel = WheelState(screen: screen, graph: point, wire: wire)
+    }
+
+    /// Closes the wheel; a dropped wire stays removed (as a drop on nothing always did).
+    func dismissWheel() {
+        wheel = nil
+        if graph != root.subgraph(at: path) { apply(graph, changed: []) }
+    }
+
+    /// Group inputs / Group outputs stand for the open group's pins: never copied or removed.
+    private func isPinNode(_ id: UUID) -> Bool {
+        let k = graph.node(id)?.kind
+        return k == .groupInputs || k == .groupOutputs
+    }
+
     func duplicate(_ id: UUID) {
-        guard let d = GraphEditing.duplicate(id, in: graph) else { return }
+        guard !isPinNode(id), let d = GraphEditing.duplicate(id, in: graph) else { return }
         apply(d.graph, changed: [d.id])
         selection = d.id
     }
 
     func delete(_ ids: Set<UUID>) {
-        let g = GraphEditing.delete(ids, in: graph)
+        let g = GraphEditing.delete(ids.filter { !isPinNode($0) }, in: graph)
         guard g != graph else { return }
+        // Images live in the root: drop the ones nothing uses any more.
+        applyRoot(GraphEditing.pruneImages(root.updatingSubgraph(at: path) { $0 = g }), changed: [])
+        if let s = selection, graph.node(s) == nil { selection = nil }
+        pruneBoxSelection()
+        syncInspect()
+    }
+
+    /// Drops box-selected ids that are no longer at this level.
+    private func pruneBoxSelection() {
+        let kept = boxSelection.filter { graph.node($0) != nil }
+        if kept != boxSelection { boxSelection = kept }
+    }
+
+    // MARK: Selection bar
+
+    /// Copies the box-selected nodes (one undo step) and selects the copies.
+    func duplicateBoxSelection() {
+        let ids = boxSelection.filter { !isPinNode($0) }
+        let d = GraphEditing.duplicateSelection(ids, in: graph)
+        guard !d.ids.isEmpty else { return }
+        apply(d.graph, changed: d.ids)
+        boxSelection = d.ids
+    }
+
+    /// Removes the box-selected nodes (one undo step) and clears the selection.
+    func deleteBoxSelection() {
+        let ids = boxSelection
+        boxSelection = []
+        delete(ids)
+    }
+
+    /// Groups the box-selected nodes (one undo step) and selects the new group.
+    func groupBoxSelection() {
+        guard group(boxSelection) != nil else { return }
+        boxSelection = []
+    }
+
+    // MARK: Groups
+
+    /// Groups the nodes of this level (one undo step) and selects the new group. Returns its id.
+    @discardableResult
+    func group(_ ids: Set<UUID>) -> UUID? {
+        guard let r = GraphEditing.group(ids, in: graph) else { return nil }
+        apply(r.graph, changed: [])
+        selection = r.group
+        syncInspect()
+        return r.group
+    }
+
+    /// Puts a group's inner nodes back at this level (one undo step).
+    func ungroup(_ id: UUID) {
+        guard graph.node(id)?.kind == .group else { return }
+        apply(GraphEditing.ungroup(id, in: graph), changed: [])
+        selection = nil
+        syncInspect()
+    }
+
+    /// Renames a group of this level (blank names are ignored).
+    func renameGroup(_ id: UUID, _ name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let i = graph.nodes.firstIndex(where: { $0.id == id }),
+              graph.nodes[i].kind == .group, graph.nodes[i].name != trimmed else { return }
+        var g = graph
+        g.nodes[i].name = trimmed
         apply(g, changed: [])
-        if let s = selection, g.node(s) == nil { selection = nil }
+    }
+
+    /// Saves a group of this level as a custom node ("My nodes").
+    func saveCustomNode(_ id: UUID, name: String) {
+        guard let n = graph.node(id), n.kind == .group else { return }
+        doc?.saveCustomNode(name: name, group: n, from: root)
+    }
+
+    /// Shows a group's inner graph.
+    func open(_ group: UUID) {
+        guard graph.node(group)?.kind == .group, root.subgraph(at: path + [group]) != nil else { return }
+        if pendingCommit != nil { commit() }
+        setPath(path + [group])
+    }
+
+    /// Goes back out to the level `depth` groups deep (0: the root).
+    func goUp(toDepth depth: Int) {
+        guard depth >= 0, depth < path.count else { return }
+        if pendingCommit != nil { commit() }
+        setPath(Array(path.prefix(depth)))
+    }
+
+    private func setPath(_ p: [UUID]) {
+        path = p
+        graph = root.subgraph(at: p) ?? root
+        selection = nil
+        boxSelection = []
+        menu = nil
+        pinMenu = nil
+        wheel = nil
+        if canvasSize.width > 0, canvasSize.height > 0 { fit(in: canvasSize) }
+        refreshThumbnails()
+        syncInspect()
+    }
+
+    /// The layer name, then the name of each open group, with the depth `goUp` takes back to it.
+    var breadcrumb: [(title: String, depth: Int)] {
+        var out: [(title: String, depth: Int)] = [(layerName, 0)]
+        var level = root
+        for (i, id) in path.enumerated() {
+            guard let n = level.node(id), let sub = n.subgraph else { break }
+            out.append((n.spec.label, i + 1))
+            level = sub
+        }
+        return out
+    }
+
+    // MARK: Group pins (of the open group)
+
+    func addPin(isInput: Bool, name: String, type: SocketType) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !path.isEmpty, !trimmed.isEmpty else { return }
+        let r = GraphEditing.addGroupPin(at: path, isInput: isInput, name: trimmed, type: type, in: root)
+        guard r != root else { return }
+        applyRoot(r, changed: [])
+    }
+
+    func renamePin(isInput: Bool, from: String, to: String) {
+        let trimmed = to.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !path.isEmpty, !trimmed.isEmpty else { return }
+        let r = GraphEditing.renameGroupPin(at: path, isInput: isInput, from: from, to: trimmed, in: root)
+        guard r != root else { return }
+        applyRoot(r, changed: [])
+        syncInspect()
+    }
+
+    func removePin(isInput: Bool, name: String) {
+        guard !path.isEmpty else { return }
+        let r = GraphEditing.removeGroupPin(at: path, isInput: isInput, name: name, in: root)
+        guard r != root else { return }
+        applyRoot(r, changed: [])
         syncInspect()
     }
 
@@ -203,6 +437,8 @@ final class NodeWorkspaceModel: ObservableObject {
         g.combinePin(m.node, m.pin, isInput: m.isInput)
         guard g != graph else { return }
         apply(g, changed: [m.node])
+        // A previewed component goes away with its split.
+        syncInspect()
     }
 
     func undo() {
@@ -218,28 +454,96 @@ final class NodeWorkspaceModel: ObservableObject {
         restore(g)
     }
 
+    /// Shows a root graph from history. The open path is cut back to the deepest group that
+    /// still exists in it.
     private func restore(_ g: NodeGraph) {
-        graph = g
+        root = g
+        let kept = Self.longestResolvingPrefix(path, in: g)
+        let levelChanged = kept != path
+        path = kept
+        graph = g.subgraph(at: kept) ?? g
         doc?.setNodeGraph(g, layer: layerID, changed: [], undoable: false)
-        if let s = selection, g.node(s) == nil { selection = nil }
+        if levelChanged {
+            menu = nil
+            pinMenu = nil
+            wheel = nil
+            if canvasSize.width > 0, canvasSize.height > 0 { fit(in: canvasSize) }
+            refreshThumbnails()
+        }
+        if let s = selection, graph.node(s) == nil { selection = nil }
+        pruneBoxSelection()
         syncInspect()
+    }
+
+    /// The longest prefix of `path` that `subgraph(at:)` resolves in `g`.
+    static func longestResolvingPrefix(_ path: [UUID], in g: NodeGraph) -> [UUID] {
+        var level = g
+        var out: [UUID] = []
+        for id in path {
+            guard let n = level.node(id), n.kind == .group, let sub = n.subgraph else { break }
+            out.append(id)
+            level = sub
+        }
+        return out
+    }
+
+    // MARK: Preview
+
+    /// The id the evaluator (and the inspect) uses for node `id` of the level being edited.
+    func flatID(_ id: UUID) -> UUID {
+        NodeGraph.flatID(id, path: path)
+    }
+
+    /// Shows the menu's output pin (or component) in the preview, or the layer again.
+    func preview(_ m: PinMenu) {
+        pinMenu = nil
+        doc?.toggleNodeInspect(layer: layerID, node: flatID(m.node), socket: m.socket)
+        syncInspect()
+    }
+
+    /// Whether an inspect target (flat ids) still exists in `graph` (the layer's root graph).
+    static func inspectTargetExists(_ i: NodeInspect, in graph: NodeGraph) -> Bool {
+        if let s = i.socket {
+            return graph.expandedForEvaluation().resolve(OutputRef(node: i.node, socket: s)) != nil
+        }
+        return graph.node(i.node) != nil || graph.flattenedNodes().contains { $0.id == i.node }
     }
 
     // MARK: Thumbnails
 
-    /// Re-reads every node's thumbnail (after the open layer finished an evaluation).
+    /// Re-reads every node's thumbnail (after the open layer finished an evaluation), keyed by
+    /// the id at this level. A group shows the thumbnail of the node feeding its first output.
     func refreshThumbnails() {
         guard let doc else { return }
         var out: [UUID: CGImage] = [:]
+        var expanded: EvaluationGraph?
         for n in graph.nodes where NodeGeometry.hasThumbnail(n.kind) {
-            if let img = doc.nodes.thumbnail(node: n.id) { out[n.id] = img }
+            var source: UUID? = flatID(n.id)
+            if n.kind == .group {
+                if expanded == nil { expanded = root.expandedForEvaluation() }
+                source = Self.groupSource(n, flat: flatID(n.id), in: expanded!)
+            }
+            if let source, let img = doc.nodes.thumbnail(node: source) { out[n.id] = img }
         }
         canvas.thumbnails = out
+    }
+
+    /// The flattened node feeding a group's first output (nil: no outputs, or nothing feeds it).
+    static func groupSource(_ group: GraphNode, flat: UUID, in expanded: EvaluationGraph) -> UUID? {
+        guard let pin = group.spec.outputs.first?.name else { return nil }
+        return expanded.resolve(OutputRef(node: flat, socket: pin))?.node
+    }
+
+    /// The first output pin of a group (what tapping its thumbnail inspects).
+    private func firstOutput(of id: UUID) -> String? {
+        guard let n = graph.node(id), n.kind == .group else { return nil }
+        return n.spec.outputs.first?.name
     }
 
     // MARK: Canvas
 
     func fit(in size: CGSize) {
+        canvasSize = size
         transform = CanvasTransform.fit(NodeGeometry.bounds(graph), in: size)
     }
 
@@ -261,27 +565,42 @@ final class NodeWorkspaceModel: ObservableObject {
         pinMenu = nil
         let gp = transform.toGraph(p)
         selection = NodeGeometry.node(at: gp, in: graph)
-        // A thumbnail also toggles showing that node's result in the preview.
+        // Empty canvas, or a node outside the box selection, ends the box selection.
+        if !(selection.map { boxSelection.contains($0) } ?? false) { boxSelection = [] }
+        // A thumbnail also toggles showing that node's result in the preview (a group's:
+        // its first output, which the evaluator resolves to the inner source).
         if let id = NodeGeometry.thumbnail(at: gp, in: graph) {
-            doc?.toggleNodeInspect(layer: layerID, node: id)
+            if graph.node(id)?.kind == .group {
+                guard let pin = firstOutput(of: id) else { return }
+                doc?.toggleNodeInspect(layer: layerID, node: flatID(id), socket: pin)
+            } else {
+                doc?.toggleNodeInspect(layer: layerID, node: flatID(id))
+            }
             syncInspect()
         }
     }
 
-    /// Mirrors the document's inspected node onto the canvas (dropped if the node is gone).
+    /// Mirrors the document's inspect onto the canvas (dropped if its node or pin is gone).
     func syncInspect() {
-        var id: UUID?
-        if let i = doc?.nodeInspect, i.layer == layerID { id = i.node }
-        if let current = id, graph.node(current) == nil {
-            doc?.toggleNodeInspect(layer: layerID, node: current)
-            id = nil
+        var current: NodeInspect?
+        if let i = doc?.nodeInspect, i.layer == layerID { current = i }
+        if let i = current, !Self.inspectTargetExists(i, in: root) {
+            doc?.clearNodeInspect()
+            current = nil
         }
-        if canvas.inspected != id { canvas.inspected = id }
+        if canvas.inspected != current { canvas.inspected = current }
     }
 
-    /// Double-tap on empty space fits the graph.
+    /// Double-tap on a group opens it; on empty space it fits the graph.
     func doubleTap(at p: CGPoint, size: CGSize) {
-        if NodeGeometry.node(at: transform.toGraph(p), in: graph) == nil { fit(in: size) }
+        guard let id = NodeGeometry.node(at: transform.toGraph(p), in: graph) else {
+            fit(in: size)
+            return
+        }
+        if graph.node(id)?.kind == .group {
+            canvasSize = size
+            open(id)
+        }
     }
 
     /// Long-press: a node's menu, or (empty space) the add-node point. Returns that point.
@@ -303,13 +622,20 @@ final class NodeWorkspaceModel: ObservableObject {
         return gp
     }
 
-    /// The menu for a vector or color pin, or for a component of a split pin; nil for value pins.
+    /// The menu for a vector or color pin (Split), a component of a split pin (Combine), and
+    /// any output (Preview; not on Group inputs, which only stand for the group's inputs);
+    /// nil for value input pins.
     private func pinMenu(for s: SocketRef, at p: CGPoint) -> PinMenu? {
+        let canPreview = !s.isInput && graph.node(s.node)?.kind != .groupInputs
         if let parent = NodeSockets.parent(of: s.socket) {
-            return PinMenu(node: s.node, pin: parent.pin, isInput: s.isInput, canSplit: false, point: p)
+            return PinMenu(node: s.node, pin: parent.pin, socket: s.socket, isInput: s.isInput, showsSplit: true,
+                           canSplit: false, canPreview: canPreview, point: p)
         }
-        guard let t = NodeGeometry.socketType(s, in: graph), !NodeSockets.components(t).isEmpty else { return nil }
-        return PinMenu(node: s.node, pin: s.socket, isInput: s.isInput, canSplit: true, point: p)
+        guard let t = NodeGeometry.socketType(s, in: graph) else { return nil }
+        let splittable = !NodeSockets.components(t).isEmpty
+        guard splittable || canPreview else { return nil }
+        return PinMenu(node: s.node, pin: s.socket, socket: s.socket, isInput: s.isInput, showsSplit: splittable,
+                       canSplit: true, canPreview: canPreview, point: p)
     }
 
     /// Two-finger pan or pinch may start: nothing is dragged, or only the canvas (they take over).
@@ -319,19 +645,30 @@ final class NodeWorkspaceModel: ObservableObject {
         return false
     }
 
-    func dragBegan(at p: CGPoint) {
+    /// A drag starts: a socket starts a wire, a node moves (with the whole box selection when it
+    /// is part of it), and empty canvas pans, or with the Pencil draws a selection box.
+    func dragBegan(at p: CGPoint, isPencil: Bool = false) {
         menu = nil
         pinMenu = nil
         let gp = transform.toGraph(p)
         if let s = NodeGeometry.socket(at: gp, in: graph, scale: transform.scale),
            let w = GraphEditing.beginWire(at: s, in: graph) {
             if w.graph != graph { graph = w.graph }
+            boxSelection = []
             drag = .wire(w.source)
             canvas.liveWire = (w.source, gp)
         } else if let id = NodeGeometry.node(at: gp, in: graph), let n = graph.node(id) {
             let grab = CGPoint(x: gp.x - CGFloat(n.position.x), y: gp.y - CGFloat(n.position.y))
-            drag = .node(id, grab: grab)
-            selection = id
+            if boxSelection.contains(id) {
+                drag = .selection(id, grab: grab, start: n.position)
+            } else {
+                boxSelection = []
+                drag = .node(id, grab: grab)
+                selection = id
+            }
+        } else if isPencil {
+            drag = .box(start: p)
+            canvas.box = CGRect(origin: p, size: .zero)
         } else {
             drag = .canvas(start: transform.offset)
         }
@@ -343,6 +680,12 @@ final class NodeWorkspaceModel: ObservableObject {
         switch drag {
         case .node(let id, let grab):
             canvas.movingNode = (id, SIMD2<Float>(Float(gp.x - grab.x), Float(gp.y - grab.y)))
+        case .selection(_, let grab, let start):
+            let at = SIMD2<Float>(Float(gp.x - grab.x), Float(gp.y - grab.y))
+            canvas.movingSelection = (boxSelection, at - start)
+        case .box(let start):
+            canvas.box = CGRect(x: min(start.x, p.x), y: min(start.y, p.y),
+                                width: abs(p.x - start.x), height: abs(p.y - start.y))
         case .wire(let source):
             canvas.liveWire = (source, gp)
         case .canvas(let start):
@@ -356,20 +699,40 @@ final class NodeWorkspaceModel: ObservableObject {
         canvas.liveWire = nil
         let moved = canvas.movingNode
         canvas.movingNode = nil
+        let movedSelection = canvas.movingSelection
+        canvas.movingSelection = nil
+        canvas.box = nil
         guard let current else { return }
         switch current {
         case .node(let id, _):
             guard let moved, moved.id == id else { return }
             apply(GraphEditing.move(graph, node: id, to: moved.position), changed: [])
+        case .selection:
+            guard let m = movedSelection, m.delta != .zero else { return }
+            apply(GraphEditing.move(graph, nodes: m.ids, by: m.delta), changed: [])
+        case .box(let start):
+            let a = transform.toGraph(start)
+            let b = transform.toGraph(p)
+            let r = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
+            boxSelection = NodeGeometry.nodes(touching: r, in: graph)
+            if !boxSelection.isEmpty {
+                selection = nil
+                menu = nil
+            }
         case .wire(let source):
             let target = NodeGeometry.socket(at: transform.toGraph(p), in: graph, scale: transform.scale)
+            if target == nil, NodeGeometry.node(at: transform.toGraph(p), in: graph) == nil,
+               let type = NodeGeometry.socketType(source, in: graph) {
+                openWheel(screen: p, graph: transform.toGraph(p), wire: WireDrop(source: source, type: type))
+                return
+            }
             switch GraphEditing.connect(from: source, to: target, in: graph) {
             case .connected(let g):
                 apply(g, changed: Set([target?.node].compactMap { $0 }))
             case .rejected(let message):
                 if let message { flash(message) }
                 // A detached wire dropped on nothing stays removed.
-                if graph != history.current { apply(graph, changed: []) }
+                if graph != root.subgraph(at: path) { apply(graph, changed: []) }
             }
         case .canvas:
             break
@@ -396,8 +759,6 @@ struct NodeWorkspace: View {
     @ObservedObject var doc: PaintDocument
     @StateObject private var model: NodeWorkspaceModel
     @AppStorage("nodes.previewVisible") private var previewVisible = true
-    @State private var libraryPoint: CGPoint?
-    @State private var showLibrary = false
     @State private var savingPreset = false
     @State private var presetName = ""
     @State private var canvasSize: CGSize = .zero
@@ -414,16 +775,35 @@ struct NodeWorkspace: View {
             GeometryReader { geo in
                 ZStack(alignment: .topLeading) {
                     GraphCanvas(model: model, onAddNode: { point in
-                        libraryPoint = point
-                        showLibrary = true
+                        model.openWheel(screen: model.transform.toScreen(point), graph: point)
                     })
                     if previewVisible { previewWindow(in: geo.size) }
-                    if let id = model.selection, model.graph.node(id) != nil, model.menu == nil, model.pinMenu == nil {
+                    if model.boxSelection.isEmpty, let id = model.selection, model.graph.node(id) != nil,
+                       model.menu == nil, model.pinMenu == nil {
                         NodeCard(model: model, nodeID: id)
                             .frame(width: 320)
                             .frame(maxHeight: max(120, geo.size.height - 24))
                             .padding(12)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    }
+                    if !model.boxSelection.isEmpty {
+                        SelectionBar(model: model)
+                            .padding(.top, 12)
+                            .frame(maxWidth: .infinity, alignment: .top)
+                    }
+                    if let w = model.wheel {
+                        NodeWheelView(
+                            state: w, size: geo.size,
+                            // Inside a group there is no Output to add (the group's outputs take its place).
+                            hasOutput: model.graph.outputNode != nil || !model.path.isEmpty,
+                            blocked: model.blockedKinds, custom: doc.customNodes,
+                            onPick: { item in
+                                model.wheel = nil
+                                model.add(item, at: w.graph, wire: w.wire)
+                            },
+                            onDismiss: { model.dismissWheel() },
+                            onRename: { c, name in doc.renameCustomNode(c.id, to: name) },
+                            onDelete: { c in doc.deleteCustomNode(c.id) })
                     }
                     if let pin = model.pinMenu {
                         PinMenuView(model: model, menu: pin)
@@ -456,12 +836,6 @@ struct NodeWorkspace: View {
                 model.syncInspect()
             }
         }
-        .sheet(isPresented: $showLibrary) {
-            NodeLibrary(hasOutput: model.graph.outputNode != nil, blocked: model.blockedKinds) { kind in
-                let point = libraryPoint ?? model.centerPoint(in: canvasSize)
-                model.add(kind, at: point)
-            }
-        }
         .alert("Save as node preset", isPresented: $savingPreset) {
             TextField("Name", text: $presetName)
             Button("Save") { savePreset() }
@@ -479,9 +853,7 @@ struct NodeWorkspace: View {
                 Label("Done", systemImage: "chevron.left").labelStyle(.titleAndIcon)
                     .frame(minHeight: 44)
             }
-            Text(model.layerName)
-                .font(.headline)
-                .lineLimit(1)
+            breadcrumb
                 .frame(maxWidth: .infinity)
             Button { model.undo() } label: {
                 Image(systemName: "arrow.uturn.backward").frame(width: 44, height: 44)
@@ -494,11 +866,12 @@ struct NodeWorkspace: View {
             .disabled(!model.history.canRedo)
             .accessibilityLabel("Redo")
             Button {
-                libraryPoint = nil
-                showLibrary = true
+                model.openWheel(screen: CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2),
+                                graph: model.centerPoint(in: canvasSize))
             } label: {
-                Label("Node", systemImage: "plus").frame(minHeight: 44)
+                Image(systemName: "plus").frame(width: 44, height: 44)
             }
+            .accessibilityLabel("Add node")
             Button {
                 presetName = model.layerName
                 savingPreset = true
@@ -523,6 +896,26 @@ struct NodeWorkspace: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 4)
         .background(.bar)
+    }
+
+    /// The layer name and each open group, joined by "›"; tapping one goes back to it.
+    private var breadcrumb: some View {
+        let parts = model.breadcrumb
+        return HStack(spacing: 4) {
+            ForEach(parts.indices, id: \.self) { i in
+                let part = parts[i]
+                if part.depth > 0 {
+                    Text("\u{203A}").font(.headline).foregroundStyle(.secondary)
+                }
+                if part.depth == parts.count - 1 {
+                    Text(part.title).font(.headline).lineLimit(1)
+                } else {
+                    Button { model.goUp(toDepth: part.depth) } label: {
+                        Text(part.title).font(.headline).lineLimit(1).frame(minHeight: 44)
+                    }
+                }
+            }
+        }
     }
 
     /// The floating live preview of the model (or UV layout).
@@ -563,6 +956,6 @@ struct NodeWorkspace: View {
     }
 
     private func savePreset() {
-        doc.saveNodePreset(named: presetName, graph: model.graph)
+        doc.saveNodePreset(named: presetName, graph: model.root)
     }
 }

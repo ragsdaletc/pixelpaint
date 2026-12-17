@@ -21,7 +21,7 @@ struct NodeCard: View {
 
     var body: some View {
         if let node = model.graph.node(nodeID) {
-            let spec = node.kind.spec
+            let spec = node.spec
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Circle().fill(SocketStyle.header(spec.category)).frame(width: 10, height: 10)
@@ -35,7 +35,21 @@ struct NodeCard: View {
                     .accessibilityLabel("Close")
                 }
                 ScrollView {
-                    rows(node, spec)
+                    switch node.kind {
+                    case .group:
+                        VStack(alignment: .leading, spacing: 12) {
+                            GroupControls(model: model, node: node)
+                                .id(node.id)
+                            if !Self.editableInputs(node, graph: model.graph).isEmpty {
+                                rows(node, spec)
+                            }
+                        }
+                    case .groupInputs, .groupOutputs:
+                        PinList(model: model, node: node)
+                            .id(node.id)
+                    default:
+                        rows(node, spec)
+                    }
                 }
                 .scrollBounceBehavior(.basedOnSize)
             }
@@ -172,7 +186,7 @@ struct NodeCard: View {
             let m = model
             let nodeID = node.id
             let name = spec.name
-            ImageControl(spec: spec, imageID: id, data: id.flatMap { model.graph.images[$0] },
+            ImageControl(spec: spec, imageID: id, data: id.flatMap { model.root.images[$0] },
                          onPick: { m.setImage(nodeID, name, fileData: $0) },
                          onError: { m.flash($0) })
         }
@@ -228,6 +242,165 @@ struct NodeCard: View {
     static func image(_ v: NodeValue) -> UUID? {
         if case .image(let id) = v { return id }
         return nil
+    }
+}
+
+/// The top of a group's card: its name, and Open, Ungroup and Save as custom node.
+private struct GroupControls: View {
+    let model: NodeWorkspaceModel
+    let node: GraphNode
+    @State private var name = ""
+    @FocusState private var focused: Bool
+    @State private var saving = false
+    @State private var saveName = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TextField("Name", text: $name)
+                .textFieldStyle(.roundedBorder)
+                .focused($focused)
+                .submitLabel(.done)
+                .onSubmit { rename() }
+                .onChange(of: focused) { _, f in if !f { rename() } }
+            HStack(spacing: 8) {
+                Button {
+                    rename()
+                    model.open(node.id)
+                } label: {
+                    Label("Open", systemImage: "arrow.down.right.square").frame(minHeight: 32)
+                }
+                Button {
+                    rename()
+                    model.ungroup(node.id)
+                } label: {
+                    Label("Ungroup", systemImage: "square.dashed").frame(minHeight: 32)
+                }
+            }
+            .buttonStyle(.bordered)
+            Button {
+                rename()
+                saveName = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? node.spec.label : name
+                saving = true
+            } label: {
+                Label("Save as custom node", systemImage: "square.and.arrow.down").frame(minHeight: 32)
+            }
+            .buttonStyle(.bordered)
+        }
+        .onAppear { name = node.spec.label }
+        .onChange(of: node.spec.label) { _, label in if !focused { name = label } }
+        .alert("Save as custom node", isPresented: $saving) {
+            TextField("Name", text: $saveName)
+            Button("Save") { model.saveCustomNode(node.id, name: saveName) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Custom nodes are kept on this iPad and listed under My nodes.")
+        }
+    }
+
+    private func rename() {
+        model.renameGroup(node.id, name)
+    }
+}
+
+/// The card of Group inputs / Group outputs: the open group's pins on that side, each with a
+/// rename field and a remove button, then Add pin (a name and a type).
+private struct PinList: View {
+    let model: NodeWorkspaceModel
+    let node: GraphNode
+    @State private var adding = false
+    @State private var newName = ""
+    @State private var newType: SocketType = .value
+
+    private var isInput: Bool { node.kind == .groupInputs }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if node.pins.isEmpty {
+                Text(isInput ? "This group has no inputs yet." : "This group has no outputs yet.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(node.pins, id: \.name) { pin in
+                PinRow(pin: pin,
+                       rename: { model.renamePin(isInput: isInput, from: pin.name, to: $0) },
+                       remove: { model.removePin(isInput: isInput, name: pin.name) })
+            }
+            if adding {
+                VStack(alignment: .leading, spacing: 8) {
+                    TextField("Pin name", text: $newName)
+                        .textFieldStyle(.roundedBorder)
+                        .submitLabel(.done)
+                        .onSubmit { add() }
+                    Picker("Type", selection: $newType) {
+                        Text("Value").tag(SocketType.value)
+                        Text("Vector").tag(SocketType.vector)
+                        Text("Color").tag(SocketType.color)
+                    }
+                    .pickerStyle(.segmented)
+                    HStack {
+                        Button("Cancel", role: .cancel) { adding = false }
+                        Spacer()
+                        Button("Add") { add() }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+                .padding(10)
+                .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+            } else {
+                Button {
+                    newName = ""
+                    newType = .value
+                    adding = true
+                } label: {
+                    Label("Add pin", systemImage: "plus").frame(minHeight: 44)
+                }
+            }
+        }
+    }
+
+    private func add() {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        model.addPin(isInput: isInput, name: trimmed, type: newType)
+        adding = false
+    }
+}
+
+/// One group pin: its type, a name field (renames on submit or focus loss) and a remove button.
+private struct PinRow: View {
+    let pin: GroupPin
+    let rename: (String) -> Void
+    let remove: () -> Void
+    @State private var name = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle().fill(SocketStyle.color(pin.type)).frame(width: 10, height: 10)
+            TextField("Name", text: $name)
+                .textFieldStyle(.roundedBorder)
+                .focused($focused)
+                .submitLabel(.done)
+                .onSubmit { commit() }
+                .onChange(of: focused) { _, f in if !f { commit() } }
+            Button(role: .destructive, action: remove) {
+                Image(systemName: "minus.circle").frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Remove pin")
+        }
+        .onAppear { name = pin.name }
+    }
+
+    private func commit() {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed == pin.name {
+            name = pin.name
+        } else {
+            rename(trimmed)
+            // A renamed pin gets a new row; a refused name shows the pin's name again.
+            name = pin.name
+        }
     }
 }
 

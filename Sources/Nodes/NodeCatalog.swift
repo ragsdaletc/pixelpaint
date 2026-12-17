@@ -2,7 +2,7 @@ import Foundation
 import simd
 
 enum NodeCategory: String, CaseIterable {
-    case inputs, generators, math, adjust, output
+    case inputs, generators, math, adjust, output, group
 }
 
 /// Raw values are the stable names saved to disk.
@@ -15,6 +15,7 @@ enum NodeKind: String, Codable, CaseIterable {
     case blend, levels, colorRamp, invert, hsvAdjust, threshold
     case transform, warp, blur, edgeDetect, posterize, snapToPalette, dither
     case output
+    case group, groupInputs, groupOutputs
 }
 
 struct SocketSpec {
@@ -24,11 +25,16 @@ struct SocketSpec {
     let defaultValue: SIMD4<Float>
     /// False for sockets that never take a typed-in value (Coords: unconnected means mesh UV).
     let editable: Bool
+    /// Hides the input while another param of the node has none of these values.
+    /// A hidden input keeps any wire already on it, but isn't drawn or connectable.
+    let visibleWhen: VisibleWhen?
 
-    init(_ name: String, _ type: SocketType, default def: SIMD4<Float>? = nil, editable: Bool = true) {
+    init(_ name: String, _ type: SocketType, default def: SIMD4<Float>? = nil, editable: Bool = true,
+         visibleWhen: VisibleWhen? = nil) {
         self.name = name
         self.type = type
         self.editable = editable
+        self.visibleWhen = visibleWhen
         if let def = def {
             defaultValue = def
         } else {
@@ -42,6 +48,20 @@ struct SocketSpec {
 struct VisibleWhen {
     let param: String
     let values: [String]
+
+    func isMet(by node: GraphNode) -> Bool {
+        switch node.value(param) {
+        case .option(let o): return values.contains(o)
+        case .bool(let b): return values.contains(b ? "true" : "false")
+        default: return false
+        }
+    }
+}
+
+extension SocketSpec {
+    func isVisible(in node: GraphNode) -> Bool {
+        visibleWhen?.isMet(by: node) ?? true
+    }
 }
 
 struct ParamSpec {
@@ -55,12 +75,7 @@ struct ParamSpec {
     var visibleWhen: VisibleWhen? = nil
 
     func isVisible(in node: GraphNode) -> Bool {
-        guard let w = visibleWhen else { return true }
-        switch node.value(w.param) {
-        case .option(let o): return w.values.contains(o)
-        case .bool(let b): return w.values.contains(b ? "true" : "false")
-        default: return false
-        }
+        visibleWhen?.isMet(by: node) ?? true
     }
 }
 
@@ -252,11 +267,13 @@ enum NodeCatalog {
                       polarOnly("polarRepeat", "Polar repeat", .int(1), 1...64)])
         case .math:
             return s("Math", .math, [v("A"), SocketSpec("B", .value, default: SIMD4<Float>(repeating: 0.5)),
-                                     SocketSpec("Factor", .value, default: SIMD4<Float>(repeating: 0.5))],
+                                     SocketSpec("Factor", .value, default: SIMD4<Float>(repeating: 0.5),
+                                                visibleWhen: VisibleWhen(param: "op", values: ["lerp"]))],
                      [v("Value")], [p("op", "Operation", .option("add"), options: mathOps)])
         case .vectorMath:
             return s("Vector math", .math, [vec("A"), SocketSpec("B", .vector, default: SIMD4<Float>(1, 1, 1, 0)),
-                                     SocketSpec("Amount", .value, default: SIMD4<Float>(repeating: 1))],
+                                     SocketSpec("Amount", .value, default: SIMD4<Float>(repeating: 1),
+                                                visibleWhen: VisibleWhen(param: "op", values: ["scale", "rotate"]))],
                      [vec("Vector"), v("Value")],
                      [p("op", "Operation", .option("add"), options: vectorOps)])
         case .mapRange:
@@ -324,6 +341,10 @@ enum NodeCatalog {
             // Unwired Output channels mean "don't write this channel": no typed-in values.
             let ins = outputChannels.map { SocketSpec($0, $0 == "Color" ? .color : .value, editable: false) }
             return s("Output", .output, ins, [])
+        case .group, .groupInputs, .groupOutputs:
+            // Sockets come from `GraphNode.spec` (the group's pins), not the catalog.
+            return NodeSpec(kind: kind, label: kind == .group ? "Group" : kind == .groupInputs ? "Group inputs" : "Group outputs",
+                            category: .group, inputs: [], outputs: [], params: [], listed: false)
         }
     }
 }

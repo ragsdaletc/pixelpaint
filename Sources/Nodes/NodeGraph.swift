@@ -5,6 +5,16 @@ enum NodeGraphError: Error {
     case cycle, unknownSocket, sameNode
 }
 
+/// A user-defined socket of a group (a pin on its Group inputs / Group outputs node).
+struct GroupPin: Codable, Equatable {
+    var name: String
+    var type: SocketType
+    var defaultValue: SIMD4<Float>
+    var editable: Bool
+
+    var socket: SocketSpec { SocketSpec(name, type, default: defaultValue, editable: editable) }
+}
+
 struct GraphNode: Codable, Identifiable, Equatable {
     var id: UUID
     var kind: NodeKind
@@ -15,6 +25,39 @@ struct GraphNode: Codable, Identifiable, Equatable {
     var inputValues: [String: NodeValue] = [:]
     /// Split pins, keyed "in:<pin>" / "out:<pin>".
     var split: Set<String> = []
+    /// A group's display name; nil shows "Group".
+    var name: String? = nil
+    /// Sockets of a `.groupInputs` / `.groupOutputs` node.
+    var pins: [GroupPin] = []
+    /// A group's inner graph (`.group` only).
+    var subgraph: NodeGraph? = nil
+
+    /// Sockets and label of this node: the catalog for fixed kinds, the inner pins for groups.
+    var spec: NodeSpec {
+        switch kind {
+        case .group:
+            let inner = subgraph?.nodes
+            let ins = inner?.first { $0.kind == .groupInputs }?.pins ?? []
+            let outs = inner?.first { $0.kind == .groupOutputs }?.pins ?? []
+            return NodeSpec(kind: .group, label: name ?? "Group", category: .group,
+                            inputs: ins.map(\.socket), outputs: outs.map(\.socket), params: [], listed: false)
+        case .groupInputs:
+            return NodeSpec(kind: kind, label: "Group inputs", category: .group,
+                            inputs: [], outputs: pins.map(\.socket), params: [], listed: false)
+        case .groupOutputs:
+            return NodeSpec(kind: kind, label: "Group outputs", category: .group,
+                            inputs: pins.map(\.socket), outputs: [], params: [], listed: false)
+        default:
+            return kind.spec
+        }
+    }
+
+    static func makeGroup(name: String, subgraph: NodeGraph, at: SIMD2<Float>) -> GraphNode {
+        var n = GraphNode(id: UUID(), kind: .group, position: at, params: [:], exposed: [])
+        n.name = name
+        n.subgraph = subgraph
+        return n
+    }
 
     /// A param, or (name starting "in:") the typed-in input value, else the default.
     func value(_ name: String) -> NodeValue {
@@ -22,7 +65,7 @@ struct GraphNode: Codable, Identifiable, Equatable {
             let socket = String(name.dropFirst(3))
             if let v = inputValues[socket] { return v }
             let d = inputDefault(socket)
-            switch kind.spec.inputs.first(where: { $0.name == socket })?.type {
+            switch spec.inputs.first(where: { $0.name == socket })?.type {
             case .color: return .color(d)
             case .vector: return .vector(SIMD3<Float>(d.x, d.y, d.z))
             default: return .float(d.x)
@@ -54,7 +97,7 @@ struct GraphNode: Codable, Identifiable, Equatable {
             default: break
             }
         }
-        let inputs = kind.spec.inputs
+        let inputs = spec.inputs
         if let s = inputs.first(where: { $0.name == socket }) { return s.defaultValue }
         // A component of a split pin ("Direction.x") starts at that component of the pin's default.
         if let p = NodeSockets.parent(of: socket), let s = inputs.first(where: { $0.name == p.pin }),
@@ -69,7 +112,7 @@ struct GraphNode: Codable, Identifiable, Equatable {
 
 extension GraphNode {
     private enum CodingKeys: String, CodingKey {
-        case id, kind, position, params, exposed, inputValues, split
+        case id, kind, position, params, exposed, inputValues, split, name, pins, subgraph
     }
 
     init(from decoder: Decoder) throws {
@@ -81,6 +124,24 @@ extension GraphNode {
         exposed = try c.decode(Set<String>.self, forKey: .exposed)
         inputValues = try c.decodeIfPresent([String: NodeValue].self, forKey: .inputValues) ?? [:]
         split = try c.decodeIfPresent(Set<String>.self, forKey: .split) ?? []
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+        pins = try c.decodeIfPresent([GroupPin].self, forKey: .pins) ?? []
+        subgraph = try c.decodeIfPresent(NodeGraph.self, forKey: .subgraph)
+    }
+
+    /// New fields are written only when non-default, so older readers and files stay unchanged.
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(position, forKey: .position)
+        try c.encode(params, forKey: .params)
+        try c.encode(exposed, forKey: .exposed)
+        try c.encode(inputValues, forKey: .inputValues)
+        try c.encode(split, forKey: .split)
+        try c.encodeIfPresent(name, forKey: .name)
+        if !pins.isEmpty { try c.encode(pins, forKey: .pins) }
+        try c.encodeIfPresent(subgraph, forKey: .subgraph)
     }
 }
 
@@ -151,7 +212,7 @@ struct NodeGraph: Codable, Equatable {
     func incomingLinks(_ id: UUID) -> [NodeLink] {
         guard let n = node(id) else { return [] }
         var result: [NodeLink] = []
-        for input in n.kind.spec.inputs {
+        for input in n.spec.inputs {
             if let l = link(into: id, socket: input.name) { result.append(l) }
         }
         for l in links where l.to == id && !result.contains(l) { result.append(l) }

@@ -40,7 +40,7 @@ enum NodeSockets {
         var bare = n
         bare.inputValues = [:]
         var out: [SocketSpec] = []
-        for s in n.kind.spec.inputs {
+        for s in n.spec.inputs where s.isVisible(in: n) {
             let comps = components(s.type)
             guard !comps.isEmpty, n.split.contains("in:" + s.name) else {
                 out.append(s)
@@ -57,7 +57,7 @@ enum NodeSockets {
     /// Outputs in spec order; a split pin is replaced by its component value sockets.
     static func visibleOutputs(_ n: GraphNode) -> [SocketSpec] {
         var out: [SocketSpec] = []
-        for s in n.kind.spec.outputs {
+        for s in n.spec.outputs {
             let comps = components(s.type)
             guard !comps.isEmpty, n.split.contains("out:" + s.name) else {
                 out.append(s)

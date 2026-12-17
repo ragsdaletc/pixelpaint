@@ -2,8 +2,9 @@ import SwiftUI
 import UIKit
 
 /// The graph canvas: dotted background, wires, node cards, and one UIKit gesture layer on
-/// top. One finger or Pencil drags nodes and wires (or the canvas on empty space); two
-/// fingers pan and pinch; a two-finger tap undoes; double-tap on empty space fits;
+/// top. One finger or Pencil drags nodes and wires; on empty space a finger drags the canvas
+/// and the Pencil draws a selection box (dragging a selected node moves them all); two
+/// fingers pan and pinch; a two-finger tap undoes; double-tap on a group opens it, on empty space fits;
 /// long-press opens a node's menu or (empty space) the node library.
 struct GraphCanvas: View {
     @ObservedObject var model: NodeWorkspaceModel
@@ -17,8 +18,11 @@ struct GraphCanvas: View {
         self.onAddNode = onAddNode
     }
 
-    /// The graph as drawn: a node being dragged sits where the finger is.
+    /// The graph as drawn: a node (or box selection) being dragged sits where the finger is.
     private var shownGraph: NodeGraph {
+        if let s = canvas.movingSelection {
+            return GraphEditing.move(model.graph, nodes: s.ids, by: s.delta)
+        }
         guard let m = canvas.movingNode else { return model.graph }
         return GraphEditing.move(model.graph, node: m.id, to: m.position)
     }
@@ -29,19 +33,33 @@ struct GraphCanvas: View {
             let graph = shownGraph
             let unresolved = model.unresolved
             let connected = GraphEditing.connectedSockets(graph)
+            let inspect = canvas.inspected
+            let boxed = model.boxSelection
             ZStack(alignment: .topLeading) {
                 DotGrid(transform: t)
                 WireLayer(graph: graph, transform: t, live: canvas.liveWire)
                 ForEach(graph.nodes) { node in
+                    let target = inspect?.node == model.flatID(node.id) ? inspect : nil
                     NodeView(node: node, connected: Self.connectedNames(node.id, connected),
                              thumbnail: canvas.thumbnails[node.id],
-                             selected: model.selection == node.id, unresolved: unresolved.contains(node.id),
-                             inspected: canvas.inspected == node.id)
+                             selected: boxed.isEmpty ? model.selection == node.id : boxed.contains(node.id),
+                             unresolved: unresolved.contains(node.id),
+                             inspected: target != nil && target?.socket == nil,
+                             previewedSocket: target?.socket)
                         .scaleEffect(t.scale, anchor: .topLeading)
                         .offset(x: CGFloat(node.position.x) * t.scale + t.offset.x,
                                 y: CGFloat(node.position.y) * t.scale + t.offset.y)
                 }
                 .allowsHitTesting(false)
+                if let box = canvas.box {
+                    Rectangle()
+                        .fill(Color.accentColor.opacity(0.08))
+                        .overlay(Rectangle().stroke(Color.accentColor,
+                                                    style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
+                        .frame(width: box.width, height: box.height)
+                        .offset(x: box.minX, y: box.minY)
+                        .allowsHitTesting(false)
+                }
                 GraphGestureView(handlers: handlers(size: geo.size))
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
@@ -66,7 +84,7 @@ struct GraphCanvas: View {
             longPress: { p in
                 if let gp = model.longPress(at: p) { onAddNode(gp) }
             },
-            dragBegan: { model.dragBegan(at: $0) },
+            dragBegan: { model.dragBegan(at: $0, isPencil: $1) },
             dragChanged: { model.dragChanged(to: $0, translation: $1) },
             dragEnded: { model.dragEnded(at: $0) },
             pan: { model.pan(by: $0) },
@@ -154,6 +172,7 @@ enum SocketStyle {
         case .math: return .purple
         case .adjust: return .pink
         case .output: return .gray
+        case .group: return .teal
         }
     }
 }
@@ -170,9 +189,11 @@ private struct NodeView: View {
     let unresolved: Bool
     /// The preview shows this node's result.
     let inspected: Bool
+    /// The preview shows this output pin (or component) of the node.
+    let previewedSocket: String?
 
     var body: some View {
-        let spec = node.kind.spec
+        let spec = node.spec
         let size = NodeGeometry.size(node)
         ZStack(alignment: .topLeading) {
             VStack(spacing: 0) {
@@ -252,6 +273,8 @@ private struct NodeView: View {
                 .fill(wired ? SocketStyle.color(s.type) : Color(uiColor: .systemBackground))
                 .overlay(Circle().stroke(SocketStyle.color(s.type), lineWidth: isComponent ? 1.5 : 2))
                 .frame(width: dot, height: dot)
+                .overlay(Circle().stroke(Color.accentColor, lineWidth: 2.5).padding(-4)
+                    .opacity(!isInput && s.name == previewedSocket ? 1 : 0))
                 .position(x: c.x, y: c.y)
             Text(label(s))
                 .font(.system(size: isComponent ? 10 : 11))
@@ -263,18 +286,32 @@ private struct NodeView: View {
     }
 }
 
-/// Split / Combine for a long-pressed vector or color pin (or one of its components).
+/// Split / Combine for a long-pressed vector or color pin (or one of its components), and
+/// Preview for an output.
 struct PinMenuView: View {
     @ObservedObject var model: NodeWorkspaceModel
     let menu: PinMenu
 
     var body: some View {
-        Button {
-            if menu.canSplit { model.splitPin(menu) } else { model.combinePin(menu) }
-        } label: {
-            Label(menu.canSplit ? "Split" : "Combine",
-                  systemImage: menu.canSplit ? "arrow.triangle.branch" : "arrow.triangle.merge")
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        VStack(spacing: 0) {
+            if menu.showsSplit {
+                Button {
+                    if menu.canSplit { model.splitPin(menu) } else { model.combinePin(menu) }
+                } label: {
+                    Label(menu.canSplit ? "Split" : "Combine",
+                          systemImage: menu.canSplit ? "arrow.triangle.branch" : "arrow.triangle.merge")
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+            }
+            if menu.showsSplit && menu.canPreview { Divider() }
+            if menu.canPreview {
+                Button {
+                    model.preview(menu)
+                } label: {
+                    Label("Preview", systemImage: "eye")
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+            }
         }
         .padding(.horizontal, 14)
         .frame(width: 200)
@@ -320,6 +357,37 @@ struct NodeMenu: View {
     }
 }
 
+/// Floating bar for a Pencil box selection: Duplicate, Delete and Group.
+struct SelectionBar: View {
+    @ObservedObject var model: NodeWorkspaceModel
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button { model.duplicateBoxSelection() } label: {
+                Label("Duplicate", systemImage: "plus.square.on.square")
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 44)
+            }
+            Divider().frame(height: 24)
+            Button(role: .destructive) { model.deleteBoxSelection() } label: {
+                Label("Delete", systemImage: "trash")
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 44)
+            }
+            Divider().frame(height: 24)
+            Button { model.groupBoxSelection() } label: {
+                Label("Group", systemImage: "square.on.square.dashed")
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 44)
+            }
+        }
+        .labelStyle(.titleAndIcon)
+        .padding(.horizontal, 8)
+        .background(.regularMaterial, in: Capsule())
+        .shadow(radius: 8)
+    }
+}
+
 // MARK: - Gestures
 
 /// Touch and Pencil gestures for the canvas, in its own coordinates.
@@ -329,7 +397,8 @@ struct GraphGestureView: UIViewRepresentable {
         var doubleTap: (CGPoint) -> Void
         var twoFingerTap: () -> Void
         var longPress: (CGPoint) -> Void
-        var dragBegan: (CGPoint) -> Void
+        /// Where a one-touch drag began, and whether it is the Pencil.
+        var dragBegan: (CGPoint, Bool) -> Void
         var dragChanged: (CGPoint, CGSize) -> Void
         var dragEnded: (CGPoint) -> Void
         var pan: (CGSize) -> Void
@@ -385,6 +454,8 @@ struct GraphGestureView: UIViewRepresentable {
         weak var pan: UIPanGestureRecognizer?
         weak var pinch: UIPinchGestureRecognizer?
         private var lastPan: CGPoint = .zero
+        /// The one-touch drag's touch is the Pencil (recorded as the touch arrives).
+        private var dragIsPencil = false
 
         init(_ handlers: Handlers) { self.handlers = handlers }
 
@@ -394,7 +465,7 @@ struct GraphGestureView: UIViewRepresentable {
             let t = g.translation(in: v)
             switch g.state {
             case .began:
-                handlers.dragBegan(CGPoint(x: p.x - t.x, y: p.y - t.y))
+                handlers.dragBegan(CGPoint(x: p.x - t.x, y: p.y - t.y), dragIsPencil)
                 handlers.dragChanged(p, CGSize(width: t.x, height: t.y))
             case .changed:
                 handlers.dragChanged(p, CGSize(width: t.x, height: t.y))
@@ -461,6 +532,12 @@ struct GraphGestureView: UIViewRepresentable {
 
         private func isZoom(_ g: UIGestureRecognizer) -> Bool {
             g === pan || g === pinch
+        }
+
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            // Only the touch that can start the drag (a later touch doesn't change its type).
+            if g === drag, g.state == .possible { dragIsPencil = touch.type == .pencil }
+            return true
         }
 
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {

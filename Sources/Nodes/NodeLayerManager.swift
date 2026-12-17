@@ -22,12 +22,13 @@ struct NodeSchedule {
             nodes.formUnion(other.nodes)
         }
 
-        /// The node ids to hand the evaluator as dirty.
+        /// The node ids to hand the evaluator as dirty: flattened ids (nodes inside groups
+        /// as the evaluator sees them), plus top-level ids when everything is dirty.
         func dirtyNodes(in graph: NodeGraph) -> Set<UUID> {
-            if full { return Set(graph.nodes.map { $0.id }) }
+            if full { return Set(graph.nodes.map { $0.id } + graph.flattenedNodes().map { $0.id }) }
             var out = nodes
             if inputs {
-                for n in graph.nodes where n.kind == .layerInput || n.kind == .everythingBelow {
+                for n in graph.flattenedNodes() where n.kind == .layerInput || n.kind == .everythingBelow {
                     out.insert(n.id)
                 }
             }
@@ -297,6 +298,8 @@ final class NodeLayerManager {
     private var nextToken = 0
     /// Graph shape at each layer's last evaluation (Everything below is rebuilt when it changes).
     private var lastShape: [UUID: GraphShape] = [:]
+    /// The output pin the preview shows, per layer (applied while its workspace is open).
+    private var previewSockets: [UUID: OutputRef] = [:]
 
     /// What makes the evaluator rebuild its structure (and so re-run Everything below): node
     /// ids and kinds, links, and whether the workspace is open (all nodes, thumbnails). Taken
@@ -432,6 +435,7 @@ final class NodeLayerManager {
         evaluators = [:]
         busy = [:]
         lastShape = [:]
+        previewSockets = [:]
         lastPalette = nil
         imageCache = [:]
         openLayer = nil
@@ -530,9 +534,26 @@ final class NodeLayerManager {
         return evaluators[id]?.evaluator.thumbnail(for: node)
     }
 
-    /// A node's first-output texture in a layer's evaluator (inspect a step), if it has run.
-    func resultTexture(layer: UUID, node: UUID) -> MTLTexture? {
-        evaluators[layer]?.evaluator.resultTexture(for: node)
+    /// The output a layer's preview shows (nil: none beyond each node's first output, which is
+    /// always kept). A change re-runs the open layer so the texture exists.
+    func setPreviewSocket(layer: UUID, _ ref: OutputRef?) {
+        guard previewSockets[layer] != ref else { return }
+        previewSockets[layer] = ref
+        guard layer == openLayer, let i = material(of: layer) else { return }
+        schedule.mark(material: i, layer: layer, NodeSchedule.Dirt(full: true))
+        doc?.requestRedraw()
+    }
+
+    func previewSocket(layer: UUID) -> OutputRef? {
+        previewSockets[layer]
+    }
+
+    /// An output's texture in a layer's evaluator (inspect a step), if it has run, and its type.
+    /// `socket` nil: the node's first output.
+    func resultTexture(layer: UUID, node: UUID, socket: String?) -> (texture: MTLTexture, type: SocketType)? {
+        guard let ev = evaluators[layer]?.evaluator else { return nil }
+        guard let socket else { return ev.resultTexture(for: node) }
+        return ev.resultTexture(for: OutputRef(node: node, socket: socket))
     }
 
     /// Node layers are waiting to evaluate or for results (export may be out of date).
@@ -568,6 +589,7 @@ final class NodeLayerManager {
         evaluators = evaluators.filter { ids.contains($0.key) }
         lastConnected = lastConnected.filter { ids.contains($0.key) }
         lastShape = lastShape.filter { ids.contains($0.key) }
+        previewSockets = previewSockets.filter { ids.contains($0.key) }
         lastUsed = lastUsed.filter { ids.contains($0.key) }
         busy = busy.filter { ids.contains($0.key) }
         straight = straight.filter { ids.contains($0.key.layer) }
@@ -697,7 +719,7 @@ final class NodeLayerManager {
     /// Snap to palette nodes set to the active palette (live).
     static func activePaletteNodes(_ graph: NodeGraph) -> Set<UUID> {
         var out = Set<UUID>()
-        for n in graph.nodes where n.kind == .snapToPalette {
+        for n in graph.flattenedNodes() where n.kind == .snapToPalette {
             if case .palette(.none) = n.value("palette") { out.insert(n.id) }
         }
         return out
@@ -738,12 +760,13 @@ final class NodeLayerManager {
         lastShape[id] = shape
         ev.wantsThumbnails = open
         ev.evaluatesAllNodes = open
+        ev.previewSocket = open ? previewSockets[id] : nil
 
         var inputs = NodeInputs()
         if let mm = modelMaps, mm.width == m.width, mm.height == m.height { inputs.maps = mm }
         inputs.palette = Self.paletteColors(doc.activePalette?.colors ?? [])
         inputs.images = imageTextures(graph, gpu: gpu)
-        if sameDevice, needsBelow, graph.nodes.contains(where: { $0.kind == .everythingBelow }) {
+        if sameDevice, needsBelow, graph.flattenedNodes().contains(where: { $0.kind == .everythingBelow }) {
             inputs.below = belowTextures(id, m, gpu: gpu, commands: commands)
         }
         inputs.layer = { lid in

@@ -63,6 +63,7 @@ final class PaintDocument: ObservableObject {
     @Published var brush = BrushMaterial(name: "Custom")
     @Published var viewMode: ViewMode = .lit
     @Published private(set) var savedPresets: [BrushMaterial] = BrushPresetStore.load()
+    @Published private(set) var customNodes: [CustomNode] = CustomNodeStore.load()
 
     // M4 tool settings
     @Published var dither: DitherPattern = .off
@@ -185,8 +186,17 @@ final class PaintDocument: ObservableObject {
     private(set) var nodeOpenSnapshot: LayerSnapshot?
     /// Bumped when the open node layer finishes an evaluation (its thumbnails are fresh).
     @Published private(set) var nodeThumbnailRevision = 0
-    /// The node whose result the workspace preview shows instead of the layer's (inspect a step).
-    private(set) var nodeInspect: NodeInspect?
+    /// The node (or output pin) whose result the workspace preview shows instead of the
+    /// layer's (inspect a step). A pin target becomes its layer's evaluator `previewSocket`.
+    private(set) var nodeInspect: NodeInspect? {
+        didSet {
+            guard nodeInspect != oldValue else { return }
+            if let old = oldValue, old.layer != nodeInspect?.layer { nodes.setPreviewSocket(layer: old.layer, nil) }
+            if let i = nodeInspect {
+                nodes.setPreviewSocket(layer: i.layer, i.socket.map { OutputRef(node: i.node, socket: $0) })
+            }
+        }
+    }
     /// The exposed parameter being dragged in the layer settings (its undo step is taken).
     var exposedDrag: ExposedDragKey?
     /// Ends a drag that has no end event (color wells) shortly after its last change.
@@ -428,6 +438,37 @@ final class PaintDocument: ObservableObject {
         brush = b
     }
 
+    // MARK: Custom nodes
+
+    /// Saves a group as a custom node ("My nodes").
+    func saveCustomNode(name: String, group: GraphNode, from graph: NodeGraph) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        do {
+            try CustomNodeStore.save(CustomNode.make(name: trimmed, group: group, from: graph))
+            customNodes = CustomNodeStore.load()
+            flash("Saved node \u{201C}\(trimmed)\u{201D}.")
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func deleteCustomNode(_ id: UUID) {
+        CustomNodeStore.delete(id)
+        customNodes = CustomNodeStore.load()
+    }
+
+    func renameCustomNode(_ id: UUID, to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        do {
+            try CustomNodeStore.rename(id, to: trimmed)
+            customNodes = CustomNodeStore.load()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     // MARK: Brush presets
 
     func applyPreset(_ preset: BrushMaterial) {
@@ -590,8 +631,9 @@ final class PaintDocument: ObservableObject {
         let snap = nodeOpenSnapshot
         nodeOpenSnapshot = nil
         editingNodeLayer = nil
-        nodeInspect = nil
+        // Closed first, so dropping a pin preview doesn't re-run the layer.
         nodes.setOpenLayer(nil)
+        nodeInspect = nil
         guard let snap, snap.material < materials.count else { return }
         let m = materials[snap.material]
         let before = snap.layers.find(layer)?.nodeGraph
@@ -619,21 +661,22 @@ final class PaintDocument: ObservableObject {
         requestRedraw()
     }
 
-    /// Shows a node's result in the preview, or (same node again) the layer's result.
-    func toggleNodeInspect(layer: UUID, node: UUID) {
-        nodeInspect = NodeInspect.toggled(nodeInspect, layer: layer, node: node)
+    /// Shows a node's result (`socket` nil) or one output pin's in the preview, or (same
+    /// target again) the layer's result. `node` is the flat id (`NodeGraph.flatID`).
+    func toggleNodeInspect(layer: UUID, node: UUID, socket: String? = nil) {
+        nodeInspect = NodeInspect.toggled(nodeInspect, layer: layer, node: node, socket: socket)
         requestRedraw()
     }
 
-    /// The inspected node's texture while its layer's workspace is open: its material, the
-    /// texture (the node's first output) and what kind of data it holds.
+    /// The inspected texture while its layer's workspace is open: its material, the texture
+    /// (the node's first output, or the inspected pin's) and what kind of data it holds.
+    /// Only reads: the pin's texture is kept by `previewSocket`, set when the target changes.
     func inspectedNodeTexture() -> (material: Int, texture: MTLTexture, type: SocketType)? {
         guard let inspect = nodeInspect, editingNodeLayer == inspect.layer,
               let i = materials.firstIndex(where: { $0.layers.find(inspect.layer) != nil }),
-              let node = materials[i].layers.find(inspect.layer)?.nodeGraph?.node(inspect.node),
-              let type = node.kind.spec.outputs.first?.type,
-              let tex = nodes.resultTexture(layer: inspect.layer, node: inspect.node) else { return nil }
-        return (i, tex, type)
+              let r = nodes.resultTexture(layer: inspect.layer, node: inspect.node, socket: inspect.socket)
+        else { return nil }
+        return (i, r.texture, r.type)
     }
 
     // MARK: Layers
@@ -1067,18 +1110,23 @@ final class PaintDocument: ObservableObject {
 /// The exposed parameter a layer-settings drag is changing.
 struct ExposedDragKey: Equatable {
     let layer: UUID
+    let path: [UUID]
     let node: UUID
     let param: String
 }
 
-/// Inspect a step: which node of which node layer the preview shows.
+/// Inspect a step: which node (flat id) of which node layer the preview shows, and which
+/// output: `socket` nil is the node's first output; else a pin name, or a component
+/// ("Color.r") of a split pin.
 struct NodeInspect: Equatable {
     let layer: UUID
     let node: UUID
+    var socket: String? = nil
 
-    /// Tapping a node's thumbnail: inspect it, or stop if it was already inspected.
-    static func toggled(_ current: NodeInspect?, layer: UUID, node: UUID) -> NodeInspect? {
-        let next = NodeInspect(layer: layer, node: node)
+    /// Tapping a node's thumbnail (or Preview on a pin): inspect it, or stop if it was
+    /// already inspected.
+    static func toggled(_ current: NodeInspect?, layer: UUID, node: UUID, socket: String? = nil) -> NodeInspect? {
+        let next = NodeInspect(layer: layer, node: node, socket: socket)
         return current == next ? nil : next
     }
 }
