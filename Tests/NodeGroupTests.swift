@@ -376,8 +376,8 @@ final class NodeGroupTests: XCTestCase {
         let c = chain()
         var grouped = try XCTUnwrap(GraphEditing.group([c.m, c.r], in: c.graph))
         let gid = grouped.group
-        let gi = grouped.graph.nodes.firstIndex { $0.id == gid }!
-        grouped.graph.nodes[gi].inputValues["B"] = .float(0.2)
+        let gIndex = grouped.graph.nodes.firstIndex { $0.id == gid }!
+        grouped.graph.nodes[gIndex].inputValues["B"] = .float(0.2)
         let g = GraphEditing.removeGroupPin(at: [gid], isInput: true, name: "B", in: grouped.graph)
         XCTAssertFalse(g.links.contains { $0.to == gid && $0.toSocket == "B" })
         let inner = try XCTUnwrap(g.subgraph(at: [gid]))
