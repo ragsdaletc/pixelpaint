@@ -326,6 +326,37 @@ extension PaintDocument {
         }
     }
 
+    // MARK: Custom nodes
+
+    /// Saves a group as a custom node ("My nodes").
+    func saveCustomNode(name: String, group: GraphNode, from graph: NodeGraph) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        do {
+            try CustomNodeStore.save(CustomNode.make(name: trimmed, group: group, from: graph))
+            customNodes = CustomNodeStore.load()
+            flash("Saved node \u{201C}\(trimmed)\u{201D}.")
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func deleteCustomNode(_ id: UUID) {
+        CustomNodeStore.delete(id)
+        customNodes = CustomNodeStore.load()
+    }
+
+    func renameCustomNode(_ id: UUID, to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        do {
+            try CustomNodeStore.rename(id, to: trimmed)
+            customNodes = CustomNodeStore.load()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     // MARK: UVs and texel density
 
     /// Replaces the model's UVs with packed box projection. Existing paint stays in the

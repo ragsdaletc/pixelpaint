@@ -180,4 +180,98 @@ final class NodePresetTests: XCTestCase {
         XCTAssertFalse(all.contains { $0.id == old.id })
         XCTAssertTrue(all.contains { $0.id == kept.id })
     }
+
+    // MARK: Custom nodes
+
+    private func withCustomDir(_ body: () throws -> Void) rethrows {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("custom-" + UUID().uuidString)
+        CustomNodeStore.directoryOverride = dir
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            CustomNodeStore.directoryOverride = nil
+        }
+        try body()
+    }
+
+    /// A root graph holding a group with an Image node and a Layer input inside.
+    private func groupFixture(image: UUID) -> (root: NodeGraph, group: GraphNode, imageNode: UUID, layerNode: UUID) {
+        var sub = NodeGraph(nodes: [], links: [], images: [:])
+        let img = sub.add(.image, at: .zero)
+        let lay = sub.add(.layerInput, at: .zero)
+        for i in sub.nodes.indices {
+            if sub.nodes[i].id == img { sub.nodes[i].params["image"] = .image(image) }
+            if sub.nodes[i].id == lay { sub.nodes[i].params["layer"] = .layer(UUID()) }
+        }
+        var root = NodeGraph.empty()
+        let gid = root.add(.group, at: .zero)
+        let gi = root.nodes.firstIndex { $0.id == gid }!
+        root.nodes[gi].subgraph = sub
+        root.images[image] = Data([1, 2, 3])
+        return (root, root.nodes[gi], img, lay)
+    }
+
+    func testCustomNodeRoundTrip() throws {
+        try withCustomDir {
+            let f = groupFixture(image: UUID())
+            let c = CustomNode.make(name: "Mine", group: f.group, from: f.root)
+            XCTAssertEqual(c.node.name, "Mine")
+            try CustomNodeStore.save(c)
+            let loaded = CustomNodeStore.load()
+            XCTAssertEqual(loaded, [c])
+            XCTAssertEqual(loaded.first?.name, "Mine")
+        }
+    }
+
+    func testCustomNodeCarriesImages() {
+        let image = UUID()
+        let f = groupFixture(image: image)
+        let c = CustomNode.make(name: "Img", group: f.group, from: f.root)
+        XCTAssertEqual(c.images[image], Data([1, 2, 3]))
+        let out = NodeGraph.empty().inserting(c, at: .zero).graph
+        XCTAssertEqual(out.images[image], Data([1, 2, 3]))
+    }
+
+    func testInsertsAreIndependentCopies() {
+        let f = groupFixture(image: UUID())
+        let c = CustomNode.make(name: "Copy", group: f.group, from: f.root)
+        let first = NodeGraph.empty().inserting(c, at: .zero)
+        let second = first.graph.inserting(c, at: SIMD2<Float>(5, 5))
+        let a = second.graph.node(first.id)!
+        let b = second.graph.node(second.id)!
+        XCTAssertEqual(b.position, SIMD2<Float>(5, 5))
+        let original = Set([c.node.id] + c.node.subgraph!.nodes.map { $0.id })
+        let idsA = Set([a.id] + a.subgraph!.nodes.map { $0.id })
+        let idsB = Set([b.id] + b.subgraph!.nodes.map { $0.id })
+        XCTAssertTrue(idsA.isDisjoint(with: idsB))
+        XCTAssertTrue(idsA.isDisjoint(with: original))
+        XCTAssertTrue(idsB.isDisjoint(with: original))
+        var g = second.graph
+        let ai = g.nodes.firstIndex { $0.id == a.id }!
+        let ii = g.nodes[ai].subgraph!.nodes.firstIndex { $0.kind == .image }!
+        g.nodes[ai].subgraph!.nodes[ii].params["tile"] = .bool(false)
+        let other = g.node(b.id)!.subgraph!.nodes.first { $0.kind == .image }!
+        XCTAssertEqual(other.params["tile"], second.graph.node(b.id)!.subgraph!.nodes.first { $0.kind == .image }!.params["tile"])
+        XCTAssertNotEqual(g.node(a.id)!.subgraph!.nodes[ii].params["tile"], other.params["tile"])
+    }
+
+    func testInsertResetsLayerInputs() {
+        let f = groupFixture(image: UUID())
+        let c = CustomNode.make(name: "L", group: f.group, from: f.root)
+        let out = NodeGraph.empty().inserting(c, at: .zero)
+        let li = out.graph.node(out.id)!.subgraph!.nodes.first { $0.kind == .layerInput }
+        XCTAssertEqual(li?.params["layer"], .layer(nil))
+    }
+
+    func testRenameAndDelete() throws {
+        try withCustomDir {
+            let f = groupFixture(image: UUID())
+            let c = CustomNode.make(name: "Old", group: f.group, from: f.root)
+            try CustomNodeStore.save(c)
+            try CustomNodeStore.rename(c.id, to: "New")
+            XCTAssertEqual(CustomNodeStore.load().first?.name, "New")
+            XCTAssertEqual(CustomNodeStore.load().first?.node.name, "New")
+            CustomNodeStore.delete(c.id)
+            XCTAssertTrue(CustomNodeStore.load().isEmpty)
+        }
+    }
 }

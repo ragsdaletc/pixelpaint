@@ -63,6 +63,7 @@ final class PaintDocument: ObservableObject {
     @Published var brush = BrushMaterial(name: "Custom")
     @Published var viewMode: ViewMode = .lit
     @Published private(set) var savedPresets: [BrushMaterial] = BrushPresetStore.load()
+    @Published private(set) var customNodes: [CustomNode] = CustomNodeStore.load()
 
     // M4 tool settings
     @Published var dither: DitherPattern = .off
