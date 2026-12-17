@@ -66,6 +66,28 @@ extension NodeGraph {
         return out
     }
 
+    /// The node standing for group input `pin`'s typed-in value when nothing outside feeds it:
+    /// a Value, Color or Combine vector node (id derived from the group with salt "gin:<pin>").
+    static func groupInputConstant(group G: GraphNode, pin: GroupPin) -> (node: GraphNode, output: OutputRef) {
+        let d = G.inputDefault(pin.name)
+        let cid = UUID.derived(from: G.id, salt: "gin:" + pin.name)
+        var c: GraphNode
+        switch pin.type {
+        case .value:
+            c = GraphNode(id: cid, kind: .value, position: G.position, params: [:], exposed: [])
+            c.params["value"] = .float(d.x)
+            return (c, OutputRef(node: cid, socket: "Value"))
+        case .color:
+            c = GraphNode(id: cid, kind: .color, position: G.position, params: [:], exposed: [])
+            c.params["color"] = .color(d)
+            return (c, OutputRef(node: cid, socket: "Color"))
+        case .vector:
+            c = GraphNode(id: cid, kind: .combineVector, position: G.position, params: [:], exposed: [])
+            c.inputValues = ["X": .float(d.x), "Y": .float(d.y), "Z": .float(d.z)]
+            return (c, OutputRef(node: cid, socket: "Vector"))
+        }
+    }
+
     /// Stage 2 of `expandedForEvaluation`: replaces each `.group` node in `g` with its
     /// (recursively expanded) inner nodes under flattened ids, rewiring its pins.
     static func spliceGroups(_ g: inout NodeGraph, owner: inout [UUID: UUID],
@@ -106,24 +128,7 @@ extension NodeGraph {
                 }
                 if let c = constants[p] { return c }
                 guard G.inputValues[p] != nil, let pin = gi?.pins.first(where: { $0.name == p }) else { return nil }
-                let d = G.inputDefault(p)
-                let cid = UUID.derived(from: G.id, salt: "gin:" + p)
-                var c: GraphNode
-                let ref: OutputRef
-                switch pin.type {
-                case .value:
-                    c = GraphNode(id: cid, kind: .value, position: G.position, params: [:], exposed: [])
-                    c.params["value"] = .float(d.x)
-                    ref = OutputRef(node: cid, socket: "Value")
-                case .color:
-                    c = GraphNode(id: cid, kind: .color, position: G.position, params: [:], exposed: [])
-                    c.params["color"] = .color(d)
-                    ref = OutputRef(node: cid, socket: "Color")
-                case .vector:
-                    c = GraphNode(id: cid, kind: .combineVector, position: G.position, params: [:], exposed: [])
-                    c.inputValues = ["X": .float(d.x), "Y": .float(d.y), "Z": .float(d.z)]
-                    ref = OutputRef(node: cid, socket: "Vector")
-                }
+                let (c, ref) = groupInputConstant(group: G, pin: pin)
                 g.nodes.append(c)
                 owner[cid] = G.id
                 constants[p] = ref
