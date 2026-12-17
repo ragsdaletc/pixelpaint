@@ -128,7 +128,8 @@ struct ExposedParamsView: View {
         let v = e.value
         switch spec.defaultValue {
         case .float:
-            FloatControl(spec: spec, value: NodeCard.float(v), actions: act)
+            FloatControl(spec: spec, value: NodeCard.float(v), actions: act,
+                         integer: graph.node(e.node).map { NodeCard.isInteger($0, param: e.param) } ?? false)
         case .int:
             IntControl(spec: spec, value: NodeCard.int(v), actions: act)
         case .bool:

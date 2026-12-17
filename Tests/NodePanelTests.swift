@@ -229,4 +229,29 @@ final class NodePanelTests: XCTestCase {
         XCTAssertNil(model.canvas.inspected)
         doc.closeNodeWorkspace()
     }
+
+    // MARK: - Number fields and inputs section
+
+    func testCommitClampsOnlyWhenClamped() {
+        XCTAssertEqual(NumberField.commit("1000", range: 0...1, clamp: true, integer: false), 1)
+        XCTAssertEqual(NumberField.commit("1000", range: 0...1, clamp: false, integer: false), 1000)
+    }
+
+    func testCommitRoundsInteger() {
+        XCTAssertEqual(NumberField.commit("2.6", range: nil, clamp: false, integer: true), 3)
+    }
+
+    func testCommitRejectsGarbage() {
+        XCTAssertNil(NumberField.commit("abc", range: nil, clamp: false, integer: false))
+    }
+
+    func testInputsSectionListsUnconnected() throws {
+        var g = NodeGraph()
+        let value = g.add(.value, at: .zero)
+        let math = g.add(.math, at: SIMD2<Float>(200, 0))
+        try g.connect(NodeLink(from: value, fromSocket: "Value", to: math, toSocket: "A"))
+        let node = try XCTUnwrap(g.node(math))
+        let names = NodeCard.editableInputs(node, graph: g).map { $0.name }
+        XCTAssertEqual(names, ["B", "Factor"])
+    }
 }

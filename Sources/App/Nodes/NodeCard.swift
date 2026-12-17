@@ -47,22 +47,90 @@ struct NodeCard: View {
     }
 
     private func rows(_ node: GraphNode, _ spec: NodeSpec) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if spec.params.isEmpty {
+        let params = spec.params.filter { $0.isVisible(in: node) }
+        let inputs = Self.editableInputs(node, graph: model.graph)
+        return VStack(alignment: .leading, spacing: 12) {
+            if params.isEmpty && inputs.isEmpty {
                 Text("This node has no settings.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
-            ForEach(spec.params, id: \.name) { p in
-                HStack(alignment: .top, spacing: 4) {
-                    control(node, p)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    ExposeStar(on: GraphEditing.isExposed(model.graph, node: node.id, param: p.name)) {
-                        model.toggleExposed(node.id, p.name)
-                    }
+            ForEach(params, id: \.name) { p in
+                paramRow(node, p)
+            }
+            if !inputs.isEmpty {
+                Text("Inputs")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                ForEach(inputs, id: \.name) { s in
+                    inputRow(node, s)
                 }
             }
         }
+    }
+
+    private func paramRow(_ node: GraphNode, _ p: ParamSpec) -> some View {
+        HStack(alignment: .top, spacing: 4) {
+            control(node, p)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            ExposeStar(on: GraphEditing.isExposed(model.graph, node: node.id, param: p.name)) {
+                model.toggleExposed(node.id, p.name)
+            }
+        }
+    }
+
+    private func inputRow(_ node: GraphNode, _ s: SocketSpec) -> some View {
+        let key = "in:" + s.name
+        return HStack(alignment: .top, spacing: 4) {
+            inputControl(node, s)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            ExposeStar(on: GraphEditing.isExposed(model.graph, node: node.id, param: key)) {
+                model.toggleExposed(node.id, key)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func inputControl(_ node: GraphNode, _ s: SocketSpec) -> some View {
+        let key = "in:" + s.name
+        let value = node.value(key)
+        let act = actions(node.id, key)
+        let spec = Self.inputSpec(s)
+        switch s.type {
+        case .value:
+            FloatControl(spec: spec, value: Self.float(value), actions: act)
+        case .vector:
+            VectorControl(spec: spec, value: Self.vector(value), actions: act)
+        case .color:
+            ColorControl(spec: spec, value: Self.color(value), actions: act)
+        }
+    }
+
+    /// The unconnected inputs that take a typed-in value, in the order the node shows them
+    /// (split pins show their components). Wired inputs and Coords-style inputs are left out.
+    static func editableInputs(_ node: GraphNode, graph: NodeGraph) -> [SocketSpec] {
+        NodeSockets.visibleInputs(node).filter { s in
+            s.editable && graph.link(into: node.id, socket: s.name) == nil
+        }
+    }
+
+    /// A parameter spec for a typed-in input, so the shared controls can show it:
+    /// labelled with the socket name, no range, no clamping.
+    static func inputSpec(_ s: SocketSpec) -> ParamSpec {
+        let d = s.defaultValue
+        let def: NodeValue
+        switch s.type {
+        case .color: def = .color(d)
+        case .vector: def = .vector(SIMD3<Float>(d.x, d.y, d.z))
+        case .value: def = .float(d.x)
+        }
+        return ParamSpec(name: "in:" + s.name, label: s.name, defaultValue: def,
+                         range: nil, options: [], clamp: false)
+    }
+
+    /// True when the node's float param is whole-number only (Value with Integer on).
+    static func isInteger(_ node: GraphNode, param: String) -> Bool {
+        node.kind == .value && param == "value" && bool(node.value("integer"))
     }
 
     private func actions(_ id: UUID, _ name: String) -> ParamActions {
@@ -78,7 +146,8 @@ struct NodeCard: View {
         let act = actions(node.id, spec.name)
         switch spec.defaultValue {
         case .float:
-            FloatControl(spec: spec, value: Self.float(value), actions: act)
+            FloatControl(spec: spec, value: Self.float(value), actions: act,
+                         integer: Self.isInteger(node, param: spec.name))
         case .int:
             IntControl(spec: spec, value: Self.int(value), actions: act)
         case .bool:
@@ -179,17 +248,16 @@ struct FloatControl: View {
     let spec: ParamSpec
     let value: Float
     let actions: ParamActions
+    var integer: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack {
                 Text(spec.label)
                 Spacer()
-                if spec.range != nil {
-                    Text(value, format: .number.precision(.fractionLength(0...3)))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                }
+                NumberField(value: Binding(get: { value }, set: { actions.set(.float($0), false) }),
+                            range: spec.range, clamp: spec.clamp, integer: integer,
+                            onEnd: actions.commit)
             }
             if let range = spec.range {
                 Slider(value: Binding(get: { value }, set: { actions.set(.float($0), false) }),
@@ -197,13 +265,6 @@ struct FloatControl: View {
                        onEditingChanged: { editing in
                            if !editing { actions.commit() }
                        })
-            } else {
-                TextField(spec.label, value: Binding(get: { Double(value) },
-                                                     set: { actions.set(.float(Float($0)), true) }),
-                          format: .number)
-                    .textFieldStyle(.roundedBorder)
-                    .keyboardType(.numbersAndPunctuation)
-                    .frame(minHeight: 44)
             }
         }
     }
@@ -219,15 +280,21 @@ struct IntControl: View {
         return Int(r.lowerBound)...Int(r.upperBound)
     }
 
+    private var intBinding: Binding<Int> {
+        Binding(get: { value }, set: { actions.set(.int($0), true) })
+    }
+
+    private var numberBinding: Binding<Float> {
+        Binding(get: { Float(value) }, set: { actions.set(.int(Int($0.rounded())), false) })
+    }
+
     var body: some View {
         let b = bounds
         VStack(alignment: .leading, spacing: 2) {
-            Stepper(value: Binding(get: { value }, set: { actions.set(.int($0), true) }), in: b) {
-                HStack {
-                    Text(spec.label)
-                    Spacer()
-                    Text("\(value)").monospacedDigit().foregroundStyle(.secondary)
-                }
+            HStack {
+                Stepper(spec.label, value: intBinding, in: b)
+                NumberField(value: numberBinding, range: spec.range, clamp: spec.clamp, integer: true,
+                            onEnd: actions.commit)
             }
             .frame(minHeight: 44)
             if b.upperBound - b.lowerBound > 16 {
@@ -315,19 +382,26 @@ struct VectorControl: View {
 
     private func axis(_ label: String, _ k: Int, _ range: ClosedRange<Float>) -> some View {
         let v = value
+        let typedOnly = spec.name.hasPrefix("in:")
+        let number = NumberField(value: Binding(get: { v[k] }, set: { x in
+            var nv = v
+            nv[k] = x
+            actions.set(.vector(nv), false)
+        }), range: typedOnly ? nil : range, clamp: spec.clamp && !typedOnly, onEnd: actions.commit)
         return HStack {
             Text(label).foregroundStyle(.secondary).frame(width: 16)
-            Slider(value: Binding(get: { v[k] }, set: { x in
-                var nv = v
-                nv[k] = x
-                actions.set(.vector(nv), false)
-            }), in: range, onEditingChanged: { editing in
-                if !editing { actions.commit() }
-            })
-            Text(v[k], format: .number.precision(.fractionLength(2)))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .frame(width: 44, alignment: .trailing)
+            if !typedOnly {
+                Slider(value: Binding(get: { v[k] }, set: { x in
+                    var nv = v
+                    nv[k] = x
+                    actions.set(.vector(nv), false)
+                }), in: range, onEditingChanged: { editing in
+                    if !editing { actions.commit() }
+                })
+            } else {
+                Spacer()
+            }
+            number
         }
     }
 }
