@@ -524,4 +524,93 @@ final class NodePanelTests: XCTestCase {
         XCTAssertEqual(source, UUID.flat(ramp, group: group))
         doc.closeNodeWorkspace()
     }
+
+    // MARK: - Box selection
+
+    /// A workspace on a node layer with two Value nodes (and Output), at scale 1, offset 0.
+    private func twoNodeWorkspace() throws -> (PaintDocument, NodeWorkspaceModel, UUID, UUID, UUID) {
+        let doc = PaintDocument()
+        doc.addNodeLayer(from: nil)
+        let layer = try XCTUnwrap(doc.activeMaterialObject.activeLayerID)
+        var g = try XCTUnwrap(storedGraph(doc, layer))
+        let a = g.add(.value, at: SIMD2<Float>(-600, 0))
+        let b = g.add(.value, at: SIMD2<Float>(-300, 0))
+        doc.setNodeGraph(g, layer: layer, changed: [], undoable: false)
+        doc.openNodeWorkspace(layer)
+        let model = NodeWorkspaceModel(doc: doc, layerID: layer)
+        model.transform = CanvasTransform()
+        return (doc, model, layer, a, b)
+    }
+
+    func testMoveSelectionIsOneUndoStep() throws {
+        let (doc, model, _, a, b) = try twoNodeWorkspace()
+        let out = try XCTUnwrap(model.graph.outputNode)
+        let before = model.root
+        let pa = try XCTUnwrap(model.graph.node(a)).position
+        let pb = try XCTUnwrap(model.graph.node(b)).position
+        model.boxSelection = [a, b]
+        let start = model.transform.toScreen(CGPoint(x: CGFloat(pa.x) + 20, y: CGFloat(pa.y) + 10))
+        let end = CGPoint(x: start.x + 50, y: start.y + 30)
+        model.dragBegan(at: start, isPencil: false)
+        model.dragChanged(to: CGPoint(x: start.x + 20, y: start.y + 10), translation: CGSize(width: 20, height: 10))
+        // Both move while dragging, before anything is applied.
+        XCTAssertEqual(model.canvas.movingSelection?.ids, [a, b])
+        model.dragChanged(to: end, translation: CGSize(width: 50, height: 30))
+        model.dragEnded(at: end)
+        XCTAssertNil(model.canvas.movingSelection)
+        XCTAssertEqual(model.graph.node(a)?.position, pa + SIMD2<Float>(50, 30))
+        XCTAssertEqual(model.graph.node(b)?.position, pb + SIMD2<Float>(50, 30))
+        XCTAssertEqual(model.graph.node(out.id)?.position, out.position)
+        XCTAssertEqual(model.boxSelection, [a, b])
+        model.undo()
+        XCTAssertEqual(model.root, before)
+        XCTAssertEqual(model.graph.node(a)?.position, pa)
+        XCTAssertEqual(model.graph.node(b)?.position, pb)
+        doc.closeNodeWorkspace()
+    }
+
+    func testPencilDragOnEmptyCanvasBoxSelectsFingerPans() throws {
+        let (doc, model, _, a, b) = try twoNodeWorkspace()
+        let ra = try XCTUnwrap(model.graph.node(a)).position
+        // From above-left of a to the middle of b: touches a and b, not Output.
+        let start = model.transform.toScreen(CGPoint(x: CGFloat(ra.x) - 40, y: CGFloat(ra.y) - 40))
+        let rb = try XCTUnwrap(model.graph.node(b)).position
+        let end = model.transform.toScreen(CGPoint(x: CGFloat(rb.x) + 40, y: CGFloat(rb.y) + 40))
+        model.dragBegan(at: start, isPencil: true)
+        model.dragChanged(to: end, translation: CGSize(width: end.x - start.x, height: end.y - start.y))
+        XCTAssertNotNil(model.canvas.box)
+        model.dragEnded(at: end)
+        XCTAssertNil(model.canvas.box)
+        XCTAssertEqual(model.boxSelection, [a, b])
+        // A finger drag on empty canvas pans and keeps the selection.
+        let offset = model.transform.offset
+        model.dragBegan(at: start, isPencil: false)
+        model.dragChanged(to: CGPoint(x: start.x + 15, y: start.y), translation: CGSize(width: 15, height: 0))
+        model.dragEnded(at: CGPoint(x: start.x + 15, y: start.y))
+        XCTAssertEqual(model.transform.offset.x, offset.x + 15)
+        XCTAssertEqual(model.boxSelection, [a, b])
+        // Tapping empty canvas clears it.
+        model.tap(at: start)
+        XCTAssertTrue(model.boxSelection.isEmpty)
+        doc.closeNodeWorkspace()
+    }
+
+    func testSelectionBarActions() throws {
+        let (doc, model, _, a, b) = try twoNodeWorkspace()
+        let count = model.graph.nodes.count
+        model.boxSelection = [a, b]
+        model.duplicateBoxSelection()
+        XCTAssertEqual(model.graph.nodes.count, count + 2)
+        XCTAssertEqual(model.boxSelection.count, 2)
+        XCTAssertTrue(model.boxSelection.isDisjoint(with: [a, b]))
+        model.deleteBoxSelection()
+        XCTAssertEqual(model.graph.nodes.count, count)
+        XCTAssertTrue(model.boxSelection.isEmpty)
+        model.boxSelection = [a, b]
+        model.groupBoxSelection()
+        XCTAssertTrue(model.boxSelection.isEmpty)
+        let group = try XCTUnwrap(model.selection)
+        XCTAssertEqual(model.graph.node(group)?.kind, .group)
+        doc.closeNodeWorkspace()
+    }
 }
