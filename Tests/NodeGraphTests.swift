@@ -385,6 +385,10 @@ final class NodeGraphTests: XCTestCase {
         XCTAssertNotNil(model.canvas.liveWire)
         model.dragEnded(at: CGPoint(x: -1000, y: -1000))
         XCTAssertNil(model.canvas.liveWire)
+        // The wire-drop wheel opens; dismissing it leaves the wire removed.
+        XCTAssertNotNil(model.wheel)
+        model.dismissWheel()
+        XCTAssertNil(model.wheel)
         XCTAssertNil(model.graph.link(into: out.id, socket: "Height"))
         XCTAssertNil(doc.activeMaterialObject.layers.find(id)?.nodeGraph?.link(into: out.id, socket: "Height"))
         model.undo()
