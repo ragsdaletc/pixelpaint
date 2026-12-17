@@ -248,10 +248,10 @@ struct NodeParams: Equatable {
             let value = valueOf(spec.name)
             switch spec.defaultValue {
             case .float, .vector, .color:
-                if fi < 16 { f[fi] = floatSlot(value, default: spec.defaultValue) }
+                if fi < 16 { f[fi] = Self.floatSlot(value, default: spec.defaultValue) }
                 fi += 1
             case .int, .bool, .option:
-                if ii < paramIntSlots { setInt(ii, intSlot(value, spec: spec)) }
+                if ii < Self.paramIntSlots { setInt(ii, Self.intSlot(value, spec: spec)) }
                 ii += 1
             case .ramp, .layer, .palette, .image:
                 break
