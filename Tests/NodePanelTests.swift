@@ -321,9 +321,11 @@ final class NodePanelTests: XCTestCase {
         let value = g.add(.value, at: .zero)
         let math = g.add(.math, at: SIMD2<Float>(200, 0))
         try g.connect(NodeLink(from: value, fromSocket: "Value", to: math, toSocket: "A"))
-        let node = try XCTUnwrap(g.node(math))
-        let names = NodeCard.editableInputs(node, graph: g).map { $0.name }
-        XCTAssertEqual(names, ["B", "Factor"])
+        var node = try XCTUnwrap(g.node(math))
+        // Factor only shows for lerp; the default op (add) doesn't use it.
+        XCTAssertEqual(NodeCard.editableInputs(node, graph: g).map { $0.name }, ["B"])
+        node.set("op", .option("lerp"))
+        XCTAssertEqual(NodeCard.editableInputs(node, graph: g).map { $0.name }, ["B", "Factor"])
     }
 
     func testTypedInVectorShowsZAxisParamsDoNot() throws {
