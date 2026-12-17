@@ -143,6 +143,13 @@ enum NodeGeometry {
         graph.nodes.last { rect($0).contains(p) }?.id
     }
 
+    /// The nodes whose card intersects `rect` (graph points), leaving out Output (box select).
+    static func nodes(touching rect: CGRect, in graph: NodeGraph) -> Set<UUID> {
+        // `rect` here is the parameter; the node frame is `NodeGeometry.rect(_:)`.
+        let box = rect.standardized
+        return Set(graph.nodes.filter { $0.kind != .output && NodeGeometry.rect($0).intersects(box) }.map { $0.id })
+    }
+
     /// The 48 pt thumbnail square, centered in its block under the header (nil for Output).
     static func thumbnailRect(_ node: GraphNode) -> CGRect? {
         guard hasThumbnail(node.kind) else { return nil }

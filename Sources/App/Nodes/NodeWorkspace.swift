@@ -10,6 +10,10 @@ final class CanvasState: ObservableObject {
     @Published var liveWire: (source: SocketRef, end: CGPoint)?
     /// The node being dragged and where it is now (the graph changes on drop).
     @Published var movingNode: (id: UUID, position: SIMD2<Float>)?
+    /// The box-selected nodes being dragged and how far they have moved (graph points).
+    @Published var movingSelection: (ids: Set<UUID>, delta: SIMD2<Float>)?
+    /// The Pencil selection box while it is being drawn (screen points).
+    @Published var box: CGRect?
     @Published var thumbnails: [UUID: CGImage] = [:]
     /// The node or output pin whose result the preview shows (inspect a step; flat node id).
     @Published var inspected: NodeInspect?
@@ -52,6 +56,8 @@ final class NodeWorkspaceModel: ObservableObject {
     /// Snapshots of `root`.
     @Published private(set) var history = GraphHistory()
     @Published var selection: UUID?
+    /// Nodes picked with a Pencil box (the selection bar acts on them; the node card hides).
+    @Published var boxSelection: Set<UUID> = []
     /// The node whose Duplicate / Delete menu is showing, and where (screen points).
     @Published var menu: (node: UUID, at: CGPoint)?
     /// The pin whose Split / Combine menu is showing.
@@ -59,6 +65,10 @@ final class NodeWorkspaceModel: ObservableObject {
 
     private enum Drag {
         case node(UUID, grab: CGPoint)
+        /// A box-selected node dragging the whole selection; `start` is where it was.
+        case selection(UUID, grab: CGPoint, start: SIMD2<Float>)
+        /// A Pencil selection box from `start` (screen points).
+        case box(start: CGPoint)
         case wire(SocketRef)
         case canvas(start: CGPoint)
     }
@@ -221,7 +231,38 @@ final class NodeWorkspaceModel: ObservableObject {
         // Images live in the root: drop the ones nothing uses any more.
         applyRoot(GraphEditing.pruneImages(root.updatingSubgraph(at: path) { $0 = g }), changed: [])
         if let s = selection, graph.node(s) == nil { selection = nil }
+        pruneBoxSelection()
         syncInspect()
+    }
+
+    /// Drops box-selected ids that are no longer at this level.
+    private func pruneBoxSelection() {
+        let kept = boxSelection.filter { graph.node($0) != nil }
+        if kept != boxSelection { boxSelection = kept }
+    }
+
+    // MARK: Selection bar
+
+    /// Copies the box-selected nodes (one undo step) and selects the copies.
+    func duplicateBoxSelection() {
+        let ids = boxSelection.filter { !isPinNode($0) }
+        let d = GraphEditing.duplicateSelection(ids, in: graph)
+        guard !d.ids.isEmpty else { return }
+        apply(d.graph, changed: d.ids)
+        boxSelection = d.ids
+    }
+
+    /// Removes the box-selected nodes (one undo step) and clears the selection.
+    func deleteBoxSelection() {
+        let ids = boxSelection
+        boxSelection = []
+        delete(ids)
+    }
+
+    /// Groups the box-selected nodes (one undo step) and selects the new group.
+    func groupBoxSelection() {
+        guard group(boxSelection) != nil else { return }
+        boxSelection = []
     }
 
     // MARK: Groups
@@ -278,6 +319,7 @@ final class NodeWorkspaceModel: ObservableObject {
         path = p
         graph = root.subgraph(at: p) ?? root
         selection = nil
+        boxSelection = []
         menu = nil
         pinMenu = nil
         if canvasSize.width > 0, canvasSize.height > 0 { fit(in: canvasSize) }
@@ -373,6 +415,7 @@ final class NodeWorkspaceModel: ObservableObject {
             refreshThumbnails()
         }
         if let s = selection, graph.node(s) == nil { selection = nil }
+        pruneBoxSelection()
         syncInspect()
     }
 
@@ -466,6 +509,8 @@ final class NodeWorkspaceModel: ObservableObject {
         pinMenu = nil
         let gp = transform.toGraph(p)
         selection = NodeGeometry.node(at: gp, in: graph)
+        // Empty canvas, or a node outside the box selection, ends the box selection.
+        if !(selection.map { boxSelection.contains($0) } ?? false) { boxSelection = [] }
         // A thumbnail also toggles showing that node's result in the preview (a group's:
         // its first output, which the evaluator resolves to the inner source).
         if let id = NodeGeometry.thumbnail(at: gp, in: graph) {
@@ -544,7 +589,9 @@ final class NodeWorkspaceModel: ObservableObject {
         return false
     }
 
-    func dragBegan(at p: CGPoint) {
+    /// A drag starts: a socket starts a wire, a node moves (with the whole box selection when it
+    /// is part of it), and empty canvas pans, or with the Pencil draws a selection box.
+    func dragBegan(at p: CGPoint, isPencil: Bool = false) {
         menu = nil
         pinMenu = nil
         let gp = transform.toGraph(p)
@@ -555,8 +602,16 @@ final class NodeWorkspaceModel: ObservableObject {
             canvas.liveWire = (w.source, gp)
         } else if let id = NodeGeometry.node(at: gp, in: graph), let n = graph.node(id) {
             let grab = CGPoint(x: gp.x - CGFloat(n.position.x), y: gp.y - CGFloat(n.position.y))
-            drag = .node(id, grab: grab)
-            selection = id
+            if boxSelection.contains(id) {
+                drag = .selection(id, grab: grab, start: n.position)
+            } else {
+                boxSelection = []
+                drag = .node(id, grab: grab)
+                selection = id
+            }
+        } else if isPencil {
+            drag = .box(start: p)
+            canvas.box = CGRect(origin: p, size: .zero)
         } else {
             drag = .canvas(start: transform.offset)
         }
@@ -568,6 +623,12 @@ final class NodeWorkspaceModel: ObservableObject {
         switch drag {
         case .node(let id, let grab):
             canvas.movingNode = (id, SIMD2<Float>(Float(gp.x - grab.x), Float(gp.y - grab.y)))
+        case .selection(_, let grab, let start):
+            let at = SIMD2<Float>(Float(gp.x - grab.x), Float(gp.y - grab.y))
+            canvas.movingSelection = (boxSelection, at - start)
+        case .box(let start):
+            canvas.box = CGRect(x: min(start.x, p.x), y: min(start.y, p.y),
+                                width: abs(p.x - start.x), height: abs(p.y - start.y))
         case .wire(let source):
             canvas.liveWire = (source, gp)
         case .canvas(let start):
@@ -581,11 +642,26 @@ final class NodeWorkspaceModel: ObservableObject {
         canvas.liveWire = nil
         let moved = canvas.movingNode
         canvas.movingNode = nil
+        let movedSelection = canvas.movingSelection
+        canvas.movingSelection = nil
+        canvas.box = nil
         guard let current else { return }
         switch current {
         case .node(let id, _):
             guard let moved, moved.id == id else { return }
             apply(GraphEditing.move(graph, node: id, to: moved.position), changed: [])
+        case .selection:
+            guard let m = movedSelection, m.delta != .zero else { return }
+            apply(GraphEditing.move(graph, nodes: m.ids, by: m.delta), changed: [])
+        case .box(let start):
+            let a = transform.toGraph(start)
+            let b = transform.toGraph(p)
+            let r = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
+            boxSelection = NodeGeometry.nodes(touching: r, in: graph)
+            if !boxSelection.isEmpty {
+                selection = nil
+                menu = nil
+            }
         case .wire(let source):
             let target = NodeGeometry.socket(at: transform.toGraph(p), in: graph, scale: transform.scale)
             switch GraphEditing.connect(from: source, to: target, in: graph) {
@@ -643,12 +719,18 @@ struct NodeWorkspace: View {
                         showLibrary = true
                     })
                     if previewVisible { previewWindow(in: geo.size) }
-                    if let id = model.selection, model.graph.node(id) != nil, model.menu == nil, model.pinMenu == nil {
+                    if model.boxSelection.isEmpty, let id = model.selection, model.graph.node(id) != nil,
+                       model.menu == nil, model.pinMenu == nil {
                         NodeCard(model: model, nodeID: id)
                             .frame(width: 320)
                             .frame(maxHeight: max(120, geo.size.height - 24))
                             .padding(12)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    }
+                    if !model.boxSelection.isEmpty {
+                        SelectionBar(model: model)
+                            .padding(.top, 12)
+                            .frame(maxWidth: .infinity, alignment: .top)
                     }
                     if let pin = model.pinMenu {
                         PinMenuView(model: model, menu: pin)
