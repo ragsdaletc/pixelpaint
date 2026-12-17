@@ -290,24 +290,25 @@ extension PaintDocument {
 
     /// Changes an exposed parameter from the layer settings. `live` changes are part of a
     /// drag (one undo step, taken at its first change); others are an undo step each.
-    func setExposedParam(layer: UUID, node: UUID, param: String, _ value: NodeValue, live: Bool) {
+    func setExposedParam(layer: UUID, path: [UUID] = [], node: UUID, param: String, _ value: NodeValue, live: Bool) {
         guard let graph = materials.lazy.compactMap({ $0.layers.find(layer)?.nodeGraph }).first else { return }
         if let lm = materials.first(where: { $0.layers.find(layer) != nil }), lm.layers.isLocked(layer) {
             flash(Self.lockedMessage)
             return
         }
-        let g = GraphEditing.setParam(graph, node: node, param: param, value)
+        let g = graph.updatingSubgraph(at: path) { $0 = GraphEditing.setParam($0, node: node, param: param, value) }
         guard g != graph else { return }
+        let flat = NodeGraph.flatID(node, path: path)
         if live {
             exposedDragEnd?.cancel()
             exposedDragEnd = nil
-            let key = ExposedDragKey(layer: layer, node: node, param: param)
+            let key = ExposedDragKey(layer: layer, path: path, node: node, param: param)
             let first = exposedDrag != key
             exposedDrag = key
-            setNodeGraph(g, layer: layer, changed: [node], undoable: first)
+            setNodeGraph(g, layer: layer, changed: [flat], undoable: first)
         } else {
             endExposedParamDrag()
-            setNodeGraph(g, layer: layer, changed: [node], undoable: true)
+            setNodeGraph(g, layer: layer, changed: [flat], undoable: true)
         }
     }
 

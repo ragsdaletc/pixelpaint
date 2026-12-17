@@ -639,7 +639,7 @@ private struct LayerSettings: View {
                               palettes: d.allPalettes,
                               activePaletteID: d.activePaletteID) { e in
                 ParamActions(set: { value, record in
-                                 d.setExposedParam(layer: layerID, node: e.node, param: e.param, value, live: !record)
+                                 d.setExposedParam(layer: layerID, path: e.path, node: e.node, param: e.param, value, live: !record)
                              },
                              commit: { d.endExposedParamDrag() },
                              commitSoon: { d.endExposedParamDragSoon() })

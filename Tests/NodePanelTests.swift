@@ -92,6 +92,51 @@ final class NodePanelTests: XCTestCase {
         XCTAssertEqual(ExposedParams.parseKey(GraphEditing.exposedKey(node: noise, param: "scale"))?.param, "scale")
     }
 
+    // MARK: - Exposed parameters through groups
+
+    private func groupedNoise() throws -> (graph: NodeGraph, noise: UUID, group: UUID) {
+        var g = NodeGraph.empty()
+        let noise = g.add(.noise, at: .zero)
+        g = GraphEditing.toggleExposed(g, node: noise, param: "scale")
+        g = GraphEditing.setParam(g, node: noise, param: "scale", .float(7))
+        let r = try XCTUnwrap(GraphEditing.group([noise], in: g))
+        return (r.graph, noise, r.group)
+    }
+
+    func testExposedParamSurvivesGrouping() throws {
+        let (g, noise, group) = try groupedNoise()
+        let entries = ExposedParams.entries(g)
+        XCTAssertEqual(entries.count, 1)
+        let e = try XCTUnwrap(entries.first)
+        XCTAssertEqual(e.path, [group])
+        XCTAssertEqual(e.node, noise)
+        XCTAssertEqual(e.param, "scale")
+        XCTAssertEqual(e.value, .float(7))
+        XCTAssertTrue(e.label.hasPrefix("Group \u{203A} Noise"), e.label)
+        XCTAssertNotNil(ExposedParams.spec(for: e, in: g))
+    }
+
+    func testExposedParamEditsInnerNode() throws {
+        let (g, noise, group) = try groupedNoise()
+        let doc = PaintDocument()
+        doc.addNodeLayer(from: nil)
+        let layer = try XCTUnwrap(doc.activeMaterialObject.activeLayerID)
+        doc.setNodeGraph(g, layer: layer, changed: [], undoable: false)
+        doc.setExposedParam(layer: layer, path: [group], node: noise, param: "scale", .float(20), live: false)
+        let stored = try XCTUnwrap(doc.activeMaterialObject.layers.find(layer)?.nodeGraph)
+        XCTAssertEqual(stored.subgraph(at: [group])?.node(noise)?.value("scale"), .float(20))
+        XCTAssertEqual(ExposedParams.entries(stored).first?.value, .float(20))
+    }
+
+    func testExposedParamSurvivesUngroup() throws {
+        let (g, noise, group) = try groupedNoise()
+        let back = GraphEditing.ungroup(group, in: g)
+        let e = try XCTUnwrap(ExposedParams.entries(back).first)
+        XCTAssertEqual(e.path, [])
+        XCTAssertEqual(e.node, noise)
+        XCTAssertEqual(e.value, .float(7))
+    }
+
     // MARK: - Inspect a step
 
     func testInspectToggles() {

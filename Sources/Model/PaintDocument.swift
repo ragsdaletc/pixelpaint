@@ -1067,6 +1067,7 @@ final class PaintDocument: ObservableObject {
 /// The exposed parameter a layer-settings drag is changing.
 struct ExposedDragKey: Equatable {
     let layer: UUID
+    let path: [UUID]
     let node: UUID
     let param: String
 }
