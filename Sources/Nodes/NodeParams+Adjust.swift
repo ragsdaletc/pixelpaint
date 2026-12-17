@@ -29,7 +29,7 @@ extension NodeParams {
     }
 
     /// buffer(1) data for adjust kinds (color ramp stops, palette colors — the active
-    /// palette is `inputs.palette`); element count goes to i[1].w automatically.
+    /// palette is `inputs.palette`); element count goes to the extra-count slot automatically.
     static func adjustExtraData(for node: GraphNode, inputs: NodeInputs) -> [SIMD4<Float>] {
         switch node.kind {
         case .colorRamp:

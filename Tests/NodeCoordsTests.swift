@@ -32,7 +32,7 @@ final class NodeCoordsTests: XCTestCase {
         var g = NodeGraph.empty()
         XCTAssertTrue(try texels(.noise, through: .transform, graph: &g, source: .position))
         var h = NodeGraph.empty()
-        XCTAssertTrue(try texels(.cells, through: .warp, graph: &h, source: .position))
+        XCTAssertTrue(try texels(.noise, through: .warp, graph: &h, source: .position))
     }
 
     func testUVAndUnconnectedAreNotTexels() throws {
@@ -75,6 +75,21 @@ final class NodeCoordsTests: XCTestCase {
             let noise = g.add(.noise, at: .zero)
             try g.connect(NodeLink(from: m, fromSocket: "Vector", to: noise, toSocket: "Coords"))
             XCTAssertEqual(NodeEvaluator.coordsAreTexels(try XCTUnwrap(g.node(noise)), graph: g), expected, op)
+        }
+    }
+
+    func testPolarOutputIsNotTexel() throws {
+        for (polar, expected) in [(true, false), (false, true)] {
+            var g = NodeGraph.empty()
+            let pos = g.add(.position, at: .zero)
+            let map = g.add(.uvMapping, at: .zero)
+            let i = g.nodes.firstIndex { $0.id == map }!
+            g.nodes[i].params = ["polar": .bool(polar)]
+            try g.connect(NodeLink(from: pos, fromSocket: "Vector", to: map, toSocket: "Coords"))
+            let shape = g.add(.shape, at: .zero)
+            try g.connect(NodeLink(from: map, fromSocket: "Coords", to: shape, toSocket: "Coords"))
+            XCTAssertEqual(NodeEvaluator.coordsAreTexels(try XCTUnwrap(g.node(shape)), graph: g), expected,
+                           "polar \(polar)")
         }
     }
 

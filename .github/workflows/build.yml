@@ -17,11 +17,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Direct release download: seconds, where `brew install` took 5-7 min.
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
 
       - name: Generate Xcode project
-        run: xcodegen generate
+        run: xcodegen --version && xcodegen generate
 
       - name: Show Xcode version
         run: xcodebuild -version

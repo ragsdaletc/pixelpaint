@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 /// material's layer tree and fill values, and the brush settings.
 enum ProjectFile {
     static let magic: [UInt8] = Array("PXPT".utf8)
-    static let version: UInt32 = 3
+    static let version: UInt32 = 4
 
     enum LoadError: LocalizedError {
         case notAProject, newerVersion, damaged(String)

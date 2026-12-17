@@ -9,9 +9,9 @@ enum NodeCategory: String, CaseIterable {
 enum NodeKind: String, Codable, CaseIterable {
     case uv, position, texel, normal, curvature, ambientOcclusion, islandID
     case layerInput, everythingBelow, value, color, image
-    case noise, cells, whiteNoise, linearGradient, radialGradient, angularGradient
-    case shape, bricks, checker, stripes, splatter
-    case math, vectorMath, mapRange, clamp, splitColor, combineColor
+    case noise, gradient
+    case shape, bricks, checker, stripes, splatter, uvMapping
+    case math, vectorMath, mapRange, clamp, splitColor, combineColor, splitVector, combineVector
     case blend, levels, colorRamp, invert, hsvAdjust, threshold
     case transform, warp, blur, edgeDetect, posterize, snapToPalette, dither
     case output
@@ -20,6 +20,28 @@ enum NodeKind: String, Codable, CaseIterable {
 struct SocketSpec {
     let name: String
     let type: SocketType
+    /// The value an unconnected input holds until the user types one in.
+    let defaultValue: SIMD4<Float>
+    /// False for sockets that never take a typed-in value (Coords: unconnected means mesh UV).
+    let editable: Bool
+
+    init(_ name: String, _ type: SocketType, default def: SIMD4<Float>? = nil, editable: Bool = true) {
+        self.name = name
+        self.type = type
+        self.editable = editable
+        if let def = def {
+            defaultValue = def
+        } else {
+            defaultValue = type == .color ? SIMD4<Float>(0, 0, 0, 1) : .zero
+        }
+    }
+}
+
+/// Shows a param only while another param of the same node has one of these values.
+/// Matches an option's name, or "true"/"false" for a bool.
+struct VisibleWhen {
+    let param: String
+    let values: [String]
 }
 
 struct ParamSpec {
@@ -28,6 +50,18 @@ struct ParamSpec {
     let defaultValue: NodeValue
     let range: ClosedRange<Float>?
     let options: [String]
+    /// False lets typed or scrubbed values go beyond `range`.
+    var clamp: Bool = true
+    var visibleWhen: VisibleWhen? = nil
+
+    func isVisible(in node: GraphNode) -> Bool {
+        guard let w = visibleWhen else { return true }
+        switch node.value(w.param) {
+        case .option(let o): return w.values.contains(o)
+        case .bool(let b): return w.values.contains(b ? "true" : "false")
+        default: return false
+        }
+    }
 }
 
 struct NodeSpec {
@@ -37,14 +71,23 @@ struct NodeSpec {
     let inputs: [SocketSpec]
     let outputs: [SocketSpec]
     let params: [ParamSpec]
+    /// False hides the kind from the add-node library (hidden helper nodes).
+    var listed: Bool = true
 }
 
 enum NodeCatalog {
     static let outputChannels = ["Color", "Roughness", "Metal", "Opacity", "Height", "Emissive", "AO", "Mask"]
     static let mathOps = ["add", "subtract", "multiply", "divide", "min", "max", "power",
-                          "abs", "floor", "modulo", "step", "smoothstep"]
-    static let vectorOps = ["add", "multiply", "dot", "length", "normalize"]
+                          "abs", "floor", "modulo", "step", "smoothstep",
+                          "sin", "cos", "fraction", "lerp", "sign", "negate"]
+    static let vectorOps = ["add", "subtract", "multiply", "divide", "dot", "cross", "length", "distance",
+                            "normalize", "scale", "rotate"]
+    static let noiseTypes = ["perlin", "simplex", "value", "cells", "white", "ridged", "billow"]
+    static let cellOutputs = ["distance", "second", "edge", "random"]
+    static let gradientTypes = ["linear", "radial", "angular", "diamond", "square"]
+    static let edgeModes = ["none", "repeat", "clamp", "mirror"]
     static let shapes = ["square", "circle", "polygon", "star", "ring"]
+    static let splatterLayouts = ["random", "grid", "circle"]
     /// Layer blend modes except replace and passthrough (they only make sense in the stack).
     /// The Blend node packs the option index in i[0].x and the BlendMode raw value in i[0].y.
     static var blendOptions: [String] {
@@ -55,9 +98,9 @@ enum NodeCatalog {
         DitherPattern.allCases.filter { $0 != .off && $0 != .pressure }.map { String(describing: $0) }
     }
 
-    private static func v(_ n: String) -> SocketSpec { SocketSpec(name: n, type: .value) }
-    private static func vec(_ n: String) -> SocketSpec { SocketSpec(name: n, type: .vector) }
-    private static func col(_ n: String) -> SocketSpec { SocketSpec(name: n, type: .color) }
+    private static func v(_ n: String) -> SocketSpec { SocketSpec(n, .value) }
+    private static func vec(_ n: String) -> SocketSpec { SocketSpec(n, .vector) }
+    private static func col(_ n: String) -> SocketSpec { SocketSpec(n, .color) }
 
     private static func p(_ name: String, _ label: String, _ def: NodeValue,
                           range: ClosedRange<Float>? = nil, options: [String] = []) -> ParamSpec {
@@ -67,6 +110,13 @@ enum NodeCatalog {
     private static func f(_ name: String, _ label: String, _ def: Float,
                           _ range: ClosedRange<Float>? = nil) -> ParamSpec {
         p(name, label, .float(def), range: range)
+    }
+
+    /// A param shown only while another param of the node has one of `values`.
+    private static func pv(_ name: String, _ label: String, _ def: NodeValue, _ range: ClosedRange<Float>?,
+                           when param: String, _ values: [String]) -> ParamSpec {
+        ParamSpec(name: name, label: label, defaultValue: def, range: range, options: [],
+                  clamp: true, visibleWhen: VisibleWhen(param: param, values: values))
     }
 
     private static func seed() -> ParamSpec { p("seed", "Seed", .int(0), range: 0...999) }
@@ -80,7 +130,11 @@ enum NodeCatalog {
                _ params: [ParamSpec] = []) -> NodeSpec {
             NodeSpec(kind: kind, label: label, category: cat, inputs: ins, outputs: outs, params: params)
         }
-        let coords = vec("Coords")
+        /// Internal helper kinds the evaluator inserts for split pins; not in the library.
+        func hidden(_ label: String, _ ins: [SocketSpec], _ outs: [SocketSpec]) -> NodeSpec {
+            NodeSpec(kind: kind, label: label, category: .math, inputs: ins, outputs: outs, params: [], listed: false)
+        }
+        let coords = SocketSpec("Coords", .vector, editable: false)
         switch kind {
         case .uv: return s("UV", .inputs, [], [vec("Vector")])
         case .position: return s("Position", .inputs, [], [vec("Vector")])
@@ -93,7 +147,11 @@ enum NodeCatalog {
             return s("Layer input", .inputs, [], layerChannels, [p("layer", "Layer", .layer(nil))])
         case .everythingBelow:
             return s("Everything below", .inputs, [], layerChannels)
-        case .value: return s("Value", .inputs, [], [v("Value")], [f("value", "Value", 0.5, 0...1)])
+        case .value:
+            return s("Value", .inputs, [], [v("Value")],
+                     [ParamSpec(name: "value", label: "Value", defaultValue: .float(0.5), range: nil, options: [],
+                                clamp: false),
+                      p("integer", "Integer", .bool(false))])
         case .color:
             return s("Color", .inputs, [], [col("Color")],
                      [p("color", "Color", .color(SIMD4<Float>(0.5, 0.5, 0.5, 1)))])
@@ -101,48 +159,105 @@ enum NodeCatalog {
             return s("Image", .inputs, [coords], [col("Color"), v("Alpha")],
                      [p("image", "Image", .image(nil)), p("tile", "Tile", .bool(true))])
         case .noise:
+            let fractal = ["perlin", "simplex", "value", "ridged", "billow"]
+            let notWhite = noiseTypes.filter { $0 != "white" }
+            func gated(_ name: String, _ label: String, _ def: NodeValue, _ range: ClosedRange<Float>?,
+                       _ values: [String], clamp: Bool = true) -> ParamSpec {
+                ParamSpec(name: name, label: label, defaultValue: def, range: range, options: [],
+                          clamp: clamp, visibleWhen: VisibleWhen(param: "type", values: values))
+            }
             return s("Noise", .generators, [coords], [v("Value")],
-                     [f("scale", "Scale", 8, 1...256), p("octaves", "Octaves", .int(3), range: 1...6),
-                      f("roughness", "Roughness", 0.5, 0...1), seed()])
-        case .cells:
-            return s("Cells", .generators, [coords], [v("Distance"), v("Cell")],
-                     [f("scale", "Scale", 8, 1...256), f("jitter", "Jitter", 1, 0...1), seed()])
-        case .whiteNoise: return s("White noise", .generators, [], [v("Value")], [seed()])
-        case .linearGradient:
-            return s("Linear gradient", .generators, [coords], [v("Value")],
-                     [f("angle", "Angle", 0, 0...360)])
-        case .radialGradient:
-            return s("Radial gradient", .generators, [coords], [v("Value")],
-                     [p("center", "Center", .vector(SIMD3<Float>(0.5, 0.5, 0)))])
-        case .angularGradient:
-            return s("Angular gradient", .generators, [coords], [v("Value")],
-                     [p("center", "Center", .vector(SIMD3<Float>(0.5, 0.5, 0)))])
+                     [p("type", "Type", .option("perlin"), options: noiseTypes),
+                      gated("scale", "Scale", .float(8), 1...256, notWhite, clamp: false),
+                      gated("offset", "Offset", .vector(SIMD3<Float>(0, 0, 0)), nil, notWhite),
+                      gated("octaves", "Octaves", .int(3), 1...8, fractal),
+                      gated("roughness", "Roughness", .float(0.5), 0...1, fractal),
+                      gated("lacunarity", "Lacunarity", .float(2), 1...4, fractal),
+                      gated("jitter", "Jitter", .float(1), 0...1, ["cells"]),
+                      ParamSpec(name: "cellOutput", label: "Cell output", defaultValue: .option("distance"),
+                                range: nil, options: cellOutputs, clamp: true,
+                                visibleWhen: VisibleWhen(param: "type", values: ["cells"])),
+                      seed()])
+        case .gradient:
+            return s("Gradient", .generators, [coords], [v("Value")],
+                     [p("type", "Type", .option("linear"), options: gradientTypes),
+                      ParamSpec(name: "angle", label: "Angle", defaultValue: .float(0), range: 0...360,
+                                options: [], clamp: false,
+                                visibleWhen: VisibleWhen(param: "type", values: ["linear"])),
+                      ParamSpec(name: "center", label: "Center",
+                                defaultValue: .vector(SIMD3<Float>(0.5, 0.5, 0)), range: nil,
+                                options: [], clamp: true,
+                                visibleWhen: VisibleWhen(param: "type",
+                                                         values: ["radial", "angular", "diamond", "square"])),
+                      p("repeat", "Repeat", .int(1), range: 1...32),
+                      p("mirror", "Mirror", .bool(false))])
         case .shape:
             return s("Shape", .generators, [coords], [v("Value")],
                      [p("shape", "Shape", .option("square"), options: shapes),
-                      f("size", "Size", 0.5, 0...1), p("sides", "Sides", .int(5), range: 3...12),
-                      f("rotation", "Rotation", 0, 0...360)])
+                      f("width", "Width", 0.5, 0...1), f("height", "Height", 0.5, 0...1),
+                      pv("sides", "Sides", .int(5), 3...12, when: "shape", ["polygon", "star"]),
+                      pv("corner", "Corner", .float(0), 0...0.5, when: "shape", ["square", "polygon", "star"]),
+                      ParamSpec(name: "rotation", label: "Rotation", defaultValue: .float(0), range: 0...360,
+                                options: [], clamp: false),
+                      p("outline", "Outline", .bool(false)),
+                      pv("thickness", "Thickness", .float(0.05), 0...0.5, when: "outline", ["true"])])
         case .bricks:
             return s("Bricks", .generators, [coords], [v("Value"), v("Cell")],
                      [p("columns", "Columns", .int(4), range: 1...64), p("rows", "Rows", .int(8), range: 1...64),
-                      f("mortar", "Mortar", 0.05, 0...0.5), f("offset", "Offset", 0.5, 0...1), seed()])
+                      f("mortar", "Mortar", 0.05, 0...0.5), f("offset", "Offset", 0.5, 0...1),
+                      f("sizeJitter", "Size jitter", 0, 0...1), seed()])
         case .checker:
             return s("Checker", .generators, [coords], [v("Value")],
-                     [p("count", "Count", .int(8), range: 1...128)])
+                     [p("countX", "Count X", .int(8), range: 1...128),
+                      p("countY", "Count Y", .int(8), range: 1...128)])
         case .stripes:
             return s("Stripes", .generators, [coords], [v("Value")],
-                     [p("count", "Count", .int(8), range: 1...128), f("angle", "Angle", 0, 0...360)])
+                     [p("count", "Count", .int(8), range: 1...128),
+                      ParamSpec(name: "angle", label: "Angle", defaultValue: .float(0), range: 0...360,
+                                options: [], clamp: false),
+                      f("width", "Width", 0.5, 0.01...1)])
         case .splatter:
-            return s("Splatter", .generators, [coords, v("Pattern")], [v("Value")],
-                     [p("count", "Count", .int(32), range: 1...512), f("scale", "Scale", 0.1, 0.01...1),
+            return s("Splatter", .generators, [coords, SocketSpec("Pattern", .value, editable: false)], [v("Value")],
+                     [p("layout", "Layout", .option("random"), options: splatterLayouts),
+                      pv("count", "Count", .int(32), 1...512, when: "layout", ["random", "circle"]),
+                      pv("columns", "Columns", .int(8), 1...64, when: "layout", ["grid"]),
+                      pv("rows", "Rows", .int(8), 1...64, when: "layout", ["grid"]),
+                      pv("radius", "Radius", .float(0.35), 0...1, when: "layout", ["circle"]),
+                      pv("center", "Center", .vector(SIMD3<Float>(0.5, 0.5, 0)), nil, when: "layout", ["circle"]),
+                      pv("alignToCircle", "Align to circle", .bool(true), nil, when: "layout", ["circle"]),
+                      f("scale", "Scale", 0.1, 0.01...1),
+                      f("positionJitter", "Position jitter", 1, 0...1),
                       f("scaleJitter", "Scale jitter", 0.5, 0...1), f("rotationJitter", "Rotation jitter", 1, 0...1),
                       f("valueJitter", "Value jitter", 0.5, 0...1),
+                      ParamSpec(name: "rotation", label: "Rotation", defaultValue: .float(0), range: 0...360,
+                                options: [], clamp: false),
                       p("shape", "Shape", .option("square"), options: shapes), seed()])
+        case .uvMapping:
+            func polarOnly(_ name: String, _ label: String, _ def: NodeValue,
+                           _ range: ClosedRange<Float>?) -> ParamSpec {
+                ParamSpec(name: name, label: label, defaultValue: def, range: range, options: [],
+                          clamp: true, visibleWhen: VisibleWhen(param: "polar", values: ["true"]))
+            }
+            return s("UV mapping", .generators, [coords], [vec("Coords"), v("Cropped")],
+                     [ParamSpec(name: "scale", label: "Scale", defaultValue: .vector(SIMD3<Float>(1, 1, 0)),
+                                range: nil, options: [], clamp: false),
+                      p("offset", "Offset", .vector(SIMD3<Float>(0, 0, 0))),
+                      ParamSpec(name: "rotation", label: "Rotation", defaultValue: .float(0), range: 0...360,
+                                options: [], clamp: false),
+                      p("edge", "Edge", .option("none"), options: edgeModes),
+                      f("cropLeft", "Crop left", 0, 0...1), f("cropRight", "Crop right", 0, 0...1),
+                      f("cropTop", "Crop top", 0, 0...1), f("cropBottom", "Crop bottom", 0, 0...1),
+                      p("polar", "Polar", .bool(false)),
+                      polarOnly("polarCenter", "Polar center", .vector(SIMD3<Float>(0.5, 0.5, 0)), nil),
+                      polarOnly("polarRepeat", "Polar repeat", .int(1), 1...64)])
         case .math:
-            return s("Math", .math, [v("A"), v("B")], [v("Value")],
-                     [p("op", "Operation", .option("add"), options: mathOps), f("b", "B", 0.5, 0...1)])
+            return s("Math", .math, [v("A"), SocketSpec("B", .value, default: SIMD4<Float>(repeating: 0.5)),
+                                     SocketSpec("Factor", .value, default: SIMD4<Float>(repeating: 0.5))],
+                     [v("Value")], [p("op", "Operation", .option("add"), options: mathOps)])
         case .vectorMath:
-            return s("Vector math", .math, [vec("A"), vec("B")], [vec("Vector"), v("Value")],
+            return s("Vector math", .math, [vec("A"), SocketSpec("B", .vector, default: SIMD4<Float>(1, 1, 1, 0)),
+                                     SocketSpec("Amount", .value, default: SIMD4<Float>(repeating: 1))],
+                     [vec("Vector"), v("Value")],
                      [p("op", "Operation", .option("add"), options: vectorOps)])
         case .mapRange:
             return s("Map range", .math, [v("Value")], [v("Value")],
@@ -151,11 +266,17 @@ enum NodeCatalog {
         case .clamp:
             return s("Clamp", .math, [v("Value")], [v("Value")], [f("min", "Min", 0), f("max", "Max", 1)])
         case .splitColor:
-            return s("Split color", .math, [col("Color")], [v("R"), v("G"), v("B"), v("A")])
+            return hidden("Split color", [col("Color")], [v("R"), v("G"), v("B"), v("A")])
         case .combineColor:
-            return s("Combine color", .math, [v("R"), v("G"), v("B"), v("A")], [col("Color")])
+            return hidden("Combine color", [v("R"), v("G"), v("B"), SocketSpec("A", .value, default: SIMD4<Float>(repeating: 1))],
+                          [col("Color")])
+        case .splitVector:
+            return hidden("Split vector", [vec("Vector")], [v("X"), v("Y"), v("Z")])
+        case .combineVector:
+            return hidden("Combine vector", [v("X"), v("Y"), v("Z")], [vec("Vector")])
         case .blend:
-            return s("Blend", .adjust, [col("A"), col("B"), v("Factor")], [col("Color")],
+            return s("Blend", .adjust, [col("A"), col("B"), SocketSpec("Factor", .value, default: SIMD4<Float>(repeating: 1), editable: false)],
+                     [col("Color")],
                      [p("mode", "Mode", .option(String(describing: BlendMode.normal)), options: blendOptions),
                       f("factor", "Factor", 1, 0...1)])
         case .levels:
@@ -177,10 +298,14 @@ enum NodeCatalog {
         case .transform:
             return s("Transform", .adjust, [col("Color")], [col("Color")],
                      [p("offset", "Offset", .vector(SIMD3<Float>(0, 0, 0))), f("rotation", "Rotation", 0, 0...360),
-                      f("scale", "Scale", 1, 0.1...8), p("tile", "Tile", .bool(true))])
+                      f("scaleX", "Scale X", 1, 0.1...8), f("scaleY", "Scale Y", 1, 0.1...8),
+                      p("tile", "Tile", .bool(true))])
         case .warp:
-            return s("Warp", .adjust, [col("Color"), vec("Direction")], [col("Color")],
-                     [f("amount", "Amount", 4, 0...64)])
+            return s("Warp", .adjust, [col("Color"), SocketSpec("Direction", .vector, default: SIMD4<Float>(0.5, 0.5, 0.5, 0), editable: false)],
+                     [col("Color")],
+                     [f("amount", "Amount", 4, 0...64),
+                      ParamSpec(name: "angle", label: "Angle", defaultValue: .float(0), range: 0...360,
+                                options: [], clamp: false)])
         case .blur:
             return s("Blur", .adjust, [col("Color")], [col("Color")], [f("radius", "Radius", 1, 1...4)])
         case .edgeDetect:
@@ -196,7 +321,8 @@ enum NodeCatalog {
                      [p("pattern", "Pattern", .option(String(describing: DitherPattern.checker)),
                         options: ditherOptions)])
         case .output:
-            let ins = outputChannels.map { $0 == "Color" ? col($0) : v($0) }
+            // Unwired Output channels mean "don't write this channel": no typed-in values.
+            let ins = outputChannels.map { SocketSpec($0, $0 == "Color" ? .color : .value, editable: false) }
             return s("Output", .output, ins, [])
         }
     }

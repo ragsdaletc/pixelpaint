@@ -2,15 +2,15 @@ import SwiftUI
 
 /// Actions that can sit in the radial menu.
 enum RadialAction: String, CaseIterable, Identifiable {
-    case brush, eraser, eyedropper, fill, islandFill, line, rect, shade
+    case brush, eraser, eyedropper, fill, islandFill, triangleFill, line, rect, shade
     case brushPanel, stencil, palette
     case undo, redo, sizeDown, sizeUp, roundSquare, pressure
     case mirrorX, dither, wireframe, viewCycle, layers, newLayer, lastColor, shadeFlip
 
     var id: Self { self }
 
-    static let defaults: [RadialAction] = [.brush, .eraser, .eyedropper, .fill, .islandFill, .line, .rect,
-                                           .brushPanel, .stencil]
+    static let defaults: [RadialAction] = [.brush, .eraser, .eyedropper, .fill, .islandFill, .triangleFill,
+                                           .line, .rect, .brushPanel, .stencil]
     static let maxSlots = 10
     static let storageKey = "radial.items"
 
@@ -21,6 +21,7 @@ enum RadialAction: String, CaseIterable, Identifiable {
         case .eyedropper: return "Eyedropper"
         case .fill: return "Fill"
         case .islandFill: return "Island fill"
+        case .triangleFill: return "Triangle fill"
         case .line: return "Line"
         case .rect: return "Rectangle"
         case .shade: return "Shade"
@@ -51,6 +52,7 @@ enum RadialAction: String, CaseIterable, Identifiable {
         case .eyedropper: return "eyedropper"
         case .fill: return "drop.fill"
         case .islandFill: return "puzzlepiece"
+        case .triangleFill: return "triangle"
         case .line: return "line.diagonal"
         case .rect: return "rectangle"
         case .shade: return "circle.lefthalf.filled"
@@ -104,6 +106,7 @@ enum RadialAction: String, CaseIterable, Identifiable {
         case .eyedropper: doc.tool = .eyedropper
         case .fill: doc.tool = .fill
         case .islandFill: doc.tool = .islandFill
+        case .triangleFill: doc.tool = .triangleFill
         case .shade: doc.tool = .shade
         case .line, .rect:
             doc.tool = self == .line ? .line : .rect
@@ -138,6 +141,7 @@ enum RadialAction: String, CaseIterable, Identifiable {
         case .eyedropper: return doc.tool == .eyedropper
         case .fill: return doc.tool == .fill
         case .islandFill: return doc.tool == .islandFill
+        case .triangleFill: return doc.tool == .triangleFill
         case .line: return doc.tool == .line
         case .rect: return doc.tool == .rect
         case .shade: return doc.tool == .shade

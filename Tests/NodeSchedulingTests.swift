@@ -269,4 +269,20 @@ final class NodeSchedulingTests: XCTestCase {
         edited.nodes[0].params["x"] = .float(1)
         XCTAssertEqual(NodeLayerManager.GraphShape(edited, open: false), closed)
     }
+
+    /// Splitting an unwired pin changes the evaluator's expanded structure (it re-runs every
+    /// node), so Everything below must be rebuilt too.
+    func testSplittingUnwiredPinRebuildsEverythingBelow() {
+        var g = NodeGraph.empty()
+        g.add(.everythingBelow, at: .zero)
+        let uv = g.add(.uv, at: .zero)
+        let before = NodeLayerManager.GraphShape(g, open: false)
+        g.splitPin(uv, "Vector", isInput: false)
+        let after = NodeLayerManager.GraphShape(g, open: false)
+        XCTAssertNotEqual(after, before)
+        XCTAssertTrue(NodeLayerManager.needsBelow(newEvaluator: false, dirt: NodeSchedule.Dirt(),
+                                                  last: before, now: after))
+        g.combinePin(uv, "Vector", isInput: false)
+        XCTAssertEqual(NodeLayerManager.GraphShape(g, open: false), before)
+    }
 }

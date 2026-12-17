@@ -64,6 +64,22 @@ final class NodePanelTests: XCTestCase {
         XCTAssertEqual(first.value, g.node(noise)?.value("scale"))
     }
 
+    func testExposedParamHiddenWhileTypeHidesIt() throws {
+        var g = NodeGraph.empty()
+        let noise = g.add(.noise, at: .zero)
+        let i = try XCTUnwrap(g.nodes.firstIndex { $0.id == noise })
+        g.nodes[i].params["type"] = .option("cells")
+        g.nodes[i].params["jitter"] = .float(0.25)
+        g = GraphEditing.toggleExposed(g, node: noise, param: "jitter")
+        XCTAssertEqual(ExposedParams.entries(g).map { $0.param }, ["jitter"])
+        g.nodes[i].params["type"] = .option("perlin")
+        XCTAssertTrue(ExposedParams.entries(g).isEmpty)
+        g.nodes[i].params["type"] = .option("cells")
+        let back = try XCTUnwrap(ExposedParams.entries(g).first)
+        XCTAssertEqual(back.param, "jitter")
+        XCTAssertEqual(back.value, .float(0.25))
+    }
+
     func testExposedEntriesSkipStaleKeys() {
         var g = NodeGraph.empty()
         let noise = g.add(.noise, at: .zero)
@@ -212,5 +228,37 @@ final class NodePanelTests: XCTestCase {
         model.syncInspect()
         XCTAssertNil(model.canvas.inspected)
         doc.closeNodeWorkspace()
+    }
+
+    // MARK: - Number fields and inputs section
+
+    func testCommitClampsOnlyWhenClamped() {
+        XCTAssertEqual(NumberField.commit("1000", range: 0...1, clamp: true, integer: false), 1)
+        XCTAssertEqual(NumberField.commit("1000", range: 0...1, clamp: false, integer: false), 1000)
+    }
+
+    func testCommitRoundsInteger() {
+        XCTAssertEqual(NumberField.commit("2.6", range: nil, clamp: false, integer: true), 3)
+    }
+
+    func testCommitRejectsGarbage() {
+        XCTAssertNil(NumberField.commit("abc", range: nil, clamp: false, integer: false))
+    }
+
+    func testInputsSectionListsUnconnected() throws {
+        var g = NodeGraph.empty()
+        let value = g.add(.value, at: .zero)
+        let math = g.add(.math, at: SIMD2<Float>(200, 0))
+        try g.connect(NodeLink(from: value, fromSocket: "Value", to: math, toSocket: "A"))
+        let node = try XCTUnwrap(g.node(math))
+        let names = NodeCard.editableInputs(node, graph: g).map { $0.name }
+        XCTAssertEqual(names, ["B", "Factor"])
+    }
+
+    func testTypedInVectorShowsZAxisParamsDoNot() throws {
+        let typed = NodeCard.inputSpec(SocketSpec("B", .vector))
+        XCTAssertEqual(VectorControl.axisLabels(for: typed), ["X", "Y", "Z"])
+        let offset = NodeKind.noise.spec.params.first { $0.name == "offset" }
+        XCTAssertEqual(VectorControl.axisLabels(for: try XCTUnwrap(offset)), ["X", "Y"])
     }
 }

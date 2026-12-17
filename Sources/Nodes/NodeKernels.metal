@@ -53,7 +53,7 @@ static float4 layerSocket(int s, float4 t) {
 
 #define LAYER_KERNEL_BODY \
     NODE_GUARD \
-    int base = p.i[1].z; \
+    int base = NODE_PAIR_BASE(p); \
     nodeWrite(out0, gid, layerSocket(base, nodeIn(in0, gid))); \
     nodeWrite(out1, gid, layerSocket(base + 1, nodeIn(in1, gid)));
 
@@ -82,7 +82,8 @@ kernel void node_layer_coverage(NODE_ARGS) {
 
 kernel void node_value(NODE_ARGS) {
     NODE_GUARD
-    nodeWrite(out0, gid, nodeValueOut(p.f[0].x));
+    float x = p.f[0].x;
+    nodeWrite(out0, gid, nodeValueOut(p.i[0].x != 0 ? round(x) : x));   // Integer option; mirrors NodeMath.valueOutput
 }
 
 kernel void node_color(NODE_ARGS) {
@@ -93,7 +94,7 @@ kernel void node_color(NODE_ARGS) {
 // MARK: - Math
 
 /// Ops in NodeCatalog.mathOps order.
-static float mathOp(int op, float a, float b) {
+static float mathOp(int op, float a, float b, float factor) {
     switch (op) {
         case 0: return a + b;
         case 1: return a - b;
@@ -111,35 +112,62 @@ static float mathOp(int op, float a, float b) {
             float t = clamp(a / b, 0.0, 1.0);
             return t * t * (3.0 - 2.0 * t);
         }
+        case 12: return sin(a);                                  // radians
+        case 13: return cos(a);                                  // radians
+        case 14: return a - floor(a);                            // fraction
+        case 15: return mix(a, b, factor);                       // lerp
+        case 16: return a > 0.0 ? 1.0 : (a < 0.0 ? -1.0 : 0.0); // sign
+        case 17: return -a;                                      // negate
         default: return a;
     }
 }
 
-/// A unconnected reads 0; B unconnected uses the B param (f[0].x).
+/// Unconnected inputs are bound to their typed-in constants, so B (in1) and Factor (in2) are
+/// read always. Factor is used by lerp only.
 kernel void node_math(NODE_ARGS) {
     NODE_GUARD
     float a = nodeInValue(in0, gid);
-    float b = nodeConnected(p, 1) ? nodeInValue(in1, gid) : p.f[0].x;
-    nodeWrite(out0, gid, nodeValueOut(mathOp(p.i[0].x, a, b)));
+    float b = nodeInValue(in1, gid);
+    float factor = nodeInValue(in2, gid);
+    nodeWrite(out0, gid, nodeValueOut(mathOp(p.i[0].x, a, b, factor)));
 }
 
-/// Ops: add, multiply, dot, length, normalize. Out0 = vector, out1 = value (dot / length,
-/// otherwise the length of the vector result). B unconnected: 0 for add, 1 for multiply.
+/// Ops in NodeCatalog.vectorOps order: add, subtract, multiply, divide, dot, cross, length,
+/// distance, normalize, scale, rotate. Out0 = vector, out1 = value (dot / length / distance,
+/// otherwise the length of the vector result). Unconnected inputs are bound to their typed-in
+/// constants, so B (default 1,1,1) and Amount (default 1) are read always.
+/// Scale = A * Amount; rotate = A about Z by Amount degrees.
 kernel void node_vectorMath(NODE_ARGS) {
     NODE_GUARD
     int op = p.i[0].x;
     float3 a = nodeInVector(in0, gid);
-    float3 b = nodeConnected(p, 1) ? nodeInVector(in1, gid) : float3(op == 1 ? 1.0 : 0.0);
+    float3 b = nodeInVector(in1, gid);
+    float amount = nodeInValue(in2, gid);
     float3 v = a;
     float s = 0.0;
     switch (op) {
         case 0: v = a + b; s = length(v); break;
-        case 1: v = a * b; s = length(v); break;
-        case 2: s = dot(a, b); v = float3(s); break;
-        case 3: s = length(a); v = float3(s); break;
-        case 4: {
+        case 1: v = a - b; s = length(v); break;
+        case 2: v = a * b; s = length(v); break;
+        case 3: v = float3(b.x == 0.0 ? 0.0 : a.x / b.x,
+                           b.y == 0.0 ? 0.0 : a.y / b.y,
+                           b.z == 0.0 ? 0.0 : a.z / b.z);
+                s = length(v); break;
+        case 4: s = dot(a, b); v = float3(s); break;
+        case 5: v = cross(a, b); s = length(v); break;
+        case 6: s = length(a); v = float3(s); break;
+        case 7: s = distance(a, b); v = float3(s); break;
+        case 8: {
             float len = length(a);
             v = len > 1e-8 ? a / len : float3(0.0);
+            s = length(v);
+            break;
+        }
+        case 9: v = a * amount; s = length(v); break;
+        case 10: {
+            float r = amount * (M_PI_F / 180.0);
+            float sn = sin(r), cs = cos(r);
+            v = float3(cs * a.x - sn * a.y, sn * a.x + cs * a.y, a.z);
             s = length(v);
             break;
         }
@@ -165,31 +193,48 @@ kernel void node_clamp(NODE_ARGS) {
     nodeWrite(out0, gid, nodeValueOut(min(max(v, p.f[0].x), p.f[1].x)));
 }
 
-/// Four outputs, dispatched in pairs (base = p.i[1].z).
+/// Four outputs, dispatched in pairs (base = NODE_PAIR_BASE(p)).
 kernel void node_splitColor(NODE_ARGS) {
     NODE_GUARD
     float4 c = nodeInColor(in0, gid);
-    int base = p.i[1].z;
+    int base = NODE_PAIR_BASE(p);
     nodeWrite(out0, gid, nodeValueOut(c[base]));
     if (base + 1 < 4) { nodeWrite(out1, gid, nodeValueOut(c[base + 1])); }
 }
 
-/// Unconnected R, G, B read 0; unconnected A reads 1.
+/// Unconnected inputs are bound to their typed-in constants (R, G, B default 0; A defaults 1).
 kernel void node_combineColor(NODE_ARGS) {
     NODE_GUARD
-    float a = nodeConnected(p, 3) ? nodeInValue(in3, gid) : 1.0;
+    float a = nodeInValue(in3, gid);
     float4 c = float4(nodeInValue(in0, gid), nodeInValue(in1, gid), nodeInValue(in2, gid), a);
     nodeWrite(out0, gid, c);
 }
 
+/// Three outputs (X, Y, Z), dispatched in pairs (base = NODE_PAIR_BASE(p)): base 0 writes X and Y,
+/// base 2 writes Z only. Inserted by the evaluator for split vector outputs.
+kernel void node_splitVector(NODE_ARGS) {
+    NODE_GUARD
+    float3 v = nodeInVector(in0, gid);
+    int base = NODE_PAIR_BASE(p);
+    nodeWrite(out0, gid, nodeValueOut(v[base]));
+    if (base + 1 < 3) { nodeWrite(out1, gid, nodeValueOut(v[base + 1])); }
+}
+
+/// Inserted by the evaluator for split vector inputs. Unconnected inputs are bound to their
+/// typed-in constants (default 0).
+kernel void node_combineVector(NODE_ARGS) {
+    NODE_GUARD
+    nodeWrite(out0, gid, float4(nodeInValue(in0, gid), nodeInValue(in1, gid), nodeInValue(in2, gid), 0.0));
+}
+
 /// A is the base, B is composited on top (straight alpha, like the layer compositor):
 /// k = factor x B.alpha; where A is transparent B shows unblended. i[0].y = BlendMode raw
-/// value, f[0].x = factor (multiplied by the Factor input when connected).
+/// value, f[0].x = factor (multiplied by the Factor input, whose unwired default is 1).
 kernel void node_blend(NODE_ARGS) {
     NODE_GUARD
     float4 a = nodeInColor(in0, gid);
     float4 b = nodeInColor(in1, gid);
-    float f = p.f[0].x * (nodeConnected(p, 2) ? nodeInValue(in2, gid) : 1.0);
+    float f = p.f[0].x * nodeInValue(in2, gid);
     float k = clamp(f, 0.0, 1.0) * clamp(b.a, 0.0, 1.0);
     float aa = clamp(a.a, 0.0, 1.0);
     float3 blended = blendColor(p.i[0].y, clamp(a.rgb, 0.0, 1.0), clamp(b.rgb, 0.0, 1.0), true);

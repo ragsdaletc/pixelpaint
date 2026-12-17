@@ -65,7 +65,7 @@ struct NodeLibrary: View {
         let q = query.trimmingCharacters(in: .whitespaces)
         return NodeKind.allCases.filter { kind in
             let spec = kind.spec
-            if spec.category != cat { return false }
+            if spec.category != cat || !spec.listed { return false }
             if kind == .output && hasOutput { return false }
             return q.isEmpty || spec.label.localizedCaseInsensitiveContains(q)
         }

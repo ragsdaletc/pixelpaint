@@ -23,7 +23,7 @@ final class NodeProjectTests: XCTestCase {
         let back = try JSONDecoder().decode(ProjectFile.LayerRec.self, from: data)
         XCTAssertEqual(back.nodeGraph, g)
         XCTAssertEqual(back.images, ["baseColor": 3])
-        XCTAssertEqual(ProjectFile.version, 3)
+        XCTAssertEqual(ProjectFile.version, 4)
     }
 
     func testV2ProjectStillLoads() throws {
@@ -70,5 +70,21 @@ final class NodeProjectTests: XCTestCase {
         img.replacePixels([1, 2, 3, 4] + [UInt8](repeating: 0, count: 12))
         XCTAssertGreaterThan(img.revision, before)
         XCTAssertEqual(img.get(0, 0), SIMD4<UInt8>(1, 2, 3, 4))
+    }
+
+    func testBuild9ProjectKeepsPaintLayersAndEmptiesGraphs() throws {
+        var g = NodeGraph.empty()
+        let noise = g.add(.noise, at: .zero)
+        try g.connect(NodeLink(from: noise, fromSocket: "Value", to: g.outputNode!.id, toSocket: "Color"))
+        var r = rec(graph: g)
+        r.images = ["baseColor": 3]
+        var obj = try JSONSerialization.jsonObject(with: JSONEncoder().encode(r)) as! [String: Any]
+        var graph = obj["nodeGraph"] as! [String: Any]
+        graph.removeValue(forKey: "format")
+        obj["nodeGraph"] = graph
+        let back = try JSONDecoder().decode(ProjectFile.LayerRec.self, from: JSONSerialization.data(withJSONObject: obj))
+        XCTAssertEqual(back.images, ["baseColor": 3])
+        XCTAssertEqual(back.nodeGraph?.nodes.map(\.kind), [.output])
+        XCTAssertEqual(back.nodeGraph?.links.count, 0)
     }
 }

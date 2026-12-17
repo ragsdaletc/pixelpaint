@@ -299,14 +299,16 @@ final class NodeLayerManager {
     private var lastShape: [UUID: GraphShape] = [:]
 
     /// What makes the evaluator rebuild its structure (and so re-run Everything below): node
-    /// ids and kinds, links, and whether the workspace is open (all nodes, thumbnails).
+    /// ids and kinds, links, and whether the workspace is open (all nodes, thumbnails). Taken
+    /// from the expanded graph the evaluator runs, so splitting or combining a pin counts.
     struct GraphShape: Equatable {
         let ids: [UUID]
         let kinds: [NodeKind]
         let links: [NodeLink]
         let open: Bool
 
-        init(_ g: NodeGraph, open: Bool) {
+        init(_ source: NodeGraph, open: Bool) {
+            let g = source.expandedForEvaluation().graph
             ids = g.nodes.map { $0.id }
             kinds = g.nodes.map { $0.kind }
             links = g.links

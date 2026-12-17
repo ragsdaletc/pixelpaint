@@ -15,6 +15,16 @@ final class CanvasState: ObservableObject {
     @Published var inspected: UUID?
 }
 
+/// The Split / Combine menu of a long-pressed pin; `point` is in canvas screen points.
+struct PinMenu: Identifiable {
+    let id = UUID()
+    let node: UUID
+    let pin: String
+    let isInput: Bool
+    let canSplit: Bool
+    let point: CGPoint
+}
+
 /// State of one open node workspace: the graph being edited, its own undo history and the
 /// selection. Edits go straight to the layer (`setNodeGraph(undoable: false)`) so the
 /// result stays live; the painter gets one undo step when the workspace closes.
@@ -28,6 +38,8 @@ final class NodeWorkspaceModel: ObservableObject {
     @Published var selection: UUID?
     /// The node whose Duplicate / Delete menu is showing, and where (screen points).
     @Published var menu: (node: UUID, at: CGPoint)?
+    /// The pin whose Split / Combine menu is showing.
+    @Published var pinMenu: PinMenu?
 
     private enum Drag {
         case node(UUID, grab: CGPoint)
@@ -93,6 +105,7 @@ final class NodeWorkspaceModel: ObservableObject {
     }
 
     var palettes: [Palette] { doc?.allPalettes ?? [] }
+    var activePaletteID: UUID? { doc?.activePaletteID }
 
     /// Largest side an imported picture keeps: the material's texture size, at most 2048.
     var maxImageSide: Int {
@@ -174,6 +187,24 @@ final class NodeWorkspaceModel: ObservableObject {
         syncInspect()
     }
 
+    /// Splits the menu's pin into components (one undo step).
+    func splitPin(_ m: PinMenu) {
+        pinMenu = nil
+        var g = graph
+        g.splitPin(m.node, m.pin, isInput: m.isInput)
+        guard g != graph else { return }
+        apply(g, changed: [m.node])
+    }
+
+    /// Joins the menu's pin again, dropping the component wires (one undo step).
+    func combinePin(_ m: PinMenu) {
+        pinMenu = nil
+        var g = graph
+        g.combinePin(m.node, m.pin, isInput: m.isInput)
+        guard g != graph else { return }
+        apply(g, changed: [m.node])
+    }
+
     func undo() {
         // A color or ramp change still waiting to be recorded becomes its own step first.
         if pendingCommit != nil { commit() }
@@ -227,6 +258,7 @@ final class NodeWorkspaceModel: ObservableObject {
 
     func tap(at p: CGPoint) {
         menu = nil
+        pinMenu = nil
         let gp = transform.toGraph(p)
         selection = NodeGeometry.node(at: gp, in: graph)
         // A thumbnail also toggles showing that node's result in the preview.
@@ -255,6 +287,13 @@ final class NodeWorkspaceModel: ObservableObject {
     /// Long-press: a node's menu, or (empty space) the add-node point. Returns that point.
     func longPress(at p: CGPoint) -> CGPoint? {
         let gp = transform.toGraph(p)
+        if let s = NodeGeometry.socket(at: gp, in: graph, scale: transform.scale),
+           let m = pinMenu(for: s, at: p) {
+            menu = nil
+            pinMenu = m
+            return nil
+        }
+        pinMenu = nil
         if let id = NodeGeometry.node(at: gp, in: graph) {
             selection = id
             menu = (id, p)
@@ -262,6 +301,15 @@ final class NodeWorkspaceModel: ObservableObject {
         }
         menu = nil
         return gp
+    }
+
+    /// The menu for a vector or color pin, or for a component of a split pin; nil for value pins.
+    private func pinMenu(for s: SocketRef, at p: CGPoint) -> PinMenu? {
+        if let parent = NodeSockets.parent(of: s.socket) {
+            return PinMenu(node: s.node, pin: parent.pin, isInput: s.isInput, canSplit: false, point: p)
+        }
+        guard let t = NodeGeometry.socketType(s, in: graph), !NodeSockets.components(t).isEmpty else { return nil }
+        return PinMenu(node: s.node, pin: s.socket, isInput: s.isInput, canSplit: true, point: p)
     }
 
     /// Two-finger pan or pinch may start: nothing is dragged, or only the canvas (they take over).
@@ -273,6 +321,7 @@ final class NodeWorkspaceModel: ObservableObject {
 
     func dragBegan(at p: CGPoint) {
         menu = nil
+        pinMenu = nil
         let gp = transform.toGraph(p)
         if let s = NodeGeometry.socket(at: gp, in: graph, scale: transform.scale),
            let w = GraphEditing.beginWire(at: s, in: graph) {
@@ -369,12 +418,17 @@ struct NodeWorkspace: View {
                         showLibrary = true
                     })
                     if previewVisible { previewWindow(in: geo.size) }
-                    if let id = model.selection, model.graph.node(id) != nil, model.menu == nil {
+                    if let id = model.selection, model.graph.node(id) != nil, model.menu == nil, model.pinMenu == nil {
                         NodeCard(model: model, nodeID: id)
                             .frame(width: 320)
                             .frame(maxHeight: max(120, geo.size.height - 24))
                             .padding(12)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    }
+                    if let pin = model.pinMenu {
+                        PinMenuView(model: model, menu: pin)
+                            .position(x: min(max(pin.point.x + 90, 100), geo.size.width - 100),
+                                      y: min(max(pin.point.y, 60), geo.size.height - 60))
                     }
                     if let menu = model.menu, let node = model.graph.node(menu.node) {
                         NodeMenu(model: model, node: node)

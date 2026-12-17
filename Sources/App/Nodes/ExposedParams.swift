@@ -22,28 +22,80 @@ enum ExposedParams {
         return name.isEmpty ? nil : (id, name)
     }
 
-    /// One entry per exposed key, in graph order and then the node's parameter order.
-    /// Keys whose node or parameter no longer exists are skipped.
+    /// One entry per exposed key, in graph order, then the node's parameter order, then its
+    /// typed-in inputs in socket order. Skipped: keys whose node, parameter or input no longer
+    /// exists, params hidden by their node's type, and inputs that are wired, not editable or
+    /// not currently visible.
     static func entries(_ graph: NodeGraph) -> [Entry] {
         var out: [Entry] = []
         for node in graph.nodes where !node.exposed.isEmpty {
             let spec = node.kind.spec
-            for p in spec.params {
+            for p in spec.params where p.isVisible(in: node) {
                 let key = GraphEditing.exposedKey(node: node.id, param: p.name)
                 guard node.exposed.contains(key) else { continue }
                 out.append(Entry(key: key, node: node.id, param: p.name,
                                  label: spec.label + " \u{00B7} " + p.label, value: node.value(p.name)))
             }
+            let prefix = node.id.uuidString + "/in:"
+            let names = node.exposed.filter { $0.hasPrefix(prefix) }
+                .map { String($0.dropFirst(prefix.count)) }
+                .sorted { a, b in
+                    let ia = inputIndex(a, spec), ib = inputIndex(b, spec)
+                    return ia != ib ? ia < ib : a < b
+                }
+            for socket in names where isEditableInput(socket, of: node, in: graph) {
+                out.append(Entry(key: GraphEditing.exposedKey(node: node.id, param: "in:" + socket),
+                                 node: node.id, param: "in:" + socket,
+                                 label: spec.label + " \u{00B7} " + socket, value: node.value("in:" + socket)))
+            }
         }
         return out
     }
 
+    /// The pin a socket name belongs to: "Vector.x" is part of "Vector".
+    private static func pinName(_ socket: String) -> String {
+        socket.split(separator: ".", maxSplits: 1).first.map(String.init) ?? socket
+    }
+
+    private static func inputIndex(_ socket: String, _ spec: NodeSpec) -> Int {
+        let pin = pinName(socket)
+        return spec.inputs.firstIndex { $0.name == pin } ?? Int.max
+    }
+
+    /// True while the typed-in input is one of the node's visible inputs (split pins show
+    /// their components instead), editable and unwired.
+    static func isEditableInput(_ socket: String, of node: GraphNode, in graph: NodeGraph) -> Bool {
+        guard let spec = NodeSockets.visibleInputs(node).first(where: { $0.name == socket }),
+              spec.editable else { return false }
+        return graph.link(into: node.id, socket: socket) == nil
+    }
+
     /// The entry's parameter spec with the combined label (so the shared controls show it).
+    /// Typed-in inputs get a synthesized spec: no range, no clamping.
     static func spec(for entry: Entry, in graph: NodeGraph) -> ParamSpec? {
-        guard let node = graph.node(entry.node),
-              let p = node.kind.spec.params.first(where: { $0.name == entry.param }) else { return nil }
+        guard let node = graph.node(entry.node) else { return nil }
+        if entry.param.hasPrefix("in:") {
+            let socket = String(entry.param.dropFirst(3))
+            guard let pin = node.kind.spec.inputs.first(where: { $0.name == pinName(socket) }) else { return nil }
+            let def: NodeValue
+            if socket != pin.name {
+                var bare = node
+                bare.inputValues = [:]
+                def = .float(bare.inputDefault(socket).x)
+            } else {
+                let d = pin.defaultValue
+                switch pin.type {
+                case .color: def = .color(d)
+                case .vector: def = .vector(SIMD3<Float>(d.x, d.y, d.z))
+                default: def = .float(d.x)
+                }
+            }
+            return ParamSpec(name: entry.param, label: entry.label, defaultValue: def,
+                             range: nil, options: [], clamp: false)
+        }
+        guard let p = node.kind.spec.params.first(where: { $0.name == entry.param }) else { return nil }
         return ParamSpec(name: p.name, label: entry.label, defaultValue: p.defaultValue,
-                         range: p.range, options: p.options)
+                         range: p.range, options: p.options, clamp: p.clamp)
     }
 }
 
@@ -54,6 +106,7 @@ struct ExposedParamsView: View {
     let layerRows: [LayerRowItem]
     let readable: Set<UUID>
     let palettes: [Palette]
+    var activePaletteID: UUID?
     let actions: (ExposedParams.Entry) -> ParamActions
 
     var body: some View {
@@ -70,6 +123,7 @@ struct ExposedParamsView: View {
                 }
             }
         }
+        .environment(\.nodePalettes, NodePaletteSet(palettes: palettes, activeID: activePaletteID))
     }
 
     @ViewBuilder
@@ -78,7 +132,8 @@ struct ExposedParamsView: View {
         let v = e.value
         switch spec.defaultValue {
         case .float:
-            FloatControl(spec: spec, value: NodeCard.float(v), actions: act)
+            FloatControl(spec: spec, value: NodeCard.float(v), actions: act,
+                         integer: graph.node(e.node).map { NodeCard.isInteger($0, param: e.param) } ?? false)
         case .int:
             IntControl(spec: spec, value: NodeCard.int(v), actions: act)
         case .bool:

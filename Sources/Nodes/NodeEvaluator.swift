@@ -96,8 +96,13 @@ final class NodeEvaluator {
     /// Encodes the nodes that need to run (all of them after a structure change, else the
     /// dirty nodes, nodes whose params changed, and everything downstream) plus the output
     /// pack and readback blits. Returns false when there was nothing to do.
-    func evaluate(graph: NodeGraph, inputs: NodeInputs, dirty: Set<UUID>, commands: MTLCommandBuffer) -> Bool {
+    /// Runs on `graph.expandedForEvaluation()`: split pins become hidden split/combine nodes,
+    /// which are dirty whenever their owner is (and get no thumbnails).
+    func evaluate(graph source: NodeGraph, inputs: NodeInputs, dirty: Set<UUID>, commands: MTLCommandBuffer) -> Bool {
         guard let gpu else { return false }
+        let expanded = source.expandedForEvaluation()
+        let graph = expanded.graph
+        let owner = expanded.owner
         let order = evaluatesAllNodes ? graph.fullEvaluationOrder() : graph.evaluationOrder()
         let shape = Structure(nodes: graph.nodes.map { NodeShape(id: $0.id, kind: $0.kind) },
                               links: Set(graph.links), allNodes: evaluatesAllNodes,
@@ -113,8 +118,12 @@ final class NodeEvaluator {
         } else {
             var changed = dirty
             if let last = lastGraph {
-                for n in graph.nodes where last.node(n.id)?.params != n.params { changed.insert(n.id) }
+                for n in graph.nodes {
+                    let old = last.node(n.id)
+                    if old?.params != n.params || old?.inputValues != n.inputValues { changed.insert(n.id) }
+                }
             }
+            for (hidden, ownerID) in owner where changed.contains(ownerID) { changed.insert(hidden) }
             for id in changed where graph.node(id) != nil { toRun.formUnion(graph.downstream(of: id)) }
         }
         lastGraph = graph
@@ -132,7 +141,7 @@ final class NodeEvaluator {
                 encodeOutputPack(node, graph: graph, inputs: inputs, gpu: gpu, commands: commands)
             } else {
                 encodeNode(node, graph: graph, inputs: inputs, gpu: gpu, commands: commands)
-                if wantsThumbnails { encodeThumbnail(node, gpu: gpu, commands: commands) }
+                if wantsThumbnails && owner[id] == nil { encodeThumbnail(node, gpu: gpu, commands: commands) }
             }
         }
 
@@ -188,7 +197,7 @@ final class NodeEvaluator {
         params.info.x = UInt32(width)
         params.info.y = UInt32(height)
         let extra = Array(NodeParams.extraData(for: node, inputs: inputs).prefix(256))
-        params.setInt(7, Int32(extra.count))
+        params.setInt(NodeParams.extraCountSlot, Int32(extra.count))
 
         var ins: [MTLTexture] = []
         var mask: UInt32 = 0
@@ -198,8 +207,11 @@ final class NodeEvaluator {
                 ins.append(t)
                 mask |= 1 << UInt32(k)
             } else {
-                let type = k < sockets.count ? sockets[k].type : .value
-                guard let d = gpu.constant(NodeGPU.defaultValue(type)) else { return }
+                // Non-editable sockets (Blend Factor) ignore any stale typed-in value.
+                let value = k < sockets.count
+                    ? (sockets[k].editable ? node.inputDefault(sockets[k].name) : sockets[k].defaultValue)
+                    : NodeGPU.defaultValue(.value)
+                guard let d = gpu.constant(value) else { return }
                 ins.append(d)
             }
         }
@@ -226,7 +238,7 @@ final class NodeEvaluator {
             let o1 = (isLayer && base + 1 == 7) ? nil : pool[k1]
             if count > 2 && o0 == nil && o1 == nil { continue }
             var p = params
-            p.setInt(6, Int32(base))
+            p.setInt(NodeParams.pairBaseSlot, Int32(base))
             var bound = ins
             if isLayer {
                 guard let c0 = layerTexture(channels, base, gpu: gpu),
@@ -248,6 +260,14 @@ final class NodeEvaluator {
         }
     }
 
+    /// The typed-in value an unconnected input binds as a constant; nil when the socket is wired
+    /// (or doesn't exist).
+    static func unconnectedValue(_ node: GraphNode, socket: String, graph: NodeGraph) -> SIMD4<Float>? {
+        guard node.kind.spec.inputs.contains(where: { $0.name == socket }),
+              graph.link(into: node.id, socket: socket) == nil else { return nil }
+        return node.inputDefault(socket)
+    }
+
     /// Bit of `info.z` set when the node's Coords input carries texel units (NodeCommon.h).
     static let texelCoordsBit: UInt32 = 1 << 8
 
@@ -260,9 +280,12 @@ final class NodeEvaluator {
     /// - Vector math passes it only for component-wise ops (add, subtract, multiply, divide, min,
     ///   max; either input) and only through its Vector output; normalize, dot, length, cross etc.
     ///   and the Value output read as UV.
+    /// - Split vector outputs carry it when their input does; Combine vector's output when any
+    ///   connected input does (split pins, through the expanded graph).
     /// Kinds without a Coords input are always false.
     static func coordsAreTexels(_ node: GraphNode, graph: NodeGraph) -> Bool {
-        coordsAreTexels(node, graph: graph, texelNodes: texelNodes(in: graph))
+        let expanded = graph.expandedForEvaluation().graph
+        return coordsAreTexels(node, graph: expanded, texelNodes: texelNodes(in: expanded))
     }
 
     static func coordsAreTexels(_ node: GraphNode, graph: NodeGraph, texelNodes: Set<UUID>) -> Bool {
@@ -273,13 +296,17 @@ final class NodeEvaluator {
 
     private static func carriesTexels(_ link: NodeLink, graph: NodeGraph, texelNodes: Set<UUID>) -> Bool {
         guard texelNodes.contains(link.from), let src = graph.node(link.from) else { return false }
+        if src.kind == .uvMapping { return link.fromSocket == "Coords" }
         return src.kind != .vectorMath || link.fromSocket == "Vector"
     }
 
-    private static let componentWiseOps: Set<String> = ["add", "subtract", "multiply", "divide", "min", "max"]
+    /// Vector math ops whose Vector output stays in texel units when an input is in texels.
+    private static let componentWiseOps: Set<String> = ["add", "subtract", "multiply", "divide"]
+    /// Single-vector ops (A only; Amount is a value input).
+    private static let singleVectorOps: Set<String> = ["scale", "rotate"]
 
     /// Nodes whose vector output holds texel coordinates, computed once per graph (memoised, so
-    /// fan-in chains stay linear).
+    /// fan-in chains stay linear). `graph` is the expanded graph the evaluator runs.
     static func texelNodes(in graph: NodeGraph) -> Set<UUID> {
         var memo: [UUID: Bool] = [:]
         func visit(_ id: UUID) -> Bool {
@@ -294,15 +321,28 @@ final class NodeEvaluator {
                 if let first = n.kind.spec.inputs.first, let l = graph.link(into: id, socket: first.name) {
                     result = visit(l.from)
                 }
+            case .uvMapping:
+                // Texel units pass through the first input unless polar mode turns them into angle/distance.
+                var polar = false
+                if case .bool(let b) = n.value("polar") { polar = b }
+                if !polar, let first = n.kind.spec.inputs.first, let l = graph.link(into: id, socket: first.name),
+                   visit(l.from) {
+                    result = carriesTexels(l, graph: graph, texelNodes: [l.from])
+                }
             case .vectorMath:
                 var op = "add"
                 if case .option(let name) = n.value("op") { op = name }
-                if componentWiseOps.contains(op) {
-                    for input in n.kind.spec.inputs {
-                        guard let l = graph.link(into: id, socket: input.name), visit(l.from),
-                              let src = graph.node(l.from) else { continue }
-                        if src.kind != .vectorMath || l.fromSocket == "Vector" { result = true }
+                if componentWiseOps.contains(op) || singleVectorOps.contains(op) {
+                    for input in n.kind.spec.inputs where input.type == .vector {
+                        if singleVectorOps.contains(op) && input.name != "A" { continue }
+                        guard let l = graph.link(into: id, socket: input.name), visit(l.from) else { continue }
+                        if carriesTexels(l, graph: graph, texelNodes: [l.from]) { result = true }
                     }
+                }
+            case .splitVector, .combineVector:
+                for input in n.kind.spec.inputs {
+                    guard let l = graph.link(into: id, socket: input.name), visit(l.from) else { continue }
+                    if carriesTexels(l, graph: graph, texelNodes: [l.from]) { result = true }
                 }
             default:
                 break
@@ -562,9 +602,7 @@ extension NodeGraph {
             if seen.contains(id) { return }
             seen.insert(id)
             guard let n = node(id) else { return }
-            for input in n.kind.spec.inputs {
-                if let l = link(into: id, socket: input.name) { visit(l.from) }
-            }
+            for l in incomingLinks(id) { visit(l.from) }
             order.append(id)
         }
         for n in nodes { visit(n.id) }

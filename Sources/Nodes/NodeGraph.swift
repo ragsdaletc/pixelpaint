@@ -11,11 +11,76 @@ struct GraphNode: Codable, Identifiable, Equatable {
     var position: SIMD2<Float>
     var params: [String: NodeValue]
     var exposed: Set<String>
+    /// Typed-in values of unconnected inputs, keyed by socket name (components as "Vector.x").
+    var inputValues: [String: NodeValue] = [:]
+    /// Split pins, keyed "in:<pin>" / "out:<pin>".
+    var split: Set<String> = []
 
-    /// The stored parameter, or the spec default.
+    /// A param, or (name starting "in:") the typed-in input value, else the default.
     func value(_ name: String) -> NodeValue {
+        if name.hasPrefix("in:") {
+            let socket = String(name.dropFirst(3))
+            if let v = inputValues[socket] { return v }
+            let d = inputDefault(socket)
+            switch kind.spec.inputs.first(where: { $0.name == socket })?.type {
+            case .color: return .color(d)
+            case .vector: return .vector(SIMD3<Float>(d.x, d.y, d.z))
+            default: return .float(d.x)
+            }
+        }
         if let v = params[name] { return v }
         return kind.spec.params.first { $0.name == name }?.defaultValue ?? .float(0)
+    }
+
+    /// Sets a param, or (name starting "in:") a typed-in input value.
+    mutating func set(_ name: String, _ v: NodeValue) {
+        if name.hasPrefix("in:") {
+            inputValues[String(name.dropFirst(3))] = v
+        } else {
+            params[name] = v
+        }
+    }
+
+    /// The typed-in value as float4, else the socket default. Component sockets
+    /// ("Vector.x") default to 0, with alpha (".a") 1.
+    func inputDefault(_ socket: String) -> SIMD4<Float> {
+        if let v = inputValues[socket] {
+            switch v {
+            case .float(let f): return SIMD4<Float>(f, f, f, 1)
+            case .int(let i): return SIMD4<Float>(Float(i), Float(i), Float(i), 1)
+            case .bool(let b): return SIMD4<Float>(repeating: b ? 1 : 0)
+            case .vector(let x): return SIMD4<Float>(x.x, x.y, x.z, 1)
+            case .color(let c): return c
+            default: break
+            }
+        }
+        let inputs = kind.spec.inputs
+        if let s = inputs.first(where: { $0.name == socket }) { return s.defaultValue }
+        // A component of a split pin ("Direction.x") starts at that component of the pin's default.
+        if let p = NodeSockets.parent(of: socket), let s = inputs.first(where: { $0.name == p.pin }),
+           let k = NodeSockets.components(s.type).firstIndex(of: p.component) {
+            let c = s.defaultValue[k]
+            return SIMD4<Float>(c, c, c, 1)
+        }
+        if socket.hasSuffix(".a") { return SIMD4<Float>(1, 1, 1, 1) }
+        return .zero
+    }
+}
+
+extension GraphNode {
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, position, params, exposed, inputValues, split
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        kind = try c.decode(NodeKind.self, forKey: .kind)
+        position = try c.decode(SIMD2<Float>.self, forKey: .position)
+        params = try c.decode([String: NodeValue].self, forKey: .params)
+        exposed = try c.decode(Set<String>.self, forKey: .exposed)
+        inputValues = try c.decodeIfPresent([String: NodeValue].self, forKey: .inputValues) ?? [:]
+        split = try c.decodeIfPresent(Set<String>.self, forKey: .split) ?? []
     }
 }
 
@@ -30,6 +95,9 @@ struct NodeGraph: Codable, Equatable {
     var nodes: [GraphNode]
     var links: [NodeLink]
     var images: [UUID: Data]
+
+    /// Graphs saved by builds before 10 decode as empty.
+    static let formatVersion = 4
 
     static func empty() -> NodeGraph {
         var g = NodeGraph(nodes: [], links: [], images: [:])
@@ -49,11 +117,12 @@ struct NodeGraph: Codable, Equatable {
         return n.id
     }
 
+    /// Socket names must be visible ones: a split pin connects only through its components.
     mutating func connect(_ link: NodeLink) throws {
         if link.from == link.to { throw NodeGraphError.sameNode }
         guard let src = node(link.from), let dst = node(link.to),
-              src.kind.spec.outputs.contains(where: { $0.name == link.fromSocket }),
-              dst.kind.spec.inputs.contains(where: { $0.name == link.toSocket }) else {
+              NodeSockets.visibleOutputs(src).contains(where: { $0.name == link.fromSocket }),
+              NodeSockets.visibleInputs(dst).contains(where: { $0.name == link.toSocket }) else {
             throw NodeGraphError.unknownSocket
         }
         var trial = self
@@ -77,6 +146,18 @@ struct NodeGraph: Codable, Equatable {
         links.first { $0.to == into && $0.toSocket == socket }
     }
 
+    /// Every link into a node, whatever its socket: spec inputs first (in spec order),
+    /// then component and hidden sockets in link order.
+    func incomingLinks(_ id: UUID) -> [NodeLink] {
+        guard let n = node(id) else { return [] }
+        var result: [NodeLink] = []
+        for input in n.kind.spec.inputs {
+            if let l = link(into: id, socket: input.name) { result.append(l) }
+        }
+        for l in links where l.to == id && !result.contains(l) { result.append(l) }
+        return result
+    }
+
     /// Nodes that reach Output, dependencies first. Empty if there is no Output.
     func evaluationOrder() -> [UUID] {
         guard let out = outputNode else { return [] }
@@ -86,9 +167,7 @@ struct NodeGraph: Codable, Equatable {
             if seen.contains(id) { return }
             seen.insert(id)
             guard let n = node(id) else { return }
-            for input in n.kind.spec.inputs {
-                if let l = link(into: id, socket: input.name) { visit(l.from) }
-            }
+            for l in incomingLinks(id) { visit(l.from) }
             order.append(id)
         }
         visit(out.id)
@@ -121,13 +200,17 @@ private struct FailableNode: Decodable {
 
 extension NodeGraph {
     private enum CodingKeys: String, CodingKey {
-        case nodes, links, images
+        case nodes, links, images, format
     }
 
     /// Unknown node kinds are dropped together with every link that touches them.
     /// `images` is stored as an object keyed by UUID string (values are base64 Data).
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        guard (try c.decodeIfPresent(Int.self, forKey: .format) ?? 0) >= NodeGraph.formatVersion else {
+            self = NodeGraph.empty()
+            return
+        }
         let all = try c.decode([FailableNode].self, forKey: .nodes)
         let kept = all.compactMap { $0.node }
         let ids = Set(kept.map { $0.id })
@@ -143,6 +226,7 @@ extension NodeGraph {
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(NodeGraph.formatVersion, forKey: .format)
         try c.encode(nodes, forKey: .nodes)
         try c.encode(links, forKey: .links)
         var raw: [String: Data] = [:]

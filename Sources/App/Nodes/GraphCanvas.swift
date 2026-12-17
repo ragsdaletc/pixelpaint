@@ -173,7 +173,7 @@ private struct NodeView: View {
 
     var body: some View {
         let spec = node.kind.spec
-        let size = NodeGeometry.size(node.kind)
+        let size = NodeGeometry.size(node)
         ZStack(alignment: .topLeading) {
             VStack(spacing: 0) {
                 Text(spec.label)
@@ -190,11 +190,11 @@ private struct NodeView: View {
                 }
                 Spacer(minLength: 0)
             }
-            ForEach(Array(spec.inputs.enumerated()), id: \.offset) { i, s in
-                socketRow(s, index: i, isInput: true)
+            ForEach(NodeSockets.visibleInputs(node), id: \.name) { s in
+                socketRow(s, isInput: true)
             }
-            ForEach(Array(spec.outputs.enumerated()), id: \.offset) { i, s in
-                socketRow(s, index: i, isInput: false)
+            ForEach(NodeSockets.visibleOutputs(node), id: \.name) { s in
+                socketRow(s, isInput: false)
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
@@ -235,23 +235,51 @@ private struct NodeView: View {
         }
     }
 
-    private func socketRow(_ s: SocketSpec, index: Int, isInput: Bool) -> some View {
-        let c = NodeGeometry.socketOffset(node.kind, index: index, isInput: isInput)
+    /// "Vector X" for a component socket, the plain name otherwise.
+    private func label(_ s: SocketSpec) -> String {
+        guard let p = NodeSockets.parent(of: s.name) else { return s.name }
+        return p.pin + " " + p.component.capitalized
+    }
+
+    private func socketRow(_ s: SocketSpec, isInput: Bool) -> some View {
+        let c = NodeGeometry.socketOffset(node, socket: s.name, isInput: isInput) ?? .zero
         let wired = isInput ? connected.inputs.contains(s.name) : connected.outputs.contains(s.name)
         let labelWidth = NodeGeometry.width / 2 - 14
+        let isComponent = NodeSockets.parent(of: s.name) != nil
+        let dot: CGFloat = isComponent ? 8 : 12
         return ZStack {
             Circle()
                 .fill(wired ? SocketStyle.color(s.type) : Color(uiColor: .systemBackground))
-                .overlay(Circle().stroke(SocketStyle.color(s.type), lineWidth: 2))
-                .frame(width: 12, height: 12)
+                .overlay(Circle().stroke(SocketStyle.color(s.type), lineWidth: isComponent ? 1.5 : 2))
+                .frame(width: dot, height: dot)
                 .position(x: c.x, y: c.y)
-            Text(s.name)
-                .font(.system(size: 11))
+            Text(label(s))
+                .font(.system(size: isComponent ? 10 : 11))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .frame(width: labelWidth, alignment: isInput ? .leading : .trailing)
                 .position(x: isInput ? 12 + labelWidth / 2 : NodeGeometry.width - 12 - labelWidth / 2, y: c.y)
         }
+    }
+}
+
+/// Split / Combine for a long-pressed vector or color pin (or one of its components).
+struct PinMenuView: View {
+    @ObservedObject var model: NodeWorkspaceModel
+    let menu: PinMenu
+
+    var body: some View {
+        Button {
+            if menu.canSplit { model.splitPin(menu) } else { model.combinePin(menu) }
+        } label: {
+            Label(menu.canSplit ? "Split" : "Combine",
+                  systemImage: menu.canSplit ? "arrow.triangle.branch" : "arrow.triangle.merge")
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        }
+        .padding(.horizontal, 14)
+        .frame(width: 200)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .shadow(radius: 10)
     }
 }
 

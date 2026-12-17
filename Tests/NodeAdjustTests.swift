@@ -57,14 +57,35 @@ final class NodeAdjustTests: XCTestCase {
         XCTAssertEqual(NodeParams.extraData(for: node(.snapToPalette), inputs: inputs), active)
     }
 
+    func testTransformHasScaleXY() {
+        XCTAssertEqual(NodeKind.transform.spec.params.map { $0.name },
+                       ["offset", "rotation", "scaleX", "scaleY", "tile"])
+        for name in ["scaleX", "scaleY"] {
+            let p = NodeKind.transform.spec.params.first { $0.name == name }
+            XCTAssertEqual(p?.defaultValue, .float(1))
+            XCTAssertEqual(p?.range, 0.1...8)
+        }
+    }
+
+    func testWarpHasAngleAndDirectionNotEditable() throws {
+        let spec = NodeKind.warp.spec
+        XCTAssertEqual(spec.params.map { $0.name }, ["amount", "angle"])
+        let angle = try XCTUnwrap(spec.params.first { $0.name == "angle" })
+        XCTAssertFalse(angle.clamp)
+        XCTAssertEqual(angle.range, 0...360)
+        let dir = try XCTUnwrap(spec.inputs.first { $0.name == "Direction" })
+        XCTAssertFalse(dir.editable)
+    }
+
     func testPackAdjustParams() {
         let t = NodeParams.pack(node(.transform, ["offset": .vector(SIMD3<Float>(3, -2, 0)),
-                                                  "rotation": .float(90), "scale": .float(2),
+                                                  "rotation": .float(90), "scaleX": .float(2), "scaleY": .float(3),
                                                   "tile": .bool(false)]))
         XCTAssertEqual(t.f[0].x, 3)
         XCTAssertEqual(t.f[0].y, -2)
         XCTAssertEqual(t.f[1].x, 90)
         XCTAssertEqual(t.f[2].x, 2)
+        XCTAssertEqual(t.f[3].x, 3)
         XCTAssertEqual(t.i[0].x, 0)
         XCTAssertEqual(NodeParams.pack(node(.posterize, ["steps": .int(6)])).i[0].x, 6)
     }
