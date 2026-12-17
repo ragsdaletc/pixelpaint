@@ -78,8 +78,10 @@ struct NodeSpec {
 enum NodeCatalog {
     static let outputChannels = ["Color", "Roughness", "Metal", "Opacity", "Height", "Emissive", "AO", "Mask"]
     static let mathOps = ["add", "subtract", "multiply", "divide", "min", "max", "power",
-                          "abs", "floor", "modulo", "step", "smoothstep"]
-    static let vectorOps = ["add", "multiply", "dot", "length", "normalize"]
+                          "abs", "floor", "modulo", "step", "smoothstep",
+                          "sin", "cos", "fraction", "lerp", "sign", "negate"]
+    static let vectorOps = ["add", "subtract", "multiply", "divide", "dot", "cross", "length", "distance",
+                            "normalize", "scale", "rotate"]
     static let noiseTypes = ["perlin", "simplex", "value", "cells", "white", "ridged", "billow"]
     static let cellOutputs = ["distance", "second", "edge", "random"]
     static let gradientTypes = ["linear", "radial", "angular", "diamond", "square"]
@@ -145,7 +147,11 @@ enum NodeCatalog {
             return s("Layer input", .inputs, [], layerChannels, [p("layer", "Layer", .layer(nil))])
         case .everythingBelow:
             return s("Everything below", .inputs, [], layerChannels)
-        case .value: return s("Value", .inputs, [], [v("Value")], [f("value", "Value", 0.5, 0...1)])
+        case .value:
+            return s("Value", .inputs, [], [v("Value")],
+                     [ParamSpec(name: "value", label: "Value", defaultValue: .float(0.5), range: nil, options: [],
+                                clamp: false),
+                      p("integer", "Integer", .bool(false))])
         case .color:
             return s("Color", .inputs, [], [col("Color")],
                      [p("color", "Color", .color(SIMD4<Float>(0.5, 0.5, 0.5, 1)))])
@@ -249,7 +255,9 @@ enum NodeCatalog {
                                      SocketSpec("Factor", .value, default: SIMD4<Float>(repeating: 0.5))],
                      [v("Value")], [p("op", "Operation", .option("add"), options: mathOps)])
         case .vectorMath:
-            return s("Vector math", .math, [vec("A"), vec("B")], [vec("Vector"), v("Value")],
+            return s("Vector math", .math, [vec("A"), SocketSpec("B", .vector, default: SIMD4<Float>(1, 1, 1, 0)),
+                                     SocketSpec("Amount", .value, default: SIMD4<Float>(repeating: 1))],
+                     [vec("Vector"), v("Value")],
                      [p("op", "Operation", .option("add"), options: vectorOps)])
         case .mapRange:
             return s("Map range", .math, [v("Value")], [v("Value")],

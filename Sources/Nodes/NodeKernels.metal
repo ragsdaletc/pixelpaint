@@ -82,7 +82,8 @@ kernel void node_layer_coverage(NODE_ARGS) {
 
 kernel void node_value(NODE_ARGS) {
     NODE_GUARD
-    nodeWrite(out0, gid, nodeValueOut(p.f[0].x));
+    float x = p.f[0].x;
+    nodeWrite(out0, gid, nodeValueOut(p.i[0].x != 0 ? round(x) : x));   // Integer option; mirrors NodeMath.valueOutput
 }
 
 kernel void node_color(NODE_ARGS) {
@@ -93,7 +94,7 @@ kernel void node_color(NODE_ARGS) {
 // MARK: - Math
 
 /// Ops in NodeCatalog.mathOps order.
-static float mathOp(int op, float a, float b) {
+static float mathOp(int op, float a, float b, float factor) {
     switch (op) {
         case 0: return a + b;
         case 1: return a - b;
@@ -111,36 +112,62 @@ static float mathOp(int op, float a, float b) {
             float t = clamp(a / b, 0.0, 1.0);
             return t * t * (3.0 - 2.0 * t);
         }
+        case 12: return sin(a);                                  // radians
+        case 13: return cos(a);                                  // radians
+        case 14: return a - floor(a);                            // fraction
+        case 15: return mix(a, b, factor);                       // lerp
+        case 16: return a > 0.0 ? 1.0 : (a < 0.0 ? -1.0 : 0.0); // sign
+        case 17: return -a;                                      // negate
         default: return a;
     }
 }
 
-/// Unconnected inputs are bound to their typed-in constants, so B (in1) is read always.
-/// Factor (in2) is for lerp-style ops; the current ops don't use it.
+/// Unconnected inputs are bound to their typed-in constants, so B (in1) and Factor (in2) are
+/// read always. Factor is used by lerp only.
 kernel void node_math(NODE_ARGS) {
     NODE_GUARD
     float a = nodeInValue(in0, gid);
     float b = nodeInValue(in1, gid);
-    nodeWrite(out0, gid, nodeValueOut(mathOp(p.i[0].x, a, b)));
+    float factor = nodeInValue(in2, gid);
+    nodeWrite(out0, gid, nodeValueOut(mathOp(p.i[0].x, a, b, factor)));
 }
 
-/// Ops: add, multiply, dot, length, normalize. Out0 = vector, out1 = value (dot / length,
-/// otherwise the length of the vector result). B unconnected: 0 for add, 1 for multiply.
+/// Ops in NodeCatalog.vectorOps order: add, subtract, multiply, divide, dot, cross, length,
+/// distance, normalize, scale, rotate. Out0 = vector, out1 = value (dot / length / distance,
+/// otherwise the length of the vector result). Unconnected inputs are bound to their typed-in
+/// constants, so B (default 1,1,1) and Amount (default 1) are read always.
+/// Scale = A * Amount; rotate = A about Z by Amount degrees.
 kernel void node_vectorMath(NODE_ARGS) {
     NODE_GUARD
     int op = p.i[0].x;
     float3 a = nodeInVector(in0, gid);
-    float3 b = nodeConnected(p, 1) ? nodeInVector(in1, gid) : float3(op == 1 ? 1.0 : 0.0);
+    float3 b = nodeInVector(in1, gid);
+    float amount = nodeInValue(in2, gid);
     float3 v = a;
     float s = 0.0;
     switch (op) {
         case 0: v = a + b; s = length(v); break;
-        case 1: v = a * b; s = length(v); break;
-        case 2: s = dot(a, b); v = float3(s); break;
-        case 3: s = length(a); v = float3(s); break;
-        case 4: {
+        case 1: v = a - b; s = length(v); break;
+        case 2: v = a * b; s = length(v); break;
+        case 3: v = float3(b.x == 0.0 ? 0.0 : a.x / b.x,
+                           b.y == 0.0 ? 0.0 : a.y / b.y,
+                           b.z == 0.0 ? 0.0 : a.z / b.z);
+                s = length(v); break;
+        case 4: s = dot(a, b); v = float3(s); break;
+        case 5: v = cross(a, b); s = length(v); break;
+        case 6: s = length(a); v = float3(s); break;
+        case 7: s = distance(a, b); v = float3(s); break;
+        case 8: {
             float len = length(a);
             v = len > 1e-8 ? a / len : float3(0.0);
+            s = length(v);
+            break;
+        }
+        case 9: v = a * amount; s = length(v); break;
+        case 10: {
+            float r = amount * (M_PI_F / 180.0);
+            float sn = sin(r), cs = cos(r);
+            v = float3(cs * a.x - sn * a.y, sn * a.x + cs * a.y, a.z);
             s = length(v);
             break;
         }

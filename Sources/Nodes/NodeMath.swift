@@ -33,6 +33,15 @@ enum NodeMath {
         }
     }
 
+    /// What the Value node outputs: its number, rounded to a whole number when Integer is on.
+    /// `node_value` does the same (Metal `round` and Swift `rounded()` both round halves away from zero).
+    static func valueOutput(_ node: GraphNode) -> Float {
+        var x: Float = 0.5
+        if case .float(let f) = node.value("value") { x = f }
+        if case .bool(true) = node.value("integer") { x = x.rounded() }
+        return x
+    }
+
     /// UV mapping node (`node_uvMapping` uses the same order of operations).
     /// `c` is the incoming coordinate (UV 0...1, or texels when `texel`); `aspect` = width / height;
     /// `size` = texture size in texels (used to normalise texel input for crop and polar).

@@ -298,7 +298,10 @@ final class NodeEvaluator {
         return src.kind != .vectorMath || link.fromSocket == "Vector"
     }
 
-    private static let componentWiseOps: Set<String> = ["add", "subtract", "multiply", "divide", "min", "max"]
+    /// Vector math ops whose Vector output stays in texel units when an input is in texels.
+    private static let componentWiseOps: Set<String> = ["add", "subtract", "multiply", "divide"]
+    /// Single-vector ops (A only; Amount is a value input).
+    private static let singleVectorOps: Set<String> = ["scale", "rotate"]
 
     /// Nodes whose vector output holds texel coordinates, computed once per graph (memoised, so
     /// fan-in chains stay linear). `graph` is the expanded graph the evaluator runs.
@@ -327,8 +330,9 @@ final class NodeEvaluator {
             case .vectorMath:
                 var op = "add"
                 if case .option(let name) = n.value("op") { op = name }
-                if componentWiseOps.contains(op) {
-                    for input in n.kind.spec.inputs {
+                if componentWiseOps.contains(op) || singleVectorOps.contains(op) {
+                    for input in n.kind.spec.inputs where input.type == .vector {
+                        if singleVectorOps.contains(op) && input.name != "A" { continue }
                         guard let l = graph.link(into: id, socket: input.name), visit(l.from) else { continue }
                         if carriesTexels(l, graph: graph, texelNodes: [l.from]) { result = true }
                     }

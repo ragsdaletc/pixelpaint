@@ -95,6 +95,64 @@ final class NodeMathTests: XCTestCase {
                                                  "cropTop", "cropBottom", "polar", "polarCenter", "polarRepeat"])
     }
 
+    // MARK: - Math, Vector math, Value
+
+    func testMathOpsIncludeNew() {
+        for op in ["sin", "cos", "fraction", "lerp", "sign", "negate"] {
+            XCTAssertTrue(NodeCatalog.mathOps.contains(op), op)
+        }
+        XCTAssertEqual(NodeCatalog.mathOps.count, 18)
+    }
+
+    func testVectorOpsList() {
+        XCTAssertEqual(NodeCatalog.vectorOps, ["add", "subtract", "multiply", "divide", "dot", "cross", "length",
+                                               "distance", "normalize", "scale", "rotate"])
+        let spec = NodeKind.vectorMath.spec
+        XCTAssertEqual(spec.inputs.map(\.name), ["A", "B", "Amount"])
+        XCTAssertEqual(spec.inputs.map(\.type), [.vector, .vector, .value])
+        XCTAssertEqual(spec.inputs[1].defaultValue, SIMD4<Float>(1, 1, 1, 0))
+        XCTAssertEqual(spec.inputs[2].defaultValue.x, 1)
+        XCTAssertEqual(spec.outputs.map(\.name), ["Vector", "Value"])
+    }
+
+    func testValueUnboundedAndInteger() {
+        let spec = NodeKind.value.spec
+        let value = spec.params.first { $0.name == "value" }
+        XCTAssertNil(value?.range)
+        XCTAssertEqual(value?.clamp, false)
+        XCTAssertEqual(spec.params.first { $0.name == "integer" }?.defaultValue, .bool(false))
+
+        func out(_ v: Float, integer: Bool) -> Float {
+            let n = GraphNode(id: UUID(), kind: .value, position: .zero,
+                              params: ["value": .float(v), "integer": .bool(integer)], exposed: [])
+            return NodeMath.valueOutput(n)
+        }
+        XCTAssertEqual(out(-3.5, integer: false), -3.5)
+        XCTAssertEqual(out(2.6, integer: true), 3)
+        XCTAssertEqual(out(1000, integer: false), 1000)
+        XCTAssertEqual(out(-2.6, integer: true), -3)
+        // Integer reaches the kernel in i[0].x, the number in f[0].x.
+        let p = NodeParams.pack(GraphNode(id: UUID(), kind: .value, position: .zero,
+                                          params: ["value": .float(2.6), "integer": .bool(true)], exposed: []))
+        XCTAssertEqual(p.f[0].x, 2.6)
+        XCTAssertEqual(p.i[0].x, 1)
+    }
+
+    func testRotateIsTexelPassThrough() throws {
+        for (op, expected) in [("rotate", true), ("scale", true), ("subtract", true), ("divide", true),
+                               ("dot", false), ("cross", false), ("distance", false)] {
+            var g = NodeGraph.empty()
+            let pos = g.add(.position, at: .zero)
+            let m = g.add(.vectorMath, at: .zero)
+            let i = try XCTUnwrap(g.nodes.firstIndex { $0.id == m })
+            g.nodes[i].params = ["op": .option(op)]
+            try g.connect(NodeLink(from: pos, fromSocket: "Vector", to: m, toSocket: "A"))
+            let shape = g.add(.shape, at: .zero)
+            try g.connect(NodeLink(from: m, fromSocket: "Vector", to: shape, toSocket: "Coords"))
+            XCTAssertEqual(NodeEvaluator.coordsAreTexels(try XCTUnwrap(g.node(shape)), graph: g), expected, op)
+        }
+    }
+
     // MARK: - Splatter layouts
 
     func testSplatterGridCenters() {
