@@ -516,4 +516,12 @@ final class NodePanelTests: XCTestCase {
         XCTAssertTrue(model.graph.nodes.contains { $0.kind == .groupInputs && $0.pins.contains { $0.name == "Tint" } })
         doc.closeNodeWorkspace()
     }
+
+    func testGroupThumbnailComesFromNodeFeedingFirstOutput() throws {
+        let (doc, model, _, group, ramp) = try groupedRampWorkspace()
+        let node = try XCTUnwrap(model.root.node(group))
+        let source = NodeWorkspaceModel.groupSource(node, flat: group, in: model.root.expandedForEvaluation())
+        XCTAssertEqual(source, UUID.flat(ramp, group: group))
+        doc.closeNodeWorkspace()
+    }
 }

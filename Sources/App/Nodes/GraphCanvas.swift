@@ -3,7 +3,7 @@ import UIKit
 
 /// The graph canvas: dotted background, wires, node cards, and one UIKit gesture layer on
 /// top. One finger or Pencil drags nodes and wires (or the canvas on empty space); two
-/// fingers pan and pinch; a two-finger tap undoes; double-tap on empty space fits;
+/// fingers pan and pinch; a two-finger tap undoes; double-tap on a group opens it, on empty space fits;
 /// long-press opens a node's menu or (empty space) the node library.
 struct GraphCanvas: View {
     @ObservedObject var model: NodeWorkspaceModel
