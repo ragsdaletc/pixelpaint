@@ -33,14 +33,19 @@ enum NodeMath {
     }
 
     /// UV mapping node (`node_uvMapping` uses the same order of operations).
-    /// `c` is the incoming coordinate (UV 0...1, or texels when `texel`); `aspect` = width / height.
+    /// `c` is the incoming coordinate (UV 0...1, or texels when `texel`); `aspect` = width / height;
+    /// `size` = texture size in texels (used to normalise texel input for crop and polar).
     static func uvMap(_ c: SIMD2<Float>, _ p: UVMapParams, aspect: Float,
-                      texel: Bool) -> (coords: SIMD2<Float>, inside: Bool) {
-        let inside = c.x >= p.cropLeft && c.x <= 1 - p.cropRight
-            && c.y >= p.cropTop && c.y <= 1 - p.cropBottom
+                      texel texelIn: Bool,
+                      size: SIMD2<Float> = SIMD2<Float>(1, 1)) -> (coords: SIMD2<Float>, inside: Bool) {
+        var texel = texelIn
+        let cn = texel ? c / size : c
+        let inside = cn.x >= p.cropLeft && cn.x <= 1 - p.cropRight
+            && cn.y >= p.cropTop && cn.y <= 1 - p.cropBottom
         var q = c
         if p.polar {
-            var d = c - p.polarCenter
+            texel = false   // polar output is UV-like: angle, distance
+            var d = cn - p.polarCenter
             d.x *= aspect
             let turns = atan2f(d.y, d.x) / (2 * Float.pi) + 0.5
             let t = turns * Float(max(p.polarRepeat, 1))
@@ -59,7 +64,9 @@ enum NodeMath {
             case .wrap: q = q - SIMD2<Float>(floorf(q.x), floorf(q.y))
             case .clamp: q = simd_clamp(q, SIMD2<Float>(repeating: 0), SIMD2<Float>(repeating: 1))
             case .mirror:
-                q = SIMD2<Float>(1 - abs(fmodf(q.x, 2) - 1), 1 - abs(fmodf(q.y, 2) - 1))
+                let mx = fmodf(fmodf(q.x, 2) + 2, 2)
+                let my = fmodf(fmodf(q.y, 2) + 2, 2)
+                q = SIMD2<Float>(1 - abs(mx - 1), 1 - abs(my - 1))
             }
         }
         return (q, inside)

@@ -63,6 +63,29 @@ final class NodeMathTests: XCTestCase {
         }
     }
 
+    func testUVMapPolarWithTexelInputMatchesUV() {
+        var p = UVMapParams()
+        p.polar = true
+        p.polarRepeat = 4
+        let r = NodeMath.uvMap(SIMD2<Float>(48, 32), p, aspect: 1, texel: true, size: SIMD2<Float>(64, 64))
+        XCTAssertEqual(r.coords.x, 0, accuracy: 1e-4)
+        XCTAssertEqual(r.coords.y, 0.25, accuracy: 1e-5)
+    }
+
+    func testUVMapCropNormalisesTexelInput() {
+        var p = UVMapParams()
+        p.cropLeft = 0.25
+        let size = SIMD2<Float>(64, 64)
+        XCTAssertFalse(NodeMath.uvMap(SIMD2<Float>(12.8, 32), p, aspect: 1, texel: true, size: size).inside)
+        XCTAssertTrue(NodeMath.uvMap(SIMD2<Float>(19.2, 32), p, aspect: 1, texel: true, size: size).inside)
+    }
+
+    func testUVMapMirrorHandlesNegative() {
+        var p = UVMapParams()
+        p.edge = .mirror
+        XCTAssertEqual(map(SIMD2<Float>(-0.25, 0.5), p).coords.x, 0.25, accuracy: 1e-5)
+    }
+
     func testUVMappingCatalog() {
         let spec = NodeKind.uvMapping.spec
         XCTAssertEqual(spec.category, .generators)

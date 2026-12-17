@@ -426,8 +426,12 @@ kernel void node_uvMapping(NODE_ARGS) {
     NODE_GUARD
     bool texel = nodeTexelCoords(p);
     float2 c = nodeCoords(in0, nodeConnected(p, 0), gid, nodeSize(p)).xy;
-    bool inside = c.x >= p.f[3].x && c.x <= 1.0 - p.f[4].x && c.y >= p.f[5].x && c.y <= 1.0 - p.f[6].x;
+    // Crop and polar work on UV fractions: texel input is divided by the texture size first.
+    float2 cn = texel ? c / float2(max(nodeSize(p), uint2(1))) : c;
+    bool inside = cn.x >= p.f[3].x && cn.x <= 1.0 - p.f[4].x && cn.y >= p.f[5].x && cn.y <= 1.0 - p.f[6].x;
     if (nodeInt(p, 1) != 0) {
+        c = cn;
+        texel = false;
         float2 d = c - p.f[7].xy;
         d.x *= float(p.info.x) / float(max(p.info.y, 1u));
         float t = (atan2(d.y, d.x) / (2.0 * M_PI_F) + 0.5) * float(max(nodeInt(p, 2), 1));
@@ -442,7 +446,7 @@ kernel void node_uvMapping(NODE_ARGS) {
         } else if (edge == 2) {
             c = clamp(c, 0.0, 1.0);
         } else if (edge == 3) {
-            c = 1.0 - fabs(fmod(c, 2.0) - 1.0);
+            c = 1.0 - fabs(fmod(fmod(c, 2.0) + 2.0, 2.0) - 1.0);
         }
     }
     nodeWrite(out0, gid, float4(c, 0.0, 1.0));
