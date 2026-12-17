@@ -423,4 +423,107 @@ final class NodeGroupTests: XCTestCase {
         XCTAssertEqual(GraphEditing.firstCompatibleOutput(of: node(.image), for: .value), "Alpha")
         XCTAssertNil(GraphEditing.firstCompatibleOutput(of: node(.output), for: .value))
     }
+
+    // MARK: - Preview any output pin
+
+    func testResolveComponentOutput() throws {
+        var g = NodeGraph.empty()
+        let image = g.add(.image, at: .zero)
+        g.splitPin(image, "Color", isInput: false)
+        let r = try XCTUnwrap(g.expandedForEvaluation().resolve(OutputRef(node: image, socket: "Color.r")))
+        XCTAssertEqual(r.node, UUID.derived(from: image, salt: "out:Color"))
+        XCTAssertEqual(r.index, 0)
+        let a = try XCTUnwrap(g.expandedForEvaluation().resolve(OutputRef(node: image, socket: "Color.a")))
+        XCTAssertEqual(a.index, 3)
+        // Not split: no component to preview.
+        var plain = NodeGraph.empty()
+        let other = plain.add(.image, at: .zero)
+        XCTAssertNil(plain.expandedForEvaluation().resolve(OutputRef(node: other, socket: "Color.r")))
+    }
+
+    func testResolveSecondOutput() throws {
+        var g = NodeGraph.empty()
+        let bricks = g.add(.bricks, at: .zero)
+        let r = try XCTUnwrap(g.expandedForEvaluation().resolve(OutputRef(node: bricks, socket: "Cell")))
+        XCTAssertEqual(r.node, bricks)
+        XCTAssertEqual(r.index, 1)
+        XCTAssertNil(g.expandedForEvaluation().resolve(OutputRef(node: bricks, socket: "Nope")))
+        XCTAssertNil(g.expandedForEvaluation().resolve(OutputRef(node: UUID(), socket: "Value")))
+    }
+
+    func testResolveGroupOutput() throws {
+        let f = fixture()
+        let r = try XCTUnwrap(f.graph.expandedForEvaluation().resolve(OutputRef(node: f.g, socket: "Color")))
+        XCTAssertEqual(r.node, UUID.flat(f.r, group: f.g))
+        XCTAssertEqual(r.index, 0)
+    }
+
+    func testPreviewAllocatesUnreadSocket() {
+        var g = NodeGraph.empty()
+        let bricks = g.add(.bricks, at: .zero)
+        let order = g.fullEvaluationOrder()
+        let plain = NodeEvaluator.socketsToAllocate(graph: g, order: order, preview: nil)
+        XCTAssertNotNil(plain[NodeEvaluator.SocketKey(node: bricks, socket: 0)])
+        XCTAssertNil(plain[NodeEvaluator.SocketKey(node: bricks, socket: 1)])
+        let previewed = NodeEvaluator.socketsToAllocate(graph: g, order: order, preview: (bricks, 1))
+        XCTAssertNotNil(previewed[NodeEvaluator.SocketKey(node: bricks, socket: 1)])
+    }
+
+    /// A group whose input pin `P` is wired straight to its output pin `P`.
+    private func passThroughGroup(_ type: SocketType) -> GraphNode {
+        var gi = GraphNode(id: UUID(), kind: .groupInputs, position: .zero, params: [:], exposed: [])
+        gi.pins = [GroupPin(name: "P", type: type, defaultValue: SIMD4<Float>(0, 0, 0, 1), editable: true)]
+        var go = GraphNode(id: UUID(), kind: .groupOutputs, position: .zero, params: [:], exposed: [])
+        go.pins = [GroupPin(name: "P", type: type, defaultValue: SIMD4<Float>(0, 0, 0, 1), editable: false)]
+        let inner = NodeGraph(nodes: [gi, go],
+                              links: [NodeLink(from: gi.id, fromSocket: "P", to: go.id, toSocket: "P")],
+                              images: [:])
+        return GraphNode.makeGroup(name: "Group", subgraph: inner, at: .zero)
+    }
+
+    func testInnerPassThroughAliasNamesOuterSource() {
+        // Root: Noise N -> G.P -> Output.Roughness; inside G: Group inputs.P -> G2.P -> Group outputs.P,
+        // and G2 passes P straight through.
+        let g2 = passThroughGroup(.value)
+        var gi = GraphNode(id: UUID(), kind: .groupInputs, position: .zero, params: [:], exposed: [])
+        gi.pins = [GroupPin(name: "P", type: .value, defaultValue: SIMD4<Float>(0, 0, 0, 1), editable: true)]
+        var go = GraphNode(id: UUID(), kind: .groupOutputs, position: .zero, params: [:], exposed: [])
+        go.pins = [GroupPin(name: "P", type: .value, defaultValue: SIMD4<Float>(0, 0, 0, 1), editable: false)]
+        let inner = NodeGraph(nodes: [gi, g2, go],
+                              links: [NodeLink(from: gi.id, fromSocket: "P", to: g2.id, toSocket: "P"),
+                                      NodeLink(from: g2.id, fromSocket: "P", to: go.id, toSocket: "P")],
+                              images: [:])
+        let grp = GraphNode.makeGroup(name: "Group", subgraph: inner, at: .zero)
+        var root = NodeGraph.empty()
+        let out = root.outputNode!.id
+        let n = root.add(.noise, at: .zero)
+        root.nodes.append(grp)
+        root.links.append(NodeLink(from: n, fromSocket: "Value", to: grp.id, toSocket: "P"))
+        root.links.append(NodeLink(from: grp.id, fromSocket: "P", to: out, toSocket: "Roughness"))
+        let ex = root.expandedForEvaluation()
+        let source = OutputRef(node: n, socket: "Value")
+        XCTAssertEqual(ex.outputAlias[OutputRef(node: grp.id, socket: "P")], source)
+        XCTAssertEqual(ex.outputAlias[OutputRef(node: UUID.flat(g2.id, group: grp.id), socket: "P")], source)
+        XCTAssertTrue(ex.graph.links.contains(NodeLink(from: n, fromSocket: "Value", to: out, toSocket: "Roughness")))
+        // Every alias names a node of the flattened graph.
+        for v in ex.outputAlias.values { XCTAssertNotNil(ex.graph.node(v.node)) }
+    }
+
+    func testAliasToRemovedGroupIsDropped() {
+        // Root: G2 (its output unfed inside) -> G1 (passes Color straight through). G1 comes first,
+        // so its alias is made while G2 is still a node at this level.
+        let g1 = passThroughGroup(.color)
+        var f = fixture()
+        let goID = f.go
+        let gi = f.graph.nodes.firstIndex { $0.id == f.g }!
+        f.graph.nodes[gi].subgraph?.links.removeAll { $0.to == goID }
+        let g2 = f.graph.node(f.g)!
+        var root = NodeGraph.empty()
+        root.nodes.append(g1)
+        root.nodes.append(g2)
+        root.links.append(NodeLink(from: g2.id, fromSocket: "Color", to: g1.id, toSocket: "P"))
+        let ex = root.expandedForEvaluation()
+        XCTAssertNil(ex.outputAlias[OutputRef(node: g1.id, socket: "P")])
+        for v in ex.outputAlias.values { XCTAssertNotNil(ex.graph.node(v.node)) }
+    }
 }

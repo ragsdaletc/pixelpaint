@@ -156,6 +156,44 @@ final class NodePanelTests: XCTestCase {
         XCTAssertNil(doc.nodeInspect)
     }
 
+    func testInspectToggleBySocket() {
+        let layer = UUID(), n = UUID()
+        let red = NodeInspect.toggled(nil, layer: layer, node: n, socket: "Color.r")
+        XCTAssertEqual(red, NodeInspect(layer: layer, node: n, socket: "Color.r"))
+        XCTAssertNil(NodeInspect.toggled(red, layer: layer, node: n, socket: "Color.r"))
+        XCTAssertEqual(NodeInspect.toggled(red, layer: layer, node: n, socket: "Alpha"),
+                       NodeInspect(layer: layer, node: n, socket: "Alpha"))
+        // The whole node is a different target from one of its pins.
+        XCTAssertEqual(NodeInspect.toggled(red, layer: layer, node: n, socket: nil),
+                       NodeInspect(layer: layer, node: n, socket: nil))
+    }
+
+    func testPinInspectSetsLayerPreviewSocket() throws {
+        let (doc, layer, v) = try docWithExposedValue()
+        doc.openNodeWorkspace(layer)
+        doc.toggleNodeInspect(layer: layer, node: v, socket: "Value")
+        XCTAssertEqual(doc.nodes.previewSocket(layer: layer), OutputRef(node: v, socket: "Value"))
+        // Whole-node inspect reads socket 0, which is always kept.
+        doc.toggleNodeInspect(layer: layer, node: v)
+        XCTAssertNil(doc.nodes.previewSocket(layer: layer))
+        doc.toggleNodeInspect(layer: layer, node: v, socket: "Value")
+        doc.closeNodeWorkspace()
+        XCTAssertNil(doc.nodes.previewSocket(layer: layer))
+    }
+
+    func testInspectTargetExists() {
+        var g = NodeGraph.empty()
+        let image = g.add(.image, at: .zero)
+        let layer = UUID()
+        let red = NodeInspect(layer: layer, node: image, socket: "Color.r")
+        XCTAssertFalse(NodeWorkspaceModel.inspectTargetExists(red, in: g))
+        g.splitPin(image, "Color", isInput: false)
+        XCTAssertTrue(NodeWorkspaceModel.inspectTargetExists(red, in: g))
+        XCTAssertTrue(NodeWorkspaceModel.inspectTargetExists(NodeInspect(layer: layer, node: image, socket: "Alpha"), in: g))
+        XCTAssertTrue(NodeWorkspaceModel.inspectTargetExists(NodeInspect(layer: layer, node: image), in: g))
+        XCTAssertFalse(NodeWorkspaceModel.inspectTargetExists(NodeInspect(layer: layer, node: UUID()), in: g))
+    }
+
     // MARK: - Preview window placement
 
     func testPreviewDefaultsToBottomRightAt30Percent() {
