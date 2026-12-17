@@ -130,7 +130,7 @@ extension NodeGraph {
                 guard G.inputValues[p] != nil, let pin = gi?.pins.first(where: { $0.name == p }) else { return nil }
                 let (c, ref) = groupInputConstant(group: G, pin: pin)
                 g.nodes.append(c)
-                owner[cid] = G.id
+                owner[c.id] = G.id
                 constants[p] = ref
                 return ref
             }
