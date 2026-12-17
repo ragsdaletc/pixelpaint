@@ -262,10 +262,10 @@ enum GraphEditing {
         return pruneImages(g)
     }
 
-    /// Drops embedded images no Image node points at.
+    /// Drops embedded images no Image node (at any depth) points at.
     static func pruneImages(_ graph: NodeGraph) -> NodeGraph {
         var used = Set<UUID>()
-        for n in graph.nodes {
+        for n in graph.flattenedNodes() {
             for v in n.params.values {
                 if case .image(let id?) = v { used.insert(id) }
             }

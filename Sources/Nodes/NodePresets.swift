@@ -10,11 +10,17 @@ struct NodePreset: Codable, Identifiable, Equatable {
 extension NodePreset {
     /// A copy of the graph for a new layer: fresh node ids, layer inputs unassigned, images kept.
     func graphForNewLayer() -> NodeGraph {
-        var g = graph.withFreshIDs()
+        Self.unassigningLayers(graph.withFreshIDs())
+    }
+
+    /// Layer params cleared at every depth.
+    private static func unassigningLayers(_ graph: NodeGraph) -> NodeGraph {
+        var g = graph
         for i in g.nodes.indices {
             for (key, value) in g.nodes[i].params {
                 if case .layer = value { g.nodes[i].params[key] = .layer(nil) }
             }
+            if let sub = g.nodes[i].subgraph { g.nodes[i].subgraph = unassigningLayers(sub) }
         }
         return g
     }

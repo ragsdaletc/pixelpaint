@@ -1,11 +1,13 @@
 import Foundation
 import simd
 
-/// A graph ready for the evaluator: split pins rewritten into hidden split/combine nodes.
-/// `owner` maps each hidden node to the node whose pin it stands for.
+/// A graph ready for the evaluator: split pins rewritten into hidden split/combine nodes,
+/// groups flattened. `owner` maps each hidden node to the node whose pin it stands for;
+/// `outputAlias` maps each group output pin to the flattened socket it carries.
 struct EvaluationGraph {
     let graph: NodeGraph
     let owner: [UUID: UUID]
+    var outputAlias: [OutputRef: OutputRef] = [:]
 }
 
 extension UUID {
@@ -94,6 +96,8 @@ extension NodeGraph {
     /// pin is split and every link names a spec socket (stale links are dropped).
     /// A split Coords pin (`NodeSockets.fallsBackToUV`) also gets a hidden UV node (salt
     /// "uv:in:P") and Split vector (salt "uvsplit:in:P") feeding its unwired components.
+    /// Then each group is flattened (`spliceGroups`): no `.group`, `.groupInputs` or
+    /// `.groupOutputs` node is left at this level, and the root's images are kept.
     func expandedForEvaluation() -> EvaluationGraph {
         var g = self
         var owner: [UUID: UUID] = [:]
@@ -166,21 +170,31 @@ extension NodeGraph {
             }
             g.nodes[ni].split = []
         }
+        // Stage 2: groups (inside-out) become their inner nodes under flattened ids.
+        var alias: [OutputRef: OutputRef] = [:]
+        NodeGraph.spliceGroups(&g, owner: &owner, alias: &alias)
         // Drop links whose ends or sockets don't exist (e.g. component links on unsplit pins).
+        // Group inputs / outputs (left in a subgraph's own expansion) take sockets from their pins.
         var specs: [NodeKind: NodeSpec] = [:]
-        var kinds: [UUID: NodeKind] = [:]
-        for n in g.nodes where kinds[n.id] == nil { kinds[n.id] = n.kind }
-        func spec(_ id: UUID) -> NodeSpec? {
-            guard let k = kinds[id] else { return nil }
-            if let s = specs[k] { return s }
-            let s = k.spec
-            specs[k] = s
-            return s
+        var nodeSpecs: [UUID: NodeSpec] = [:]
+        for n in g.nodes where nodeSpecs[n.id] == nil {
+            switch n.kind {
+            case .group, .groupInputs, .groupOutputs:
+                nodeSpecs[n.id] = n.spec
+            default:
+                if let s = specs[n.kind] {
+                    nodeSpecs[n.id] = s
+                } else {
+                    let s = n.kind.spec
+                    specs[n.kind] = s
+                    nodeSpecs[n.id] = s
+                }
+            }
         }
         g.links.removeAll { l in
-            guard let src = spec(l.from), let dst = spec(l.to) else { return true }
+            guard let src = nodeSpecs[l.from], let dst = nodeSpecs[l.to] else { return true }
             return !src.outputs.contains { $0.name == l.fromSocket } || !dst.inputs.contains { $0.name == l.toSocket }
         }
-        return EvaluationGraph(graph: g, owner: owner)
+        return EvaluationGraph(graph: g, owner: owner, outputAlias: alias)
     }
 }

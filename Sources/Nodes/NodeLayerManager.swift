@@ -22,12 +22,13 @@ struct NodeSchedule {
             nodes.formUnion(other.nodes)
         }
 
-        /// The node ids to hand the evaluator as dirty.
+        /// The node ids to hand the evaluator as dirty: flattened ids (nodes inside groups
+        /// as the evaluator sees them), plus top-level ids when everything is dirty.
         func dirtyNodes(in graph: NodeGraph) -> Set<UUID> {
-            if full { return Set(graph.nodes.map { $0.id }) }
+            if full { return Set(graph.nodes.map { $0.id } + graph.flattenedNodes().map { $0.id }) }
             var out = nodes
             if inputs {
-                for n in graph.nodes where n.kind == .layerInput || n.kind == .everythingBelow {
+                for n in graph.flattenedNodes() where n.kind == .layerInput || n.kind == .everythingBelow {
                     out.insert(n.id)
                 }
             }
@@ -697,7 +698,7 @@ final class NodeLayerManager {
     /// Snap to palette nodes set to the active palette (live).
     static func activePaletteNodes(_ graph: NodeGraph) -> Set<UUID> {
         var out = Set<UUID>()
-        for n in graph.nodes where n.kind == .snapToPalette {
+        for n in graph.flattenedNodes() where n.kind == .snapToPalette {
             if case .palette(.none) = n.value("palette") { out.insert(n.id) }
         }
         return out
@@ -743,7 +744,7 @@ final class NodeLayerManager {
         if let mm = modelMaps, mm.width == m.width, mm.height == m.height { inputs.maps = mm }
         inputs.palette = Self.paletteColors(doc.activePalette?.colors ?? [])
         inputs.images = imageTextures(graph, gpu: gpu)
-        if sameDevice, needsBelow, graph.nodes.contains(where: { $0.kind == .everythingBelow }) {
+        if sameDevice, needsBelow, graph.flattenedNodes().contains(where: { $0.kind == .everythingBelow }) {
             inputs.below = belowTextures(id, m, gpu: gpu, commands: commands)
         }
         inputs.layer = { lid in

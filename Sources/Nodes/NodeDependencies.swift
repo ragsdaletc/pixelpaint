@@ -7,13 +7,14 @@ enum NodeDependencies {
     static func directReads(of layerID: UUID, in layers: [LayerNode]) -> Set<UUID> {
         guard let layer = layers.find(layerID), let graph = layer.nodeGraph else { return [] }
         var out = Set<UUID>()
-        for node in graph.nodes where node.kind == .layerInput {
+        let all = graph.flattenedNodes()
+        for node in all where node.kind == .layerInput {
             if case .layer(let id?) = node.value("layer"), let target = layers.find(id) {
                 out.insert(target.id)
                 out.formUnion(descendantIDs(of: target))
             }
         }
-        if graph.nodes.contains(where: { $0.kind == .everythingBelow }) {
+        if all.contains(where: { $0.kind == .everythingBelow }) {
             out.formUnion(belowIDs(of: layerID, in: layers))
         }
         return out
@@ -25,12 +26,13 @@ enum NodeDependencies {
     static func compositeReads(of layerID: UUID, in layers: [LayerNode]) -> Set<UUID> {
         guard let layer = layers.find(layerID), let graph = layer.nodeGraph else { return [] }
         var out = Set<UUID>()
-        for node in graph.nodes where node.kind == .layerInput {
+        let all = graph.flattenedNodes()
+        for node in all where node.kind == .layerInput {
             if case .layer(let id?) = node.value("layer"), let target = layers.find(id), target.isGroup {
                 out.formUnion(descendantIDs(of: target))
             }
         }
-        if graph.nodes.contains(where: { $0.kind == .everythingBelow }) {
+        if all.contains(where: { $0.kind == .everythingBelow }) {
             out.formUnion(belowIDs(of: layerID, in: layers))
         }
         return out
@@ -94,8 +96,14 @@ enum NodeDependencies {
 
     /// Layer input nodes with a nil or missing layer, and Image nodes with nil or missing data.
     /// With the graph's own `layer`, also Layer input and Everything below nodes that read
-    /// back the layer itself (a loop).
+    /// back the layer itself (a loop). Ids are at this level: a group node stands for any
+    /// unresolved node inside it (images are looked up in this, the root, graph).
     static func unresolvedInputs(_ graph: NodeGraph, in layers: [LayerNode], layer: UUID? = nil) -> [UUID] {
+        unresolved(graph, images: graph.images, in: layers, layer: layer)
+    }
+
+    private static func unresolved(_ graph: NodeGraph, images: [UUID: Data], in layers: [LayerNode],
+                                   layer: UUID?) -> [UUID] {
         var out: [UUID] = []
         for node in graph.nodes {
             switch node.kind {
@@ -110,8 +118,12 @@ enum NodeDependencies {
             case .everythingBelow:
                 if let layer, everythingBelowMakesLoop(for: layer, in: layers) { out.append(node.id) }
             case .image:
-                if case .image(let id?) = node.value("image"), graph.images[id] != nil { continue }
+                if case .image(let id?) = node.value("image"), images[id] != nil { continue }
                 out.append(node.id)
+            case .group:
+                if let sub = node.subgraph, !unresolved(sub, images: images, in: layers, layer: layer).isEmpty {
+                    out.append(node.id)
+                }
             default:
                 break
             }
@@ -211,7 +223,8 @@ extension LayerNode {
 }
 
 extension NodeGraph {
-    /// Copy with fresh node ids, remapped in links and exposed-parameter keys.
+    /// Copy with fresh node ids at every depth, remapped in links and exposed-parameter keys
+    /// (within each level).
     func withFreshIDs() -> NodeGraph {
         var map: [UUID: UUID] = [:]
         for n in nodes { map[n.id] = UUID() }
@@ -224,6 +237,7 @@ extension NodeGraph {
                 exposed.insert(NodeGraph.remapExposedKey(key, map))
             }
             copy.nodes[i].exposed = exposed
+            copy.nodes[i].subgraph = old.subgraph?.withFreshIDs()
         }
         for i in copy.links.indices {
             let l = copy.links[i]
