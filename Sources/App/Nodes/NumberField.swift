@@ -73,12 +73,16 @@ struct NumberField: View {
             .contentShape(Rectangle())
             .onTapGesture { openPad() }
             .gesture(scrub)
-            .popover(isPresented: $showPad, onDismiss: applyPad) {
+            .popover(isPresented: $showPad) {
                 NumberKeypad(entry: Binding(get: { pad ?? KeypadEntry(value: value, integer: integer) },
                                             set: { pad = $0 }),
                              integer: integer,
                              done: { applyPad(); showPad = false })
                     .presentationCompactAdaptation(.popover)
+            }
+            // Tapping outside the pad dismisses it; that also commits.
+            .onChange(of: showPad) { _, isShown in
+                if !isShown { applyPad() }
             }
             .accessibilityValue(Self.display(value, integer: integer))
     }
