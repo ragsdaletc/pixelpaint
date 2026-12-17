@@ -14,8 +14,9 @@ enum NodeMath {
         return g >= n ? 1 : g - floorf(g)
     }
 
-    /// Splatter base position of instance `i` before jitter (`node_splatter` uses the same layouts).
-    /// Random is the grid with `columns = rows = ceil(sqrt(count))`.
+    /// Splatter base position of instance `i` before jitter. Grid and circle match `node_splatter` exactly.
+    /// Random is the grid with `columns = rows = ceil(sqrt(count))`; the kernel picks which cells are
+    /// used by a permutation, so for counts that are not perfect squares only the cell positions match.
     static func splatterCenter(index i: Int, layout: String, count: Int, columns: Int, rows: Int,
                                radius: Float, center: SIMD2<Float>) -> SIMD2<Float> {
         switch layout {

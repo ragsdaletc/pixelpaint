@@ -398,13 +398,21 @@ kernel void node_splatter(NODE_ARGS) {
         }
         int total = gx * gy;
         // Random layout: spread the used cells over the grid with cell index * stride (coprime to total).
-        int stride = max(int(float(total) * 0.618), 1);
-        while (genGcd(stride, total) != 1) { stride++; }
+        int stride = 1;
+        if (layout == 0) {
+            stride = max(int(float(total) * 0.618), 1);
+            while (genGcd(stride, total) != 1) { stride++; }
+        }
         float2 cells = float2(float(gx), float(gy));
         int2 cell = int2(floor(c.xy * cells));
-        // Largest instance (in cells) decides how many neighbour cells can reach this texel.
-        int rx = int(min(ceil(max(scale, 0.0) * cells.x * 0.71 + 1.0), 4.0));
-        int ry = int(min(ceil(max(scale, 0.0) * cells.y * 0.71 + 1.0), 4.0));
+        // A rotated instance reaches scale * cells * 0.71 cells from its centre, plus 1 for position
+        // jitter. The search covers at most +-8 cells (17 x 17 = 289 iterations), so the instance
+        // scale is clamped to keep reach = scale * cells * 0.71 + 1 <= 8, i.e.
+        // scale <= 7 / (0.71 * max(columns, rows)). Instances then never clip at cell boundaries.
+        float reachScale = 7.0 / (0.71 * max(cells.x, cells.y));
+        float scaleUsed = min(max(scale, 0.0), reachScale);
+        int rx = int(min(ceil(scaleUsed * cells.x * 0.71 + 1.0), 8.0));
+        int ry = int(min(ceil(scaleUsed * cells.y * 0.71 + 1.0), 8.0));
         for (int dy = -ry; dy <= ry; dy++) {
             for (int dx = -rx; dx <= rx; dx++) {
                 int2 id = cell + int2(dx, dy);
@@ -415,7 +423,7 @@ kernel void node_splatter(NODE_ARGS) {
                 float3 h1 = hash3(key, seed);
                 float3 h2 = hash3(key, seed + 101u);
                 float2 center = (float2(id) + 0.5 + (h1.xy - 0.5) * posJitter) / cells;
-                result = max(result, genSplatInstance(c.xy, center, h2, scale, scaleJitter, rotJitter,
+                result = max(result, genSplatInstance(c.xy, center, h2, scaleUsed, scaleJitter, rotJitter,
                                                       valueJitter, rotation, kind, pattern, in1));
             }
         }
