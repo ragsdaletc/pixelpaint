@@ -283,6 +283,9 @@ kernel void node_shape(NODE_ARGS) {
 
 // MARK: - Bricks
 
+/// Slots: f[0].x mortar, f[1].x row offset, f[2].x size jitter; i: 0 columns, 1 rows; seed in info.w.
+/// Cell is one random 0-1 value per brick (constant across it). Size jitter shrinks each
+/// brick's body by a random amount, never past the mortar-free middle.
 kernel void node_bricks(NODE_ARGS) {
     NODE_GUARD
     float3 c = genCoords(in0, p, gid);
@@ -294,8 +297,12 @@ kernel void node_bricks(NODE_ARGS) {
     float x = c.x * cols + shift;
     float colF = floor(x);
     float2 f = float2(x - colF, c.y * rows - rowF);
-    bool brick = f.x >= mortar && f.x <= 1.0 - mortar && f.y >= mortar && f.y <= 1.0 - mortar;
-    float id = hash1(int3(int(colF), int(rowF), 0), p.info.w);
+    int3 cell = int3(int(colF), int(rowF), 0);
+    float shrink = clamp(p.f[2].x, 0.0, 1.0) * hash1(cell, p.info.w + 7u) * (0.5 - mortar) * 0.9;
+    float lo = mortar + shrink;
+    float hi = 1.0 - mortar - shrink;
+    bool brick = f.x >= lo && f.x <= hi && f.y >= lo && f.y <= hi;
+    float id = hash1(cell, p.info.w);
     nodeWrite(out0, gid, nodeValueOut(brick ? 1.0 : 0.0));
     nodeWrite(out1, gid, nodeValueOut(id));
 }
@@ -305,9 +312,8 @@ kernel void node_bricks(NODE_ARGS) {
 kernel void node_checker(NODE_ARGS) {
     NODE_GUARD
     float3 c = genCoords(in0, p, gid);
-    float n = float(max(nodeInt(p, 0), 1));
-    int cx = int(floor(c.x * n));
-    int cy = int(floor(c.y * n));
+    int cx = int(floor(c.x * float(max(nodeInt(p, 0), 1))));
+    int cy = int(floor(c.y * float(max(nodeInt(p, 1), 1))));
     nodeWrite(out0, gid, nodeValueOut(((cx + cy) & 1) != 0 ? 1.0 : 0.0));
 }
 
@@ -316,7 +322,7 @@ kernel void node_stripes(NODE_ARGS) {
     float3 c = genCoords(in0, p, gid);
     float a = p.f[0].x * (M_PI_F / 180.0);
     float t = dot(c.xy, float2(cos(a), sin(a))) * float(max(nodeInt(p, 0), 1));
-    nodeWrite(out0, gid, nodeValueOut((t - floor(t)) < 0.5 ? 1.0 : 0.0));
+    nodeWrite(out0, gid, nodeValueOut((t - floor(t)) < clamp(p.f[1].x, 0.01, 1.0) ? 1.0 : 0.0));
 }
 
 // MARK: - Splatter

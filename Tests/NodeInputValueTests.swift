@@ -65,13 +65,13 @@ final class NodeInputValueTests: XCTestCase {
         g = GraphEditing.toggleExposed(g, node: n, param: "in:Coords")
         XCTAssertTrue(ExposedParams.entries(g).isEmpty)
 
-        let w = g.add(.warp, at: .zero)
-        g = GraphEditing.toggleExposed(g, node: w, param: "in:Direction")
+        let w = g.add(.vectorMath, at: .zero)
+        g = GraphEditing.toggleExposed(g, node: w, param: "in:A")
         XCTAssertEqual(ExposedParams.entries(g).count, 1)
         let i = g.nodes.firstIndex { $0.id == w }!
-        g.nodes[i].split.insert("in:Direction")
+        g.nodes[i].split.insert("in:A")
         XCTAssertTrue(ExposedParams.entries(g).isEmpty)
-        g = GraphEditing.toggleExposed(g, node: w, param: "in:Direction.x")
-        XCTAssertEqual(ExposedParams.entries(g).map { $0.param }, ["in:Direction.x"])
+        g = GraphEditing.toggleExposed(g, node: w, param: "in:A.x")
+        XCTAssertEqual(ExposedParams.entries(g).map { $0.param }, ["in:A.x"])
     }
 }

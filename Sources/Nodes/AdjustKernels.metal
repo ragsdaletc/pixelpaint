@@ -138,13 +138,13 @@ static int2 adjustWrap(int2 q, uint2 size, bool tile) {
     return select(m, m + s, m < 0);
 }
 
-/// f[0].xy offset (texels), f[1].x rotation (degrees), f[2].x scale, i[0].x tile.
+/// f[0].xy offset (texels), f[1].x rotation (degrees), f[2].x scale X, f[3].x scale Y, i[0].x tile.
 /// Inverse-maps each texel about the grid center, then reads the nearest source texel.
 kernel void node_transform(NODE_ARGS) {
     NODE_GUARD
     float2 size = float2(p.info.x, p.info.y);
     float a = p.f[1].x * (M_PI_F / 180.0);
-    float s = max(p.f[2].x, 1e-3);
+    float2 s = float2(max(p.f[2].x, 1e-3), max(p.f[3].x, 1e-3));
     float ca = cos(a), sa = sin(a);
     float2 d = float2(gid) + 0.5 - size * 0.5;
     float2 r = float2(ca * d.x + sa * d.y, -sa * d.x + ca * d.y) / s;
@@ -155,12 +155,17 @@ kernel void node_transform(NODE_ARGS) {
 
 /// Shifts each texel by (Direction - 0.5) * 2 * amount, rounded to whole texels, clamped.
 /// Direction is centered at 0.5 (so a 0...1 field such as noise pushes both ways).
-/// An unconnected Direction does not move anything. f[0].x = amount.
+/// An unconnected Direction shifts along (cos angle, sin angle) by the Color's luminance * amount.
+/// f[0].x = amount, f[1].x = angle (degrees).
 kernel void node_warp(NODE_ARGS) {
     NODE_GUARD
-    float2 shift = float2(0.0);
+    float2 shift;
     if (nodeConnected(p, 1)) {
         shift = (nodeInVector(in1, gid).xy - 0.5) * 2.0 * p.f[0].x;
+    } else {
+        float a = p.f[1].x * (M_PI_F / 180.0);
+        float lum = dot(nodeInAt(in0, int2(gid)).rgb, float3(0.2126, 0.7152, 0.0722));
+        shift = float2(cos(a), sin(a)) * lum * p.f[0].x;
     }
     int2 q = adjustWrap(int2(gid) + int2(floor(shift + 0.5)), nodeSize(p), false);
     nodeWrite(out0, gid, nodeInAt(in0, q));

@@ -104,9 +104,34 @@ final class NodeGeneratorTests: XCTestCase {
 
     func testCheckerAlternates() throws {
         try XCTSkipUnless(NodeGPU.isAvailable)
-        let r = try roughnessBytes(.checker, ["count": .int(8)], size: 8)
+        let r = try roughnessBytes(.checker, ["countX": .int(8), "countY": .int(8)], size: 8)
         XCTAssertNotEqual(r[0], r[4])   // (0,0) vs (1,0)
         XCTAssertEqual(r[0], r[8])      // (0,0) vs (2,0)
+    }
+
+    private func paramNames(_ kind: NodeKind) -> [String] { kind.spec.params.map { $0.name } }
+
+    func testCheckerHasCountXY() {
+        let names = paramNames(.checker)
+        XCTAssertEqual(names, ["countX", "countY"])
+        XCTAssertEqual(NodeKind.checker.spec.params.first?.defaultValue, .int(8))
+    }
+
+    func testStripesHasWidth() throws {
+        XCTAssertEqual(paramNames(.stripes), ["count", "angle", "width"])
+        let width = try XCTUnwrap(NodeKind.stripes.spec.params.first { $0.name == "width" })
+        XCTAssertEqual(width.defaultValue, .float(0.5))
+        XCTAssertEqual(width.range, 0.01...1)
+        let angle = try XCTUnwrap(NodeKind.stripes.spec.params.first { $0.name == "angle" })
+        XCTAssertFalse(angle.clamp)
+    }
+
+    func testBricksHasSizeJitter() throws {
+        let names = paramNames(.bricks)
+        XCTAssertEqual(names, ["columns", "rows", "mortar", "offset", "sizeJitter", "seed"])
+        let p = try XCTUnwrap(NodeKind.bricks.spec.params.first { $0.name == "sizeJitter" })
+        XCTAssertEqual(p.defaultValue, .float(0))
+        XCTAssertEqual(p.range, 0...1)
     }
 
     func testShapeHasHardEdges() throws {

@@ -198,13 +198,18 @@ enum NodeCatalog {
         case .bricks:
             return s("Bricks", .generators, [coords], [v("Value"), v("Cell")],
                      [p("columns", "Columns", .int(4), range: 1...64), p("rows", "Rows", .int(8), range: 1...64),
-                      f("mortar", "Mortar", 0.05, 0...0.5), f("offset", "Offset", 0.5, 0...1), seed()])
+                      f("mortar", "Mortar", 0.05, 0...0.5), f("offset", "Offset", 0.5, 0...1),
+                      f("sizeJitter", "Size jitter", 0, 0...1), seed()])
         case .checker:
             return s("Checker", .generators, [coords], [v("Value")],
-                     [p("count", "Count", .int(8), range: 1...128)])
+                     [p("countX", "Count X", .int(8), range: 1...128),
+                      p("countY", "Count Y", .int(8), range: 1...128)])
         case .stripes:
             return s("Stripes", .generators, [coords], [v("Value")],
-                     [p("count", "Count", .int(8), range: 1...128), f("angle", "Angle", 0, 0...360)])
+                     [p("count", "Count", .int(8), range: 1...128),
+                      ParamSpec(name: "angle", label: "Angle", defaultValue: .float(0), range: 0...360,
+                                options: [], clamp: false),
+                      f("width", "Width", 0.5, 0.01...1)])
         case .splatter:
             return s("Splatter", .generators, [coords, v("Pattern")], [v("Value")],
                      [p("layout", "Layout", .option("random"), options: splatterLayouts),
@@ -284,10 +289,14 @@ enum NodeCatalog {
         case .transform:
             return s("Transform", .adjust, [col("Color")], [col("Color")],
                      [p("offset", "Offset", .vector(SIMD3<Float>(0, 0, 0))), f("rotation", "Rotation", 0, 0...360),
-                      f("scale", "Scale", 1, 0.1...8), p("tile", "Tile", .bool(true))])
+                      f("scaleX", "Scale X", 1, 0.1...8), f("scaleY", "Scale Y", 1, 0.1...8),
+                      p("tile", "Tile", .bool(true))])
         case .warp:
-            return s("Warp", .adjust, [col("Color"), vec("Direction")], [col("Color")],
-                     [f("amount", "Amount", 4, 0...64)])
+            return s("Warp", .adjust, [col("Color"), SocketSpec("Direction", .vector, editable: false)],
+                     [col("Color")],
+                     [f("amount", "Amount", 4, 0...64),
+                      ParamSpec(name: "angle", label: "Angle", defaultValue: .float(0), range: 0...360,
+                                options: [], clamp: false)])
         case .blur:
             return s("Blur", .adjust, [col("Color")], [col("Color")], [f("radius", "Radius", 1, 1...4)])
         case .edgeDetect:
