@@ -246,7 +246,7 @@ final class NodePanelTests: XCTestCase {
     }
 
     func testInputsSectionListsUnconnected() throws {
-        var g = NodeGraph()
+        var g = NodeGraph.empty()
         let value = g.add(.value, at: .zero)
         let math = g.add(.math, at: SIMD2<Float>(200, 0))
         try g.connect(NodeLink(from: value, fromSocket: "Value", to: math, toSocket: "A"))
