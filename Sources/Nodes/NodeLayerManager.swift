@@ -298,6 +298,8 @@ final class NodeLayerManager {
     private var nextToken = 0
     /// Graph shape at each layer's last evaluation (Everything below is rebuilt when it changes).
     private var lastShape: [UUID: GraphShape] = [:]
+    /// The output pin the preview shows, per layer (applied while its workspace is open).
+    private var previewSockets: [UUID: OutputRef] = [:]
 
     /// What makes the evaluator rebuild its structure (and so re-run Everything below): node
     /// ids and kinds, links, and whether the workspace is open (all nodes, thumbnails). Taken
@@ -433,6 +435,7 @@ final class NodeLayerManager {
         evaluators = [:]
         busy = [:]
         lastShape = [:]
+        previewSockets = [:]
         lastPalette = nil
         imageCache = [:]
         openLayer = nil
@@ -531,9 +534,26 @@ final class NodeLayerManager {
         return evaluators[id]?.evaluator.thumbnail(for: node)
     }
 
-    /// A node's first-output texture in a layer's evaluator (inspect a step), if it has run.
-    func resultTexture(layer: UUID, node: UUID) -> MTLTexture? {
-        evaluators[layer]?.evaluator.resultTexture(for: node)
+    /// The output a layer's preview shows (nil: none beyond each node's first output, which is
+    /// always kept). A change re-runs the open layer so the texture exists.
+    func setPreviewSocket(layer: UUID, _ ref: OutputRef?) {
+        guard previewSockets[layer] != ref else { return }
+        previewSockets[layer] = ref
+        guard layer == openLayer, let i = material(of: layer) else { return }
+        schedule.mark(material: i, layer: layer, NodeSchedule.Dirt(full: true))
+        doc?.requestRedraw()
+    }
+
+    func previewSocket(layer: UUID) -> OutputRef? {
+        previewSockets[layer]
+    }
+
+    /// An output's texture in a layer's evaluator (inspect a step), if it has run, and its type.
+    /// `socket` nil: the node's first output.
+    func resultTexture(layer: UUID, node: UUID, socket: String?) -> (texture: MTLTexture, type: SocketType)? {
+        guard let ev = evaluators[layer]?.evaluator else { return nil }
+        guard let socket else { return ev.resultTexture(for: node) }
+        return ev.resultTexture(for: OutputRef(node: node, socket: socket))
     }
 
     /// Node layers are waiting to evaluate or for results (export may be out of date).
@@ -569,6 +589,7 @@ final class NodeLayerManager {
         evaluators = evaluators.filter { ids.contains($0.key) }
         lastConnected = lastConnected.filter { ids.contains($0.key) }
         lastShape = lastShape.filter { ids.contains($0.key) }
+        previewSockets = previewSockets.filter { ids.contains($0.key) }
         lastUsed = lastUsed.filter { ids.contains($0.key) }
         busy = busy.filter { ids.contains($0.key) }
         straight = straight.filter { ids.contains($0.key.layer) }
@@ -739,6 +760,7 @@ final class NodeLayerManager {
         lastShape[id] = shape
         ev.wantsThumbnails = open
         ev.evaluatesAllNodes = open
+        ev.previewSocket = open ? previewSockets[id] : nil
 
         var inputs = NodeInputs()
         if let mm = modelMaps, mm.width == m.width, mm.height == m.height { inputs.maps = mm }

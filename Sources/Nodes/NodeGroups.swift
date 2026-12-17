@@ -115,9 +115,6 @@ extension NodeGraph {
                 g.links.append(NodeLink(from: f(l.from), fromSocket: l.fromSocket, to: f(l.to), toSocket: l.toSocket))
             }
             for (hidden, o) in inner.owner { owner[f(hidden)] = f(o) }
-            for (k, v) in inner.outputAlias {
-                alias[OutputRef(node: f(k.node), socket: k.socket)] = OutputRef(node: f(v.node), socket: v.socket)
-            }
 
             // What feeds group input P from outside: the outer wire, a constant holding the
             // typed-in value, or nothing.
@@ -142,6 +139,12 @@ extension NodeGraph {
                 return OutputRef(node: f(l.from), socket: l.fromSocket)
             }
 
+            // Inner aliases. One naming Group inputs (an inner group passing a pin straight
+            // through) takes what feeds that input here, or is dropped.
+            for (k, v) in inner.outputAlias {
+                let target = v.node == gi?.id ? inputSource(v.socket) : OutputRef(node: f(v.node), socket: v.socket)
+                if let target { alias[OutputRef(node: f(k.node), socket: k.socket)] = target }
+            }
             if let gi {
                 for l in ig.links where l.from == gi.id && l.to != go?.id {
                     guard let s = inputSource(l.fromSocket) else { continue }
@@ -166,5 +169,34 @@ extension NodeGraph {
             }
             alias[k] = cur
         }
+        // An alias left naming a node that isn't here (a group whose output nothing feeds) is dropped.
+        let ids = Set(g.nodes.map(\.id))
+        alias = alias.filter { ids.contains($0.value.node) }
+    }
+}
+
+extension EvaluationGraph {
+    /// The node and output index the evaluator holds `ref` in: group output pins follow
+    /// `outputAlias`; a component socket ("Color.r") of a split output is the hidden split
+    /// node's output; otherwise the socket's index in the node's outputs. Nil if it doesn't exist.
+    func resolve(_ ref: OutputRef) -> (node: UUID, index: Int)? {
+        let r = outputAlias[ref] ?? ref
+        if let p = NodeSockets.parent(of: r.socket) {
+            let hid = UUID.derived(from: r.node, salt: "out:" + p.pin)
+            guard let h = graph.node(hid) else { return nil }
+            let type: SocketType
+            switch h.kind {
+            case .splitColor: type = .color
+            case .splitVector: type = .vector
+            default: return nil
+            }
+            guard let i = NodeSockets.components(type).firstIndex(of: p.component),
+                  i < h.spec.outputs.count else { return nil }
+            return (hid, i)
+        }
+        guard let n = graph.node(r.node), let i = n.spec.outputs.firstIndex(where: { $0.name == r.socket }) else {
+            return nil
+        }
+        return (n.id, i)
     }
 }

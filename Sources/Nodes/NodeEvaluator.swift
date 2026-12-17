@@ -41,8 +41,11 @@ final class NodeEvaluator {
     var wantsThumbnails = true
     /// Evaluate every node, not only those that reach Output (while the workspace is open).
     var evaluatesAllNodes = false
+    /// An output the preview shows (a pin's `OutputRef`, before flattening): its texture is
+    /// kept even when nothing reads it. Changing it reallocates on the next evaluation.
+    var previewSocket: OutputRef?
 
-    private struct SocketKey: Hashable {
+    struct SocketKey: Hashable {
         let node: UUID
         let socket: Int
     }
@@ -57,6 +60,7 @@ final class NodeEvaluator {
         let links: Set<NodeLink>
         let allNodes: Bool
         let thumbnails: Bool
+        let preview: OutputRef?
     }
 
     private let gpu: NodeGPU?
@@ -68,6 +72,8 @@ final class NodeEvaluator {
     private var coverageScratch: [UUID: MTLTexture] = [:]
     private var structure: Structure?
     private var lastGraph: NodeGraph?
+    /// `outputAlias` of the expanded graph last evaluated (for `resultTexture(for:)`).
+    private var lastAlias: [OutputRef: OutputRef] = [:]
     private var dummyOut: MTLTexture?
 
     private var channelTextures: [MTLTexture] = []
@@ -106,12 +112,12 @@ final class NodeEvaluator {
         let order = evaluatesAllNodes ? graph.fullEvaluationOrder() : graph.evaluationOrder()
         let shape = Structure(nodes: graph.nodes.map { NodeShape(id: $0.id, kind: $0.kind) },
                               links: Set(graph.links), allNodes: evaluatesAllNodes,
-                              thumbnails: wantsThumbnails)
+                              thumbnails: wantsThumbnails, preview: previewSocket)
         let structureChanged = shape != structure
         var toRun = Set<UUID>()
         if structureChanged {
             structure = shape
-            allocate(graph: graph, order: order, gpu: gpu)
+            allocate(graph: graph, order: order, preview: previewSocket.flatMap { expanded.resolve($0) }, gpu: gpu)
             results.removeAll()
             converted.removeAll()
             toRun = Set(order)
@@ -127,6 +133,7 @@ final class NodeEvaluator {
             for id in changed where graph.node(id) != nil { toRun.formUnion(graph.downstream(of: id)) }
         }
         lastGraph = graph
+        lastAlias = expanded.outputAlias
 
         // No Output node: the layer contributes nothing.
         let hasOutput = graph.outputNode != nil
@@ -153,18 +160,27 @@ final class NodeEvaluator {
         return true
     }
 
-    private func allocate(graph: NodeGraph, order: [UUID], gpu: NodeGPU) {
+    /// The output textures an evaluation of `graph` (expanded) keeps: socket 0 of every node in
+    /// `order`, sockets something reads, and the previewed socket.
+    static func socketsToAllocate(graph: NodeGraph, order: [UUID],
+                                  preview: (node: UUID, index: Int)?) -> [SocketKey: MTLPixelFormat] {
         var needed: [SocketKey: MTLPixelFormat] = [:]
         for id in order {
             guard let node = graph.node(id) else { continue }
             let outs = node.spec.outputs
             for (s, socket) in outs.enumerated() {
                 let read = graph.links.contains { $0.from == id && $0.fromSocket == socket.name }
-                if s == 0 || read {
+                let previewed = preview?.node == id && preview?.index == s
+                if s == 0 || read || previewed {
                     needed[SocketKey(node: id, socket: s)] = socket.type == .vector ? .rgba32Float : .rgba16Float
                 }
             }
         }
+        return needed
+    }
+
+    private func allocate(graph: NodeGraph, order: [UUID], preview: (node: UUID, index: Int)?, gpu: NodeGPU) {
+        let needed = Self.socketsToAllocate(graph: graph, order: order, preview: preview)
         var next: [SocketKey: MTLTexture] = [:]
         for (key, format) in needed {
             if let t = pool[key], t.pixelFormat == format {
@@ -574,9 +590,24 @@ final class NodeEvaluator {
         blit.endEncoding()
     }
 
-    /// A node's first output from the last run that produced it (full size), or nil.
-    func resultTexture(for id: UUID) -> MTLTexture? {
-        results[SocketKey(node: id, socket: 0)]
+    /// A node's first output from the last run that produced it (full size) and its type, or nil.
+    func resultTexture(for id: UUID) -> (texture: MTLTexture, type: SocketType)? {
+        result(id, 0)
+    }
+
+    /// An output (a group pin, a split component, any socket) from the last run that produced
+    /// it, and its type (`.value` for a component), or nil. Only an output something reads,
+    /// socket 0 or `previewSocket` has a texture.
+    func resultTexture(for ref: OutputRef) -> (texture: MTLTexture, type: SocketType)? {
+        guard let g = lastGraph,
+              let r = EvaluationGraph(graph: g, owner: [:], outputAlias: lastAlias).resolve(ref) else { return nil }
+        return result(r.node, r.index)
+    }
+
+    private func result(_ id: UUID, _ index: Int) -> (texture: MTLTexture, type: SocketType)? {
+        guard let n = lastGraph?.node(id), index < n.spec.outputs.count,
+              let t = results[SocketKey(node: id, socket: index)] else { return nil }
+        return (t, n.spec.outputs[index].type)
     }
 
     /// A 48x48 nearest-downsampled picture of a node's first output, from the last

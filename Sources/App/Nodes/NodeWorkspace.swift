@@ -11,17 +11,25 @@ final class CanvasState: ObservableObject {
     /// The node being dragged and where it is now (the graph changes on drop).
     @Published var movingNode: (id: UUID, position: SIMD2<Float>)?
     @Published var thumbnails: [UUID: CGImage] = [:]
-    /// The node whose result the preview shows (inspect a step).
-    @Published var inspected: UUID?
+    /// The node or output pin whose result the preview shows (inspect a step; flat node id).
+    @Published var inspected: NodeInspect?
 }
 
-/// The Split / Combine menu of a long-pressed pin; `point` is in canvas screen points.
+/// The Split / Combine / Preview menu of a long-pressed pin; `point` is in canvas screen points.
 struct PinMenu: Identifiable {
     let id = UUID()
     let node: UUID
+    /// The whole pin (the parent of a component).
     let pin: String
+    /// The pressed socket: `pin`, or a component ("Color.r").
+    let socket: String
     let isInput: Bool
+    /// Split or Combine is offered (vector and color pins and their components).
+    let showsSplit: Bool
+    /// Split (whole pin) rather than Combine (a component).
     let canSplit: Bool
+    /// Preview is offered (outputs).
+    let canPreview: Bool
     let point: CGPoint
 }
 
@@ -203,6 +211,8 @@ final class NodeWorkspaceModel: ObservableObject {
         g.combinePin(m.node, m.pin, isInput: m.isInput)
         guard g != graph else { return }
         apply(g, changed: [m.node])
+        // A previewed component goes away with its split.
+        syncInspect()
     }
 
     func undo() {
@@ -223,6 +233,31 @@ final class NodeWorkspaceModel: ObservableObject {
         doc?.setNodeGraph(g, layer: layerID, changed: [], undoable: false)
         if let s = selection, g.node(s) == nil { selection = nil }
         syncInspect()
+    }
+
+    // MARK: Preview
+
+    /// The group path of the level being edited (outermost first); the root for now.
+    var path: [UUID] { [] }
+
+    /// The id the evaluator (and the inspect) uses for node `id` of the level being edited.
+    func flatID(_ id: UUID) -> UUID {
+        NodeGraph.flatID(id, path: path)
+    }
+
+    /// Shows the menu's output pin (or component) in the preview, or the layer again.
+    func preview(_ m: PinMenu) {
+        pinMenu = nil
+        doc?.toggleNodeInspect(layer: layerID, node: flatID(m.node), socket: m.socket)
+        syncInspect()
+    }
+
+    /// Whether an inspect target still exists in `graph` (the layer's root graph).
+    static func inspectTargetExists(_ i: NodeInspect, in graph: NodeGraph) -> Bool {
+        if let s = i.socket {
+            return graph.expandedForEvaluation().resolve(OutputRef(node: i.node, socket: s)) != nil
+        }
+        return graph.node(i.node) != nil || graph.flattenedNodes().contains { $0.id == i.node }
     }
 
     // MARK: Thumbnails
@@ -263,20 +298,20 @@ final class NodeWorkspaceModel: ObservableObject {
         selection = NodeGeometry.node(at: gp, in: graph)
         // A thumbnail also toggles showing that node's result in the preview.
         if let id = NodeGeometry.thumbnail(at: gp, in: graph) {
-            doc?.toggleNodeInspect(layer: layerID, node: id)
+            doc?.toggleNodeInspect(layer: layerID, node: flatID(id))
             syncInspect()
         }
     }
 
-    /// Mirrors the document's inspected node onto the canvas (dropped if the node is gone).
+    /// Mirrors the document's inspect onto the canvas (dropped if its node or pin is gone).
     func syncInspect() {
-        var id: UUID?
-        if let i = doc?.nodeInspect, i.layer == layerID { id = i.node }
-        if let current = id, graph.node(current) == nil {
-            doc?.toggleNodeInspect(layer: layerID, node: current)
-            id = nil
+        var current: NodeInspect?
+        if let i = doc?.nodeInspect, i.layer == layerID { current = i }
+        if let i = current, !Self.inspectTargetExists(i, in: graph) {
+            doc?.clearNodeInspect()
+            current = nil
         }
-        if canvas.inspected != id { canvas.inspected = id }
+        if canvas.inspected != current { canvas.inspected = current }
     }
 
     /// Double-tap on empty space fits the graph.
@@ -303,13 +338,20 @@ final class NodeWorkspaceModel: ObservableObject {
         return gp
     }
 
-    /// The menu for a vector or color pin, or for a component of a split pin; nil for value pins.
+    /// The menu for a vector or color pin (Split), a component of a split pin (Combine), and
+    /// any output (Preview; not on Group inputs, which only stand for the group's inputs);
+    /// nil for value input pins.
     private func pinMenu(for s: SocketRef, at p: CGPoint) -> PinMenu? {
+        let canPreview = !s.isInput && graph.node(s.node)?.kind != .groupInputs
         if let parent = NodeSockets.parent(of: s.socket) {
-            return PinMenu(node: s.node, pin: parent.pin, isInput: s.isInput, canSplit: false, point: p)
+            return PinMenu(node: s.node, pin: parent.pin, socket: s.socket, isInput: s.isInput, showsSplit: true,
+                           canSplit: false, canPreview: canPreview, point: p)
         }
-        guard let t = NodeGeometry.socketType(s, in: graph), !NodeSockets.components(t).isEmpty else { return nil }
-        return PinMenu(node: s.node, pin: s.socket, isInput: s.isInput, canSplit: true, point: p)
+        guard let t = NodeGeometry.socketType(s, in: graph) else { return nil }
+        let splittable = !NodeSockets.components(t).isEmpty
+        guard splittable || canPreview else { return nil }
+        return PinMenu(node: s.node, pin: s.socket, socket: s.socket, isInput: s.isInput, showsSplit: splittable,
+                       canSplit: true, canPreview: canPreview, point: p)
     }
 
     /// Two-finger pan or pinch may start: nothing is dragged, or only the canvas (they take over).
