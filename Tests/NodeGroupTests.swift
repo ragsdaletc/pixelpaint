@@ -58,7 +58,8 @@ final class NodeGroupTests: XCTestCase {
 
     func testUnwiredGroupInputWithValueBecomesConstant() {
         var f = fixture()
-        f.graph.links.removeAll { $0.from == f.n }
+        let nid = f.n
+        f.graph.links.removeAll { $0.from == nid }
         let gi = f.graph.nodes.firstIndex { $0.id == f.g }!
         f.graph.nodes[gi].inputValues["Value"] = .float(0.25)
         let ex = f.graph.expandedForEvaluation()
@@ -74,7 +75,8 @@ final class NodeGroupTests: XCTestCase {
 
     func testUnwiredGroupInputWithoutValueDropsInnerLinks() {
         var f = fixture()
-        f.graph.links.removeAll { $0.from == f.n }
+        let nid = f.n
+        f.graph.links.removeAll { $0.from == nid }
         let e = f.graph.expandedForEvaluation().graph
         let fr = UUID.flat(f.r, group: f.g)
         XCTAssertFalse(e.links.contains { $0.to == fr && $0.toSocket == "Value" })
@@ -84,7 +86,8 @@ final class NodeGroupTests: XCTestCase {
     func testUnfedGroupOutputDropsOuterLink() {
         var f = fixture()
         let gi = f.graph.nodes.firstIndex { $0.id == f.g }!
-        f.graph.nodes[gi].subgraph?.links.removeAll { $0.to == f.go }
+        let goID = f.go
+        f.graph.nodes[gi].subgraph?.links.removeAll { $0.to == goID }
         let e = f.graph.expandedForEvaluation().graph
         XCTAssertFalse(e.links.contains { $0.to == f.out && $0.toSocket == "Color" })
     }
@@ -119,7 +122,8 @@ final class NodeGroupTests: XCTestCase {
 
     func testSplitPinOnGroupOutput() throws {
         var f = fixture()
-        f.graph.links.removeAll { $0.from == f.g }
+        let gid = f.g
+        f.graph.links.removeAll { $0.from == gid }
         f.graph.splitPin(f.g, "Color", isInput: false)
         try f.graph.connect(NodeLink(from: f.g, fromSocket: "Color.r", to: f.out, toSocket: "Roughness"))
         let e = f.graph.expandedForEvaluation().graph
