@@ -51,6 +51,12 @@ final class Painter {
     /// While set, stamps report the texels they would paint here instead of painting.
     private var previewSink: ((Int, Int, Int) -> Void)?
 
+    /// Shading brush: the palette ramp and direction for this stroke, and every texel the
+    /// stroke has already stepped (so overlaps and mirrors step each pixel once).
+    private var shadeRamp: [RGB8] = []
+    private var shadeDirection: ShadeDirection = .lighten
+    private var shadeTouched = Set<Int>()
+
     private var mirrorAxes: [Int] = []
     private var mirrorSets: [[Int]] = []
     private var mirrorCenter = SIMD3<Float>(repeating: 0)
@@ -90,8 +96,9 @@ final class Painter {
 
     /// The targets a stroke would write to in a material right now.
     static func targets(for m: PaintMaterial, brush: BrushMaterial, erasing: Bool) -> [PaintTarget] {
-        guard let id = m.activeLayerID, m.layers.isEffectivelyVisible(id),
-              let layer = m.activeLayer, !layer.isGroup else { return [] }
+        guard let id = m.activeLayerID, m.layers.isEffectivelyVisible(id), !m.layers.isLocked(id),
+              let layer = m.activeLayer, !layer.isGroup,
+              !layer.isNodeLayer || m.editingMask else { return [] } // node pixels come from nodes
         if m.editingMask || layer.isFill || layer.isAdjustment {
             guard let mask = layer.mask else { return [] }
             return [PaintTarget(image: mask, isMask: true, lockAlpha: false, channel: nil, color: .zero,
@@ -116,6 +123,15 @@ final class Painter {
         return out
     }
 
+    /// The shading brush's target in a material: the active layer's base color image, if it has one.
+    static func shadeTargets(for m: PaintMaterial) -> [PaintTarget] {
+        guard let id = m.activeLayerID, m.layers.isEffectivelyVisible(id), !m.layers.isLocked(id),
+              let layer = m.activeLayer, !layer.isGroup, !m.editingMask, !layer.isFill, !layer.isAdjustment,
+              !layer.isNodeLayer,
+              layer.enabledChannels.contains(.baseColor), let image = layer.images[.baseColor] else { return [] }
+        return [PaintTarget(image: image, isMask: false, lockAlpha: layer.lockAlpha, channel: .baseColor, color: .zero)]
+    }
+
     func beginStroke() {
         doc.strokeBegan()
         doc.undo.begin()
@@ -125,8 +141,13 @@ final class Painter {
         recordingShape = false
         let brush = doc.brush
         let erasing = doc.tool == .eraser
-        strokeTargets = doc.materials.enumerated().map { i, m in
-            doc.hiddenMaterials.contains(i) ? [] : Self.targets(for: m, brush: brush, erasing: erasing)
+        let shading = doc.tool == .shade
+        shadeTouched.removeAll(keepingCapacity: true)
+        shadeRamp = shading ? (doc.activePalette?.colors ?? []) : []
+        shadeDirection = doc.shadeDirection
+        strokeTargets = doc.materials.enumerated().map { (i, m) -> [PaintTarget] in
+            if doc.hiddenMaterials.contains(i) { return [] }
+            return shading ? Self.shadeTargets(for: m) : Self.targets(for: m, brush: brush, erasing: erasing)
         }
         mirrorAxes = doc.mirrorAxes
         mirrorSets = Self.subsets(mirrorAxes)
@@ -141,12 +162,15 @@ final class Painter {
     }
 
     func brushParams(pressure: Float) -> (size: Int, opacity: Float) {
-        let p = min(1, max(0, pressure * 1.6))
+        let p = doc.pressureCurve.evaluate(pressure)
+        let params: (size: Int, opacity: Float)
         switch doc.pressureMode {
-        case .size: return (max(1, Int((Float(doc.brushSize) * p).rounded(.up))), 1)
-        case .opacity: return (doc.brushSize, max(p, 0.05))
-        case .off: return (doc.brushSize, 1)
+        case .size: params = (max(1, Int((Float(doc.brushSize) * p).rounded(.up))), 1)
+        case .opacity: params = (doc.brushSize, max(p, 0.05))
+        case .off: params = (doc.brushSize, 1)
         }
+        // Shading writes whole steps: only size follows pressure.
+        return doc.tool == .shade ? (params.size, 1) : params
     }
 
     // MARK: Brush stamps
@@ -494,6 +518,12 @@ final class Painter {
 
         let texelKey = (m << 44) | (y << 22) | x
 
+        if doc.tool == .shade {
+            if let s = stencilColor, s.w == 0 { return }
+            shadeTexel(m, x, y, key: texelKey)
+            return
+        }
+
         // Effective opacity for this texel (shared by every channel the brush writes).
         var amount = opacity
         let opacityMode = doc.pressureMode == .opacity && !recordingShape
@@ -549,6 +579,24 @@ final class Painter {
                 let snapped = pal.nearest(to: RGB8(result))
                 result = SIMD4(snapped.r, snapped.g, snapped.b, result.w)
             }
+            image.set(x, y, result)
+            image.markDirty(x, y)
+            markChanged(m, target)
+        }
+    }
+
+    /// Steps one texel along the palette ramp, once per stroke. Opacity and lock alpha don't
+    /// apply (alpha is always kept); dither and the stencil have already gated coverage.
+    private func shadeTexel(_ m: Int, _ x: Int, _ y: Int, key: Int) {
+        guard !shadeTouched.contains(key) else { return }
+        shadeTouched.insert(key)
+        for target in strokeTargets[m] {
+            let image = target.image
+            guard image.contains(x, y) else { continue }
+            let current = image.get(x, y)
+            guard let result = ShadeStep.next(current, ramp: shadeRamp, direction: shadeDirection),
+                  result != current else { continue }
+            doc.undo.willModify(image: image, x: x, y: y)
             image.set(x, y, result)
             image.markDirty(x, y)
             markChanged(m, target)

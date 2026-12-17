@@ -1,11 +1,40 @@
 import SwiftUI
+import QuartzCore
 
-/// Layer stack for the active material: rows (drag to reorder), the pinned Base row,
-/// action buttons, and the selected layer's settings.
+/// Layer stack for the active material: rows (press and hold to move, swipe left for
+/// actions), the pinned Base row, action buttons, and the selected layer's settings.
 struct LayersPanel: View {
     @ObservedObject var doc: PaintDocument
     @State private var renamingID: UUID?
     @State private var pickingNodePreset = false
+    /// The row swiped open to show Lock / Duplicate / Delete (one at a time).
+    @State private var openRowID: UUID?
+    /// The row lifted by press-and-hold, if any.
+    @State private var lift: LiftState?
+    /// The panel in window coordinates (releasing a lifted row outside it cancels).
+    @State private var panelFrame: CGRect = .zero
+
+    /// Space opened between rows to show where a lifted row will land.
+    private static let slotGap: CGFloat = 14
+
+    /// Where a lifted row will land.
+    private struct Slot: Equatable {
+        let target: UUID
+        let pos: DropPosition
+    }
+
+    /// A row being moved by press-and-hold.
+    private struct LiftState: Equatable {
+        let id: UUID
+        /// Finger y minus the row's top when it was lifted.
+        let grabOffset: CGFloat
+        var viewportY: CGFloat
+        var insidePanel: Bool
+        /// The group whose middle third is under the finger, and since when.
+        var hoverGroup: UUID?
+        var hoverStart: CFTimeInterval
+        var slot: Slot?
+    }
 
     var body: some View {
         let m = doc.activeMaterialObject
@@ -21,14 +50,16 @@ struct LayersPanel: View {
             .padding(.vertical, 10)
             Divider()
 
+            let lifted = lift.map { LayerDrop.excluded(rows: Self.dropRows(rows), dragged: $0.id) }
+            let boundary = slotBoundary(rows)
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    ForEach(rows) { row in
-                        let isActive = !m.baseSelected && row.node.id == m.activeLayerID
-                        LayerRow(doc: doc, node: row.node, depth: row.depth, channel: channel,
-                                 selected: isActive, maskEditing: m.editingMask && isActive,
-                                 badge: LayerThumbnail.nodeBadge(for: row.node, in: m.layers),
-                                 renamingID: $renamingID)
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
+                        swipeRow(row, m, channel)
+                            .opacity(lifted?.contains(i) == true ? 0.3 : 1)
+                            .overlay { groupHighlight(row.id) }
+                            .offset(y: boundary.map { i >= $0.index ? Self.slotGap : 0 } ?? 0)
+                            .animation(.easeOut(duration: 0.18), value: lift?.slot)
                     }
                     if rows.isEmpty {
                         Text("No layers. Tap + to add one.")
@@ -37,7 +68,18 @@ struct LayersPanel: View {
                             .padding()
                     }
                 }
+                .overlay(alignment: .topLeading) { slotIndicator(boundary) }
+                .background(
+                    LayerLiftHost(panelFrame: panelFrame,
+                                  canLift: { liftableRow($0) != nil },
+                                  onLift: { beginLift($0) },
+                                  onMove: { updateLift($0) },
+                                  onDrop: { endLift($0) },
+                                  onCancel: { cancelLift() })
+                )
             }
+            .scrollBounceBehavior(.basedOnSize)
+            .overlay(alignment: .top) { liftedRow(rows, m, channel) }
 
             BaseRow(doc: doc, channel: channel, selected: m.baseSelected)
 
@@ -58,7 +100,8 @@ struct LayersPanel: View {
                 Button { doc.duplicateActive() } label: { Image(systemName: "plus.square.on.square") }
                     .disabled(m.activeLayer == nil || m.baseSelected)
                 Button(role: .destructive) { doc.deleteActive() } label: { Image(systemName: "trash") }
-                    .disabled(m.activeLayer == nil || m.baseSelected)
+                    .disabled(m.activeLayer == nil || m.baseSelected
+                              || m.activeLayerID.map { m.layers.isLocked($0) } == true)
             }
             .padding(.vertical, 10)
 
@@ -67,19 +110,179 @@ struct LayersPanel: View {
                 ScrollView {
                     BaseSettings(doc: doc).padding(12)
                 }
+                .scrollBounceBehavior(.basedOnSize)
                 .frame(maxHeight: 420)
             } else if let layer = m.activeLayer {
                 Divider()
                 ScrollView {
-                    LayerSettings(doc: doc, layer: layer, editingMask: m.editingMask)
+                    LayerSettings(doc: doc, layer: layer, editingMask: m.editingMask,
+                                  locked: m.layers.isLocked(layer.id))
                         .padding(12)
                 }
+                .scrollBounceBehavior(.basedOnSize)
                 .frame(maxHeight: 420)
             }
         }
         .background(Color(uiColor: .secondarySystemBackground))
+        .background(GeometryReader { g in
+            Color.clear
+                .onAppear { panelFrame = g.frame(in: .global) }
+                .onChange(of: g.frame(in: .global)) { _, f in panelFrame = f }
+        })
+        .onChange(of: rows.map(\.node.id)) { _, _ in openRowID = nil }
         .sheet(isPresented: $pickingNodePreset) {
             NodePresetPicker { preset in doc.addNodeLayer(from: preset) }
+        }
+    }
+
+    /// A layer row over its swipe actions.
+    private func swipeRow(_ row: LayerRowItem, _ m: PaintMaterial, _ channel: Channel) -> some View {
+        let id = row.node.id
+        let isActive = !m.baseSelected && id == m.activeLayerID
+        let d = doc
+        return LayerSwipeRow(isOpen: openRowID == id, anyOpen: openRowID != nil,
+                             ownLock: row.node.locked,
+                             swipeEnabled: renamingID != id,
+                             setOpen: { open in openRowID = open ? id : nil },
+                             onLock: { d.toggleLock(id) },
+                             onDuplicate: { d.duplicateLayer(id) },
+                             onDelete: { d.deleteLayer(id) }) {
+            LayerRow(doc: d, node: row.node, depth: row.depth, channel: channel,
+                     selected: isActive, maskEditing: m.editingMask && isActive,
+                     badge: LayerThumbnail.nodeBadge(for: row.node, in: m.layers),
+                     locked: m.layers.isLocked(id),
+                     renamingID: $renamingID)
+        }
+    }
+
+    // MARK: - Press-and-hold moves
+
+    /// The list as the drop resolver sees it: every row is `LayerRow.height` tall.
+    private static func dropRows(_ rows: [LayerRowItem]) -> [LayerDropRow] {
+        rows.enumerated().map { i, r in
+            LayerDropRow(id: r.id, isGroup: r.node.isGroup, minY: CGFloat(i) * LayerRow.height,
+                         height: LayerRow.height, depth: r.depth)
+        }
+    }
+
+    /// The row a hold at `p` would lift, or nil if it can't (off the rows, renaming, or
+    /// locked, which says so).
+    private func liftableRow(_ p: LayerLiftPoint) -> (index: Int, id: UUID)? {
+        let m = doc.activeMaterialObject
+        let rows = m.layers.flattened()
+        let i = Int((p.contentY / LayerRow.height).rounded(.down))
+        guard rows.indices.contains(i) else { return nil }
+        let id = rows[i].id
+        if renamingID == id { return nil }
+        if m.layers.isLocked(id) {
+            doc.flash(PaintDocument.lockedMessage)
+            return nil
+        }
+        return (i, id)
+    }
+
+    /// The hold completed: lift the row under the finger unless it's locked or being renamed.
+    private func beginLift(_ p: LayerLiftPoint) -> Bool {
+        guard let row = liftableRow(p) else { return false }
+        let i = row.index, id = row.id
+        if openRowID != nil {
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { openRowID = nil }
+        }
+        let grab = p.contentY - CGFloat(i) * LayerRow.height
+        withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+            lift = LiftState(id: id, grabOffset: grab, viewportY: p.viewportY, insidePanel: p.insidePanel,
+                             hoverGroup: nil, hoverStart: CACurrentMediaTime(), slot: nil)
+        }
+        updateLift(p)
+        return true
+    }
+
+    /// Follows the finger: position, group hover time, and the resolved drop slot.
+    private func updateLift(_ p: LayerLiftPoint) {
+        guard let old = lift else { return }
+        var l = old
+        let drs = Self.dropRows(doc.activeMaterialObject.layers.flattened())
+        let now = CACurrentMediaTime()
+        let g = LayerDrop.hoveredGroup(rows: drs, y: p.contentY, dragged: l.id)
+        if g != l.hoverGroup {
+            l.hoverGroup = g
+            l.hoverStart = now
+        }
+        let hover = g == nil ? 0 : now - l.hoverStart
+        l.viewportY = p.viewportY
+        l.insidePanel = p.insidePanel
+        l.slot = nil
+        if p.insidePanel, let r = LayerDrop.resolve(rows: drs, y: p.contentY, dragged: l.id, hoverOnGroup: hover) {
+            l.slot = Slot(target: r.target, pos: r.pos)
+        }
+        if l != old { lift = l }
+    }
+
+    /// Released: one move (one undo step) unless it's outside the panel or changes nothing.
+    private func endLift(_ p: LayerLiftPoint) {
+        updateLift(p)
+        let ended = lift
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { lift = nil }
+        guard let l = ended, p.insidePanel, let slot = l.slot else { return }
+        let layers = doc.activeMaterialObject.layers
+        guard !LayerDrop.isNoOp(layers, moving: l.id, to: slot.target, slot.pos) else { return }
+        withAnimation(.easeOut(duration: 0.2)) { doc.moveLayer(l.id, to: slot.target, slot.pos) }
+    }
+
+    private func cancelLift() {
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { lift = nil }
+    }
+
+    /// Rows from `index` on shift down to open the slot; `depth` indents the indicator.
+    private func slotBoundary(_ rows: [LayerRowItem]) -> (index: Int, depth: Int)? {
+        guard let slot = lift?.slot, slot.pos != .inside,
+              let t = rows.firstIndex(where: { $0.id == slot.target }) else { return nil }
+        if slot.pos == .above { return (t, rows[t].depth) }
+        var b = t + 1
+        while b < rows.count && rows[b].depth > rows[t].depth { b += 1 }
+        return (b, rows[t].depth)
+    }
+
+    /// An accent line in the opened slot.
+    @ViewBuilder private func slotIndicator(_ boundary: (index: Int, depth: Int)?) -> some View {
+        if let b = boundary {
+            Capsule()
+                .fill(Color.accentColor)
+                .frame(height: 3)
+                .padding(.leading, 40 + CGFloat(b.depth) * 14)
+                .padding(.trailing, 10)
+                .offset(y: CGFloat(b.index) * LayerRow.height + Self.slotGap / 2 - 1.5)
+                .animation(.easeOut(duration: 0.18), value: lift?.slot)
+                .allowsHitTesting(false)
+        }
+    }
+
+    /// A group row about to take the lifted row inside it.
+    @ViewBuilder private func groupHighlight(_ id: UUID) -> some View {
+        if let slot = lift?.slot, slot.pos == .inside, slot.target == id {
+            RoundedRectangle(cornerRadius: 6)
+                .fill(Color.accentColor.opacity(0.15))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.accentColor, lineWidth: 2))
+                .allowsHitTesting(false)
+        }
+    }
+
+    /// The lifted row, scaled up with a shadow, following the finger over the list.
+    @ViewBuilder private func liftedRow(_ rows: [LayerRowItem], _ m: PaintMaterial, _ channel: Channel) -> some View {
+        if let l = lift, let row = rows.first(where: { $0.id == l.id }) {
+            let isActive = !m.baseSelected && row.id == m.activeLayerID
+            LayerRow(doc: doc, node: row.node, depth: row.depth, channel: channel,
+                     selected: isActive, maskEditing: m.editingMask && isActive,
+                     badge: LayerThumbnail.nodeBadge(for: row.node, in: m.layers),
+                     locked: false, renamingID: .constant(nil))
+                .background(Color(uiColor: .systemBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .shadow(color: .black.opacity(0.3), radius: 10, y: 4)
+                .scaleEffect(1.04)
+                .opacity(l.insidePanel ? 1 : 0.6)
+                .offset(y: l.viewportY - l.grabOffset)
+                .allowsHitTesting(false)
+                .transition(.opacity)
         }
     }
 }
@@ -145,9 +348,10 @@ private struct LayerRow: View {
     let selected: Bool
     let maskEditing: Bool
     let badge: LayerThumbnail.NodeBadge
+    /// Locked itself or by a group it's in.
+    let locked: Bool
     @Binding var renamingID: UUID?
     @State private var draft = ""
-    @State private var dropTargeted = false
     @State private var savingPreset = false
     @State private var presetName = ""
     @FocusState private var nameFocused: Bool
@@ -156,9 +360,13 @@ private struct LayerRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "line.3.horizontal")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
+            Menu { menuItems } label: {
+                Image(systemName: "ellipsis.circle")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22, height: Self.height)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Layer actions")
             Color.clear.frame(width: CGFloat(depth) * 14, height: 1)
             if node.isGroup {
                 Button { doc.toggleExpanded(node.id) } label: {
@@ -184,7 +392,7 @@ private struct LayerRow: View {
                 Text(node.name)
                     .lineLimit(1)
                     .foregroundStyle(node.visible ? Color.primary : Color.secondary)
-                    .highPriorityGesture(TapGesture(count: 2).onEnded { renamingID = node.id })
+                    .highPriorityGesture(TapGesture(count: 2).onEnded { startRename() })
             }
             Spacer(minLength: 4)
             if node.opacity < 1 {
@@ -197,7 +405,16 @@ private struct LayerRow: View {
                     .accessibilityLabel("Custom blending")
             }
             if node.lockAlpha {
-                Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary)
+                Image(systemName: "checkerboard.rectangle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Transparent pixels locked")
+            }
+            if node.locked {
+                Image(systemName: "lock.fill")
+                    .font(.caption)
+                    .foregroundStyle(Color.primary)
+                    .accessibilityLabel("Locked")
             }
             if node.mask != nil {
                 Text("M")
@@ -212,38 +429,44 @@ private struct LayerRow: View {
         .padding(.horizontal, 10)
         .frame(height: Self.height)
         .background(selected ? Color.accentColor.opacity(0.22) : Color.clear)
-        .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.accentColor, lineWidth: dropTargeted ? 2 : 0))
         .contentShape(Rectangle())
         .onTapGesture { doc.selectLayer(node.id) }
-        .draggable(node.id.uuidString) {
-            HStack {
-                ThumbView(node: node, channel: channel)
-                Text(node.name)
+        .alert("Save as node preset", isPresented: $savingPreset) {
+            TextField("Name", text: $presetName)
+            Button("Save") {
+                if let graph = node.nodeGraph { doc.saveNodePreset(named: presetName, graph: graph) }
             }
-            .padding(8)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Presets are kept on this iPad and can be added to any project.")
         }
-        .dropDestination(for: String.self) { items, location in
-            guard let s = items.first, let id = UUID(uuidString: s) else { return false }
-            let pos = DropPosition.from(fraction: location.y / Self.height, targetIsGroup: node.isGroup)
-            doc.moveLayer(id, to: node.id, pos)
-            return true
-        } isTargeted: { dropTargeted = $0 }
-        .contextMenu {
-            if node.isNodeLayer {
-                Button("Edit nodes", systemImage: "point.3.connected.trianglepath.dotted") {
-                    doc.openNodeWorkspace(node.id)
-                }
-                Button("Save as node preset\u{2026}", systemImage: "square.and.arrow.down") {
-                    presetName = node.name
-                    savingPreset = true
-                }
+    }
+
+    /// The row's actions, behind the "…" button (press-and-hold on a row now moves it, so
+    /// these no longer live in a long-press context menu).
+    @ViewBuilder private var menuItems: some View {
+        if node.isNodeLayer {
+            Button("Edit nodes", systemImage: "point.3.connected.trianglepath.dotted") {
+                doc.openNodeWorkspace(node.id)
             }
-            Button("Rename", systemImage: "pencil") { renamingID = node.id }
-            Button("Duplicate", systemImage: "plus.square.on.square") {
-                doc.selectLayer(node.id)
-                doc.duplicateActive()
+            .disabled(locked)
+            Button("Save as node preset\u{2026}", systemImage: "square.and.arrow.down") {
+                presetName = node.name
+                savingPreset = true
             }
+        }
+        if node.locked {
+            Button("Unlock", systemImage: "lock.open") { doc.toggleLock(node.id) }
+        } else {
+            Button("Lock", systemImage: "lock") { doc.toggleLock(node.id) }
+                .disabled(locked) // locked by its group: unlock the group
+        }
+        Button("Rename", systemImage: "pencil") { renamingID = node.id }
+            .disabled(locked)
+        Button("Duplicate", systemImage: "plus.square.on.square") {
+            doc.duplicateLayer(node.id)
+        }
+        Group {
             if node.isGroup {
                 Button("Ungroup", systemImage: "folder.badge.minus") { doc.ungroup(node.id) }
             } else {
@@ -266,24 +489,16 @@ private struct LayerRow: View {
                     doc.outlineActiveLayer()
                 }
             }
-            Button("Bake quick AO", systemImage: "circle.lefthalf.filled.inverse") {
-                doc.selectLayer(node.id)
-                doc.bakeQuickAO()
-            }
-            Button("Delete", systemImage: "trash", role: .destructive) {
-                doc.selectLayer(node.id)
-                doc.deleteActive()
-            }
         }
-        .alert("Save as node preset", isPresented: $savingPreset) {
-            TextField("Name", text: $presetName)
-            Button("Save") {
-                if let graph = node.nodeGraph { doc.saveNodePreset(named: presetName, graph: graph) }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Presets are kept on this iPad and can be added to any project.")
+        .disabled(locked)
+        Button("Bake quick AO", systemImage: "circle.lefthalf.filled.inverse") {
+            doc.selectLayer(node.id)
+            doc.bakeQuickAO()
         }
+        Button("Delete", systemImage: "trash", role: .destructive) {
+            doc.deleteLayer(node.id)
+        }
+        .disabled(locked)
     }
 
     /// The thumbnail; double-tapping a node layer's opens its workspace.
@@ -294,6 +509,10 @@ private struct LayerRow: View {
         } else {
             ThumbView(node: node, channel: channel, badge: badge)
         }
+    }
+
+    private func startRename() {
+        if locked { doc.flash(PaintDocument.lockedMessage) } else { renamingID = node.id }
     }
 
     private func commitRename() {
@@ -335,8 +554,31 @@ private struct LayerSettings: View {
     @ObservedObject var doc: PaintDocument
     let layer: LayerNode
     let editingMask: Bool
+    /// Locked itself or by a group it's in: the settings are read-only.
+    let locked: Bool
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if locked { lockedBanner }
+            settings.disabled(locked)
+        }
+    }
+
+    /// Says the layer is locked; the unlock button is only there when the layer itself is
+    /// locked (a group's lock is undone on the group).
+    private var lockedBanner: some View {
+        HStack {
+            Label(layer.locked ? "Locked" : "Locked by its group", systemImage: "lock.fill")
+                .font(.subheadline)
+            Spacer()
+            if layer.locked {
+                Button("Unlock") { doc.toggleLock(layer.id) }
+                    .buttonStyle(.bordered)
+            }
+        }
+    }
+
+    private var settings: some View {
         VStack(alignment: .leading, spacing: 10) {
             if layer.isNodeLayer, let graph = layer.nodeGraph {
                 nodeControls(graph)

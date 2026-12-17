@@ -42,4 +42,49 @@ final class RadialTests: XCTestCase {
         XCTAssertLessThanOrEqual(RadialAction.defaults.count, RadialAction.maxSlots)
         XCTAssertEqual(RadialAction.decode(RadialAction.encode(RadialAction.defaults)), RadialAction.defaults)
     }
+
+    // MARK: - Where the wheel opens
+
+    func testLocalCenterSubtractsOverlayOrigin() {
+        let p = RadialLayout.localCenter(windowPoint: CGPoint(x: 500, y: 400),
+                                         overlayFrameInWindow: CGRect(x: 0, y: 24, width: 1366, height: 1000))
+        XCTAssertEqual(p, CGPoint(x: 500, y: 376))
+    }
+
+    func testWheelStaysWhereSummonedAwayFromEdges() {
+        let l = RadialLayout(center: CGPoint(x: 700, y: 500), count: 9, bounds: CGRect(x: 0, y: 0, width: 1366, height: 1024))
+        XCTAssertEqual(l.center, CGPoint(x: 700, y: 500))
+    }
+
+    func testHoldOpensWhereTheFingerWentDown() {
+        let p = RadialLayout.holdPoint(touchDown: CGPoint(x: 300, y: 200), recognized: CGPoint(x: 307, y: 205), slop: 12)
+        XCTAssertEqual(p, CGPoint(x: 300, y: 200))
+    }
+
+    func testHoldIgnoresATouchDownFromAnotherTouch() {
+        let far = RadialLayout.holdPoint(touchDown: CGPoint(x: 900, y: 600), recognized: CGPoint(x: 300, y: 200), slop: 12)
+        XCTAssertEqual(far, CGPoint(x: 300, y: 200))
+        let none = RadialLayout.holdPoint(touchDown: nil, recognized: CGPoint(x: 300, y: 200), slop: 12)
+        XCTAssertEqual(none, CGPoint(x: 300, y: 200))
+    }
+
+    func testSqueezeUsesHoverOverTheOwningView() {
+        let owner = CGRect(x: 0, y: 60, width: 600, height: 900)
+        let p = RadialLayout.squeezePoint(hover: CGPoint(x: 200, y: 300), ownerFrame: owner, lastPencil: CGPoint(x: 900, y: 500))
+        XCTAssertEqual(p, CGPoint(x: 200, y: 300))
+    }
+
+    func testSqueezeOverTheOtherViewUsesLastPencilPoint() {
+        // Split layout: the Pencil is over the UV view, right of the 3D view.
+        let split = RadialLayout.squeezePoint(hover: CGPoint(x: 900, y: 300), ownerFrame: CGRect(x: 0, y: 60, width: 600, height: 900),
+                                              lastPencil: CGPoint(x: 905, y: 302))
+        XCTAssertEqual(split, CGPoint(x: 905, y: 302))
+        // UV-only layout: the 3D view is collapsed to zero width.
+        let collapsed = RadialLayout.squeezePoint(hover: CGPoint(x: 0, y: 300), ownerFrame: CGRect(x: 0, y: 60, width: 0, height: 900),
+                                                  lastPencil: CGPoint(x: 400, y: 310))
+        XCTAssertEqual(collapsed, CGPoint(x: 400, y: 310))
+        let noHover = RadialLayout.squeezePoint(hover: nil, ownerFrame: CGRect(x: 0, y: 60, width: 600, height: 900),
+                                                lastPencil: CGPoint(x: 100, y: 100))
+        XCTAssertEqual(noHover, CGPoint(x: 100, y: 100))
+    }
 }

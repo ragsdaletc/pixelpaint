@@ -32,6 +32,7 @@ extension Array where Element == LayerNode {
         guard id != target, let targetNode = find(target), find(id) != nil else { return false }
         if pos == .inside && !targetNode.isGroup { return false }
         if isSelfOrDescendant(target, of: id) { return false }
+        if !canMove(id, to: target, pos) { return false }
         var copy = self
         guard let node = copy.removeNode(id), let loc = copy.location(of: target) else { return false }
         switch pos {

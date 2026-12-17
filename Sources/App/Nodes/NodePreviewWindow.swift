@@ -39,6 +39,9 @@ struct PreviewPlacement: Equatable {
         return CGRect(x: x, y: y, width: w, height: h)
     }
 
+    /// A window move starts only after this much finger travel, so taps don't move it.
+    static let moveThreshold: CGFloat = 8
+
     /// Dragged by the title bar.
     static func moved(_ r: CGRect, by d: CGSize, in c: CGSize) -> CGRect {
         clamped(r.offsetBy(dx: d.width, dy: d.height), in: c)
@@ -112,12 +115,23 @@ struct NodePreviewWindow: View {
         .offset(x: f.minX, y: f.minY)
     }
 
+    /// Only the title area moves the window: the Model/UV switch sits beside it, outside the
+    /// drag, so a tap on the switch (even with a little finger travel) always switches.
     private func titleBar(_ base: CGRect) -> some View {
         HStack(spacing: 8) {
-            Color.clear.frame(width: 28, height: 1)
-            Text("Preview")
-                .font(.subheadline.weight(.semibold))
-            Spacer(minLength: 4)
+            HStack(spacing: 8) {
+                Color.clear.frame(width: 28, height: 1)
+                Text("Preview")
+                    .font(.subheadline.weight(.semibold))
+                Spacer(minLength: 4)
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: PreviewPlacement.moveThreshold, coordinateSpace: .global)
+                .onChanged { g in live = PreviewPlacement.moved(base, by: g.translation, in: container) }
+                .onEnded { g in finish(PreviewPlacement.moved(base, by: g.translation, in: container)) })
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Preview window. Drag to move.")
             Picker("Preview", selection: $mode) {
                 Text("Model").tag(PreviewMode.model)
                 Text("UV").tag(PreviewMode.uv)
@@ -128,11 +142,6 @@ struct NodePreviewWindow: View {
         .padding(.horizontal, 8)
         .frame(height: Self.titleHeight)
         .background(.regularMaterial)
-        .contentShape(Rectangle())
-        .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
-            .onChanged { g in live = PreviewPlacement.moved(base, by: g.translation, in: container) }
-            .onEnded { g in finish(PreviewPlacement.moved(base, by: g.translation, in: container)) })
-        .accessibilityLabel("Preview window. Drag to move.")
     }
 
     private func resizeHandle(_ base: CGRect) -> some View {

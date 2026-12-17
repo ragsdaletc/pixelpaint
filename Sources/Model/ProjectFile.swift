@@ -50,6 +50,8 @@ enum ProjectFile {
         var adjustment: Adjustment?
         /// Version 3: the node graph of a node layer.
         var nodeGraph: NodeGraph?
+        /// Full layer lock (optional: older files load unlocked).
+        var locked: Bool? = nil
     }
 
     struct MaterialRec: Codable {
@@ -92,6 +94,8 @@ enum ProjectFile {
         var materials: [MaterialRec]
         var settings: Settings
         var blobs: [BlobInfo]
+        /// World-space direction toward the light (optional: older files have none).
+        var lightDir: [Float]?
     }
 
     // MARK: Snapshot (taken on the main thread; encoding can then run anywhere)
@@ -122,7 +126,7 @@ enum ProjectFile {
                      channelBlend: n.channelBlend.isEmpty ? nil : Dictionary(uniqueKeysWithValues: n.channelBlend.filter { !$0.value.isDefault }.map { ($0.key.rawValue, $0.value) }),
                      lockAlpha: n.lockAlpha, enabledChannels: n.enabledChannels.map(\.rawValue).sorted(),
                      isExpanded: n.isExpanded, fill: n.fillMaterial, adjustment: n.adjustment,
-                     nodeGraph: n.isNodeLayer ? n.nodeGraph : nil)
+                     nodeGraph: n.isNodeLayer ? n.nodeGraph : nil, locked: n.locked ? true : nil)
         }
 
         let mesh = doc.mesh
@@ -148,7 +152,8 @@ enum ProjectFile {
                                 indexBlob: ib,
                                 submeshes: mesh.submeshes.map { SubmeshRec(start: $0.indexStart, count: $0.indexCount, material: $0.materialIndex) },
                                 materialNames: mesh.materialNames, hasUVs: mesh.hasUVs, materials: mats,
-                                settings: settings, blobs: [])
+                                settings: settings, blobs: [],
+                                lightDir: [doc.lightDirection.x, doc.lightDirection.y, doc.lightDirection.z])
         return Snapshot(manifest: manifest, rawBlobs: blobs)
     }
 
@@ -197,6 +202,7 @@ enum ProjectFile {
         var materials: [PaintMaterial]
         var settings: Settings
         var modelName: String
+        var lightDirection = SunGizmo.defaultDirection
     }
 
     static func decode(_ data: Data) throws -> Decoded {
@@ -278,7 +284,7 @@ enum ProjectFile {
                 var n = LayerNode(id: r.id, name: r.name, isGroup: r.isGroup, children: try r.children.map(node),
                                   images: imgs, mask: try r.mask.map(image), visible: r.visible,
                                   opacity: r.opacity, channelBlend: resolveBlend(r, fileVersion: ver),
-                                  lockAlpha: r.lockAlpha,
+                                  lockAlpha: r.lockAlpha, locked: r.locked ?? false,
                                   enabledChannels: Set(r.enabledChannels.compactMap(Channel.init(rawValue:))),
                                   isExpanded: r.isExpanded)
                 n.fillMaterial = r.fill
@@ -299,7 +305,8 @@ enum ProjectFile {
             }
             materials.append(m)
         }
-        return Decoded(mesh: mesh, materials: materials, settings: manifest.settings, modelName: manifest.modelName)
+        return Decoded(mesh: mesh, materials: materials, settings: manifest.settings, modelName: manifest.modelName,
+                       lightDirection: SunGizmo.direction(saved: manifest.lightDir))
     }
 
     private static func appendU32(_ d: inout Data, _ v: UInt32) {

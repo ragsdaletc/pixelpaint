@@ -43,6 +43,30 @@ struct RadialLayout {
     }
 }
 
+/// Where the wheel opens. Every point here is in overlay space (SwiftUI `.global`, see `UIView.overlayPoint`).
+extension RadialLayout {
+    /// A window point in the overlay's own coordinates.
+    static func localCenter(windowPoint: CGPoint, overlayFrameInWindow: CGRect) -> CGPoint {
+        CGPoint(x: windowPoint.x - overlayFrameInWindow.minX, y: windowPoint.y - overlayFrameInWindow.minY)
+    }
+
+    /// A finger hold opens the wheel where the finger went down, not where it had drifted
+    /// to when the hold fired. `touchDown` is ignored if it can't belong to this hold
+    /// (farther than `slop` from where the hold was recognized).
+    static func holdPoint(touchDown: CGPoint?, recognized: CGPoint, slop: CGFloat) -> CGPoint {
+        guard let d = touchDown, hypot(d.x - recognized.x, d.y - recognized.y) <= slop else { return recognized }
+        return d
+    }
+
+    /// A squeeze opens the wheel at the hover pose only if the Pencil is over the view that
+    /// owns the Pencil interaction (`ownerFrame`); otherwise at the last point the Pencil
+    /// hovered or touched in whichever canvas it was over.
+    static func squeezePoint(hover: CGPoint?, ownerFrame: CGRect, lastPencil: CGPoint) -> CGPoint {
+        guard let h = hover, ownerFrame.width > 0, ownerFrame.height > 0, ownerFrame.contains(h) else { return lastPencil }
+        return h
+    }
+}
+
 /// A panel floating near where it was opened (radial menu, Pencil double-tap).
 struct FloatingPanelState: Equatable {
     enum Kind: Equatable { case brush, stencil, color, palette }

@@ -33,6 +33,8 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     private var fitKey: FitKey?
 
     private var strokeActive = false
+    /// Where the current lone finger went down (window coordinates), so a hold opens the wheel there.
+    private var fingerDown: CGPoint?
     private var lastTexel: SIMD2<Float>?
     /// Start texel of a line/rectangle being drawn.
     private var shapeStart: SIMD2<Int>?
@@ -114,9 +116,12 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     @objc private func handleHover(_ g: UIHoverGestureRecognizer) {
         switch g.state {
         case .began, .changed:
-            guard g.zOffset > 0, !strokeActive, !doc.materials.isEmpty,
-                  doc.tool == .brush || doc.tool == .eraser else { clearHover(); return }
-            doc.lastPencilPoint = g.location(in: nil)
+            // Track the Pencil for every tool, as the 3D view does, so a squeeze over this
+            // view never falls back to a point left behind in the 3D view.
+            guard g.zOffset > 0, !strokeActive else { clearHover(); return }
+            doc.lastPencilPoint = overlayPoint(g.location(in: self))
+            guard !doc.materials.isEmpty,
+                  doc.tool == .brush || doc.tool == .eraser || doc.tool == .shade else { clearHover(); return }
             var roll: Float = 0
             if #available(iOS 17.5, *), doc.barrelRoll { roll = Float(g.rollAngle) }
             doc.painter.brushRotation = doc.brushShape == .square ? roll : 0
@@ -138,7 +143,8 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
 
     @objc private func handleHold(_ g: UILongPressGestureRecognizer) {
         guard g.state == .began, !strokeActive else { return }
-        doc.openRadial(at: g.location(in: nil))
+        doc.openRadial(at: RadialLayout.holdPoint(touchDown: fingerDown, recognized: overlayPoint(g.location(in: self)),
+                                                  slop: g.allowableMovement + 2))
     }
 
     @objc private func handleUndoTap() { doc.performUndo() }
@@ -282,8 +288,9 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         if isPreview { return }
+        noteFingerDown(touches, event)
         for touch in touches where touch.type == .pencil {
-            doc.lastPencilPoint = touch.location(in: nil)
+            doc.lastPencilPoint = touch.overlayLocation(from: self)
             clearHover()
             guard !doc.materials.isEmpty else { return }
             if doc.tool.paints, let reason = doc.paintBlockReason() {
@@ -331,6 +338,13 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
             }
             process(touch, event)
         }
+    }
+
+    /// Remembers where a lone finger went down; a second finger means no hold point.
+    private func noteFingerDown(_ touches: Set<UITouch>, _ event: UIEvent?) {
+        guard let finger = touches.first(where: { $0.type == .direct }) else { return }
+        let down = event?.allTouches?.filter { $0.type == .direct && $0.phase != .ended && $0.phase != .cancelled }.count ?? 1
+        fingerDown = down == 1 ? finger.overlayLocation(from: self) : nil
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {

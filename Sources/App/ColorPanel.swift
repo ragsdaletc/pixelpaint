@@ -60,6 +60,7 @@ struct ColorPanel: View {
             }
         }
         .listStyle(.insetGrouped)
+        .reportsPanelHeight()
         .onAppear(perform: syncFromBrush)
         .onChange(of: doc.brush.color) { _, _ in syncFromBrush() }
     }

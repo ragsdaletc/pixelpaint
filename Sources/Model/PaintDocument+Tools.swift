@@ -64,6 +64,20 @@ extension PaintDocument {
         editActivePalette { p in if p.colors.indices.contains(index) { p.colors.remove(at: index) } }
     }
 
+    /// Saves a generated ramp as a new user palette and makes it active.
+    func addRampPalette(name: String, colors: [RGB8]) {
+        let t = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        addPalette(Palette(name: t.isEmpty ? "Ramp" : t, colors: colors))
+    }
+
+    /// Reorders a swatch in the active palette (built-ins are copied first).
+    func movePaletteColor(from: Int, to: Int) {
+        // A drop on its own slot (or out of range) is no move: don't copy a built-in for it.
+        guard from != to, let pal = activePalette,
+              pal.colors.indices.contains(from), pal.colors.indices.contains(to) else { return }
+        editActivePalette { p in p.moveColor(from: from, to: to) }
+    }
+
     func renameActivePalette(_ name: String) {
         let t = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
@@ -91,6 +105,10 @@ extension PaintDocument {
         var images: [PixelImage] = []
         switch scope {
         case .layer:
+            if let id = m.activeLayerID, !m.baseSelected, m.layers.isLocked(id) {
+                flash(Self.lockedMessage)
+                return
+            }
             if m.activeLayer?.isNodeLayer == true {
                 flash(Self.nodeLayerSwapMessage)
                 return
@@ -98,7 +116,10 @@ extension PaintDocument {
             if let img = m.activeLayer?.images[.baseColor] { images = [img] }
         case .material:
             // Node layers' pixels come from their nodes (the next evaluation would undo it).
-            images = m.layers.allPaintLayers.filter { !$0.isNodeLayer }.compactMap { $0.images[.baseColor] }
+            // Locked layers are left alone.
+            let layers = m.layers
+            images = layers.allPaintLayers.filter { !$0.isNodeLayer && !layers.isLocked($0.id) }
+                .compactMap { $0.images[.baseColor] }
         }
         guard !images.isEmpty else {
             flash("Nothing painted in base color to recolor.")
@@ -170,6 +191,7 @@ extension PaintDocument {
 
     /// Replaces the active fill layer's material with the current brush.
     func setFillFromBrush() {
+        if refusedByLock(activeLayerIDForEdit) { return }
         let mat = brush
         editLayers { m in
             guard let id = m.activeLayerID, let layer = m.layers.find(id), layer.isFill else { return }
@@ -184,6 +206,7 @@ extension PaintDocument {
 
     /// Fills the active layer's mask with white (show) or black (hide).
     func setMaskEverywhere(show: Bool) {
+        if refusedByLock(activeLayerIDForEdit) { return }
         editLayers { m in
             guard let id = m.activeLayerID else { return }
             let v: UInt8 = show ? 255 : 0
@@ -204,6 +227,7 @@ extension PaintDocument {
 
     /// Live slider changes; call beginLayerPropertyEdit() when a drag starts for undo.
     func setAdjustment(_ adj: Adjustment) {
+        if refusedByLock(activeLayerIDForEdit) { return }
         editLayers(undoable: false) { m in
             guard let id = m.activeLayerID else { return }
             m.layers.update(id) { n in n.adjustment = adj }
@@ -268,6 +292,10 @@ extension PaintDocument {
     /// drag (one undo step, taken at its first change); others are an undo step each.
     func setExposedParam(layer: UUID, node: UUID, param: String, _ value: NodeValue, live: Bool) {
         guard let graph = materials.lazy.compactMap({ $0.layers.find(layer)?.nodeGraph }).first else { return }
+        if let lm = materials.first(where: { $0.layers.find(layer) != nil }), lm.layers.isLocked(layer) {
+            flash(Self.lockedMessage)
+            return
+        }
         let g = GraphEditing.setParam(graph, node: node, param: param, value)
         guard g != graph else { return }
         if live {
@@ -347,7 +375,11 @@ extension PaintDocument {
     // MARK: Helpers
 
     func outlineActiveLayer() {
-        if let reason = paintBlockReason() { flash(reason); return }
+        // The outline paints in the brush's channels: check as the brush, and only switch
+        // from Shade once it's going ahead (a refused Outline leaves the tool alone).
+        let outlineTool: Tool = tool == .shade ? .brush : tool
+        if let reason = paintBlockReason(as: outlineTool) { flash(reason); return }
+        if tool != outlineTool { tool = outlineTool }
         painter.beginStroke()
         let n = painter.outlineActiveLayer(material: activeMaterial)
         painter.endStroke()

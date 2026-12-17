@@ -40,6 +40,7 @@ struct StencilPanel: View {
             }
         }
         .listStyle(.insetGrouped)
+        .reportsPanelHeight()
         .scrollContentBackground(.hidden)
         .onChange(of: photoItem) { _, item in
             guard let item = item else { return }

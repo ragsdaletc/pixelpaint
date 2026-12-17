@@ -64,6 +64,7 @@ struct TextureSetupSheet: View {
                     Text("UVs")
                 }
             }
+            .scrollBounceBehavior(.basedOnSize)
             .navigationTitle("Texture setup: \(m.name)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

@@ -2,10 +2,10 @@ import SwiftUI
 
 /// Actions that can sit in the radial menu.
 enum RadialAction: String, CaseIterable, Identifiable {
-    case brush, eraser, eyedropper, fill, islandFill, line, rect
+    case brush, eraser, eyedropper, fill, islandFill, line, rect, shade
     case brushPanel, stencil, palette
     case undo, redo, sizeDown, sizeUp, roundSquare, pressure
-    case mirrorX, dither, wireframe, viewCycle, layers, newLayer, lastColor
+    case mirrorX, dither, wireframe, viewCycle, layers, newLayer, lastColor, shadeFlip
 
     var id: Self { self }
 
@@ -23,6 +23,7 @@ enum RadialAction: String, CaseIterable, Identifiable {
         case .islandFill: return "Island fill"
         case .line: return "Line"
         case .rect: return "Rectangle"
+        case .shade: return "Shade"
         case .brushPanel: return "Brush panel"
         case .stencil: return "Stencil"
         case .palette: return "Palette"
@@ -39,6 +40,7 @@ enum RadialAction: String, CaseIterable, Identifiable {
         case .layers: return "Layers panel"
         case .newLayer: return "New layer"
         case .lastColor: return "Previous color"
+        case .shadeFlip: return "Lighten/Darken"
         }
     }
 
@@ -51,6 +53,7 @@ enum RadialAction: String, CaseIterable, Identifiable {
         case .islandFill: return "puzzlepiece"
         case .line: return "line.diagonal"
         case .rect: return "rectangle"
+        case .shade: return "circle.lefthalf.filled"
         case .brushPanel: return "paintpalette"
         case .stencil: return "photo.on.rectangle"
         case .palette: return "swatchpalette"
@@ -67,6 +70,7 @@ enum RadialAction: String, CaseIterable, Identifiable {
         case .layers: return "square.3.stack.3d"
         case .newLayer: return "plus.square"
         case .lastColor: return "arrow.left.arrow.right.circle"
+        case .shadeFlip: return "circle.righthalf.filled"
         }
     }
 
@@ -100,6 +104,7 @@ enum RadialAction: String, CaseIterable, Identifiable {
         case .eyedropper: doc.tool = .eyedropper
         case .fill: doc.tool = .fill
         case .islandFill: doc.tool = .islandFill
+        case .shade: doc.tool = .shade
         case .line, .rect:
             doc.tool = self == .line ? .line : .rect
             if doc.layout == .model { doc.flash("Line and rectangle work in the UV view.") }
@@ -120,6 +125,9 @@ enum RadialAction: String, CaseIterable, Identifiable {
         case .newLayer: doc.addLayer()
         case .lastColor:
             if doc.recentColors.count > 1 { doc.pickPaletteColor(doc.recentColors[1]) }
+        case .shadeFlip:
+            doc.shadeDirection = doc.shadeDirection.toggled
+            doc.flash(doc.shadeDirection.label)
         }
     }
 
@@ -132,6 +140,7 @@ enum RadialAction: String, CaseIterable, Identifiable {
         case .islandFill: return doc.tool == .islandFill
         case .line: return doc.tool == .line
         case .rect: return doc.tool == .rect
+        case .shade: return doc.tool == .shade
         case .roundSquare: return doc.brushShape == .round
         case .mirrorX: return doc.mirrorX
         case .dither: return doc.dither != .off
@@ -151,9 +160,11 @@ struct RadialMenuOverlay: View {
     var body: some View {
         GeometryReader { geo in
             if let at = doc.radialAt {
-                let origin = geo.frame(in: .global).origin
+                // `at` is in overlay space (SwiftUI `.global`, the root view's space; see
+                // `UIView.overlayPoint`), the same space as this frame.
+                let local = RadialLayout.localCenter(windowPoint: at, overlayFrameInWindow: geo.frame(in: .global))
                 let items = RadialAction.decode(itemsRaw)
-                let layout = RadialLayout(center: CGPoint(x: at.x - origin.x, y: at.y - origin.y), count: items.count,
+                let layout = RadialLayout(center: local, count: items.count,
                                           bounds: CGRect(origin: .zero, size: geo.size))
                 let ring = (layout.radius + layout.slot / 2 + 8) * 2
                 ZStack {
@@ -193,11 +204,17 @@ struct RadialMenuOverlay: View {
                     .accessibilityLabel("Brush color")
                     .position(layout.center)
                 }
-                .transition(.scale(scale: 0.85).combined(with: .opacity))
+                // Grow from the wheel's own center, not the screen's, so it never slides in
+                // from somewhere else.
+                .transition(.scale(scale: 0.85, anchor: Self.anchor(layout.center, in: geo.size)).combined(with: .opacity))
             }
         }
         .ignoresSafeArea()
         .allowsHitTesting(doc.radialAt != nil)
         .animation(.easeOut(duration: 0.12), value: doc.radialAt)
+    }
+
+    private static func anchor(_ p: CGPoint, in size: CGSize) -> UnitPoint {
+        UnitPoint(x: size.width > 0 ? p.x / size.width : 0.5, y: size.height > 0 ? p.y / size.height : 0.5)
     }
 }

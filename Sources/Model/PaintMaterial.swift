@@ -91,7 +91,18 @@ final class PaintMaterial {
     }
 
     func insertAboveActive(_ node: LayerNode) {
-        if let id = activeLayerID, let loc = layers.location(of: id) {
+        insert(node, above: activeLayerID)
+    }
+
+    /// Inserts `node` just above `id` (nil or missing: at the top). Never inside a locked
+    /// group: it goes above the locked group instead.
+    func insert(_ node: LayerNode, above id: UUID?) {
+        guard var anchor = id, layers.find(anchor) != nil else {
+            layers.insert(node, at: 0)
+            return
+        }
+        while let p = layers.location(of: anchor)?.parent, layers.isLocked(p) { anchor = p }
+        if let loc = layers.location(of: anchor) {
             layers.insertNode(node, parent: loc.parent, at: loc.index)
         } else {
             layers.insert(node, at: 0)

@@ -64,6 +64,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private var seenMeshRevision = -1
     private var seenFrameRequest = -1
     private var strokeActive = false
+    /// Where the current lone finger went down (window coordinates), so a hold opens the wheel there.
+    private var fingerDown: CGPoint?
     private var lastPoint: CGPoint?
 
     init(doc: PaintDocument, preview: Bool = false) {
@@ -184,14 +186,14 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         case .began, .changed:
             guard g.zOffset > 0, !strokeActive else { return }
             let p = g.location(in: self)
-            doc.lastPencilPoint = g.location(in: nil)
+            doc.lastPencilPoint = overlayPoint(g.location(in: self))
             var roll: Float = 0
             if #available(iOS 17.5, *), doc.barrelRoll { roll = Float(g.rollAngle) }
             if doc.stencilEditing, doc.barrelRoll, let s = doc.stencil {
                 s.rotation = CGFloat(roll)
                 doc.requestRedraw()
             }
-            guard doc.tool == .brush || doc.tool == .eraser, let hit = pick(at: p) else {
+            guard doc.tool == .brush || doc.tool == .eraser || doc.tool == .shade, let hit = pick(at: p) else {
                 clearHover()
                 return
             }
@@ -214,7 +216,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     @objc private func handleHold(_ g: UILongPressGestureRecognizer) {
         guard g.state == .began, !strokeActive else { return }
-        doc.openRadial(at: g.location(in: nil))
+        doc.openRadial(at: RadialLayout.holdPoint(touchDown: fingerDown, recognized: overlayPoint(g.location(in: self)),
+                                                  slop: g.allowableMovement + 2))
     }
 
     @objc private func handleUndoTap() { doc.performUndo() }
@@ -254,6 +257,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     private func cameraChanged() {
         pickValid = false
+        if !isPreview { doc.publishCamera(basis) }
         setNeedsDisplay()
     }
 
@@ -333,13 +337,18 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private func encodeMesh(_ enc: MTLRenderCommandEncoder, pipeline: MTLRenderPipelineState,
                             override: MTLTexture? = nil) {
         guard let vb = doc.vertexBuffer, let ib = doc.indexBuffer else { return }
-        let light = simd_normalize(SIMD3<Float>(0.45, 0.8, 0.4))
+        let light = doc.lightDirection
         let typeIndex = Float(overrideType)
         var frame = FrameUniforms(viewProj: viewProjection(), cameraPos: SIMD4(eye, 1),
                                   lightDir: SIMD4(light, 0), params: SIMD4<Float>(typeIndex, 0, 0, 0))
         enc.setRenderPipelineState(pipeline)
         enc.setDepthStencilState(depthState)
         enc.setCullMode(.none)
+        // Imported meshes (glTF, OBJ, FBX via ufbx right-handed) wind front faces
+        // counter-clockwise; Metal's default is clockwise, which made the shader treat every
+        // visible face as a back face, flip its normal, and light the model from the
+        // opposite side of the light.
+        enc.setFrontFacing(.counterClockwise)
         enc.setVertexBuffer(vb, offset: 0, index: 0)
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
         enc.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
@@ -556,8 +565,9 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         if isPreview { return }
+        noteFingerDown(touches, event)
         for touch in touches where touch.type == .pencil {
-            doc.lastPencilPoint = touch.location(in: nil)
+            doc.lastPencilPoint = touch.overlayLocation(from: self)
             clearHover()
             if doc.tool.uvOnly {
                 doc.flash("Line and rectangle work in the UV view.")
@@ -575,7 +585,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             lastPoint = nil
             if doc.tool != .eyedropper {
                 doc.painter.beginStroke()
-                if doc.tool == .brush { doc.painter.stencilProject = makeStencilProjector() }
+                if doc.tool == .brush || doc.tool == .shade { doc.painter.stencilProject = makeStencilProjector() }
             }
             process(touch, event)
         }
@@ -599,6 +609,13 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         for touch in touches where touch.type == .pencil && strokeActive {
             process(touch, event)
         }
+    }
+
+    /// Remembers where a lone finger went down; a second finger means no hold point.
+    private func noteFingerDown(_ touches: Set<UITouch>, _ event: UIEvent?) {
+        guard let finger = touches.first(where: { $0.type == .direct }) else { return }
+        let down = event?.allTouches?.filter { $0.type == .direct && $0.phase != .ended && $0.phase != .cancelled }.count ?? 1
+        fingerDown = down == 1 ? finger.overlayLocation(from: self) : nil
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -697,10 +714,14 @@ extension ViewportView: UIPencilInteractionDelegate {
             doc.closeRadial()
             return
         }
-        var at = doc.lastPencilPoint
-        if let pose = squeeze.hoverPose, let view = interaction.view {
-            at = view.convert(pose.location, to: nil)
+        // This interaction lives on the 3D view even when the Pencil is over the UV view or
+        // the 3D view is collapsed, so only trust the hover pose when it is over this view.
+        var hover: CGPoint?
+        var owner = CGRect.zero
+        if let view = interaction.view {
+            owner = view.overlaySpace.map { view.convert(view.bounds, to: $0) } ?? view.bounds
+            if let pose = squeeze.hoverPose { hover = view.overlayPoint(pose.location) }
         }
-        doc.openRadial(at: at)
+        doc.openRadial(at: RadialLayout.squeezePoint(hover: hover, ownerFrame: owner, lastPencil: doc.lastPencilPoint))
     }
 }

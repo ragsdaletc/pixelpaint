@@ -4,13 +4,18 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      package:
+        description: Also build and package the IPA (branch runs only test by default)
+        type: boolean
+        default: false
 
 jobs:
   build:
     # Intel runner: the arm64 macOS pool has had long capacity queues.
     runs-on: macos-15-intel
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -30,6 +35,7 @@ jobs:
             -destination "id=$SIM" -derivedDataPath build-test CODE_SIGNING_ALLOWED=NO
 
       - name: Build (unsigned)
+        if: github.event_name == 'push' || inputs.package
         run: |
           set -o pipefail
           xcodebuild \
@@ -45,12 +51,14 @@ jobs:
             build
 
       - name: Package IPA
+        if: github.event_name == 'push' || inputs.package
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/PixelPaint.app Payload/
           zip -qry PixelPaint.ipa Payload
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'push' || inputs.package
         with:
           name: PixelPaint-ipa
           path: PixelPaint.ipa

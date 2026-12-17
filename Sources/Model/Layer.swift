@@ -124,6 +124,8 @@ struct LayerNode: Identifiable {
     /// Per-channel blend mode and opacity; a missing entry is Normal at 100%.
     var channelBlend: [Channel: ChannelBlend] = [:]
     var lockAlpha = false
+    /// Full lock (see LayerLock.swift). Duplicates start unlocked.
+    var locked = false
     var enabledChannels: Set<Channel> = Set(Channel.allCases)
     var isExpanded = true
     /// Set for a fill layer: this material everywhere, shown where its mask is painted.

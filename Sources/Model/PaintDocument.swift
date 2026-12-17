@@ -1,9 +1,10 @@
 import Combine
+import simd
 import Metal
 import SwiftUI
 import UIKit
 
-enum Tool: Hashable { case brush, eraser, eyedropper, fill, islandFill, line, rect
+enum Tool: Hashable { case brush, eraser, eyedropper, fill, islandFill, line, rect, shade
 
     /// Tools that paint (and so need a paintable layer).
     var paints: Bool { self != .eyedropper }
@@ -46,6 +47,19 @@ final class PaintDocument: ObservableObject {
     @Published var brushSize = 1
     @Published var brushShape: BrushShape = .square
     @Published var pressureMode: PressureMode = .size
+    /// Stylus pressure response, saved across launches.
+    @Published var pressureCurve: PressureCurve = PaintDocument.loadPressureCurve() {
+        didSet {
+            if let d = try? JSONEncoder().encode(pressureCurve) {
+                UserDefaults.standard.set(d, forKey: "pressureCurve.v1")
+            }
+        }
+    }
+    private static func loadPressureCurve() -> PressureCurve {
+        guard let d = UserDefaults.standard.data(forKey: "pressureCurve.v1"),
+              let c = try? JSONDecoder().decode(PressureCurve.self, from: d) else { return .preset(.default) }
+        return c
+    }
     @Published var brush = BrushMaterial(name: "Custom")
     @Published var viewMode: ViewMode = .lit
     @Published private(set) var savedPresets: [BrushMaterial] = BrushPresetStore.load()
@@ -69,6 +83,11 @@ final class PaintDocument: ObservableObject {
         didSet { UserDefaults.standard.set(activePaletteID?.uuidString, forKey: "activePalette") }
     }
     @Published var restrictToPalette = false
+    /// The shading brush steps toward the palette's light end (lighten) or dark end.
+    @Published var shadeDirection: ShadeDirection =
+        ShadeDirection(rawValue: UserDefaults.standard.string(forKey: "shadeDirection") ?? "") ?? .lighten {
+        didSet { UserDefaults.standard.set(shadeDirection.rawValue, forKey: "shadeDirection") }
+    }
     @Published private(set) var recentColors: [RGB8] = []
 
     // Stencil
@@ -118,6 +137,24 @@ final class PaintDocument: ObservableObject {
         if recentColors.count > 16 { recentColors.removeLast() }
     }
     @Published var layout: ViewLayout = .split
+    /// World-space direction toward the light. Not published (the gizmo listens to `sunChanged`)
+    /// and not an undo step; the 3D views redraw.
+    var lightDirection: SIMD3<Float> = SunGizmo.defaultDirection {
+        didSet {
+            requestRedraw()
+            sunChanged.send()
+        }
+    }
+    /// The main 3D view's camera, kept current for the sun gizmo.
+    private(set) var cameraBasis = CameraBasis(eye: .zero, right: SIMD3<Float>(1, 0, 0),
+                                               up: SIMD3<Float>(0, 1, 0), forward: SIMD3<Float>(0, 0, -1))
+    /// Fires when the light or the main camera changes.
+    let sunChanged = PassthroughSubject<Void, Never>()
+
+    func publishCamera(_ basis: CameraBasis) {
+        cameraBasis = basis
+        sunChanged.send()
+    }
     @Published var importTextureSize = 256
     @Published private(set) var modelName = ""
     @Published private(set) var canUndo = false
@@ -217,6 +254,7 @@ final class PaintDocument: ObservableObject {
         materials = mats
         activeMaterial = 0
         modelName = name
+        lightDirection = SunGizmo.defaultDirection
         hiddenMaterials = []
         wire3DCache = [:]
         let b = mesh.bounds()
@@ -431,13 +469,16 @@ final class PaintDocument: ObservableObject {
         refreshUndoState()
     }
 
-    /// Why the Pencil can't paint right now, or nil if it can.
-    func paintBlockReason() -> String? {
+    /// Why the Pencil can't paint right now, or nil if it can. `as` checks for another tool
+    /// without switching to it.
+    func paintBlockReason(as checkedTool: Tool? = nil) -> String? {
+        let tool = checkedTool ?? self.tool
         guard !materials.isEmpty else { return "No material to paint on." }
         let m = activeMaterialObject
         if m.baseSelected { return "Select a layer to paint." }
         guard let layer = m.activeLayer else { return "Add a layer to paint on." }
         if layer.isGroup { return "Select a paint layer, not a group." }
+        if m.layers.isLocked(layer.id) { return Self.lockedMessage }
         if !m.layers.isEffectivelyVisible(layer.id) { return "This layer is hidden." }
         if hiddenMaterials.contains(activeMaterial) { return "This material is hidden." }
         if layer.isNodeLayer && !m.editingMask {
@@ -445,6 +486,16 @@ final class PaintDocument: ObservableObject {
         }
         if (layer.isFill || layer.isAdjustment || layer.isNodeLayer) && layer.mask == nil {
             return "Add a mask to this layer to paint where it applies."
+        }
+        if tool == .shade {
+            if m.editingMask || layer.isFill || layer.isAdjustment || layer.isNodeLayer {
+                return "Shading works on layer color, not masks."
+            }
+            guard let pal = activePalette, pal.colors.count >= 2 else {
+                return "Pick a palette with at least two colors to shade with."
+            }
+            if !layer.enabledChannels.contains(.baseColor) { return "This layer has the brush's channels turned off." }
+            return nil
         }
         if !m.editingMask && !layer.isFill && !layer.isAdjustment && tool != .eraser {
             let usable = brush.channels.intersection(layer.enabledChannels)
@@ -515,6 +566,10 @@ final class PaintDocument: ObservableObject {
     /// workspace's own history; closing turns the whole session into one undo step.
     func openNodeWorkspace(_ layer: UUID) {
         if editingNodeLayer == layer { return }
+        if let lm = materials.first(where: { $0.layers.find(layer) != nil }), lm.layers.isLocked(layer) {
+            flash(Self.lockedMessage)
+            return
+        }
         // Another layer's session ends first (its undo step is kept).
         if editingNodeLayer != nil { closeNodeWorkspace() }
         guard let i = materials.firstIndex(where: { $0.layers.find(layer)?.isNodeLayer == true }) else { return }
@@ -636,20 +691,61 @@ final class PaintDocument: ObservableObject {
         }
     }
 
+    static let lockedMessage = "This layer is locked."
+
+    /// True (after flashing the lock toast) if a lock forbids editing this layer of the
+    /// active material. Nil (no layer) is never refused.
+    func refusedByLock(_ id: UUID?) -> Bool {
+        guard !materials.isEmpty, let id, activeMaterialObject.layers.isLocked(id) else { return false }
+        flash(Self.lockedMessage)
+        return true
+    }
+
+    /// Locks or unlocks a layer or group (one undo step). A layer inside a locked group
+    /// can't be changed: only the locked group can be unlocked.
+    func toggleLock(_ id: UUID) {
+        guard !materials.isEmpty, let node = activeMaterialObject.layers.find(id) else { return }
+        let layers = activeMaterialObject.layers
+        if let p = layers.location(of: id)?.parent, layers.isLocked(p) {
+            flash(Self.lockedMessage)
+            return
+        }
+        let on = !node.locked
+        editLayers { m in m.layers.update(id) { n in n.locked = on } }
+    }
+
     func duplicateActive() {
-        guard !materials.isEmpty, let layer = activeMaterialObject.activeLayer else { return }
+        guard !materials.isEmpty, let id = activeMaterialObject.activeLayerID else { return }
+        duplicateLayer(id)
+    }
+
+    /// Adds an unlocked copy just above the layer (above its group if that's locked) and
+    /// selects it.
+    func duplicateLayer(_ id: UUID) {
+        guard !materials.isEmpty, let layer = activeMaterialObject.layers.find(id) else { return }
         editLayers { m in
             let copy = layer.duplicated()
-            m.insertAboveActive(copy)
+            m.insert(copy, above: id)
             m.activeLayerID = copy.id
         }
     }
 
     func deleteActive() {
         guard !materials.isEmpty, let id = activeMaterialObject.activeLayerID else { return }
+        deleteLayer(id)
+    }
+
+    /// Deletes a layer or group. Refused if it's locked or holds a locked layer. If the
+    /// selection goes with it, the next layer is selected.
+    func deleteLayer(_ id: UUID) {
+        guard !materials.isEmpty, let node = activeMaterialObject.layers.find(id) else { return }
+        if refusedByLock(id) { return }
+        if node.children.containsLock() { flash(Self.lockedMessage); return }
         editLayers { m in
+            let selectionGoes = m.activeLayerID.map { m.layers.isSelfOrDescendant($0, of: id) } ?? true
             let loc = m.layers.location(of: id)
             m.layers.removeNode(id)
+            guard selectionGoes else { return }
             m.editingMask = false
             guard let loc = loc else { m.activeLayerID = m.layers.first?.id; return }
             let sibs = m.layers.siblings(parent: loc.parent)
@@ -667,6 +763,10 @@ final class PaintDocument: ObservableObject {
     func moveLayer(_ id: UUID, to target: UUID, _ pos: DropPosition) {
         guard !materials.isEmpty else { return }
         var probe = activeMaterialObject.layers
+        if probe.find(id) != nil, probe.find(target) != nil, !probe.canMove(id, to: target, pos) {
+            flash(Self.lockedMessage)
+            return
+        }
         guard probe.move(id, to: target, pos) else { return }
         editLayers(refusingLoops: true) { m in
             m.layers.move(id, to: target, pos)
@@ -684,11 +784,12 @@ final class PaintDocument: ObservableObject {
 
     func renameLayer(_ id: UUID, _ name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty, !refusedByLock(id) else { return }
         editLayers { m in _ = m.layers.update(id) { n in n.name = trimmed } }
     }
 
     func groupLayer(_ id: UUID) {
+        if refusedByLock(id) { return }
         editLayers(refusingLoops: true) { m in
             guard let loc = m.layers.location(of: id), let node = m.layers.removeNode(id) else { return }
             let group = LayerNode.group(name: m.nextGroupName(), children: [node])
@@ -697,6 +798,7 @@ final class PaintDocument: ObservableObject {
     }
 
     func ungroup(_ id: UUID) {
+        if refusedByLock(id) { return }
         editLayers(refusingLoops: true) { m in
             guard let loc = m.layers.location(of: id), let group = m.layers.find(id), group.isGroup else { return }
             m.layers.removeNode(id)
@@ -709,10 +811,12 @@ final class PaintDocument: ObservableObject {
 
     /// Call when a slider drag starts, so the whole drag is one undo step.
     func beginLayerPropertyEdit() {
+        if refusedByLock(activeLayerIDForEdit) { return }
         editLayers { _ in }
     }
 
     func setLayerOpacity(_ value: Float) {
+        if refusedByLock(activeLayerIDForEdit) { return }
         editLayers(undoable: false) { m in
             guard let id = m.activeLayerID else { return }
             m.layers.update(id) { n in n.opacity = value }
@@ -722,6 +826,7 @@ final class PaintDocument: ObservableObject {
     /// Live change of one channel's blend (nil = every channel). Call beginLayerPropertyEdit()
     /// first for undo.
     func setChannelBlend(_ ch: Channel?, _ b: ChannelBlend) {
+        if refusedByLock(activeLayerIDForEdit) { return }
         editLayers(undoable: false) { m in
             guard let id = m.activeLayerID else { return }
             m.layers.update(id) { n in
@@ -734,6 +839,7 @@ final class PaintDocument: ObservableObject {
     }
 
     func setLayerLockAlpha(_ on: Bool) {
+        if refusedByLock(activeLayerIDForEdit) { return }
         editLayers { m in
             guard let id = m.activeLayerID else { return }
             m.layers.update(id) { n in n.lockAlpha = on }
@@ -741,6 +847,7 @@ final class PaintDocument: ObservableObject {
     }
 
     func setLayerChannel(_ channel: Channel, _ on: Bool) {
+        if refusedByLock(activeLayerIDForEdit) { return }
         editLayers { m in
             guard let id = m.activeLayerID else { return }
             m.layers.update(id) { n in
@@ -750,6 +857,7 @@ final class PaintDocument: ObservableObject {
     }
 
     func addMask() {
+        if refusedByLock(activeLayerIDForEdit) { return }
         editLayers { m in
             guard let id = m.activeLayerID else { return }
             let mask = PixelImage(width: m.width, height: m.height, fill: SIMD4<UInt8>(255, 255, 255, 255))
@@ -759,6 +867,7 @@ final class PaintDocument: ObservableObject {
     }
 
     func removeMask() {
+        if refusedByLock(activeLayerIDForEdit) { return }
         editLayers { m in
             guard let id = m.activeLayerID else { return }
             m.layers.update(id) { n in n.mask = nil }
@@ -768,6 +877,12 @@ final class PaintDocument: ObservableObject {
 
     func setEditingMask(_ on: Bool) {
         editLayers(undoable: false) { m in m.editingMask = on }
+    }
+
+    /// The selected layer, if a layer (not the base) is selected.
+    var activeLayerIDForEdit: UUID? {
+        guard !materials.isEmpty, !activeMaterialObject.baseSelected else { return nil }
+        return activeMaterialObject.activeLayerID
     }
 
     func refreshUndoState() {
@@ -828,6 +943,7 @@ final class PaintDocument: ObservableObject {
         pressureMode = PressureMode(rawValue: st.pressureMode) ?? .size
         activeMaterial = min(max(0, st.activeMaterial), max(0, materials.count - 1))
         viewMode = ViewMode(rawValue: st.viewMode) ?? .lit
+        lightDirection = d.lightDirection
     }
 
     /// Adds an image file as a new layer on one channel of the active material.
