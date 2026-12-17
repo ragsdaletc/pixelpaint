@@ -98,7 +98,7 @@ final class NodeGraphTests: XCTestCase {
                 XCTAssertTrue(p.options.contains(name), "\(k) \(p.name)")
             }
         }
-        XCTAssertEqual(NodeKind.math.spec.params[0].options.count, 12)
+        XCTAssertEqual(NodeKind.math.spec.params[0].options.count, 18)
     }
 
     func testGraphCodableRoundTrip() throws {
