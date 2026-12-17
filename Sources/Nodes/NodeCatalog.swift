@@ -175,8 +175,9 @@ enum NodeCatalog {
                       f("valueJitter", "Value jitter", 0.5, 0...1),
                       p("shape", "Shape", .option("square"), options: shapes), seed()])
         case .math:
-            return s("Math", .math, [v("A"), v("B")], [v("Value")],
-                     [p("op", "Operation", .option("add"), options: mathOps), f("b", "B", 0.5, 0...1)])
+            return s("Math", .math, [v("A"), SocketSpec("B", .value, default: SIMD4<Float>(repeating: 0.5)),
+                                     SocketSpec("Factor", .value, default: SIMD4<Float>(repeating: 0.5))],
+                     [v("Value")], [p("op", "Operation", .option("add"), options: mathOps)])
         case .vectorMath:
             return s("Vector math", .math, [vec("A"), vec("B")], [vec("Vector"), v("Value")],
                      [p("op", "Operation", .option("add"), options: vectorOps)])

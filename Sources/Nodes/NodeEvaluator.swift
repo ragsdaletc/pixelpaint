@@ -113,7 +113,10 @@ final class NodeEvaluator {
         } else {
             var changed = dirty
             if let last = lastGraph {
-                for n in graph.nodes where last.node(n.id)?.params != n.params { changed.insert(n.id) }
+                for n in graph.nodes {
+                    let old = last.node(n.id)
+                    if old?.params != n.params || old?.inputValues != n.inputValues { changed.insert(n.id) }
+                }
             }
             for id in changed where graph.node(id) != nil { toRun.formUnion(graph.downstream(of: id)) }
         }
@@ -198,8 +201,9 @@ final class NodeEvaluator {
                 ins.append(t)
                 mask |= 1 << UInt32(k)
             } else {
-                let type = k < sockets.count ? sockets[k].type : .value
-                guard let d = gpu.constant(NodeGPU.defaultValue(type)) else { return }
+                let value = k < sockets.count ? node.inputDefault(sockets[k].name)
+                                              : NodeGPU.defaultValue(.value)
+                guard let d = gpu.constant(value) else { return }
                 ins.append(d)
             }
         }
@@ -246,6 +250,14 @@ final class NodeEvaluator {
                 results[SocketKey(node: node.id, socket: 7)] = cov
             }
         }
+    }
+
+    /// The typed-in value an unconnected input binds as a constant; nil when the socket is wired
+    /// (or doesn't exist).
+    static func unconnectedValue(_ node: GraphNode, socket: String, graph: NodeGraph) -> SIMD4<Float>? {
+        guard node.kind.spec.inputs.contains(where: { $0.name == socket }),
+              graph.link(into: node.id, socket: socket) == nil else { return nil }
+        return node.inputDefault(socket)
     }
 
     /// Bit of `info.z` set when the node's Coords input carries texel units (NodeCommon.h).

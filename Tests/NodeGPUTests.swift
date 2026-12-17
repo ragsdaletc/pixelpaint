@@ -11,11 +11,10 @@ final class NodeGPUTests: XCTestCase {
     }
 
     func testPackMathParams() throws {
-        let n = node(.math, ["op": .option("multiply"), "b": .float(0.25)])
+        let n = node(.math, ["op": .option("multiply")])
         let p = NodeParams.pack(n)
         let index = try XCTUnwrap(NodeCatalog.mathOps.firstIndex(of: "multiply"))
         XCTAssertEqual(Int(p.i[0].x), index)
-        XCTAssertEqual(p.f[0].x, 0.25)
     }
 
     func testPackOutputHasNoParams() {

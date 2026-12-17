@@ -115,11 +115,12 @@ static float mathOp(int op, float a, float b) {
     }
 }
 
-/// A unconnected reads 0; B unconnected uses the B param (f[0].x).
+/// Unconnected inputs are bound to their typed-in constants, so B (in1) is read always.
+/// Factor (in2) is for lerp-style ops; the current ops don't use it.
 kernel void node_math(NODE_ARGS) {
     NODE_GUARD
     float a = nodeInValue(in0, gid);
-    float b = nodeConnected(p, 1) ? nodeInValue(in1, gid) : p.f[0].x;
+    float b = nodeInValue(in1, gid);
     nodeWrite(out0, gid, nodeValueOut(mathOp(p.i[0].x, a, b)));
 }
 
