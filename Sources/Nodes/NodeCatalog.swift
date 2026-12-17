@@ -190,9 +190,10 @@ enum NodeCatalog {
         case .splitColor:
             return s("Split color", .math, [col("Color")], [v("R"), v("G"), v("B"), v("A")])
         case .combineColor:
-            return s("Combine color", .math, [v("R"), v("G"), v("B"), v("A")], [col("Color")])
+            return s("Combine color", .math, [v("R"), v("G"), v("B"), SocketSpec("A", .value, default: SIMD4<Float>(repeating: 1))],
+                     [col("Color")])
         case .blend:
-            return s("Blend", .adjust, [col("A"), col("B"), v("Factor")], [col("Color")],
+            return s("Blend", .adjust, [col("A"), col("B"), SocketSpec("Factor", .value, default: SIMD4<Float>(repeating: 1))], [col("Color")],
                      [p("mode", "Mode", .option(String(describing: BlendMode.normal)), options: blendOptions),
                       f("factor", "Factor", 1, 0...1)])
         case .levels:

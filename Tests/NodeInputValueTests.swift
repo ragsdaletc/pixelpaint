@@ -22,6 +22,14 @@ final class NodeInputValueTests: XCTestCase {
         XCTAssertNil(NodeEvaluator.unconnectedValue(node, socket: "NoSuchSocket", graph: g))
     }
 
+    func testUnwiredDefaultsKeepKernelBehavior() {
+        let blend = GraphNode(id: UUID(), kind: .blend, position: .zero, params: [:], exposed: [])
+        XCTAssertEqual(blend.inputDefault("Factor").x, 1)
+        let combine = GraphNode(id: UUID(), kind: .combineColor, position: .zero, params: [:], exposed: [])
+        XCTAssertEqual(combine.inputDefault("A").x, 1)
+        XCTAssertEqual(combine.inputDefault("R").x, 0)
+    }
+
     func testMathHasFactorInputAndNoBParam() {
         let spec = NodeKind.math.spec
         XCTAssertEqual(spec.inputs.map { $0.name }, ["A", "B", "Factor"])

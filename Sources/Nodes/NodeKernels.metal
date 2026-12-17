@@ -175,22 +175,22 @@ kernel void node_splitColor(NODE_ARGS) {
     if (base + 1 < 4) { nodeWrite(out1, gid, nodeValueOut(c[base + 1])); }
 }
 
-/// Unconnected R, G, B read 0; unconnected A reads 1.
+/// Unconnected inputs are bound to their typed-in constants (R, G, B default 0; A defaults 1).
 kernel void node_combineColor(NODE_ARGS) {
     NODE_GUARD
-    float a = nodeConnected(p, 3) ? nodeInValue(in3, gid) : 1.0;
+    float a = nodeInValue(in3, gid);
     float4 c = float4(nodeInValue(in0, gid), nodeInValue(in1, gid), nodeInValue(in2, gid), a);
     nodeWrite(out0, gid, c);
 }
 
 /// A is the base, B is composited on top (straight alpha, like the layer compositor):
 /// k = factor x B.alpha; where A is transparent B shows unblended. i[0].y = BlendMode raw
-/// value, f[0].x = factor (multiplied by the Factor input when connected).
+/// value, f[0].x = factor (multiplied by the Factor input, whose unwired default is 1).
 kernel void node_blend(NODE_ARGS) {
     NODE_GUARD
     float4 a = nodeInColor(in0, gid);
     float4 b = nodeInColor(in1, gid);
-    float f = p.f[0].x * (nodeConnected(p, 2) ? nodeInValue(in2, gid) : 1.0);
+    float f = p.f[0].x * nodeInValue(in2, gid);
     float k = clamp(f, 0.0, 1.0) * clamp(b.a, 0.0, 1.0);
     float aa = clamp(a.a, 0.0, 1.0);
     float3 blended = blendColor(p.i[0].y, clamp(a.rgb, 0.0, 1.0), clamp(b.rgb, 0.0, 1.0), true);
