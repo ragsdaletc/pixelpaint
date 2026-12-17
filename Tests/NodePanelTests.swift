@@ -417,4 +417,103 @@ final class NodePanelTests: XCTestCase {
         let offset = NodeKind.noise.spec.params.first { $0.name == "offset" }
         XCTAssertEqual(VectorControl.axisLabels(for: try XCTUnwrap(offset)), ["X", "Y"])
     }
+
+    // MARK: - Groups in the workspace
+
+    /// A document with one node layer: Value -> Color ramp -> Output.Color, the ramp grouped
+    /// into G (renamed `groupName`), and a workspace model on it.
+    private func groupedRampWorkspace(groupName: String = "G") throws
+        -> (doc: PaintDocument, model: NodeWorkspaceModel, layer: UUID, group: UUID, ramp: UUID) {
+        let doc = PaintDocument()
+        doc.addNodeLayer(from: nil)
+        let layer = try XCTUnwrap(doc.activeMaterialObject.activeLayerID)
+        var g = try XCTUnwrap(doc.activeMaterialObject.layers.find(layer)?.nodeGraph)
+        let out = try XCTUnwrap(g.outputNode?.id)
+        let v = g.add(.value, at: SIMD2<Float>(-600, 0))
+        let ramp = g.add(.colorRamp, at: SIMD2<Float>(-300, 0))
+        try g.connect(NodeLink(from: v, fromSocket: "Value", to: ramp, toSocket: "Value"))
+        try g.connect(NodeLink(from: ramp, fromSocket: "Color", to: out, toSocket: "Color"))
+        let r = try XCTUnwrap(GraphEditing.group([ramp], in: g))
+        g = r.graph
+        let gi = try XCTUnwrap(g.nodes.firstIndex { $0.id == r.group })
+        g.nodes[gi].name = groupName
+        doc.setNodeGraph(g, layer: layer, changed: [], undoable: false)
+        doc.openNodeWorkspace(layer)
+        let model = NodeWorkspaceModel(doc: doc, layerID: layer)
+        return (doc, model, layer, r.group, ramp)
+    }
+
+    private func storedGraph(_ doc: PaintDocument, _ layer: UUID) -> NodeGraph? {
+        doc.activeMaterialObject.layers.find(layer)?.nodeGraph
+    }
+
+    func testOpenEditCloseWritesIntoRoot() throws {
+        let (doc, model, layer, group, ramp) = try groupedRampWorkspace()
+        let before = try XCTUnwrap(storedGraph(doc, layer))
+        model.open(group)
+        XCTAssertEqual(model.path, [group])
+        XCTAssertNotNil(model.graph.node(ramp))
+        let stops = [RampStop(position: 0, color: SIMD4<Float>(1, 0, 0, 1)),
+                     RampStop(position: 1, color: SIMD4<Float>(0, 0, 1, 1))]
+        model.setParam(ramp, "ramp", .ramp(stops), record: true)
+        model.goUp(toDepth: 0)
+        XCTAssertEqual(model.path, [])
+        XCTAssertEqual(model.graph, model.root)
+        let stored = try XCTUnwrap(storedGraph(doc, layer))
+        XCTAssertEqual(stored.subgraph(at: [group])?.node(ramp)?.value("ramp"), .ramp(stops))
+        XCTAssertEqual(model.root, stored)
+        model.undo()
+        XCTAssertEqual(storedGraph(doc, layer), before)
+        doc.closeNodeWorkspace()
+    }
+
+    func testUndoPastGroupCreationPopsPath() throws {
+        let doc = PaintDocument()
+        doc.addNodeLayer(from: nil)
+        let layer = try XCTUnwrap(doc.activeMaterialObject.activeLayerID)
+        var g = try XCTUnwrap(storedGraph(doc, layer))
+        let a = g.add(.value, at: SIMD2<Float>(-600, 0))
+        let b = g.add(.colorRamp, at: SIMD2<Float>(-300, 0))
+        try g.connect(NodeLink(from: a, fromSocket: "Value", to: b, toSocket: "Value"))
+        doc.setNodeGraph(g, layer: layer, changed: [], undoable: false)
+        doc.openNodeWorkspace(layer)
+        let model = NodeWorkspaceModel(doc: doc, layerID: layer)
+        let group = try XCTUnwrap(model.group([a, b]))
+        XCTAssertEqual(model.graph.node(group)?.kind, .group)
+        model.open(group)
+        XCTAssertEqual(model.path, [group])
+        model.undo()
+        XCTAssertEqual(model.path, [])
+        XCTAssertEqual(model.graph, model.root)
+        XCTAssertNil(model.graph.node(group))
+        XCTAssertNotNil(model.graph.node(a))
+        doc.closeNodeWorkspace()
+    }
+
+    func testBreadcrumbNames() throws {
+        let (doc, model, _, inner, _) = try groupedRampWorkspace()
+        let outer = try XCTUnwrap(model.group([inner]))
+        model.renameGroup(outer, "H")
+        model.open(outer)
+        model.open(inner)
+        XCTAssertEqual(model.path, [outer, inner])
+        XCTAssertEqual(model.breadcrumb.map { $0.title }, [model.layerName, "H", "G"])
+        XCTAssertEqual(model.breadcrumb.map { $0.depth }, [0, 1, 2])
+        model.goUp(toDepth: 1)
+        XCTAssertEqual(model.path, [outer])
+        XCTAssertEqual(model.breadcrumb.map { $0.title }, [model.layerName, "H"])
+        doc.closeNodeWorkspace()
+    }
+
+    func testAddPinInsideGroupShowsOnGroupNode() throws {
+        let (doc, model, layer, group, _) = try groupedRampWorkspace()
+        model.open(group)
+        model.addPin(isInput: true, name: "Tint", type: .color)
+        let node = try XCTUnwrap(model.root.node(group))
+        XCTAssertEqual(node.spec.inputs.first { $0.name == "Tint" }?.type, .color)
+        XCTAssertEqual(storedGraph(doc, layer)?.node(group)?.spec.inputs.first { $0.name == "Tint" }?.type, .color)
+        // The level shown is the group's inner graph, with the pin on Group inputs.
+        XCTAssertTrue(model.graph.nodes.contains { $0.kind == .groupInputs && $0.pins.contains { $0.name == "Tint" } })
+        doc.closeNodeWorkspace()
+    }
 }
