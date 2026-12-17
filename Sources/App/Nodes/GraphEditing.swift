@@ -60,41 +60,43 @@ enum NodeGeometry {
 
     static func hasThumbnail(_ kind: NodeKind) -> Bool { kind != .output }
 
-    static func rows(_ kind: NodeKind) -> Int {
-        let spec = kind.spec
-        return max(spec.inputs.count, spec.outputs.count)
+    /// The sockets a node shows, split pins included.
+    static func visibleSockets(_ node: GraphNode, isInput: Bool) -> [SocketSpec] {
+        isInput ? NodeSockets.visibleInputs(node) : NodeSockets.visibleOutputs(node)
     }
 
-    static func size(_ kind: NodeKind) -> CGSize {
-        let thumb: CGFloat = hasThumbnail(kind) ? thumbBlock : 0
-        let body = CGFloat(rows(kind)) * row
+    static func rows(_ node: GraphNode) -> Int {
+        max(NodeSockets.visibleInputs(node).count, NodeSockets.visibleOutputs(node).count)
+    }
+
+    static func size(_ node: GraphNode) -> CGSize {
+        let thumb: CGFloat = hasThumbnail(node.kind) ? thumbBlock : 0
+        let body = CGFloat(rows(node)) * row
         return CGSize(width: width, height: header + thumb + body + footer)
     }
 
     static func rect(_ node: GraphNode) -> CGRect {
         let origin = CGPoint(x: CGFloat(node.position.x), y: CGFloat(node.position.y))
-        return CGRect(origin: origin, size: size(node.kind))
+        return CGRect(origin: origin, size: size(node))
     }
 
-    /// Center of socket row `index`, relative to the node's top-left.
-    static func socketOffset(_ kind: NodeKind, index: Int, isInput: Bool) -> CGPoint {
-        let thumb: CGFloat = hasThumbnail(kind) ? thumbBlock : 0
-        let y = header + thumb + (CGFloat(index) + 0.5) * row
+    /// Center of a visible socket, relative to the node's top-left (nil for an unknown socket).
+    static func socketOffset(_ node: GraphNode, socket: String, isInput: Bool) -> CGPoint? {
+        guard let i = visibleSockets(node, isInput: isInput).firstIndex(where: { $0.name == socket }) else { return nil }
+        let thumb: CGFloat = hasThumbnail(node.kind) ? thumbBlock : 0
+        let y = header + thumb + (CGFloat(i) + 0.5) * row
         return CGPoint(x: isInput ? 0 : width, y: y)
     }
 
     static func socketCenter(_ node: GraphNode, socket: String, isInput: Bool) -> CGPoint? {
-        let spec = node.kind.spec
-        let list = isInput ? spec.inputs : spec.outputs
-        guard let i = list.firstIndex(where: { $0.name == socket }) else { return nil }
-        let o = socketOffset(node.kind, index: i, isInput: isInput)
+        guard let o = socketOffset(node, socket: socket, isInput: isInput) else { return nil }
         return CGPoint(x: CGFloat(node.position.x) + o.x, y: CGFloat(node.position.y) + o.y)
     }
 
+    /// The type of a socket as drawn: component sockets of a split pin are values.
     static func socketType(_ ref: SocketRef, in graph: NodeGraph) -> SocketType? {
         guard let n = graph.node(ref.node) else { return nil }
-        let list = ref.isInput ? n.kind.spec.inputs : n.kind.spec.outputs
-        return list.first { $0.name == ref.socket }?.type
+        return visibleSockets(n, isInput: ref.isInput).first { $0.name == ref.socket }?.type
     }
 
     /// How far from a socket's center a touch still hits it, in graph points, at canvas
@@ -112,11 +114,10 @@ enum NodeGeometry {
         var best: SocketRef?
         var bestD = CGFloat.greatestFiniteMagnitude
         for n in graph.nodes {
-            let spec = n.kind.spec
-            for s in spec.inputs {
+            for s in NodeSockets.visibleInputs(n) {
                 consider(n, s.name, true, p, reach, &best, &bestD)
             }
-            for s in spec.outputs {
+            for s in NodeSockets.visibleOutputs(n) {
                 consider(n, s.name, false, p, reach, &best, &bestD)
             }
         }
