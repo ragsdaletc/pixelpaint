@@ -245,6 +245,77 @@ final class NodePanelTests: XCTestCase {
         XCTAssertNil(NumberField.commit("abc", range: nil, clamp: false, integer: false))
     }
 
+    // MARK: - Keypad entry and drag step
+
+    func testKeypadFirstDigitReplacesValue() {
+        var e = KeypadEntry(value: 0.5, integer: false)
+        XCTAssertEqual(e.text, "0.50")
+        e.press(.digit(7))
+        XCTAssertEqual(e.text, "7")
+        e.press(.digit(2))
+        XCTAssertEqual(e.text, "72")
+        XCTAssertEqual(e.result(range: nil, clamp: false), 72)
+    }
+
+    func testKeypadDotOnceAndLeadingZero() {
+        var e = KeypadEntry(value: 3, integer: false)
+        e.press(.dot)
+        e.press(.digit(5))
+        e.press(.dot)
+        e.press(.digit(1))
+        XCTAssertEqual(e.text, "0.51")
+    }
+
+    func testKeypadIntegerIgnoresDotAndRounds() {
+        var e = KeypadEntry(value: 4, integer: true)
+        XCTAssertEqual(e.text, "4")
+        e.press(.digit(1))
+        e.press(.dot)
+        e.press(.digit(2))
+        XCTAssertEqual(e.text, "12")
+        XCTAssertEqual(e.result(range: nil, clamp: false), 12)
+    }
+
+    func testKeypadSignBackspaceClear() {
+        var e = KeypadEntry(value: 2.5, integer: false)
+        e.press(.sign)
+        XCTAssertEqual(e.text, "-2.50")
+        XCTAssertEqual(e.result(range: nil, clamp: false), -2.5)
+        e.press(.backspace)
+        XCTAssertEqual(e.text, "-2.5")
+        e.press(.clear)
+        XCTAssertEqual(e.text, "")
+        XCTAssertNil(e.result(range: nil, clamp: false), "empty entry changes nothing")
+        e.press(.sign)
+        XCTAssertNil(e.result(range: nil, clamp: false), "a lone minus changes nothing")
+        e.press(.digit(3))
+        XCTAssertEqual(e.result(range: nil, clamp: false), -3)
+    }
+
+    func testKeypadResultClampsOnlyWhenClamped() {
+        var e = KeypadEntry(value: 0, integer: false)
+        e.press(.digit(9))
+        XCTAssertEqual(e.result(range: 0...1, clamp: true), 1)
+        XCTAssertEqual(e.result(range: 0...1, clamp: false), 9)
+    }
+
+    func testFillFractionShowsPlaceInRange() {
+        XCTAssertEqual(NumberField.fillFraction(45, range: 0...360) ?? -1, 0.125, accuracy: 1e-6)
+        XCTAssertEqual(NumberField.fillFraction(-5, range: 0...1), 0, "below range shows empty")
+        XCTAssertEqual(NumberField.fillFraction(600, range: 1...256), 1, "beyond range shows full")
+        XCTAssertNil(NumberField.fillFraction(3, range: nil), "no range, no fill")
+        XCTAssertNil(NumberField.fillFraction(3, range: 2...2), "empty range, no fill")
+    }
+
+    func testDragStepRangedAndUnbounded() {
+        XCTAssertEqual(NumberField.scrubStep(range: 0...360, integer: false, start: 0), 1.8, accuracy: 1e-5)
+        XCTAssertEqual(NumberField.scrubStep(range: nil, integer: false, start: 0), 0.01, accuracy: 1e-6)
+        XCTAssertEqual(NumberField.scrubStep(range: nil, integer: false, start: 600), 3, accuracy: 1e-4,
+                       "unbounded values move in proportion to their size")
+        XCTAssertEqual(NumberField.scrubStep(range: nil, integer: false, start: -600), 3, accuracy: 1e-4)
+        XCTAssertEqual(NumberField.scrubStep(range: 0...8, integer: true, start: 0), 0.1, accuracy: 1e-6)
+    }
+
     func testInputsSectionListsUnconnected() throws {
         var g = NodeGraph.empty()
         let value = g.add(.value, at: .zero)
