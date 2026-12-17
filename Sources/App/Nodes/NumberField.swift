@@ -55,6 +55,13 @@ struct NumberField: View {
         return step
     }
 
+    /// How much of the box the fill bar covers: the value's place in its range, 0...1, or nil
+    /// when there is no (non-empty) range. Values outside the range show empty or full.
+    static func fillFraction(_ v: Float, range: ClosedRange<Float>?) -> Float? {
+        guard let r = range, r.upperBound > r.lowerBound else { return nil }
+        return min(max((v - r.lowerBound) / (r.upperBound - r.lowerBound), 0), 1)
+    }
+
     static func display(_ v: Float, integer: Bool) -> String {
         integer ? String(format: "%.0f", v) : String(format: "%.2f", v)
     }
@@ -66,8 +73,9 @@ struct NumberField: View {
             .monospacedDigit()
             .foregroundStyle(.primary)
             .padding(.horizontal, 10)
-            .frame(minWidth: 72, minHeight: 34, alignment: .trailing)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color(.tertiarySystemFill)))
+            .frame(width: 120, height: 34, alignment: .trailing)
+            .background(fillBar)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.35)))
             .frame(minHeight: 44)
             .contentShape(Rectangle())
@@ -85,6 +93,18 @@ struct NumberField: View {
                 if !isShown { applyPad() }
             }
             .accessibilityValue(Self.display(value, integer: integer))
+    }
+
+    /// Box background, with an accent tint from the left showing the value's place in its range.
+    private var fillBar: some View {
+        let fraction = CGFloat(Self.fillFraction(value, range: range) ?? 0)
+        return GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Color(.tertiarySystemFill)
+                Color.accentColor.opacity(0.3)
+                    .frame(width: geo.size.width * fraction)
+            }
+        }
     }
 
     private var scrub: some Gesture {
@@ -194,9 +214,12 @@ struct NumberKeypad: View {
                 key(.clear)
                 key(.backspace)
                 Button(action: done) {
-                    Text("Done").font(.headline).frame(width: 64, height: 48)
+                    Text("Done").font(.headline).foregroundStyle(.white)
+                        .frame(width: 64, height: 48)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor))
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.plain)
             }
         }
         .padding(12)
@@ -209,9 +232,12 @@ struct NumberKeypad: View {
             Color.clear.frame(width: 64, height: 48)
         } else {
             Button { entry.press(k) } label: {
-                Text(Self.label(k)).font(.title3).frame(width: 64, height: 48)
+                Text(Self.label(k)).font(.title3)
+                    .frame(width: 64, height: 48)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color(.tertiarySystemFill)))
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.plain)
             .accessibilityLabel(Self.accessibility(k))
         }
     }

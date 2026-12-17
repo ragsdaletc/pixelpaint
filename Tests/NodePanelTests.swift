@@ -299,6 +299,14 @@ final class NodePanelTests: XCTestCase {
         XCTAssertEqual(e.result(range: 0...1, clamp: false), 9)
     }
 
+    func testFillFractionShowsPlaceInRange() {
+        XCTAssertEqual(NumberField.fillFraction(45, range: 0...360) ?? -1, 0.125, accuracy: 1e-6)
+        XCTAssertEqual(NumberField.fillFraction(-5, range: 0...1), 0, "below range shows empty")
+        XCTAssertEqual(NumberField.fillFraction(600, range: 1...256), 1, "beyond range shows full")
+        XCTAssertNil(NumberField.fillFraction(3, range: nil), "no range, no fill")
+        XCTAssertNil(NumberField.fillFraction(3, range: 2...2), "empty range, no fill")
+    }
+
     func testDragStepRangedAndUnbounded() {
         XCTAssertEqual(NumberField.scrubStep(range: 0...360, integer: false, start: 0), 1.8, accuracy: 1e-5)
         XCTAssertEqual(NumberField.scrubStep(range: nil, integer: false, start: 0), 0.01, accuracy: 1e-6)
