@@ -93,6 +93,7 @@ final class NodeWorkspaceModel: ObservableObject {
     }
 
     var palettes: [Palette] { doc?.allPalettes ?? [] }
+    var activePaletteID: UUID? { doc?.activePaletteID }
 
     /// Largest side an imported picture keeps: the material's texture size, at most 2048.
     var maxImageSide: Int {

@@ -43,6 +43,7 @@ struct NodeCard: View {
             .padding(.bottom, 12)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
             .shadow(radius: 10)
+            .environment(\.nodePalettes, NodePaletteSet(palettes: model.palettes, activeID: model.activePaletteID))
         }
     }
 
@@ -325,14 +326,43 @@ struct ColorControl: View {
     let value: SIMD4<Float>
     let actions: ParamActions
 
+    @State private var open = false
+
     var body: some View {
-        ColorPicker(spec.label, selection: Binding(
-            get: { RampEditor.color(value) },
-            set: { c in
-                actions.set(.color(PaintDocument.rgbaFloat(from: c)), false)
-                actions.commitSoon()
-            }), supportsOpacity: false)
-            .frame(minHeight: 44)
+        HStack {
+            Text(spec.label)
+            Spacer()
+            ColorSwatchButton(color: value, open: $open) {
+                NodeColorPicker(color: Binding(
+                    get: { value },
+                    set: { c in
+                        actions.set(.color(c), false)
+                        actions.commitSoon()
+                    }))
+            }
+        }
+        .frame(minHeight: 44)
+    }
+}
+
+/// A color swatch that opens `content` (a color picker) in a popover.
+struct ColorSwatchButton<Content: View>: View {
+    let color: SIMD4<Float>
+    @Binding var open: Bool
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        Button { open = true } label: {
+            RoundedRectangle(cornerRadius: 6)
+                .fill(Color(red: Double(color.x), green: Double(color.y), blue: Double(color.z)))
+                .frame(width: 44, height: 30)
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.6)))
+                .frame(minWidth: 44, minHeight: 44)
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $open) {
+            content().presentationCompactAdaptation(.popover)
+        }
     }
 }
 
@@ -569,6 +599,7 @@ struct RampEditor: View {
     /// New stops, and whether the edit is finished (an undo step).
     let onChange: ([RampStop], Bool) -> Void
     @State private var selected: Int?
+    @State private var pickerOpen = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -594,8 +625,14 @@ struct RampEditor: View {
             }
             .frame(height: 72)
             if let i = selected, stops.indices.contains(i) {
-                ColorPicker("Stop color", selection: stopColor(i), supportsOpacity: false)
-                    .frame(minHeight: 44)
+                HStack {
+                    Text("Stop color")
+                    Spacer()
+                    ColorSwatchButton(color: stops[i].color, open: $pickerOpen) {
+                        NodeColorPicker(color: stopColor(i))
+                    }
+                }
+                .frame(minHeight: 44)
             }
         }
     }
@@ -637,13 +674,13 @@ struct RampEditor: View {
             )
     }
 
-    private func stopColor(_ i: Int) -> Binding<Color> {
+    private func stopColor(_ i: Int) -> Binding<SIMD4<Float>> {
         Binding(
-            get: { Self.color(stops[i].color) },
+            get: { stops.indices.contains(i) ? stops[i].color : SIMD4(0, 0, 0, 1) },
             set: { c in
                 guard stops.indices.contains(i) else { return }
                 var s = stops
-                s[i].color = PaintDocument.rgbaFloat(from: c)
+                s[i].color = c
                 onChange(s, false)
             })
     }

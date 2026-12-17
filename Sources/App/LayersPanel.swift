@@ -636,7 +636,8 @@ private struct LayerSettings: View {
             ExposedParamsView(graph: graph,
                               layerRows: NodeWorkspaceModel.allRows(m.layers, depth: 0),
                               readable: NodeDependencies.readable(for: layerID, in: m.layers),
-                              palettes: d.allPalettes) { e in
+                              palettes: d.allPalettes,
+                              activePaletteID: d.activePaletteID) { e in
                 ParamActions(set: { value, record in
                                  d.setExposedParam(layer: layerID, node: e.node, param: e.param, value, live: !record)
                              },

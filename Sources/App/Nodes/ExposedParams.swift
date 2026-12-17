@@ -104,6 +104,7 @@ struct ExposedParamsView: View {
     let layerRows: [LayerRowItem]
     let readable: Set<UUID>
     let palettes: [Palette]
+    var activePaletteID: UUID?
     let actions: (ExposedParams.Entry) -> ParamActions
 
     var body: some View {
@@ -120,6 +121,7 @@ struct ExposedParamsView: View {
                 }
             }
         }
+        .environment(\.nodePalettes, NodePaletteSet(palettes: palettes, activeID: activePaletteID))
     }
 
     @ViewBuilder

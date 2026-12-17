@@ -102,39 +102,18 @@ struct ColorPanel: View {
 
     private func syncFromBrush() {
         let c = doc.brush.color
-        let r = Double(c.x) / 255, g = Double(c.y) / 255, b = Double(c.z) / 255
-        let mx = max(r, g, b), mn = min(r, g, b), d = mx - mn
-        var hue: Double = 0
-        if d > 0 {
-            if mx == r { hue = 60 * ((g - b) / d).truncatingRemainder(dividingBy: 6) }
-            else if mx == g { hue = 60 * ((b - r) / d + 2) }
-            else { hue = 60 * ((r - g) / d + 4) }
-        }
-        if hue < 0 { hue += 360 }
+        let hsv = ColorConvert.hsv(SIMD3(Float(c.x), Float(c.y), Float(c.z)) / 255)
         // Keep the hue when the color goes gray, so dragging saturation back up feels natural.
-        if d > 0 { h = hue }
-        s = mx > 0 ? d / mx * 100 : 0
-        v = mx * 100
+        if hsv.y > 0 { h = Double(hsv.x) }
+        s = Double(hsv.y) * 100
+        v = Double(hsv.z) * 100
         hexText = RGB8(c).hex
     }
 
     private func applyHSV() {
-        let hh = h.truncatingRemainder(dividingBy: 360) / 60
-        let ss = s / 100, vv = v / 100
-        let c = vv * ss
-        let x = c * (1 - abs(hh.truncatingRemainder(dividingBy: 2) - 1))
-        let m = vv - c
-        var rgb: (Double, Double, Double)
-        switch Int(hh) {
-        case 0: rgb = (c, x, 0)
-        case 1: rgb = (x, c, 0)
-        case 2: rgb = (0, c, x)
-        case 3: rgb = (0, x, c)
-        case 4: rgb = (x, 0, c)
-        default: rgb = (c, 0, x)
-        }
-        func byte(_ f: Double) -> UInt8 { UInt8(max(0, min(255, ((f + m) * 255).rounded()))) }
-        let next = SIMD4<UInt8>(byte(rgb.0), byte(rgb.1), byte(rgb.2), 255)
+        let rgb = ColorConvert.rgb(h: Float(h), s: Float(s / 100), v: Float(v / 100))
+        func byte(_ f: Float) -> UInt8 { UInt8(max(0, min(255, (f * 255).rounded()))) }
+        let next = SIMD4<UInt8>(byte(rgb.x), byte(rgb.y), byte(rgb.z), 255)
         // Slider changes caused by syncing from the brush round-trip to the same color.
         guard next != doc.brush.color else { return }
         doc.brushColor = next
