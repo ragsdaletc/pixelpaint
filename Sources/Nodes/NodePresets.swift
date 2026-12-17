@@ -39,13 +39,32 @@ enum NodePresetStore {
         directory.appendingPathComponent(id.uuidString + ".json")
     }
 
+    private static var loggedOldFormat = false
+
+    /// False for a preset whose graph was saved before the current format.
+    private static func hasCurrentFormat(_ data: Data) -> Bool {
+        struct Probe: Decodable {
+            struct G: Decodable { let format: Int? }
+            let graph: G?
+        }
+        let f = (try? JSONDecoder().decode(Probe.self, from: data))?.graph?.format ?? 0
+        return f >= NodeGraph.formatVersion
+    }
+
     /// Built-in starters first, then the user's presets sorted by name.
     static func load() -> [NodePreset] {
         var mine: [NodePreset] = []
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         for url in files where url.pathExtension == "json" {
-            guard let data = try? Data(contentsOf: url),
-                  let p = try? JSONDecoder().decode(NodePreset.self, from: data),
+            guard let data = try? Data(contentsOf: url) else { continue }
+            guard hasCurrentFormat(data) else {
+                if !loggedOldFormat {
+                    loggedOldFormat = true
+                    NSLog("NodePresetStore: skipping presets saved before graph format %d", NodeGraph.formatVersion)
+                }
+                continue
+            }
+            guard let p = try? JSONDecoder().decode(NodePreset.self, from: data),
                   !p.builtIn else { continue }
             mine.append(p)
         }

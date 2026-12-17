@@ -562,9 +562,7 @@ extension NodeGraph {
             if seen.contains(id) { return }
             seen.insert(id)
             guard let n = node(id) else { return }
-            for input in n.kind.spec.inputs {
-                if let l = link(into: id, socket: input.name) { visit(l.from) }
-            }
+            for l in incomingLinks(id) { visit(l.from) }
             order.append(id)
         }
         for n in nodes { visit(n.id) }

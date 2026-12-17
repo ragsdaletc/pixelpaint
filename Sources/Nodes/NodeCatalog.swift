@@ -20,6 +20,28 @@ enum NodeKind: String, Codable, CaseIterable {
 struct SocketSpec {
     let name: String
     let type: SocketType
+    /// The value an unconnected input holds until the user types one in.
+    let defaultValue: SIMD4<Float>
+    /// False for sockets that never take a typed-in value (Coords: unconnected means mesh UV).
+    let editable: Bool
+
+    init(_ name: String, _ type: SocketType, default def: SIMD4<Float>? = nil, editable: Bool = true) {
+        self.name = name
+        self.type = type
+        self.editable = editable
+        if let def = def {
+            defaultValue = def
+        } else {
+            defaultValue = type == .color ? SIMD4<Float>(0, 0, 0, 1) : .zero
+        }
+    }
+}
+
+/// Shows a param only while another param of the same node has one of these values.
+/// Matches an option's name, or "true"/"false" for a bool.
+struct VisibleWhen {
+    let param: String
+    let values: [String]
 }
 
 struct ParamSpec {
@@ -28,6 +50,18 @@ struct ParamSpec {
     let defaultValue: NodeValue
     let range: ClosedRange<Float>?
     let options: [String]
+    /// False lets typed or scrubbed values go beyond `range`.
+    var clamp: Bool = true
+    var visibleWhen: VisibleWhen? = nil
+
+    func isVisible(in node: GraphNode) -> Bool {
+        guard let w = visibleWhen else { return true }
+        switch node.value(w.param) {
+        case .option(let o): return w.values.contains(o)
+        case .bool(let b): return w.values.contains(b ? "true" : "false")
+        default: return false
+        }
+    }
 }
 
 struct NodeSpec {
@@ -37,6 +71,8 @@ struct NodeSpec {
     let inputs: [SocketSpec]
     let outputs: [SocketSpec]
     let params: [ParamSpec]
+    /// False hides the kind from the add-node library (hidden helper nodes).
+    var listed: Bool = true
 }
 
 enum NodeCatalog {
@@ -55,9 +91,9 @@ enum NodeCatalog {
         DitherPattern.allCases.filter { $0 != .off && $0 != .pressure }.map { String(describing: $0) }
     }
 
-    private static func v(_ n: String) -> SocketSpec { SocketSpec(name: n, type: .value) }
-    private static func vec(_ n: String) -> SocketSpec { SocketSpec(name: n, type: .vector) }
-    private static func col(_ n: String) -> SocketSpec { SocketSpec(name: n, type: .color) }
+    private static func v(_ n: String) -> SocketSpec { SocketSpec(n, .value) }
+    private static func vec(_ n: String) -> SocketSpec { SocketSpec(n, .vector) }
+    private static func col(_ n: String) -> SocketSpec { SocketSpec(n, .color) }
 
     private static func p(_ name: String, _ label: String, _ def: NodeValue,
                           range: ClosedRange<Float>? = nil, options: [String] = []) -> ParamSpec {
@@ -80,7 +116,7 @@ enum NodeCatalog {
                _ params: [ParamSpec] = []) -> NodeSpec {
             NodeSpec(kind: kind, label: label, category: cat, inputs: ins, outputs: outs, params: params)
         }
-        let coords = vec("Coords")
+        let coords = SocketSpec("Coords", .vector, editable: false)
         switch kind {
         case .uv: return s("UV", .inputs, [], [vec("Vector")])
         case .position: return s("Position", .inputs, [], [vec("Vector")])

@@ -467,4 +467,91 @@ final class NodeGraphTests: XCTestCase {
         XCTAssertEqual(img.size.height * img.scale, 10)
         XCTAssertNil(NodeImageImport.png(from: Data([1, 2, 3]), maxSide: 20))
     }
+
+    // MARK: - Build 10 data model
+
+    private func emptyNode(_ kind: NodeKind) -> GraphNode {
+        GraphNode(id: UUID(), kind: kind, position: .zero, params: [:], exposed: [])
+    }
+
+    func testInputValueRoutesThroughValueAndSet() {
+        var n = emptyNode(.math)
+        n.set("in:B", .float(1000))
+        XCTAssertEqual(n.value("in:B"), .float(1000))
+        XCTAssertNil(n.params["in:B"])
+        n.set("op", .option("max"))
+        XCTAssertEqual(n.params["op"], .option("max"))
+    }
+
+    func testInputDefaultsByType() {
+        let math = emptyNode(.math)
+        let b = NodeKind.math.spec.inputs.first { $0.name == "B" }!
+        XCTAssertEqual(math.inputDefault("B"), b.defaultValue)
+        XCTAssertEqual(math.value("in:B"), .float(b.defaultValue.x))
+        let comp = emptyNode(.output)
+        XCTAssertEqual(comp.inputDefault("Color.a").x, 1)
+        XCTAssertEqual(comp.inputDefault("Color.r").x, 0)
+        XCTAssertEqual(comp.inputDefault("Color"), SIMD4<Float>(0, 0, 0, 1))
+        XCTAssertFalse(NodeKind.noise.spec.inputs[0].editable)
+    }
+
+    func testVisibleWhenMatchesOptionAndBool() {
+        let p = ParamSpec(name: "angle", label: "Angle", defaultValue: .float(0), range: nil, options: [],
+                          visibleWhen: VisibleWhen(param: "type", values: ["linear"]))
+        var n = emptyNode(.noise)
+        n.params["type"] = .option("linear")
+        XCTAssertTrue(p.isVisible(in: n))
+        n.params["type"] = .option("radial")
+        XCTAssertFalse(p.isVisible(in: n))
+        let q = ParamSpec(name: "x", label: "X", defaultValue: .float(0), range: nil, options: [],
+                          visibleWhen: VisibleWhen(param: "flag", values: ["true"]))
+        n.params["flag"] = .bool(true)
+        XCTAssertTrue(q.isVisible(in: n))
+        n.params["flag"] = .bool(false)
+        XCTAssertFalse(q.isVisible(in: n))
+    }
+
+    func testOldFormatGraphDecodesEmpty() throws {
+        let src = NodeGraph.empty()
+        var g = src
+        g.add(.noise, at: .zero)
+        var obj = try JSONSerialization.jsonObject(with: JSONEncoder().encode(g)) as! [String: Any]
+        obj.removeValue(forKey: "format")
+        let back = try JSONDecoder().decode(NodeGraph.self, from: JSONSerialization.data(withJSONObject: obj))
+        XCTAssertEqual(back.nodes.map(\.kind), [.output])
+        XCTAssertTrue(back.links.isEmpty)
+    }
+
+    func testFormatRoundTrip() throws {
+        var g = NodeGraph.empty()
+        let m = g.add(.math, at: SIMD2<Float>(3, 4))
+        let i = g.nodes.firstIndex { $0.id == m }!
+        g.nodes[i].inputValues["B"] = .float(2.5)
+        g.nodes[i].inputValues["A.x"] = .float(1)
+        g.nodes[i].split = ["in:A", "out:Value"]
+        let data = try JSONEncoder().encode(g)
+        let obj = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        XCTAssertEqual(obj["format"] as? Int, NodeGraph.formatVersion)
+        let back = try JSONDecoder().decode(NodeGraph.self, from: data)
+        XCTAssertEqual(back, g)
+        XCTAssertEqual(back.node(m)?.inputValues["B"], .float(2.5))
+        XCTAssertEqual(back.node(m)?.split, ["in:A", "out:Value"])
+    }
+
+    func testStarterRoundTripKeepsGraph() throws {
+        for s in NodeStarters.all {
+            let back = try JSONDecoder().decode(NodeGraph.self, from: JSONEncoder().encode(s.graph))
+            XCTAssertEqual(back, s.graph, s.name)
+        }
+    }
+
+    func testEvaluationOrderFollowsAnySocketLink() throws {
+        var g = NodeGraph.empty()
+        let out = g.outputNode!.id
+        let v = g.add(.value, at: .zero)
+        // "Color.r" is not a spec input; connect() would refuse it, so link directly.
+        g.links.append(link(v, "Value", out, "Color.r"))
+        XCTAssertEqual(g.evaluationOrder(), [v, out])
+        XCTAssertEqual(g.fullEvaluationOrder(), [v, out])
+    }
 }

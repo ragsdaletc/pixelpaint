@@ -307,7 +307,7 @@ enum GraphEditing {
     static func setParam(_ graph: NodeGraph, node: UUID, param: String, _ value: NodeValue) -> NodeGraph {
         guard let i = graph.nodes.firstIndex(where: { $0.id == node }) else { return graph }
         var g = graph
-        g.nodes[i].params[param] = value
+        g.nodes[i].set(param, value)
         return g
     }
 

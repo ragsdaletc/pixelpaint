@@ -106,4 +106,20 @@ final class NodePresetTests: XCTestCase {
         XCTAssertEqual(mine().map { $0.name }, [starter.name + " 2"])
         XCTAssertTrue(NodePresetStore.load().contains { $0.id == starter.id && $0.name == starter.name })
     }
+
+    func testOldPresetFileIsSkipped() throws {
+        let old = NodePreset(id: UUID(), name: "Old", graph: NodeGraph.empty(), builtIn: false)
+        let kept = NodePreset(id: UUID(), name: "New", graph: NodeGraph.empty(), builtIn: false)
+        try NodePresetStore.save(old)
+        try NodePresetStore.save(kept)
+        let url = tmp.appendingPathComponent(old.id.uuidString + ".json")
+        var obj = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
+        var graph = obj["graph"] as! [String: Any]
+        graph.removeValue(forKey: "format")
+        obj["graph"] = graph
+        try JSONSerialization.data(withJSONObject: obj).write(to: url)
+        let all = NodePresetStore.load()
+        XCTAssertFalse(all.contains { $0.id == old.id })
+        XCTAssertTrue(all.contains { $0.id == kept.id })
+    }
 }
