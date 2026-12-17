@@ -49,15 +49,38 @@ final class NodeGeneratorTests: XCTestCase {
     }
 
     func testPackShapeAndSplatterParams() {
-        let s = NodeParams.pack(node(.shape, ["shape": .option("star"), "size": .float(0.8),
-                                              "sides": .int(6), "rotation": .float(45)]))
+        let s = NodeParams.pack(node(.shape, ["shape": .option("star"), "width": .float(0.8),
+                                              "height": .float(0.6), "sides": .int(6), "corner": .float(0.1),
+                                              "rotation": .float(45), "outline": .bool(true),
+                                              "thickness": .float(0.2)]))
         XCTAssertEqual(Int(s.i[0].x), NodeCatalog.shapes.firstIndex(of: "star"))
         XCTAssertEqual(Int(s.i[0].y), 6)
+        XCTAssertEqual(Int(s.i[0].z), 1)
         XCTAssertEqual(s.f[0].x, 0.8)
-        XCTAssertEqual(s.f[1].x, 45)
-        let sp = NodeParams.pack(node(.splatter, ["count": .int(50), "shape": .option("circle")]))
-        XCTAssertEqual(Int(sp.i[0].x), 50)
-        XCTAssertEqual(Int(sp.i[0].y), NodeCatalog.shapes.firstIndex(of: "circle"))
+        XCTAssertEqual(s.f[1].x, 0.6)
+        XCTAssertEqual(s.f[2].x, 0.1)
+        XCTAssertEqual(s.f[3].x, 45)
+        XCTAssertEqual(s.f[4].x, 0.2)
+        let sp = NodeParams.pack(node(.splatter, ["layout": .option("circle"), "count": .int(50),
+                                                  "shape": .option("circle")]))
+        XCTAssertEqual(Int(sp.i[0].x), NodeCatalog.splatterLayouts.firstIndex(of: "circle"))
+        XCTAssertEqual(Int(sp.i[0].y), 50)
+        XCTAssertEqual(Int(sp.i[1].x), 1)   // alignToCircle default true
+        XCTAssertEqual(Int(sp.i[1].y), NodeCatalog.shapes.firstIndex(of: "circle"))
+        XCTAssertEqual(sp.f[0].x, 0.35)     // radius
+        XCTAssertEqual(sp.f[1].x, 0.5)      // center
+    }
+
+    func testShapeHasWidthHeightNoSize() {
+        let names = NodeKind.shape.spec.params.map { $0.name }
+        XCTAssertEqual(names, ["shape", "width", "height", "sides", "corner", "rotation", "outline", "thickness"])
+        XCTAssertFalse(names.contains("size"))
+    }
+
+    func testShapeThicknessVisibleOnlyWithOutline() throws {
+        let spec = try XCTUnwrap(NodeKind.shape.spec.params.first { $0.name == "thickness" })
+        XCTAssertFalse(spec.isVisible(in: node(.shape, ["outline": .bool(false)])))
+        XCTAssertTrue(spec.isVisible(in: node(.shape, ["outline": .bool(true)])))
     }
 
     func testWhiteNoiseDeterministic() throws {
@@ -88,7 +111,7 @@ final class NodeGeneratorTests: XCTestCase {
 
     func testShapeHasHardEdges() throws {
         try XCTSkipUnless(NodeGPU.isAvailable)
-        let r = try roughnessBytes(.shape, ["shape": .option("circle"), "size": .float(0.5)], size: 16)
+        let r = try roughnessBytes(.shape, ["shape": .option("circle"), "width": .float(0.5), "height": .float(0.5)], size: 16)
         var inside = 0
         for t in 0..<(16 * 16) {
             XCTAssertTrue(r[t * 4] == 0 || r[t * 4] == 255)

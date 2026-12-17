@@ -14,6 +14,24 @@ enum NodeMath {
         return g >= n ? 1 : g - floorf(g)
     }
 
+    /// Splatter base position of instance `i` before jitter (`node_splatter` uses the same layouts).
+    /// Random is the grid with `columns = rows = ceil(sqrt(count))`.
+    static func splatterCenter(index i: Int, layout: String, count: Int, columns: Int, rows: Int,
+                               radius: Float, center: SIMD2<Float>) -> SIMD2<Float> {
+        switch layout {
+        case "circle":
+            let theta = 2 * Float.pi * Float(i) / Float(max(count, 1))
+            return center + radius * SIMD2<Float>(cosf(theta), sinf(theta))
+        case "grid":
+            let c = max(columns, 1)
+            let r = max(rows, 1)
+            return SIMD2<Float>((Float(i % c) + 0.5) / Float(c), (Float(i / c) + 0.5) / Float(r))
+        default:
+            let n = max(Int(ceilf(sqrtf(Float(max(count, 1))))), 1)
+            return SIMD2<Float>((Float(i % n) + 0.5) / Float(n), (Float(i / n) + 0.5) / Float(n))
+        }
+    }
+
     /// UV mapping node (`node_uvMapping` uses the same order of operations).
     /// `c` is the incoming coordinate (UV 0...1, or texels when `texel`); `aspect` = width / height.
     static func uvMap(_ c: SIMD2<Float>, _ p: UVMapParams, aspect: Float,

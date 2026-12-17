@@ -71,4 +71,27 @@ final class NodeMathTests: XCTestCase {
         XCTAssertEqual(spec.params.map(\.name), ["scale", "offset", "rotation", "edge", "cropLeft", "cropRight",
                                                  "cropTop", "cropBottom", "polar", "polarCenter", "polarRepeat"])
     }
+
+    // MARK: - Splatter layouts
+
+    func testSplatterGridCenters() {
+        let c = NodeMath.splatterCenter(index: 5, layout: "grid", count: 8, columns: 4, rows: 2,
+                                        radius: 0, center: .zero)
+        XCTAssertEqual(c.x, 0.375, accuracy: 1e-5)
+        XCTAssertEqual(c.y, 0.75, accuracy: 1e-5)
+    }
+
+    func testSplatterCircleCenters() {
+        let c = NodeMath.splatterCenter(index: 1, layout: "circle", count: 4, columns: 1, rows: 1,
+                                        radius: 0.25, center: SIMD2<Float>(0.5, 0.5))
+        XCTAssertEqual(c.x, 0.5, accuracy: 1e-5)
+        XCTAssertEqual(c.y, 0.75, accuracy: 1e-5)
+    }
+
+    func testSplatterRandomZeroJitterIsGrid() {
+        let c = NodeMath.splatterCenter(index: 4, layout: "random", count: 9, columns: 1, rows: 1,
+                                        radius: 0, center: .zero)
+        XCTAssertEqual(c.x, 0.5, accuracy: 1e-5)
+        XCTAssertEqual(c.y, 0.5, accuracy: 1e-5)
+    }
 }

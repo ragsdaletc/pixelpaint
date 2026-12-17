@@ -85,6 +85,7 @@ enum NodeCatalog {
     static let gradientTypes = ["linear", "radial", "angular", "diamond", "square"]
     static let edgeModes = ["none", "repeat", "clamp", "mirror"]
     static let shapes = ["square", "circle", "polygon", "star", "ring"]
+    static let splatterLayouts = ["random", "grid", "circle"]
     /// Layer blend modes except replace and passthrough (they only make sense in the stack).
     /// The Blend node packs the option index in i[0].x and the BlendMode raw value in i[0].y.
     static var blendOptions: [String] {
@@ -107,6 +108,13 @@ enum NodeCatalog {
     private static func f(_ name: String, _ label: String, _ def: Float,
                           _ range: ClosedRange<Float>? = nil) -> ParamSpec {
         p(name, label, .float(def), range: range)
+    }
+
+    /// A param shown only while another param of the node has one of `values`.
+    private static func pv(_ name: String, _ label: String, _ def: NodeValue, _ range: ClosedRange<Float>?,
+                           when param: String, _ values: [String]) -> ParamSpec {
+        ParamSpec(name: name, label: label, defaultValue: def, range: range, options: [],
+                  clamp: true, visibleWhen: VisibleWhen(param: param, values: values))
     }
 
     private static func seed() -> ParamSpec { p("seed", "Seed", .int(0), range: 0...999) }
@@ -180,8 +188,13 @@ enum NodeCatalog {
         case .shape:
             return s("Shape", .generators, [coords], [v("Value")],
                      [p("shape", "Shape", .option("square"), options: shapes),
-                      f("size", "Size", 0.5, 0...1), p("sides", "Sides", .int(5), range: 3...12),
-                      f("rotation", "Rotation", 0, 0...360)])
+                      f("width", "Width", 0.5, 0...1), f("height", "Height", 0.5, 0...1),
+                      pv("sides", "Sides", .int(5), 3...12, when: "shape", ["polygon", "star"]),
+                      pv("corner", "Corner", .float(0), 0...0.5, when: "shape", ["square", "polygon", "star"]),
+                      ParamSpec(name: "rotation", label: "Rotation", defaultValue: .float(0), range: 0...360,
+                                options: [], clamp: false),
+                      p("outline", "Outline", .bool(false)),
+                      pv("thickness", "Thickness", .float(0.05), 0...0.5, when: "outline", ["true"])])
         case .bricks:
             return s("Bricks", .generators, [coords], [v("Value"), v("Cell")],
                      [p("columns", "Columns", .int(4), range: 1...64), p("rows", "Rows", .int(8), range: 1...64),
@@ -194,9 +207,19 @@ enum NodeCatalog {
                      [p("count", "Count", .int(8), range: 1...128), f("angle", "Angle", 0, 0...360)])
         case .splatter:
             return s("Splatter", .generators, [coords, v("Pattern")], [v("Value")],
-                     [p("count", "Count", .int(32), range: 1...512), f("scale", "Scale", 0.1, 0.01...1),
+                     [p("layout", "Layout", .option("random"), options: splatterLayouts),
+                      pv("count", "Count", .int(32), 1...512, when: "layout", ["random", "circle"]),
+                      pv("columns", "Columns", .int(8), 1...64, when: "layout", ["grid"]),
+                      pv("rows", "Rows", .int(8), 1...64, when: "layout", ["grid"]),
+                      pv("radius", "Radius", .float(0.35), 0...1, when: "layout", ["circle"]),
+                      pv("center", "Center", .vector(SIMD3<Float>(0.5, 0.5, 0)), nil, when: "layout", ["circle"]),
+                      pv("alignToCircle", "Align to circle", .bool(true), nil, when: "layout", ["circle"]),
+                      f("scale", "Scale", 0.1, 0.01...1),
+                      f("positionJitter", "Position jitter", 1, 0...1),
                       f("scaleJitter", "Scale jitter", 0.5, 0...1), f("rotationJitter", "Rotation jitter", 1, 0...1),
                       f("valueJitter", "Value jitter", 0.5, 0...1),
+                      ParamSpec(name: "rotation", label: "Rotation", defaultValue: .float(0), range: 0...360,
+                                options: [], clamp: false),
                       p("shape", "Shape", .option("square"), options: shapes), seed()])
         case .uvMapping:
             func polarOnly(_ name: String, _ label: String, _ def: NodeValue,

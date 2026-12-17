@@ -213,26 +213,54 @@ kernel void node_gradient(NODE_ARGS) {
 
 // MARK: - Shape
 
-/// Signed distance-like value in local space (-0.5...0.5): >= 0 inside. Hard edge, no filtering.
-/// kind: 0 square, 1 circle, 2 polygon, 3 star, 4 ring.
-static inline float genShapeSDF(float2 q, int kind, int sides, float size) {
-    float r = max(size, 1e-4) * 0.5;
-    float len = length(q);
-    if (kind == 1) { return r - len; }
-    if (kind == 4) { return min(r - len, len - r * 0.7); }
-    if (kind == 2 || kind == 3) {
+/// Signed distance-like value in local space: >= 0 inside, in UV units. Hard edge, no filtering.
+/// kind: 0 square, 1 circle, 2 polygon, 3 star, 4 ring. `size` is the full width/height,
+/// `corner` rounds square, polygon and star corners (0...0.5 of the shape's size).
+static inline float genShapeSDF(float2 q, int kind, int sides, float2 size, float corner) {
+    size = max(size, float2(1e-4));
+    float m = min(size.x, size.y);
+    if (kind == 0) {
+        float2 b = size * 0.5;
+        float rc = min(corner * m, min(b.x, b.y));
+        float2 qd = fabs(q) - b + rc;
+        return -(length(max(qd, 0.0)) + min(max(qd.x, qd.y), 0.0) - rc);
+    }
+    // Other shapes are built at unit size (radius 0.5) and stretched to width x height.
+    float2 u = q / size;
+    float len = length(u);
+    float d;
+    if (kind == 1) {
+        d = 0.5 - len;
+    } else if (kind == 4) {
+        d = min(0.5 - len, len - 0.35);
+    } else {
         float n = float(clamp(sides, 3, 12));
         float sector = 2.0 * M_PI_F / n;
-        float a = atan2(q.y, q.x);
+        float fold = fmod(atan2(u.y, u.x) + M_PI_F + sector * 0.5, sector) - sector * 0.5;
+        float2 pf = len * float2(cos(fold), sin(fabs(fold)));
         if (kind == 2) {
-            float fold = fmod(a + M_PI_F + sector * 0.5, sector) - sector * 0.5;
-            return r * cos(M_PI_F / n) - len * cos(fold);
+            float a = 0.5 * cos(M_PI_F / n);
+            float rc = min(corner, a);
+            float ai = a - rc;
+            float hl = ai * tan(M_PI_F / n);
+            float2 nearest = float2(ai, clamp(pf.y, -hl, hl));
+            float sd = length(pf - nearest);
+            if (pf.x < ai && fabs(pf.y) <= hl) { sd = -(ai - pf.x); }
+            d = rc - sd;
+        } else {
+            float rc = min(corner, 0.25);
+            float2 tip = float2(0.5 - rc, 0.0);
+            float vr = (0.5 - rc) * 0.4;
+            float2 val = vr * float2(cos(sector * 0.5), sin(sector * 0.5));
+            float2 e = val - tip;
+            float t = clamp(dot(pf - tip, e) / dot(e, e), 0.0, 1.0);
+            float ud = length(pf - (tip + e * t));
+            float side = e.x * (pf.y - tip.y) - e.y * (pf.x - tip.x);
+            float sd = side > 0.0 ? -ud : ud;
+            d = rc - sd;
         }
-        float fold = fabs(fmod(a + M_PI_F + sector * 0.5, sector) - sector * 0.5) / (sector * 0.5);
-        float rad = r * mix(1.0, 0.4, clamp(fold, 0.0, 1.0));
-        return rad - len;
     }
-    return r - max(fabs(q.x), fabs(q.y));
+    return d * m;
 }
 
 static inline float2 genRotate(float2 v, float a) {
@@ -241,12 +269,16 @@ static inline float2 genRotate(float2 v, float a) {
     return float2(c * v.x - s * v.y, s * v.x + c * v.y);
 }
 
+/// Slots: f[0].x width, f[1].x height, f[2].x corner, f[3].x rotation (degrees), f[4].x thickness;
+/// i: 0 shape, 1 sides, 2 outline. Outline keeps the band of `thickness` inside the edge.
 kernel void node_shape(NODE_ARGS) {
     NODE_GUARD
     float3 c = genCoords(in0, p, gid);
-    float2 q = genRotate(c.xy - 0.5, -p.f[1].x * (M_PI_F / 180.0));
-    float d = genShapeSDF(q, nodeInt(p, 0), nodeInt(p, 1), p.f[0].x);
-    nodeWrite(out0, gid, nodeValueOut(d >= 0.0 ? 1.0 : 0.0));
+    float2 q = genRotate(c.xy - 0.5, -p.f[3].x * (M_PI_F / 180.0));
+    float d = genShapeSDF(q, nodeInt(p, 0), nodeInt(p, 1), float2(p.f[0].x, p.f[1].x), p.f[2].x);
+    bool inside = d >= 0.0;
+    if (nodeInt(p, 2) != 0) { inside = inside && d < max(p.f[4].x, 1e-4); }
+    nodeWrite(out0, gid, nodeValueOut(inside ? 1.0 : 0.0));
 }
 
 // MARK: - Bricks
@@ -294,50 +326,92 @@ static inline int genGcd(int a, int b) {
     return a;
 }
 
+/// One instance's contribution at `uv` (UV units): shape (or pattern) times its jittered value.
+static inline float genSplatInstance(float2 uv, float2 center, float3 h2, float scale, float scaleJitter,
+                                     float rotJitter, float valueJitter, float rotation, int kind,
+                                     bool pattern, texture2d<float, access::read> pat) {
+    float size = scale * (1.0 - scaleJitter * h2.z);
+    float angle = rotation + h2.x * 2.0 * M_PI_F * rotJitter;
+    float value = 1.0 - valueJitter * h2.y;
+    float2 local = genRotate(uv - center, -angle) / max(size, 1e-4);
+    if (fabs(local.x) >= 0.5 || fabs(local.y) >= 0.5) { return 0.0; }
+    float shape = 0.0;
+    if (pattern) {
+        float2 patSize = float2(float(pat.get_width()), float(pat.get_height()));
+        float2 px = (local + 0.5) * patSize;
+        shape = nodeInAt(pat, int2(floor(px))).x;
+    } else {
+        shape = genShapeSDF(local, kind, 5, float2(1.0), 0.0) >= 0.0 ? 1.0 : 0.0;
+    }
+    return shape * value;
+}
+
+/// Slots (spec order): f[0].x radius, f[1].xy center, f[2].x scale, f[3] position jitter, f[4] scale
+/// jitter, f[5] rotation jitter, f[6] value jitter, f[7].x rotation (degrees);
+/// i: 0 layout (random, grid, circle), 1 count, 2 columns, 3 rows, 4 align to circle, 5 shape.
+/// Base positions mirror NodeMath.splatterCenter; position jitter moves an instance by up to
+/// half a cell (half an arc step for circle) either way. Jitter 0 removes that randomness.
 kernel void node_splatter(NODE_ARGS) {
     NODE_GUARD
     float3 c = genCoords(in0, p, gid);
-    int count = max(nodeInt(p, 0), 1);
-    int n = int(ceil(sqrt(float(count))));
-    int total = n * n;
-    // Spread the used cells over the grid: cell index * stride (coprime to total) mod total.
-    int stride = max(int(float(total) * 0.618), 1);
-    while (genGcd(stride, total) != 1) { stride++; }
-    float2 uv = c.xy * float(n);
-    int2 cell = int2(floor(uv));
-    float scale = p.f[0].x;
-    float scaleJitter = clamp(p.f[1].x, 0.0, 1.0);
-    float rotJitter = clamp(p.f[2].x, 0.0, 1.0);
-    float valueJitter = clamp(p.f[3].x, 0.0, 1.0);
-    int kind = nodeInt(p, 1);
+    int layout = nodeInt(p, 0);
+    int count = clamp(nodeInt(p, 1), 1, 512);
+    float radiusP = p.f[0].x;
+    float2 ctr = p.f[1].xy;
+    float scale = p.f[2].x;
+    float posJitter = clamp(p.f[3].x, 0.0, 1.0);
+    float scaleJitter = clamp(p.f[4].x, 0.0, 1.0);
+    float rotJitter = clamp(p.f[5].x, 0.0, 1.0);
+    float valueJitter = clamp(p.f[6].x, 0.0, 1.0);
+    float rotation = p.f[7].x * (M_PI_F / 180.0);
+    bool align = nodeInt(p, 4) != 0;
+    int kind = nodeInt(p, 5);
     bool pattern = nodeConnected(p, 1);
-    float2 patSize = float2(float(in1.get_width()), float(in1.get_height()));
-    // Largest instance (in cells) decides how many neighbour cells can reach this texel.
-    float maxSize = max(scale, 0.0) * float(n);
-    int radius = int(min(ceil(maxSize * 0.71 + 1.0), 4.0));
+    uint seed = p.info.w;
     float result = 0.0;
-    for (int dy = -radius; dy <= radius; dy++) {
-        for (int dx = -radius; dx <= radius; dx++) {
-            int2 id = cell + int2(dx, dy);
-            int2 w = int2(((id.x % n) + n) % n, ((id.y % n) + n) % n);
-            if (((w.y * n + w.x) * stride) % total >= count) { continue; }
-            int3 key = int3(w, 0);
-            float3 h1 = hash3(key, p.info.w);
-            float3 h2 = hash3(key, p.info.w + 101u);
-            float2 center = float2(id) + 0.2 + 0.6 * h1.xy;
-            float size = maxSize * (1.0 - scaleJitter * h2.z);
-            float angle = h2.x * 2.0 * M_PI_F * rotJitter;
-            float value = 1.0 - valueJitter * h2.y;
-            float2 local = genRotate(uv - center, -angle) / max(size, 1e-4);
-            if (fabs(local.x) >= 0.5 || fabs(local.y) >= 0.5) { continue; }
-            float shape = 0.0;
-            if (pattern) {
-                float2 px = (local + 0.5) * patSize;
-                shape = nodeInAt(in1, int2(floor(px))).x;
-            } else {
-                shape = genShapeSDF(local, kind, 5, 1.0) >= 0.0 ? 1.0 : 0.0;
+    if (layout == 2) {
+        float arcStep = 2.0 * M_PI_F * radiusP / float(count);
+        for (int i = 0; i < count; i++) {
+            float theta = 2.0 * M_PI_F * float(i) / float(count);
+            float3 h1 = hash3(int3(i, 0, 0), seed);
+            float3 h2 = hash3(int3(i, 0, 0), seed + 101u);
+            float2 center = ctr + radiusP * float2(cos(theta), sin(theta)) + (h1.xy - 0.5) * arcStep * posJitter;
+            float rot = rotation + (align ? theta : 0.0);
+            result = max(result, genSplatInstance(c.xy, center, h2, scale, scaleJitter, rotJitter,
+                                                  valueJitter, rot, kind, pattern, in1));
+        }
+    } else {
+        int gx;
+        int gy;
+        if (layout == 1) {
+            gx = clamp(nodeInt(p, 2), 1, 64);
+            gy = clamp(nodeInt(p, 3), 1, 64);
+        } else {
+            gx = int(ceil(sqrt(float(count))));
+            gy = gx;
+        }
+        int total = gx * gy;
+        // Random layout: spread the used cells over the grid with cell index * stride (coprime to total).
+        int stride = max(int(float(total) * 0.618), 1);
+        while (genGcd(stride, total) != 1) { stride++; }
+        float2 cells = float2(float(gx), float(gy));
+        int2 cell = int2(floor(c.xy * cells));
+        // Largest instance (in cells) decides how many neighbour cells can reach this texel.
+        int rx = int(min(ceil(max(scale, 0.0) * cells.x * 0.71 + 1.0), 4.0));
+        int ry = int(min(ceil(max(scale, 0.0) * cells.y * 0.71 + 1.0), 4.0));
+        for (int dy = -ry; dy <= ry; dy++) {
+            for (int dx = -rx; dx <= rx; dx++) {
+                int2 id = cell + int2(dx, dy);
+                int2 w = int2(((id.x % gx) + gx) % gx, ((id.y % gy) + gy) % gy);
+                int idx = w.y * gx + w.x;
+                if (layout == 0 && (idx * stride) % total >= count) { continue; }
+                int3 key = int3(w, 0);
+                float3 h1 = hash3(key, seed);
+                float3 h2 = hash3(key, seed + 101u);
+                float2 center = (float2(id) + 0.5 + (h1.xy - 0.5) * posJitter) / cells;
+                result = max(result, genSplatInstance(c.xy, center, h2, scale, scaleJitter, rotJitter,
+                                                      valueJitter, rotation, kind, pattern, in1));
             }
-            result = max(result, shape * value);
         }
     }
     nodeWrite(out0, gid, nodeValueOut(clamp(result, 0.0, 1.0)));
