@@ -207,8 +207,10 @@ final class NodeEvaluator {
                 ins.append(t)
                 mask |= 1 << UInt32(k)
             } else {
-                let value = k < sockets.count ? node.inputDefault(sockets[k].name)
-                                              : NodeGPU.defaultValue(.value)
+                // Non-editable sockets (Blend Factor) ignore any stale typed-in value.
+                let value = k < sockets.count
+                    ? (sockets[k].editable ? node.inputDefault(sockets[k].name) : sockets[k].defaultValue)
+                    : NodeGPU.defaultValue(.value)
                 guard let d = gpu.constant(value) else { return }
                 ins.append(d)
             }

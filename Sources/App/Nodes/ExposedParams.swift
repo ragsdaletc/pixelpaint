@@ -79,7 +79,9 @@ enum ExposedParams {
             guard let pin = node.kind.spec.inputs.first(where: { $0.name == pinName(socket) }) else { return nil }
             let def: NodeValue
             if socket != pin.name {
-                def = .float(socket.hasSuffix(".a") ? 1 : 0)
+                var bare = node
+                bare.inputValues = [:]
+                def = .float(bare.inputDefault(socket).x)
             } else {
                 let d = pin.defaultValue
                 switch pin.type {

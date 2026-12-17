@@ -26,10 +26,11 @@ enum NodeSockets {
         return (pin, component)
     }
 
-    /// True for a non-editable vector input (Coords): unconnected means mesh UV, so the unwired
-    /// components of the split pin read that component of mesh UV and take no typed-in value.
+    /// True for a Coords input: unconnected means mesh UV, so the unwired components of the split
+    /// pin read that component of mesh UV and take no typed-in value. Other non-editable vectors
+    /// (Warp Direction) split into editable components with the pin's default per component.
     static func fallsBackToUV(_ s: SocketSpec) -> Bool {
-        s.type == .vector && !s.editable
+        s.type == .vector && s.name == "Coords"
     }
 
     /// Inputs in spec order; a split pin is replaced by its components (value sockets,

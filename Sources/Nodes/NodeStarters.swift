@@ -170,7 +170,11 @@ enum NodeStarters {
     private static func radialOrnament() -> NodePreset {
         var b = Builder(prefix: "A0000008")
         let out = b.add(1, .output, 560, 0)
-        let map = b.add(2, .uvMapping, 0, 0, ["polar": .bool(true), "polarRepeat": .int(8)],
+        // Polar distance is the map's y; the offset moves the blobs' centre ring (shape centre y 0.5)
+        // from distance 0.5 in to 0.28, so the band spans about 0.2-0.36 from the centre.
+        let map = b.add(2, .uvMapping, 0, 0,
+                        ["polar": .bool(true), "polarRepeat": .int(8),
+                         "offset": .vector(SIMD3<Float>(0, 0.22, 0))],
                         exposed: ["polarRepeat"])
         let shape = b.add(3, .shape, 280, 0,
                           ["shape": .option("circle"), "width": .float(0.3), "height": .float(0.15)])

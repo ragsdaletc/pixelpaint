@@ -124,8 +124,12 @@ extension NodeGraph {
                 let hid = UUID.derived(from: n.id, salt: "in:" + input.name)
                 var hidden = GraphNode(id: hid, kind: kind, position: n.position, params: [:], exposed: [])
                 for (ci, c) in comps.enumerated() {
-                    if let v = n.inputValues[NodeSockets.componentSocket(input.name, c)] {
+                    let comp = NodeSockets.componentSocket(input.name, c)
+                    if let v = n.inputValues[comp] {
                         hidden.inputValues[hspec.inputs[ci].name] = v
+                    } else if !NodeSockets.fallsBackToUV(input) {
+                        // Unset component: the pin's neutral value (Warp Direction: 0.5), not zero.
+                        hidden.inputValues[hspec.inputs[ci].name] = .float(n.inputDefault(comp).x)
                     }
                 }
                 g.nodes.append(hidden)

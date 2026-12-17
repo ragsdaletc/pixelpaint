@@ -254,4 +254,11 @@ final class NodePanelTests: XCTestCase {
         let names = NodeCard.editableInputs(node, graph: g).map { $0.name }
         XCTAssertEqual(names, ["B", "Factor"])
     }
+
+    func testTypedInVectorShowsZAxisParamsDoNot() throws {
+        let typed = NodeCard.inputSpec(SocketSpec("B", .vector))
+        XCTAssertEqual(VectorControl.axisLabels(for: typed), ["X", "Y", "Z"])
+        let offset = NodeKind.noise.spec.params.first { $0.name == "offset" }
+        XCTAssertEqual(VectorControl.axisLabels(for: try XCTUnwrap(offset)), ["X", "Y"])
+    }
 }

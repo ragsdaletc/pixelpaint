@@ -217,7 +217,7 @@ enum NodeCatalog {
                                 options: [], clamp: false),
                       f("width", "Width", 0.5, 0.01...1)])
         case .splatter:
-            return s("Splatter", .generators, [coords, v("Pattern")], [v("Value")],
+            return s("Splatter", .generators, [coords, SocketSpec("Pattern", .value, editable: false)], [v("Value")],
                      [p("layout", "Layout", .option("random"), options: splatterLayouts),
                       pv("count", "Count", .int(32), 1...512, when: "layout", ["random", "circle"]),
                       pv("columns", "Columns", .int(8), 1...64, when: "layout", ["grid"]),
@@ -275,7 +275,8 @@ enum NodeCatalog {
         case .combineVector:
             return hidden("Combine vector", [v("X"), v("Y"), v("Z")], [vec("Vector")])
         case .blend:
-            return s("Blend", .adjust, [col("A"), col("B"), SocketSpec("Factor", .value, default: SIMD4<Float>(repeating: 1))], [col("Color")],
+            return s("Blend", .adjust, [col("A"), col("B"), SocketSpec("Factor", .value, default: SIMD4<Float>(repeating: 1), editable: false)],
+                     [col("Color")],
                      [p("mode", "Mode", .option(String(describing: BlendMode.normal)), options: blendOptions),
                       f("factor", "Factor", 1, 0...1)])
         case .levels:
@@ -300,7 +301,7 @@ enum NodeCatalog {
                       f("scaleX", "Scale X", 1, 0.1...8), f("scaleY", "Scale Y", 1, 0.1...8),
                       p("tile", "Tile", .bool(true))])
         case .warp:
-            return s("Warp", .adjust, [col("Color"), SocketSpec("Direction", .vector, editable: false)],
+            return s("Warp", .adjust, [col("Color"), SocketSpec("Direction", .vector, default: SIMD4<Float>(0.5, 0.5, 0.5, 0), editable: false)],
                      [col("Color")],
                      [f("amount", "Amount", 4, 0...64),
                       ParamSpec(name: "angle", label: "Angle", defaultValue: .float(0), range: 0...360,

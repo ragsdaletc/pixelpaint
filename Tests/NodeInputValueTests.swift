@@ -30,6 +30,17 @@ final class NodeInputValueTests: XCTestCase {
         XCTAssertEqual(combine.inputDefault("R").x, 0)
     }
 
+    func testBlendFactorAndSplatterPatternAreNotTypedIn() {
+        let blend = NodeKind.blend.spec.inputs.first { $0.name == "Factor" }
+        XCTAssertEqual(blend?.editable, false)
+        XCTAssertEqual(blend?.defaultValue.x, 1)   // the param alone sets the factor when unwired
+        var g = NodeGraph.empty()
+        let id = g.add(.blend, at: .zero)
+        guard let blendNode = g.node(id) else { return XCTFail("no blend node") }
+        XCTAssertFalse(NodeCard.editableInputs(blendNode, graph: g).contains { $0.name == "Factor" })
+        XCTAssertEqual(NodeKind.splatter.spec.inputs.first { $0.name == "Pattern" }?.editable, false)
+    }
+
     func testMathHasFactorInputAndNoBParam() {
         let spec = NodeKind.math.spec
         XCTAssertEqual(spec.inputs.map { $0.name }, ["A", "B", "Factor"])

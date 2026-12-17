@@ -27,11 +27,55 @@ enum TriangleFill {
         return (i0, i1, i2)
     }
 
+    /// Closest point to `p` on the 3D triangle (a, b, c) (Ericson, Real-Time Collision Detection).
+    private static func closestPoint(_ p: SIMD3<Float>, _ a: SIMD3<Float>, _ b: SIMD3<Float>,
+                                     _ c: SIMD3<Float>) -> SIMD3<Float> {
+        let ab = b - a, ac = c - a, ap = p - a
+        let d1 = simd_dot(ab, ap), d2 = simd_dot(ac, ap)
+        if d1 <= 0 && d2 <= 0 { return a }
+        let bp = p - b
+        let d3 = simd_dot(ab, bp), d4 = simd_dot(ac, bp)
+        if d3 >= 0 && d4 <= d3 { return b }
+        let vc = d1 * d4 - d3 * d2
+        if vc <= 0 && d1 >= 0 && d3 <= 0 {
+            let denom = d1 - d3
+            return denom != 0 ? a + ab * (d1 / denom) : a
+        }
+        let cp = p - c
+        let d5 = simd_dot(ab, cp), d6 = simd_dot(ac, cp)
+        if d6 >= 0 && d5 <= d6 { return c }
+        let vb = d5 * d2 - d1 * d6
+        if vb <= 0 && d2 >= 0 && d6 <= 0 {
+            let denom = d2 - d6
+            return denom != 0 ? a + ac * (d2 / denom) : a
+        }
+        let va = d3 * d6 - d5 * d4
+        if va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0 {
+            let denom = (d4 - d3) + (d5 - d6)
+            return denom != 0 ? b + (c - b) * ((d4 - d3) / denom) : b
+        }
+        let sum = va + vb + vc
+        guard abs(sum) > 1e-20 else { return a }
+        return a + ab * (vb / sum) + ac * (vc / sum)
+    }
+
     /// The triangle (index t: vertices `indices[3t...3t+2]`) of the material whose UV triangle contains
     /// `uv`. With overlapping UVs the one whose 3D point is nearest `position` wins.
-    static func triangle(in mesh: MeshData, material: Int, uv: SIMD2<Float>, position: SIMD3<Float>) -> Int? {
+    /// `preferring` (the triangle filled last during a drag) is tried first and wins if its UV
+    /// triangle contains `uv`, skipping the scan. When no UV triangle contains `uv` (a face whose UVs
+    /// collapsed to a line or point can't be hit through UV), the material's triangle whose 3D closest
+    /// point is nearest `position` is returned.
+    static func triangle(in mesh: MeshData, material: Int, uv: SIMD2<Float>, position: SIMD3<Float>,
+                         preferring: Int? = nil) -> Int? {
+        if let t = preferring, let (i0, i1, i2) = corners(t, in: mesh),
+           materialIndex(ofTriangle: t, in: mesh) == material,
+           barycentric(uv, mesh.vertices[Int(i0)].uv, mesh.vertices[Int(i1)].uv, mesh.vertices[Int(i2)].uv) != nil {
+            return t
+        }
         var best: Int?
         var bestDistance = Float.greatestFiniteMagnitude
+        var nearest: Int?
+        var nearestDistance = Float.greatestFiniteMagnitude
         for sub in mesh.submeshes where sub.materialIndex == material {
             let first = sub.indexStart / 3
             let end = (sub.indexStart + sub.indexCount) / 3
@@ -39,16 +83,28 @@ enum TriangleFill {
             for t in first..<end {
                 guard let (i0, i1, i2) = corners(t, in: mesh) else { continue }
                 let v0 = mesh.vertices[Int(i0)], v1 = mesh.vertices[Int(i1)], v2 = mesh.vertices[Int(i2)]
-                guard let w = barycentric(uv, v0.uv, v1.uv, v2.uv) else { continue }
-                let point = v0.position * w.x + v1.position * w.y + v2.position * w.z
-                let d = simd_length_squared(point - position)
-                if d < bestDistance {
-                    bestDistance = d
-                    best = t
+                if let w = barycentric(uv, v0.uv, v1.uv, v2.uv) {
+                    let point = v0.position * w.x + v1.position * w.y + v2.position * w.z
+                    let d = simd_length_squared(point - position)
+                    if d < bestDistance {
+                        bestDistance = d
+                        best = t
+                    }
+                } else if best == nil {
+                    let d = simd_length_squared(closestPoint(position, v0.position, v1.position, v2.position) - position)
+                    if d < nearestDistance {
+                        nearestDistance = d
+                        nearest = t
+                    }
                 }
             }
         }
-        return best
+        return best ?? nearest
+    }
+
+    private static func materialIndex(ofTriangle t: Int, in mesh: MeshData) -> Int? {
+        let index = 3 * t
+        return mesh.submeshes.first { index >= $0.indexStart && index < $0.indexStart + $0.indexCount }?.materialIndex
     }
 
     /// Texel indices (`y * width + x`) whose centers lie inside the triangle's UV footprint, edges

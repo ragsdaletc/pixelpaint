@@ -54,7 +54,14 @@ struct GraphNode: Codable, Identifiable, Equatable {
             default: break
             }
         }
-        if let s = kind.spec.inputs.first(where: { $0.name == socket }) { return s.defaultValue }
+        let inputs = kind.spec.inputs
+        if let s = inputs.first(where: { $0.name == socket }) { return s.defaultValue }
+        // A component of a split pin ("Direction.x") starts at that component of the pin's default.
+        if let p = NodeSockets.parent(of: socket), let s = inputs.first(where: { $0.name == p.pin }),
+           let k = NodeSockets.components(s.type).firstIndex(of: p.component) {
+            let c = s.defaultValue[k]
+            return SIMD4<Float>(c, c, c, 1)
+        }
         if socket.hasSuffix(".a") { return SIMD4<Float>(1, 1, 1, 1) }
         return .zero
     }

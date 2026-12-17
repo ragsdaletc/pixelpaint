@@ -70,6 +70,10 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     /// Triangles already filled in the current triangle-fill stroke, per material.
     private var trianglesFilled: [Int: Set<Int>] = [:]
     private var triangleFillAny = false
+    /// The last sampled pick (material, uv) and last picked triangle of this stroke, so repeated
+    /// samples on the same spot skip the triangle search and the next one tries that triangle first.
+    private var lastFillSample: (material: Int, uv: SIMD2<Float>)?
+    private var lastFillTriangle: (material: Int, triangle: Int)?
 
     init(doc: PaintDocument, preview: Bool = false) {
         self.doc = doc
@@ -589,6 +593,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
                 lastPoint = nil
                 trianglesFilled.removeAll(keepingCapacity: true)
                 triangleFillAny = false
+                lastFillSample = nil
+                lastFillTriangle = nil
                 doc.painter.beginStroke()
                 fillTriangle(at: touch.location(in: self))
                 lastPoint = touch.location(in: self)
@@ -633,9 +639,14 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     /// Fills the triangle under a point unless this stroke already filled it.
     private func fillTriangle(at p: CGPoint) {
-        guard let hit = pick(at: p), hit.material < doc.materials.count,
-              let t = TriangleFill.triangle(in: doc.mesh, material: hit.material, uv: hit.uv, position: hit.position),
-              trianglesFilled[hit.material, default: []].insert(t).inserted else { return }
+        guard let hit = pick(at: p), hit.material < doc.materials.count else { return }
+        if let last = lastFillSample, last.material == hit.material, last.uv == hit.uv { return }
+        lastFillSample = (hit.material, hit.uv)
+        let preferred = lastFillTriangle.flatMap { $0.material == hit.material ? $0.triangle : nil }
+        guard let t = TriangleFill.triangle(in: doc.mesh, material: hit.material, uv: hit.uv,
+                                            position: hit.position, preferring: preferred) else { return }
+        lastFillTriangle = (hit.material, t)
+        guard trianglesFilled[hit.material, default: []].insert(t).inserted else { return }
         if doc.painter.fillTriangles(material: hit.material, [t]) { triangleFillAny = true }
     }
 

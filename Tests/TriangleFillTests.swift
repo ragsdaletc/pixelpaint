@@ -59,6 +59,40 @@ final class TriangleFillTests: XCTestCase {
         XCTAssertEqual(TriangleFill.texels(ofTriangle: 2, in: mesh, width: 4, height: 4), [2 * 4 + 2])
     }
 
+    /// t0 has a proper UV footprint; t1's UVs collapsed to one point, far away in 3D.
+    private func makeCollapsedMesh() -> MeshData {
+        var mesh = MeshData()
+        mesh.vertices = [
+            vertex(0, 0, 0, uv: SIMD2(0, 0)), vertex(1, 0, 0, uv: SIMD2(0.5, 0)), vertex(0, 1, 0, uv: SIMD2(0, 0.5)),
+            vertex(5, 5, 5, uv: SIMD2(0.9, 0.9)), vertex(6, 5, 5, uv: SIMD2(0.9, 0.9)),
+            vertex(5, 6, 5, uv: SIMD2(0.9, 0.9)),
+        ]
+        mesh.indices = [0, 1, 2, 3, 4, 5]
+        mesh.submeshes = [Submesh(indexStart: 0, indexCount: 6, materialIndex: 0)]
+        mesh.materialNames = ["a"]
+        return mesh
+    }
+
+    func testZeroUVAreaTriangleIsPickedByNearest3D() {
+        let mesh = makeCollapsedMesh()
+        let hit = TriangleFill.triangle(in: mesh, material: 0, uv: SIMD2(0.9, 0.9), position: SIMD3(5.2, 5.2, 5))
+        XCTAssertEqual(hit, 1)
+        XCTAssertEqual(TriangleFill.texels(ofTriangle: 1, in: mesh, width: 4, height: 4).count, 1)
+        // A hit inside a real UV triangle still goes by UV.
+        XCTAssertEqual(TriangleFill.triangle(in: mesh, material: 0, uv: SIMD2(0.1, 0.1), position: SIMD3(5, 5, 5)), 0)
+    }
+
+    func testPreferredTriangleIsTriedFirst() {
+        let mesh = makeMesh()
+        XCTAssertEqual(TriangleFill.triangle(in: mesh, material: 0, uv: SIMD2(0.2, 0.1), position: .zero,
+                                             preferring: 0), 0)
+        // A preferred triangle that doesn't contain the UV (or is in another material) is ignored.
+        XCTAssertEqual(TriangleFill.triangle(in: mesh, material: 0, uv: SIMD2(0.1, 0.9), position: .zero,
+                                             preferring: 0), 1)
+        XCTAssertEqual(TriangleFill.triangle(in: mesh, material: 0, uv: SIMD2(0.2, 0.1), position: .zero,
+                                             preferring: 3), 0)
+    }
+
     func testTriangleOutsideMaterialIgnored() {
         let mesh = makeMesh()
         // t3 is in material 1; asking for material 0 never returns it, even where only it could match.

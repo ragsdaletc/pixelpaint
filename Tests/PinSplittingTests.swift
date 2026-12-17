@@ -235,6 +235,32 @@ final class PinSplittingTests: XCTestCase {
         assertLinksResolve(eg)
     }
 
+    func testSplitWarpDirectionUsesNeutralHalfNotUV() throws {
+        var g = NodeGraph.empty()
+        let value = g.add(.value, at: .zero)
+        let warp = g.add(.warp, at: .zero)
+        g.splitPin(warp, "Direction", isInput: true)
+        // An unset component (e.g. an older file) reads the pin default, not zero.
+        let wi = try XCTUnwrap(g.nodes.firstIndex { $0.id == warp })
+        g.nodes[wi].inputValues["Direction.y"] = nil
+        let n = try XCTUnwrap(g.node(warp))
+        let comps = NodeSockets.visibleInputs(n).filter { $0.name.hasPrefix("Direction.") }
+        XCTAssertEqual(comps.map { $0.name }, ["Direction.x", "Direction.y", "Direction.z"])
+        XCTAssertTrue(comps.allSatisfy { $0.editable })
+        XCTAssertTrue(comps.allSatisfy { $0.defaultValue.x == 0.5 })
+        XCTAssertEqual(NodeCard.editableInputs(n, graph: g).filter { $0.name.hasPrefix("Direction.") }.count, 3)
+        try g.connect(NodeLink(from: value, fromSocket: "Value", to: warp, toSocket: "Direction.x"))
+
+        let eg = g.expandedForEvaluation().graph
+        let combineID = UUID.derived(from: warp, salt: "in:Direction")
+        XCTAssertNil(eg.node(UUID.derived(from: warp, salt: "uv:in:Direction")))
+        XCTAssertEqual(eg.link(into: combineID, socket: "X")?.from, value)
+        XCTAssertNil(eg.link(into: combineID, socket: "Y"))
+        XCTAssertEqual(eg.node(combineID)?.inputValues["Y"], .float(0.5))
+        XCTAssertEqual(eg.node(combineID)?.inputValues["Z"], .float(0.5))
+        assertLinksResolve(eg)
+    }
+
     func testOutputWholeInputsAreNotEditable() throws {
         var g = NodeGraph.empty()
         let out = try XCTUnwrap(g.outputNode)

@@ -401,12 +401,19 @@ struct VectorControl: View {
     let value: SIMD3<Float>
     let actions: ParamActions
 
+    /// Axis labels shown: typed-in vector inputs ("in:" names) are full 3D values, so they show
+    /// Z; vector params are 2D offsets/scales/centers and show X and Y.
+    static func axisLabels(for spec: ParamSpec) -> [String] {
+        spec.name.hasPrefix("in:") ? ["X", "Y", "Z"] : ["X", "Y"]
+    }
+
     var body: some View {
         let range: ClosedRange<Float> = spec.name == "center" ? 0...1 : -1...1
         VStack(alignment: .leading, spacing: 2) {
             Text(spec.label)
-            axis("X", 0, range)
-            axis("Y", 1, range)
+            ForEach(Array(Self.axisLabels(for: spec).enumerated()), id: \.offset) { k, label in
+                axis(label, k, range)
+            }
         }
     }
 
