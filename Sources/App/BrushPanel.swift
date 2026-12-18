@@ -4,6 +4,13 @@ import SwiftUI
 /// and built-in or saved presets.
 struct BrushPanel: View {
     @ObservedObject var doc: PaintDocument
+    @State private var filter = ""
+    @State private var favoritesOnly = false
+    private var matches: [BrushMaterial] {
+        doc.savedPresets.filter { p in
+            (!favoritesOnly || p.favorite == true) && (filter.isEmpty || p.name.localizedCaseInsensitiveContains(filter))
+        }
+    }
     @State private var naming = false
     @State private var newName = ""
 
@@ -43,8 +50,22 @@ struct BrushPanel: View {
             }
 
             Section {
-                ForEach(doc.savedPresets) { p in
+                if !doc.savedPresets.isEmpty {
+                    HStack {
+                        TextField("Filter saved brushes", text: $filter)
+                        Button { favoritesOnly.toggle() } label: {
+                            Image(systemName: favoritesOnly ? "star.fill" : "star")
+                        }.buttonStyle(.borderless).accessibilityLabel("Favorites only")
+                    }
+                    if matches.isEmpty { Text("No matching brushes").foregroundStyle(.secondary) }
+                }
+                ForEach(matches) { p in
                     presetRow(p)
+                        .swipeActions(edge: .leading) {
+                            Button { doc.toggleBrushFavorite(p.id) } label: {
+                                Label(p.favorite == true ? "Unfavorite" : "Favorite", systemImage: "star")
+                            }.tint(.orange)
+                        }
                         .swipeActions {
                             Button(role: .destructive) { doc.deletePreset(p.id) } label: {
                                 Label("Delete", systemImage: "trash")
@@ -60,7 +81,7 @@ struct BrushPanel: View {
             } header: {
                 Text("My presets")
             } footer: {
-                Text("New presets include the tip, size, pressure curve, stroke settings and material channels.")
+                Text("Swipe right to favorite a brush. Saved brushes include the tip, size, pressure curve, stroke settings and material channels.")
             }
         }
         .listStyle(.insetGrouped)
@@ -107,6 +128,10 @@ struct BrushPanel: View {
             doc.applyPreset(p)
         } label: {
             HStack {
+                if let setup = p.setup {
+                    BrushSample(setup: setup).frame(width: 58, height: 28)
+                }
+                if p.favorite == true { Image(systemName: "star.fill").foregroundStyle(.orange) }
                 RoundedRectangle(cornerRadius: 3)
                     .fill(swatch(p))
                     .frame(width: 22, height: 22)

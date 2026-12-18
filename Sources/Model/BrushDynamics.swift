@@ -34,6 +34,11 @@ struct BrushDynamics: Codable, Equatable {
     var tip: BrushTip?
     var spacing = 0
     var stabilization = 0
+    var variation: StampOptions?
+    var options: StampOptions {
+        get { variation ?? StampOptions() }
+        set { variation = newValue == StampOptions() ? nil : newValue }
+    }
 }
 
 struct BrushSetup: Codable, Equatable {
@@ -64,5 +69,58 @@ struct StrokeSampler {
         guard remainder >= interval else { return false }
         remainder.formTruncatingRemainder(dividingBy: interval)
         return true
+    }
+}
+
+struct StampOptions: Codable, Equatable {
+    var angle = 0
+    var follow = false
+    var rotation = 0
+    var size = 0
+    var opacity = 0
+    var scatter = 0
+}
+
+struct BrushDab: Equatable {
+    var size: Int
+    var opacity: Float
+    var angle: Float
+    var offset: SIMD2<Float> = .zero
+}
+
+/// One random draw sequence per accepted stamp, shared across channels and mirrors.
+struct DabSequence {
+    var seed: UInt64
+    private var previous: SIMD2<Float>?
+    private var direction: Float = 0
+
+    init(seed: UInt64) { self.seed = seed }
+
+    private mutating func draw() -> Float {
+        seed = seed &* 6364136223846793005 &+ 1442695040888963407
+        return Float(seed >> 40) / 16777216
+    }
+
+    mutating func next(_ options: StampOptions, point: SIMD2<Float>, size: Int, opacity: Float) -> BrushDab {
+        if let previous {
+            let delta = point - previous
+            if simd_length_squared(delta) > 0 { direction = atan2(delta.y, delta.x) }
+        }
+        previous = point
+        var angle = Float(options.angle) * .pi / 180
+        if options.follow { angle += direction }
+        if options.rotation > 0 { angle += (2 * draw() - 1) * Float(options.rotation) * .pi / 180 }
+        var dab = BrushDab(size: size, opacity: opacity, angle: angle)
+        if options.size > 0 {
+            let factor = 1 - draw() * Float(min(options.size, 100)) / 100
+            dab.size = max(1, Int((Float(size) * factor).rounded()))
+        }
+        if options.opacity > 0 { dab.opacity *= 1 - draw() * Float(min(options.opacity, 100)) / 100 }
+        if options.scatter > 0 {
+            let theta = draw() * 2 * Float.pi
+            let radius = sqrt(draw()) * Float(size) * Float(min(options.scatter, 300)) / 100
+            dab.offset = SIMD2(cos(theta), sin(theta)) * radius
+        }
+        return dab
     }
 }

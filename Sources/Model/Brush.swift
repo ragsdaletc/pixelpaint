@@ -2,6 +2,7 @@ import Foundation
 
 /// What one stroke writes: a value for each channel, and which channels are on.
 struct BrushMaterial: Codable, Equatable, Identifiable {
+    var favorite: Bool? = nil
     var setup: BrushSetup? = nil
     var id = UUID()
     var name: String

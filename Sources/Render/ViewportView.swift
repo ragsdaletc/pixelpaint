@@ -747,7 +747,11 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
                 if let hit = pick(at: q) {
                     if doc.dynamics.spacing <= 0 || doc.painter.spaced(hit.position, pressure: pressure,
                         unit: doc.positionMap(for: hit.material).texelWorldSize) {
-                        doc.painter.stampWorld(hit: hit, pressure: pressure, camera: cam)
+                        doc.painter.stampWorld(hit: hit, pressure: pressure, camera: cam) { position in
+                            guard let projected = self.screenPoint(position, self.viewProjection()),
+                                  self.bounds.contains(projected) else { return nil }
+                            return self.pick(at: projected)
+                        }
                     }
                 }
             }

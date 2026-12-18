@@ -26,8 +26,21 @@ struct BrushStrokeControls: View {
                     Button("Clear") { doc.dynamics.tip = nil }
                 }
             }.buttonStyle(.borderless)
+            BrushSample(setup: BrushSetup(dynamics: doc.dynamics, size: doc.brushSize,
+                round: doc.brushShape == .round, pressure: doc.pressureMode.rawValue, curve: doc.pressureCurve))
+                .aspectRatio(8.0 / 3.0, contentMode: .fit)
             control("Spacing", $doc.dynamics.spacing, 250, 5)
             control("Stabilization", $doc.dynamics.stabilization, 95, 5)
+            DisclosureGroup("Rotation & variation") {
+                control("Tip angle", $doc.dynamics.options.angle, 360, 1, "°")
+                Toggle("Follow stroke", isOn: $doc.dynamics.options.follow)
+                control("Rotation jitter ±", $doc.dynamics.options.rotation, 180, 5, "°")
+                control("Size jitter", $doc.dynamics.options.size, 100, 5)
+                control("Opacity jitter", $doc.dynamics.options.opacity, 100, 5)
+                control("Scatter", $doc.dynamics.options.scatter, 300, 5)
+                Text("Scatter is measured in brush diameters. Increase spacing to see individual marks.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Button("Reset stroke settings") { doc.dynamics = BrushDynamics() }
         } header: {
             Text("Brush & eraser")
@@ -54,12 +67,12 @@ struct BrushStrokeControls: View {
         }
     }
 
-    private func control(_ name: String, _ value: Binding<Int>, _ limit: Int, _ step: Int) -> some View {
+    private func control(_ name: String, _ value: Binding<Int>, _ limit: Int, _ step: Int, _ suffix: String = "%") -> some View {
         VStack {
             HStack {
                 Text(name)
                 Spacer()
-                Text(value.wrappedValue == 0 ? "Off" : "\(value.wrappedValue)%").monospacedDigit()
+                Text(value.wrappedValue == 0 ? "Off" : "\(value.wrappedValue)\(suffix)").monospacedDigit()
             }
             Slider(value: Binding(get: { Double(value.wrappedValue) },
                                   set: { value.wrappedValue = Int($0.rounded()) }),
