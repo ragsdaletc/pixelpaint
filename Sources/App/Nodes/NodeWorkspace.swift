@@ -253,6 +253,7 @@ final class NodeWorkspaceModel: ObservableObject {
         var newRoot = root.updatingSubgraph(at: path) { $0 = g }
         for (k, v) in customImages where newRoot.images[k] == nil { newRoot.images[k] = v }
         applyRoot(newRoot, changed: [id])
+        NodeLibrary.record(item)
         selection = id
     }
 
@@ -370,6 +371,23 @@ final class NodeWorkspaceModel: ObservableObject {
         guard depth >= 0, depth < path.count else { return }
         if pendingCommit != nil { commit() }
         setPath(Array(path.prefix(depth)))
+    }
+
+    var locations: [NodeLocation] {
+        NodeLocation.index(root, layers: material?.layers ?? [], reader: layerID)
+    }
+
+    func reveal(_ target: NodeLocation, in size: CGSize) {
+        guard let node = root.subgraph(at: target.path)?.node(target.node) else { return }
+        if pendingCommit != nil { commit() }
+        setPath(target.path)
+        selection = target.node
+        // Leave room for the inspector on the trailing edge.
+        let available = max(180, size.width - 344)
+        let rect = NodeGeometry.rect(node)
+        let zoom = min(1.25, max(0.25, min((available - 12) / rect.width, (size.height - 32) / rect.height)))
+        transform = CanvasTransform(scale: zoom, offset: CGPoint(
+            x: available / 2 - rect.midX * zoom, y: size.height / 2 - rect.midY * zoom))
     }
 
     private func setPath(_ p: [UUID]) {
@@ -762,6 +780,7 @@ struct NodeWorkspace: View {
     @ObservedObject var doc: PaintDocument
     @StateObject private var model: NodeWorkspaceModel
     @AppStorage("nodes.previewVisible") private var previewVisible = true
+    @State private var browser: BrowserMode?
     @State private var savingPreset = false
     @State private var presetName = ""
     @State private var canvasSize: CGSize = .zero
@@ -805,6 +824,7 @@ struct NodeWorkspace: View {
                                 model.add(item, at: w.graph, wire: w.wire)
                             },
                             onDismiss: { model.dismissWheel() },
+                            onSearch: { browser = .add },
                             onRename: { c, name in doc.renameCustomNode(c.id, to: name) },
                             onDelete: { c in doc.deleteCustomNode(c.id) })
                     }
@@ -827,6 +847,9 @@ struct NodeWorkspace: View {
         .background(Color(uiColor: .systemBackground))
         .overlay(alignment: .top) { toast }
         .background(shortcuts)
+        .sheet(item: $browser) { mode in
+            NodeBrowser(mode: mode, model: model, custom: doc.customNodes, size: canvasSize)
+        }
         .onAppear {
             model.refreshThumbnails()
             model.syncInspect()
@@ -886,6 +909,11 @@ struct NodeWorkspace: View {
             }
             .toggleStyle(.button)
             Menu {
+                Button("Find in graph", systemImage: "magnifyingglass") {
+                    model.dismissWheel()
+                    browser = .find
+                }
+                .keyboardShortcut("f", modifiers: .command)
                 Button("Re-bake model maps", systemImage: "arrow.clockwise") { rebake() }
                 Button("Arrange nodes", systemImage: "rectangle.3.group") {
                     let arranged = GraphEditing.arranged(model.graph)

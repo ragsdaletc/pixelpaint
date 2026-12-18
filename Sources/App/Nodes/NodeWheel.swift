@@ -93,6 +93,7 @@ struct NodeWheelView: View {
     let custom: [CustomNode]
     let onPick: (WheelItem) -> Void
     let onDismiss: () -> Void
+    let onSearch: () -> Void
     let onRename: (CustomNode, String) -> Void
     let onDelete: (CustomNode) -> Void
 
@@ -123,6 +124,13 @@ struct NodeWheelView: View {
                 }
                 .position(layout.slotCenters[i])
             }
+            Button(action: onSearch) {
+                Image(systemName: "magnifyingglass")
+                    .frame(width: 44, height: 44)
+                    .background(.regularMaterial, in: Circle())
+            }
+            .accessibilityLabel("Search nodes")
+            .position(layout.center)
             if let s = slice { itemsView(for: s, layout: layout) }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
