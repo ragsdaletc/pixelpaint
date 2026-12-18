@@ -151,14 +151,14 @@ final class NodeDependencyTests: XCTestCase {
                        "This is a node layer. Tap its mask to paint it, or open it to edit nodes.")
     }
 
-    func testReadableExcludesFillAndAdjustmentLayers() {
+    func testReadableIncludesFillAndAdjustmentLayers() {
         let n = nodeLayer("N")
         let fill = LayerNode.fill(name: "F", material: BrushMaterial(name: "B"), width: 4, height: 4)
         let adj = LayerNode.adjustment(Adjustment(kind: .levels), name: "L", width: 4, height: 4)
         let p = LayerNode.paint(name: "P", width: 4, height: 4)
         let g = LayerNode.group(name: "G", children: [])
         let readable = NodeDependencies.readable(for: n.id, in: [n, fill, adj, p, g])
-        XCTAssertEqual(readable, [p.id, g.id])
+        XCTAssertEqual(readable, [p.id, g.id, fill.id, adj.id])
     }
 
     func testPaletteSwapLeavesNodeLayersAlone() throws {

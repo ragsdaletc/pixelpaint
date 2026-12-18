@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 /// material's layer tree and fill values, and the brush settings.
 enum ProjectFile {
     static let magic: [UInt8] = Array("PXPT".utf8)
-    static let version: UInt32 = 5
+    static let version: UInt32 = 6
 
     enum LoadError: LocalizedError {
         case notAProject, newerVersion, damaged(String)
@@ -62,6 +62,9 @@ enum ProjectFile {
         var mapping: TextureMapping? = nil
         var mappingSource: [String: Int]? = nil
         var sources: [String: SourceRec]? = nil
+        var generatedMask: Int? = nil
+        var maskCorrections: Int? = nil
+        var maskInverted: Bool? = nil
     }
 
     struct MaterialRec: Codable {
@@ -136,14 +139,16 @@ enum ProjectFile {
                      channelBlend: n.channelBlend.isEmpty ? nil : Dictionary(uniqueKeysWithValues: n.channelBlend.filter { !$0.value.isDefault }.map { ($0.key.rawValue, $0.value) }),
                      lockAlpha: n.lockAlpha, enabledChannels: n.enabledChannels.map(\.rawValue).sorted(),
                      isExpanded: n.isExpanded, fill: n.fillMaterial, adjustment: n.adjustment,
-                     nodeGraph: n.isNodeLayer ? n.nodeGraph : nil, locked: n.locked ? true : nil,
+                     nodeGraph: n.nodeGraph, locked: n.locked ? true : nil,
                      mapping: n.mappingSource == nil && n.sources.isEmpty ? nil : n.mapping,
                      mappingSource: n.mappingSource.map { source in
                          Dictionary(uniqueKeysWithValues: source.map { ($0.key.rawValue, addImage($0.value)) })
                      }, sources: n.sources.isEmpty ? nil : Dictionary(uniqueKeysWithValues: n.sources.map { ch, image in
                          (ch.rawValue, SourceRec(width: image.width, height: image.height, blob: addImage(image),
                                                 mapping: n.overrides[ch]))
-                     }))
+                     }), generatedMask: n.procedural.map { addImage($0.generated) },
+                     maskCorrections: n.procedural.map { addImage($0.corrections) },
+                     maskInverted: n.procedural?.inverted)
         }
 
         let mesh = doc.mesh
@@ -307,6 +312,13 @@ enum ProjectFile {
                 n.fillMaterial = r.fill
                 n.adjustment = r.adjustment
                 n.nodeGraph = r.nodeGraph
+                if let index = r.generatedMask {
+                    guard let corrections = r.maskCorrections, n.mask != nil, n.nodeGraph != nil, !n.isGroup else {
+                        throw LoadError.damaged("procedural mask")
+                    }
+                    n.procedural = try ProceduralMask(generated: image(index), corrections: image(corrections),
+                                                      inverted: r.maskInverted ?? false)
+                }
                 for (key, record) in r.sources ?? [:] {
                     guard let ch = Channel(rawValue: key), imgs[ch] != nil,
                           (1...8192).contains(record.width), (1...8192).contains(record.height) else {

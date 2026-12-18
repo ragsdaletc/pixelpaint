@@ -622,7 +622,7 @@ final class PaintDocument: ObservableObject {
         }
         // Another layer's session ends first (its undo step is kept).
         if editingNodeLayer != nil { closeNodeWorkspace() }
-        guard let i = materials.firstIndex(where: { $0.layers.find(layer)?.isNodeLayer == true }) else { return }
+        guard let i = materials.firstIndex(where: { $0.layers.find(layer)?.hasGraph == true }) else { return }
         let m = materials[i]
         endExposedParamDrag()
         nodeOpenSnapshot = LayerSnapshot(material: i, layers: m.layers, activeLayerID: m.activeLayerID,
@@ -925,7 +925,10 @@ final class PaintDocument: ObservableObject {
         if refusedByLock(activeLayerIDForEdit) { return }
         editLayers { m in
             guard let id = m.activeLayerID else { return }
-            m.layers.update(id) { n in n.mask = nil }
+            m.layers.update(id) { n in
+                n.mask = nil
+                if n.procedural != nil { n.procedural = nil; n.nodeGraph = nil }
+            }
             m.editingMask = false
         }
     }
@@ -933,6 +936,10 @@ final class PaintDocument: ObservableObject {
     func invertMask() {
         guard let id = activeLayerIDForEdit, !refusedByLock(id),
               let source = activeMaterialObject.activeLayer?.mask else { return }
+        if activeMaterialObject.activeLayer?.procedural != nil {
+            editLayers { m in m.layers.update(id) { $0.procedural?.inverted.toggle() } }
+            return
+        }
         // Layer snapshots share images. Replace the image so undo retains the original.
         let mask = source.copy()
         var bytes = source.pixels
@@ -975,7 +982,7 @@ final class PaintDocument: ObservableObject {
 
     func maskViewTexture(material: Int) -> MTLTexture? {
         guard maskViewLayer(material: material) != nil else { return nil }
-        return materials[material].activeLayer?.mask?.gpuTexture()
+        return materials[material].activeLayer?.resolvedMask?.gpuTexture()
     }
 
     var paintingMask: Bool {

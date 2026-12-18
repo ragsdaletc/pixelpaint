@@ -119,6 +119,7 @@ struct LayerNode: Identifiable {
     var children: [LayerNode] = []
     var images: [Channel: PixelImage] = [:]
     var mask: PixelImage?
+    var procedural: ProceduralMask?
     var visible = true
     var opacity: Float = 1
     /// Per-channel blend mode and opacity; a missing entry is Normal at 100%.
@@ -195,6 +196,10 @@ struct LayerNode: Identifiable {
         c.mapping = mapping
         c.mappingSource = mappingSource?.mapValues { $0.copy() }
         c.mask = mask?.copy()
+        if let p = procedural {
+            c.procedural = ProceduralMask(generated: p.generated.copy(), corrections: p.corrections.copy(),
+                                          inverted: p.inverted)
+        }
         c.visible = visible
         c.opacity = opacity
         c.channelBlend = channelBlend
@@ -212,6 +217,7 @@ struct LayerNode: Identifiable {
         c.children = children.map { $0.resized(width: width, height: height) }
         c.images = images.mapValues { $0.resizedNearest(width: width, height: height) }
         c.mappingSource = mappingSource?.mapValues { $0.resizedNearest(width: width, height: height) }
+        c.procedural = procedural?.resized(width, height)
         c.mask = mask?.resizedNearest(width: width, height: height)
         return c
     }
