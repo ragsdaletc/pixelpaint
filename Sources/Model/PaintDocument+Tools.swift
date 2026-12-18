@@ -211,9 +211,13 @@ extension PaintDocument {
         if refusedByLock(activeLayerIDForEdit) { return }
         editLayers { m in
             guard let id = m.activeLayerID else { return }
-            let v: UInt8 = show ? 255 : 0
+            let inverted = m.layers.find(id)?.procedural?.inverted ?? false
+            let v: UInt8 = show != inverted ? 255 : 0
             let mask = PixelImage(width: m.width, height: m.height, fill: SIMD4(v, v, v, 255))
-            m.layers.update(id) { n in n.mask = mask }
+            m.layers.update(id) { n in
+                if n.procedural != nil { n.procedural?.corrections = mask }
+                else { n.mask = mask }
+            }
         }
     }
 

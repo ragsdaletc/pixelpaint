@@ -797,7 +797,8 @@ final class NodeLayerManager {
         }
 
         guard ev.evaluate(graph: graph, inputs: inputs, dirty: dirt.dirtyNodes(in: graph), commands: commands) else {
-            failedLayers.insert(id)
+            // An unchanged graph needs no command buffer work and is safe to export.
+            if !NodeGPU.isAvailable { failedLayers.insert(id) }
             return
         }
         failedLayers.remove(id)
