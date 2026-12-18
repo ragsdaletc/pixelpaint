@@ -71,3 +71,43 @@ final class Build12Tests: XCTestCase {
         XCTAssertEqual(out[.baseColor]?.get(i % 16, i / 16), pixel)
     }
 }
+
+extension Build12Tests {
+    func testTextureFillAndParameterHistory() throws {
+        let doc = PaintDocument()
+        doc.addTextureFill()
+        let m = doc.activeMaterialObject
+        let id = try XCTUnwrap(m.activeLayerID)
+        XCTAssertEqual(m.activeLayer?.mask?.get(0, 0).x, 255)
+        doc.setFillConstant(SIMD4(repeating: 0.25), channel: .roughness, layer: id)
+        let source = PixelImage(width: 2, height: 1)
+        source.set(0, 0, SIMD4(repeating: 255))
+        doc.assignSource(source, channel: .baseColor, layer: id)
+        doc.undo.clear()
+        doc.undo.byteBudget = 1
+        var t = TextureMapping()
+        t.offsetU = 0.5
+        doc.setMapping(t, layer: id)
+        t.offsetU = 0.25
+        doc.setMapping(t, layer: id)
+        doc.performUndo()
+        XCTAssertEqual(m.activeLayer?.mapping.offsetU, 0.5)
+        XCTAssertEqual(m.activeLayer?.images[.baseColor]?.get(0, 0).x, 0)
+        doc.performUndo()
+        XCTAssertEqual(m.activeLayer?.images[.baseColor]?.get(0, 0).x, 255)
+        doc.performRedo()
+        XCTAssertEqual(m.activeLayer?.mapping.offsetU, 0.5)
+        XCTAssertEqual(m.activeLayer?.images[.roughness]?.get(0, 0).x, 64)
+    }
+
+    func testPackedGLB() throws {
+        let channels = Dictionary(uniqueKeysWithValues: Channel.allCases.map { ($0, [UInt8](repeating: 255, count: 4)) })
+        let maps = MaterialMaps(width: 1, height: 1, channels: channels, normal: [128, 128, 255, 255])
+        let images = Exporter.pack(maps, preset: .gltf, prefix: "Test")
+        let pngs = try images.map { try XCTUnwrap(Exporter.png($0)) }
+        let mat = GLBWriter.MaterialImages(name: "Test", baseColor: pngs[0], orm: pngs[1],
+            normal: pngs[2], emissive: pngs[3], alphaMask: false, emissiveStrength: 1)
+        let data = try GLBWriter.write(mesh: .sampleCube(), materials: [mat])
+        XCTAssertEqual(Array(data.prefix(4)), Array("glTF".utf8))
+    }
+}

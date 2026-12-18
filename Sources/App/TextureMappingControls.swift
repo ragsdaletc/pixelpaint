@@ -51,7 +51,7 @@ struct TextureMappingControls: View {
                     }
                     .buttonStyle(.bordered)
                 }
-                if layer.requiresFlatten {
+                if layer.requiresFlatten && channel == nil {
                     Text("Paint on a mask or flatten to edit pixels directly. Flattening keeps the current look and clears mapping settings.")
                         .font(.caption).foregroundStyle(.secondary)
                     Button("Flatten mapping") { doc.setMapping(layer.mapping, layer: layer.id, flatten: true) }
@@ -86,7 +86,7 @@ struct TextureMappingControls: View {
                     doc.previewMapping(draft, layer: layer.id, channel: channel)
                 }), range: range, clamp: true, onEnd: {
                     doc.endMappingPreview(layer: layer.id, commit: true)
-                }).frame(width: 88)
+                }).frame(width: 120)
             }.font(.caption)
             Slider(value: Binding(get: { value.wrappedValue }, set: { next in
                 value.wrappedValue = next

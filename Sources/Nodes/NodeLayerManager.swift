@@ -431,6 +431,7 @@ final class NodeLayerManager {
     /// (a project opens showing its saved results).
     func reset() {
         epoch += 1
+        failedLayers.removeAll()
         schedule.reset()
         evaluators = [:]
         busy = [:]

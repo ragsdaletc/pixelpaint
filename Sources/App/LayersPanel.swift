@@ -65,60 +65,64 @@ struct LayersPanel: View {
                     }
                 }
             } else {
-            let lifted = lift.map { LayerDrop.excluded(rows: Self.dropRows(rows), dragged: $0.id) }
-            let boundary = slotBoundary(rows)
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
-                        swipeRow(row, m, channel)
-                            .opacity(lifted?.contains(i) == true ? 0.3 : 1)
-                            .overlay { groupHighlight(row.id) }
-                            .offset(y: boundary.map { i >= $0.index ? Self.slotGap : 0 } ?? 0)
-                            .animation(.easeOut(duration: 0.18), value: lift?.slot)
+                let lifted = lift.map { LayerDrop.excluded(rows: Self.dropRows(rows), dragged: $0.id) }
+                let boundary = slotBoundary(rows)
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
+                            swipeRow(row, m, channel)
+                                .opacity(lifted?.contains(i) == true ? 0.3 : 1)
+                                .overlay { groupHighlight(row.id) }
+                                .offset(y: boundary.map { i >= $0.index ? Self.slotGap : 0 } ?? 0)
+                                .animation(.easeOut(duration: 0.18), value: lift?.slot)
+                        }
+                        if rows.isEmpty {
+                            Text("No layers. Tap + to add one.")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .padding()
+                        }
                     }
-                    if rows.isEmpty {
-                        Text("No layers. Tap + to add one.")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .padding()
-                    }
+                    .overlay(alignment: .topLeading) { slotIndicator(boundary) }
+                    .background(
+                        LayerLiftHost(panelFrame: panelFrame,
+                                      canLift: { liftableRow($0) != nil },
+                                      onLift: { beginLift($0) },
+                                      onMove: { updateLift($0) },
+                                      onDrop: { endLift($0) },
+                                      onCancel: { cancelLift() })
+                    )
                 }
-                .overlay(alignment: .topLeading) { slotIndicator(boundary) }
-                .background(
-                    LayerLiftHost(panelFrame: panelFrame,
-                                  canLift: { liftableRow($0) != nil },
-                                  onLift: { beginLift($0) },
-                                  onMove: { updateLift($0) },
-                                  onDrop: { endLift($0) },
-                                  onCancel: { cancelLift() })
-                )
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .overlay(alignment: .top) { liftedRow(rows, m, channel) }
+                .scrollBounceBehavior(.basedOnSize)
+                .overlay(alignment: .top) { liftedRow(rows, m, channel) }
 
-            BaseRow(doc: doc, channel: channel, selected: m.baseSelected)
+                BaseRow(doc: doc, channel: channel, selected: m.baseSelected)
 
-            Divider()
-            HStack(spacing: 22) {
-                Button { doc.addLayer() } label: { Image(systemName: "plus") }
-                Button { doc.addGroup() } label: { Image(systemName: "folder.badge.plus") }
-                Menu {
-                    Button("Fill layer (current brush)", systemImage: "drop.halffull") { doc.addFillLayer() }
-                    Button("Hue / saturation", systemImage: "paintpalette") { doc.addAdjustment(.hueSaturation) }
-                    Button("Levels", systemImage: "chart.bar") { doc.addAdjustment(.levels) }
-                    Button("Node layer\u{2026}", systemImage: "point.3.connected.trianglepath.dotted") {
-                        pickingNodePreset = true
+                Divider()
+                HStack(spacing: 22) {
+                    Button { doc.addLayer() } label: { Image(systemName: "plus") }
+                    Button { doc.addGroup() } label: { Image(systemName: "folder.badge.plus") }
+                    Menu {
+                        Button("Texture fill layer", systemImage: "photo") {
+                            doc.addTextureFill()
+                            properties = true
+                        }
+                        Button("Fill layer (current brush)", systemImage: "drop.halffull") { doc.addFillLayer() }
+                        Button("Hue / saturation", systemImage: "paintpalette") { doc.addAdjustment(.hueSaturation) }
+                        Button("Levels", systemImage: "chart.bar") { doc.addAdjustment(.levels) }
+                        Button("Node layer\u{2026}", systemImage: "point.3.connected.trianglepath.dotted") {
+                            pickingNodePreset = true
+                        }
+                    } label: {
+                        Image(systemName: "square.stack.3d.down.right")
                     }
-                } label: {
-                    Image(systemName: "square.stack.3d.down.right")
+                    Button { doc.duplicateActive() } label: { Image(systemName: "plus.square.on.square") }
+                        .disabled(m.activeLayer == nil || m.baseSelected)
+                    Button(role: .destructive) { doc.deleteActive() } label: { Image(systemName: "trash") }
+                        .disabled(m.activeLayer == nil || m.baseSelected
+                                  || m.activeLayerID.map { m.layers.isLocked($0) } == true)
                 }
-                Button { doc.duplicateActive() } label: { Image(systemName: "plus.square.on.square") }
-                    .disabled(m.activeLayer == nil || m.baseSelected)
-                Button(role: .destructive) { doc.deleteActive() } label: { Image(systemName: "trash") }
-                    .disabled(m.activeLayer == nil || m.baseSelected
-                              || m.activeLayerID.map { m.layers.isLocked($0) } == true)
-            }
-            .padding(.vertical, 10)
+                .padding(.vertical, 10)
 
             }
         }
@@ -683,9 +687,6 @@ private struct FillLayerSettings: View {
         VStack(alignment: .leading, spacing: 10) {
             Divider()
             Text("Fill material").font(.subheadline)
-            Text(Channel.allCases.filter { fill.channels.contains($0) && doc.activeMaterialObject.activeLayer?.sources[$0] == nil }.map(\.label).joined(separator: ", "))
-                .font(.caption)
-                .foregroundStyle(.secondary)
             Button("Use the current brush material", systemImage: "paintbrush") { doc.setFillFromBrush() }
             Text("White reveals this material. Black hides it.")
                 .font(.caption)

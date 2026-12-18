@@ -592,14 +592,14 @@ final class PaintDocument: ObservableObject {
         // The node workspace has its own history; its session becomes one step on close.
         if editingNodeLayer != nil { return }
         endExposedParamDrag()
-        if undo.undo(materials) { afterUndoRedo() }
+        if undo.undo(self) { afterUndoRedo() }
         refreshUndoState()
     }
 
     func performRedo() {
         if editingNodeLayer != nil { return }
         endExposedParamDrag()
-        if undo.redo(materials) { afterUndoRedo() }
+        if undo.redo(self) { afterUndoRedo() }
         refreshUndoState()
     }
 

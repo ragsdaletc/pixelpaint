@@ -284,40 +284,40 @@ enum Exporter {
         let mesh = doc.mesh
         DispatchQueue.global(qos: .userInitiated).async {
             do {
-            func encode(_ image: Image, scale: Int = 1) throws -> Data {
-                guard let bytes = png(upscale(image, scale)) else {
-                    throw Failure(message: "Could not encode \(image.name). Export cancelled.")
+                func encode(_ image: Image, scale: Int = 1) throws -> Data {
+                    guard let bytes = png(upscale(image, scale)) else {
+                        throw Failure(message: "Could not encode \(image.name). Export cancelled.")
+                    }
+                    return bytes
                 }
-                return bytes
-            }
-            var files: [String: FileWrapper] = [:]
-            var glbMaterials: [GLBWriter.MaterialImages] = []
-            for entry in mapsList {
-                for img in pack(entry.maps, preset: options.preset, prefix: entry.name) {
-                    let fw = FileWrapper(regularFileWithContents: try encode(img, scale: options.scale))
-                    fw.preferredFilename = img.name
-                    files[img.name] = fw
+                var files: [String: FileWrapper] = [:]
+                var glbMaterials: [GLBWriter.MaterialImages] = []
+                for entry in mapsList {
+                    for img in pack(entry.maps, preset: options.preset, prefix: entry.name) {
+                        let fw = FileWrapper(regularFileWithContents: try encode(img, scale: options.scale))
+                        fw.preferredFilename = img.name
+                        files[img.name] = fw
+                    }
+                    if options.includeGLB {
+                        let g = pack(entry.maps, preset: .gltf, prefix: entry.name)
+                        glbMaterials.append(GLBWriter.MaterialImages(
+                            name: entry.name,
+                            baseColor: try encode(g[0]), orm: try encode(g[1]), normal: try encode(g[2]),
+                            emissive: entry.maps.channels[.emissive]!.enumerated()
+                                .contains { $0.offset % 4 != 3 && $0.element > 0 } ? try encode(g[3]) : nil,
+                            alphaMask: g[0].hasAlpha,
+                            emissiveStrength: entry.emissiveStrength))
+                    }
                 }
                 if options.includeGLB {
-                    let g = pack(entry.maps, preset: .gltf, prefix: entry.name)
-                    glbMaterials.append(GLBWriter.MaterialImages(
-                        name: entry.name,
-                        baseColor: try encode(g[0]), orm: try encode(g[1]), normal: try encode(g[2]),
-                        emissive: entry.maps.channels[.emissive]!.enumerated()
-                            .contains { $0.offset % 4 != 3 && $0.element > 0 } ? try encode(g[3]) : nil,
-                        alphaMask: g[0].hasAlpha,
-                        emissiveStrength: entry.emissiveStrength))
+                    let glb = try GLBWriter.write(mesh: mesh, materials: glbMaterials)
+                    let fw = FileWrapper(regularFileWithContents: glb)
+                    fw.preferredFilename = "\(model).glb"
+                    files["\(model).glb"] = fw
                 }
-            }
-            if options.includeGLB {
-                let glb = GLBWriter.write(mesh: mesh, materials: glbMaterials)
-                let fw = FileWrapper(regularFileWithContents: glb)
-                fw.preferredFilename = "\(model).glb"
-                files["\(model).glb"] = fw
-            }
-            let folder = FileWrapper(directoryWithFileWrappers: files)
-            folder.preferredFilename = "\(model) textures"
-            DispatchQueue.main.async { completion(.success(folder)) }
+                let folder = FileWrapper(directoryWithFileWrappers: files)
+                folder.preferredFilename = "\(model) textures"
+                DispatchQueue.main.async { completion(.success(folder)) }
             } catch {
                 DispatchQueue.main.async { completion(.failure(error)) }
             }

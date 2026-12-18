@@ -110,7 +110,8 @@ extension PaintDocument {
                 }
                 guard refreshSources(&next, channel: channel) else { return }
             }
-            editLayers { m in m.layers.update(id) { $0 = next } }
+            if !flatten { undo.pushMapping(material: activeMaterial, layer: layer, channel: channel) }
+            editLayers(undoable: flatten) { m in m.layers.update(id) { $0 = next } }
             return
         }
         let source = layer.mappingSource ?? layer.images

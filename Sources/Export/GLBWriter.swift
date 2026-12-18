@@ -14,7 +14,7 @@ enum GLBWriter {
         var emissiveStrength: Float
     }
 
-    static func write(mesh: MeshData, materials: [MaterialImages]) -> Data {
+    static func write(mesh: MeshData, materials: [MaterialImages]) throws -> Data {
         var bin = Data()
         var bufferViews: [[String: Any]] = []
         var accessors: [[String: Any]] = []
@@ -118,7 +118,7 @@ enum GLBWriter {
             root["extensionsUsed"] = ["KHR_materials_emissive_strength"]
         }
 
-        var json = (try? JSONSerialization.data(withJSONObject: root, options: [.sortedKeys])) ?? Data("{}".utf8)
+        var json = try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys])
         while json.count % 4 != 0 { json.append(0x20) }
 
         var out = Data()

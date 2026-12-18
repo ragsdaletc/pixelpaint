@@ -21,6 +21,8 @@ struct LayerSnapshot {
 enum UndoRecord {
     case pixels([TileKey: TileData])
     case structure(LayerSnapshot)
+    // Sources stay immutable until a structural edit. Regenerate only the affected maps.
+    case mapping(Int, UUID, Channel?, TextureMapping?)
 }
 
 /// Undo for strokes (saved 32x32 tiles of the images they touched) and for layer
@@ -52,6 +54,7 @@ final class UndoStack {
                 case .pixels(let tiles):
                     for tile in tiles.values { bytes += tile.bytes.count; count(tile.image) }
                 case .structure(let snap): visit(snap.layers)
+                case .mapping: break
                 }
                 if bytes > byteBudget {
                     records.removeFirst(min(i + 1, records.count - minimum))
@@ -59,8 +62,8 @@ final class UndoStack {
                 }
             }
         }
-        keep(undoRecords, minimum: undoRecords.isEmpty ? 0 : 1)
-        keep(redoRecords, minimum: redoRecords.isEmpty ? 0 : 1)
+        if !undoRecords.isEmpty { keep(&undoRecords, minimum: 1) }
+        if !redoRecords.isEmpty { keep(&redoRecords, minimum: 1) }
     }
 
     private var undoRecords: [UndoRecord] = []
@@ -100,6 +103,11 @@ final class UndoStack {
         append(.structure(snapshot))
     }
 
+    func pushMapping(material: Int, layer: LayerNode, channel: Channel?) {
+        let value: TextureMapping? = channel == nil ? layer.mapping : channel.flatMap { layer.overrides[$0] }
+        append(.mapping(material, layer.id, channel, value))
+    }
+
     private func append(_ record: UndoRecord) {
         undoRecords.append(record)
         if undoRecords.count > Self.maxSteps { undoRecords.removeFirst() }
@@ -109,16 +117,16 @@ final class UndoStack {
 
     // MARK: Undo / redo
 
-    func undo(_ materials: [PaintMaterial]) -> Bool {
+    func undo(_ doc: PaintDocument) -> Bool {
         guard let record = undoRecords.popLast() else { return false }
-        redoRecords.append(apply(record, materials))
+        redoRecords.append(apply(record, doc))
         trim()
         return true
     }
 
-    func redo(_ materials: [PaintMaterial]) -> Bool {
+    func redo(_ doc: PaintDocument) -> Bool {
         guard let record = redoRecords.popLast() else { return false }
-        undoRecords.append(apply(record, materials))
+        undoRecords.append(apply(record, doc))
         trim()
         return true
     }
@@ -131,8 +139,22 @@ final class UndoStack {
     }
 
     /// Restores a record and returns its opposite (for the other stack).
-    private func apply(_ record: UndoRecord, _ materials: [PaintMaterial]) -> UndoRecord {
+    private func apply(_ record: UndoRecord, _ doc: PaintDocument) -> UndoRecord {
+        let materials = doc.materials
         switch record {
+        case .mapping(let index, let id, let channel, let value):
+            guard materials.indices.contains(index), var layer = materials[index].layers.find(id) else { return record }
+            let old: TextureMapping?
+            if let channel {
+                old = layer.overrides[channel]
+                layer.overrides[channel] = value
+            } else {
+                old = layer.mapping
+                layer.mapping = value ?? TextureMapping()
+            }
+            guard doc.refreshSources(&layer, channel: channel, material: index) else { return record }
+            materials[index].layers.update(id) { $0 = layer }
+            return .mapping(index, id, channel, old)
         case .pixels(let tiles):
             var opposite: [TileKey: TileData] = [:]
             for (key, data) in tiles {

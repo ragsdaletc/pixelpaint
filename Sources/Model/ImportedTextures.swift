@@ -37,10 +37,10 @@ enum ImportedTextures {
 
         if let t = decoded[.baseColor] {
             let factor = f.hasValues ? srgb(SIMD3(f.baseColor.x, f.baseColor.y, f.baseColor.z)) : SIMD3(repeating: 1)
-            let color = PixelImage(width: w, height: h)
-            let opacity = PixelImage(width: w, height: h)
+            let color = PixelImage(width: t.width, height: t.height)
+            let opacity = PixelImage(width: t.width, height: t.height)
             var anyAlpha = false
-            resample(t, w, h) { x, y, p in
+            resample(t, t.width, t.height) { x, y, p in
                 color.set(x, y, SIMD4(scale(p.x, factor.x), scale(p.y, factor.y), scale(p.z, factor.z), 255))
                 let a = scale(p.w, f.hasValues ? f.baseColor.w : 1)
                 if a < 255 { anyAlpha = true }
@@ -50,9 +50,9 @@ enum ImportedTextures {
             if anyAlpha { images[.opacity] = opacity }
         }
         if let t = decoded[.metallicRoughness] {
-            let rough = PixelImage(width: w, height: h)
-            let metal = PixelImage(width: w, height: h)
-            resample(t, w, h) { x, y, p in
+            let rough = PixelImage(width: t.width, height: t.height)
+            let metal = PixelImage(width: t.width, height: t.height)
+            resample(t, t.width, t.height) { x, y, p in
                 let r = scale(p.y, f.hasValues ? f.roughness : 1)
                 let mt = scale(p.z, f.hasValues ? f.metallic : 1)
                 rough.set(x, y, SIMD4(r, r, r, 255))
@@ -62,16 +62,16 @@ enum ImportedTextures {
             images[.metallic] = metal
         }
         if let t = decoded[.occlusion] {
-            let ao = PixelImage(width: w, height: h)
-            resample(t, w, h) { x, y, p in ao.set(x, y, SIMD4(p.x, p.x, p.x, 255)) }
+            let ao = PixelImage(width: t.width, height: t.height)
+            resample(t, t.width, t.height) { x, y, p in ao.set(x, y, SIMD4(p.x, p.x, p.x, 255)) }
             images[.ao] = ao
         }
         if let t = decoded[.emissive] {
             // A zero factor with a texture would hide it; treat that as "use the texture as is".
             let ef = f.emissive
             let factor = (f.hasValues && simd_reduce_max(ef) > 0) ? srgb(simd_min(ef, SIMD3(repeating: 1))) : SIMD3(repeating: 1)
-            let em = PixelImage(width: w, height: h)
-            resample(t, w, h) { x, y, p in
+            let em = PixelImage(width: t.width, height: t.height)
+            resample(t, t.width, t.height) { x, y, p in
                 em.set(x, y, SIMD4(scale(p.x, factor.x), scale(p.y, factor.y), scale(p.z, factor.z), 255))
             }
             images[.emissive] = em
@@ -79,7 +79,11 @@ enum ImportedTextures {
 
         if !images.isEmpty {
             var node = LayerNode.paint(name: "Imported textures", width: w, height: h)
-            node.images = images
+            node.sources = images
+            node.images = images.mapValues { source in
+                if source.width == w && source.height == h { return source }
+                return source.resizedNearest(width: w, height: h)
+            }
             m.layers.append(node) // below the empty Layer 1, which stays active
         }
         return Result(material: m, skippedNormal: decoded[.normal] != nil)
