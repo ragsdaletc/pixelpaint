@@ -667,11 +667,7 @@ private struct LayerSettings: View {
             if layer.canMapTexture {
                 TextureMappingControls(doc: doc, layer: layer).id(layer.id)
             }
-            ChannelChips(doc: doc, layer: layer)
-            Text(layer.isAdjustment ? "Tap a channel to choose what this adjusts."
-                                    : "Tap a channel to use it; press and hold to set its blend.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            ChannelProperties(doc: doc, layer: layer)
 
             if let fill = layer.fillMaterial {
                 FillLayerSettings(doc: doc, fill: fill)
