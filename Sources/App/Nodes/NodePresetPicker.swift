@@ -1,21 +1,14 @@
 import Foundation
 import SwiftUI
 
-/// "Node layer…": pick what the new node layer starts from. Empty first, then the built-in
-/// starters, then the user's presets (long-press one to delete it; built-ins can't be).
 struct NodePresetPicker: View {
-    /// Called with the chosen preset (nil = an empty graph); the sheet then closes.
-    var maskOnly = false
-    let onPick: (NodePreset?) -> Void
+    let onPick: (NodePreset) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var presets: [NodePreset] = []
 
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    row("Empty", systemImage: "square.dashed", subtitle: maskOnly ? "Connect a value to Output → Mask" : "Just an Output node") { pick(nil) }
-                }
                 Section("Starters") {
                     ForEach(presets.filter { $0.builtIn }) { p in
                         row(p.name, systemImage: "sparkles", subtitle: nil) { pick(p) }
@@ -37,7 +30,7 @@ struct NodePresetPicker: View {
                 }
             }
             .scrollBounceBehavior(.basedOnSize)
-            .navigationTitle(maskOnly ? "Procedural mask" : "Graph presets")
+            .navigationTitle("Graph presets")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -46,7 +39,7 @@ struct NodePresetPicker: View {
             }
         }
         .onAppear {
-            presets = NodePresetStore.load().filter { !maskOnly || $0.graph.hasMaskOutput }
+            presets = NodePresetStore.load()
         }
     }
 
@@ -70,7 +63,7 @@ struct NodePresetPicker: View {
         }
     }
 
-    private func pick(_ p: NodePreset?) {
+    private func pick(_ p: NodePreset) {
         onPick(p)
         dismiss()
     }

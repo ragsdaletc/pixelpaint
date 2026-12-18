@@ -118,3 +118,30 @@ extension PaintGraphTests {
         XCTAssertFalse(NodeDependencies.readable(for: bottom.id, in: [reader, top, bottom]).contains(top.id))
     }
 }
+
+extension PaintGraphTests {
+    func testUpgradeKeepsGeneratorAndPaintIndependent() throws {
+        var g = NodeGraph.empty()
+        let noise = g.add(.noise, at: .zero)
+        let output = try XCTUnwrap(g.outputNode?.id)
+        try g.connect(NodeLink(from: noise, fromSocket: "Value", to: output, toSocket: "Color"))
+        var layer = LayerNode.nodeLayer(name: "Stone", graph: g, width: 2, height: 2)
+        let original = try XCTUnwrap(layer.images[.baseColor])
+        layer.upgradeGraphs(width: 2, height: 2, preserving: [layer.id])
+        XCTAssertTrue(layer.isNodeLayer)
+        layer.upgradeGraphs(width: 2, height: 2, preserving: [])
+        XCTAssertTrue(layer.displayImages[.baseColor] === original)
+        XCTAssertFalse(layer.images[.baseColor] === original)
+        let upgraded = try XCTUnwrap(layer.nodeGraph)
+        XCTAssertEqual(upgraded.link(into: output, socket: "Color")?.from, noise)
+        XCTAssertEqual(upgraded.link(into: output, socket: "Height")?.from, upgraded.paintID)
+        layer.upgradeGraphs(width: 2, height: 2, preserving: [])
+        XCTAssertEqual(layer.nodeGraph, upgraded)
+    }
+
+    func testNewLayerHasGraphBeforeOpeningEditor() {
+        let doc = PaintDocument()
+        doc.addLayer()
+        XCTAssertEqual(doc.activeMaterialObject.activeLayer?.nodeGraph?.nodes.filter { $0.kind == .paint }.count, 1)
+    }
+}

@@ -44,6 +44,8 @@ extension PaintDocument {
         if source.width != m.width || source.height != m.height {
             root = root.resized(width: m.width, height: m.height)
         }
+        let protected = LayerNode.rawGraphInputs(in: [root])
+        root.upgradeGraphs(width: m.width, height: m.height, preserving: protected)
         var ids: [UUID: UUID] = [:]
         func allocate(_ layer: inout LayerNode) {
             let fresh = UUID()
