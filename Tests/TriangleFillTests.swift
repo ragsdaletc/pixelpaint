@@ -102,3 +102,14 @@ final class TriangleFillTests: XCTestCase {
         XCTAssertNil(TriangleFill.triangle(in: mesh, material: 2, uv: SIMD2(0.2, 0.1), position: .zero))
     }
 }
+
+extension TriangleFillTests {
+    func testUVOnlyPickingSkipsEmptySpaceAndRespectsMaterial() {
+        let mesh = makeMesh()
+        XCTAssertEqual(TriangleFill.triangle(in: mesh, material: 0, uv: SIMD2(0.2, 0.8)), 1)
+        XCTAssertEqual(TriangleFill.triangle(in: mesh, material: 1, uv: SIMD2(0.8, 0.2)), 3)
+        XCTAssertNil(TriangleFill.triangle(in: mesh, material: 1, uv: SIMD2(0.2, 0.8)))
+        XCTAssertNil(TriangleFill.triangle(in: mesh, material: 0, uv: SIMD2(-0.1, 0.2)))
+        XCTAssertEqual(TriangleFill.triangle(in: mesh, material: 0, uv: SIMD2(0.5, 0.5), preferring: 1), 1)
+    }
+}

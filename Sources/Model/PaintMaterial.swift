@@ -29,6 +29,7 @@ final class PaintMaterial {
             }
         }
     }
+    var mappingPreview: MappingPreview?
     var maskView = false
     var editingMask = false { didSet { if !editingMask { maskView = false } } }
 

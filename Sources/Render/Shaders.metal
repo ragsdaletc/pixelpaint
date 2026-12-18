@@ -236,7 +236,9 @@ vertex FSOut fullscreen_vertex(uint vid [[vertex_id]]) {
 
 struct BlendParams {
     float4 a; // opacity, blend mode, source premultiplied, has mask
-    float4 b; // is color channel, has outer (passthrough group) mask, -, -
+    float4 b; // is color channel, has outer mask, preview mode, wrap
+    float4 transform; // tiling, offset
+    float4 rotation; // cosine, sine
 };
 
 // Blends one layer onto the target, reading the target's current value directly
@@ -247,8 +249,24 @@ fragment float4 layer_blend_fragment(FSOut in [[stage_in]],
                                      texture2d<float> layer [[texture(0)]],
                                      texture2d<float> mask [[texture(1)]],
                                      texture2d<float> outerMask [[texture(2)]],
+                                     texture2d<float> coords [[texture(3)]],
                                      constant BlendParams& p [[buffer(0)]]) {
-    float4 s = layer.sample(pixelSampler, in.uv);
+    float2 uv = in.uv;
+    if (p.b.z > 0.5) {
+        float2 pos = uv - 0.5;
+        if (p.b.z > 1.5) {
+            pos = coords.sample(pixelSampler, uv).xy;
+            if (pos.x > 2.0) return dst;
+        }
+        float2 v = pos - p.transform.zw;
+        uv = float2(dot(v, p.rotation.xy), dot(v, float2(-p.rotation.y, p.rotation.x)))
+             * p.transform.xy + 0.5;
+        // TextureMapping.Wrap: repeat, mirror, clamp (sampler), clip.
+        if (p.b.w < 0.5) uv = fract(uv);
+        else if (p.b.w < 1.5) uv = 1.0 - abs(2.0 * fract(uv * 0.5) - 1.0);
+        else if (p.b.w > 2.5 && (any(uv < 0.0) || any(uv > 1.0))) return dst;
+    }
+    float4 s = layer.sample(pixelSampler, uv);
     float sa = s.a;
     float3 cs = s.rgb;
     if (p.a.z > 0.5) { cs = sa > 0.0 ? s.rgb / sa : float3(0.0); }
