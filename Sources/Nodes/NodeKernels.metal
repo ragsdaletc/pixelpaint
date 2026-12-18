@@ -66,6 +66,10 @@ kernel void node_everythingBelow(NODE_ARGS) { LAYER_KERNEL_BODY }
 kernel void node_unpremultiply(NODE_ARGS) {
     NODE_GUARD
     float4 c = nodeIn(in0, gid);
+    if (p.info.w != 0) {
+        nodeWrite(out0, gid, float4(c.rgb + (1.0 - c.a) * p.f[0].rgb, 1.0));
+        return;
+    }
     float3 rgb = c.a > 0.0 ? c.rgb / c.a : float3(0.0);
     nodeWrite(out0, gid, float4(clamp(rgb, 0.0, 1.0), c.a));
 }

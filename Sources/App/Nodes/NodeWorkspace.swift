@@ -742,7 +742,7 @@ final class NodeWorkspaceModel: ObservableObject {
             }
         case .wire(let source):
             let target = NodeGeometry.socket(at: transform.toGraph(p), in: graph, scale: transform.scale)
-            if target == nil, NodeGeometry.node(at: transform.toGraph(p), in: graph) == nil,
+            if target == nil, graph == root.subgraph(at: path), NodeGeometry.node(at: transform.toGraph(p), in: graph) == nil,
                let type = NodeGeometry.socketType(source, in: graph) {
                 openWheel(screen: p, graph: transform.toGraph(p), wire: WireDrop(source: source, type: type))
                 return

@@ -341,6 +341,7 @@ final class NodeLayerManager {
     }
 
     private struct Seen {
+        var fill: [Channel: SIMD4<Float>]
         var stamps: [UUID: NodeSchedule.LayerStamp]
         var graphs: [UUID: NodeSchedule.GraphStamp]
         var reads: [UUID: Set<UUID>]
@@ -724,6 +725,11 @@ final class NodeLayerManager {
                 reads[id] = NodeDependencies.directReads(of: id, in: tree)
             }
             if let old = seen[i] {
+                if old.fill != m.fill {
+                    for id in nodeLayers where tree.find(id)?.nodeGraph?.flattenedNodes().contains(where: { $0.kind == .everythingBelow }) == true {
+                        schedule.mark(material: i, layer: id, NodeSchedule.Dirt(inputs: true))
+                    }
+                }
                 let changed = NodeSchedule.changedLayers(from: old.stamps, to: stamps)
                 schedule.sourcesChanged(material: i, layers: changed, in: tree)
                 var toggled = Set<UUID>()
@@ -746,7 +752,7 @@ final class NodeLayerManager {
                     if !snaps.isEmpty { schedule.markGraphChanged(material: i, layer: id, nodes: snaps) }
                 }
             }
-            seen[i] = Seen(stamps: stamps, graphs: graphs, reads: reads, visible: visible)
+            seen[i] = Seen(fill: m.fill, stamps: stamps, graphs: graphs, reads: reads, visible: visible)
         }
         for i in Array(seen.keys) where i >= doc.materials.count { seen[i] = nil }
         prune(keeping: everyID)
@@ -1030,22 +1036,29 @@ final class NodeLayerManager {
     }
 
     /// The layers beneath the node layer within its parent, composited, per channel.
-    private func belowTextures(_ id: UUID, _ m: PaintMaterial, gpu: NodeGPU,
+    func belowTextures(_ id: UUID, _ m: PaintMaterial, gpu: NodeGPU,
                                commands: MTLCommandBuffer) -> [Channel: MTLTexture] {
         guard let loc = m.layers.location(of: id) else { return [:] }
         let below = Array(m.layers.siblings(parent: loc.parent).dropFirst(loc.index + 1))
         var out: [Channel: MTLTexture] = [:]
-        for ch in Channel.allCases where below.usesChannel(ch) {
+        for ch in Channel.allCases {
+            // Match PaintMaterial.displayValue, including channels with no paint.
+            var base = m.fillValue(ch)
+            base.w = 1
+            guard below.usesChannel(ch) else {
+                out[ch] = gpu.constant(base)
+                continue
+            }
             let pre = Compositor.shared.composeBelow(id, in: m, channel: ch, commands: commands)
             let key = StraightKey(layer: id, channel: ch, below: true)
-            if let t = straighten(pre, key: key, gpu: gpu, commands: commands) { out[ch] = t }
+            if let t = straighten(pre, key: key, gpu: gpu, commands: commands, base: base) { out[ch] = t }
         }
         return out
     }
 
     /// Premultiplied composite -> straight alpha (what the layer kernels read).
     private func straighten(_ src: MTLTexture, key: StraightKey, gpu: NodeGPU,
-                            commands: MTLCommandBuffer) -> MTLTexture? {
+                            commands: MTLCommandBuffer, base: SIMD4<Float>? = nil) -> MTLTexture? {
         guard let pipe = gpu.pipeline(named: "node_unpremultiply"), let zero = gpu.constant(.zero),
               let scalar = gpu.constant(NodeGPU.defaultScalar) else { return nil }
         if dummyOut == nil { dummyOut = gpu.makeTexture(width: 1, height: 1, format: .rgba16Float) }
@@ -1057,7 +1070,8 @@ final class NodeLayerManager {
         }
         guard let dst, let dummy = dummyOut, let enc = commands.makeComputeCommandEncoder() else { return nil }
         var p = NodeParams()
-        p.info = SIMD4<UInt32>(UInt32(src.width), UInt32(src.height), 1, 0)
+        p.info = SIMD4<UInt32>(UInt32(src.width), UInt32(src.height), 1, base == nil ? 0 : 1)
+        if let base { p.f[0] = base }
         let textures: [MTLTexture] = [src, zero, zero, zero, dst, dummy, zero, zero, scalar]
         enc.setComputePipelineState(pipe)
         for (k, t) in textures.enumerated() { enc.setTexture(t, index: k) }
