@@ -70,7 +70,7 @@ extension LayerNode {
     var resolvedMask: PixelImage? {
         if hasPaintSource, let graph = nodeGraph {
             guard graph.hasMaskOutput else { return nil }
-            return graph.processingGraph.hasMaskOutput ? processedMask : mask
+            return graph.directPaintMask ? mask : processedMask
         }
         guard let procedural, let mask else { return mask }
         return procedural.resolve(base: mask)

@@ -499,6 +499,17 @@ final class NodeEvaluator {
 
     private func encodeOutputPack(_ node: GraphNode, graph: NodeGraph, inputs: NodeInputs, gpu: NodeGPU,
                                   commands: MTLCommandBuffer) {
+        // The compositor reads passthrough paint directly. Release any old filter
+        // targets when the final processed wire is removed in the editor.
+        if graph.paintID != nil && !graph.links.contains(where: { $0.to == node.id }) {
+            channelTextures = []
+            channelBuffers = []
+            allocatedChannels = []
+            coverageBuffer = nil
+            coverageTexture = nil
+            packedChannels = []
+            return
+        }
         guard let pipe = gpu.pipeline(named: "node_output_pack"), ensurePackTargets(gpu, node: node, graph: graph),
               let coverage = coverageTexture, let coverageBuffer,
               let maps = mapTextures(inputs, gpu: gpu) else { return }
@@ -587,9 +598,9 @@ final class NodeEvaluator {
 
     private func readBytes() -> ([Channel: [UInt8]], [UInt8]) {
         let n = width * height
-        let empty = [UInt8](repeating: 0, count: n)
+        if lastGraph?.paintID != nil && coverageBuffer == nil { return ([:], []) }
         guard lastGraph?.outputNode != nil, let written = packedChannels, let coverageBuffer else {
-            return ([:], empty)
+            return ([:], [UInt8](repeating: 0, count: n))
         }
         var out: [Channel: [UInt8]] = [:]
         for channel in written {

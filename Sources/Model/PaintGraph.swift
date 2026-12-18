@@ -32,12 +32,18 @@ extension NodeGraph {
         links.append(NodeLink(from: id, fromSocket: "Value", to: output.id, toSocket: "Mask"))
     }
 
+    var directPaintMask: Bool {
+        guard let mask = maskID, let output = outputNode,
+              link(into: output.id, socket: "Mask")?.from == mask else { return false }
+        return link(into: mask, socket: "Base") == nil && node(mask)?.params["corrections"] != .bool(true)
+    }
+
     /// Bypass passthrough wires in the evaluator only. The editor retains every wire.
     var processingGraph: NodeGraph {
         var g = self
         guard let output = outputNode?.id, let paint = paintID else { return g }
         let mask = maskID
-        let directMask = mask.map { link(into: $0, socket: "Base") == nil && node($0)?.params["corrections"] != .bool(true) } ?? false
+        let directMask = directPaintMask
         g.links.removeAll { link in
             guard link.to == output else { return false }
             if link.from == paint && link.fromSocket == link.toSocket { return true }
@@ -55,6 +61,16 @@ extension NodeGraph {
 extension LayerNode {
     var adjustsStack: Bool { nodeGraph?.outputNode?.params["preserveAlpha"] == .bool(true) }
     var hasPaintSource: Bool { nodeGraph?.paintID != nil }
+    func displayImage(_ channel: Channel) -> PixelImage? {
+        guard let graph = nodeGraph, let paint = graph.paintID else { return images[channel] }
+        guard let output = graph.outputNode?.id,
+              let name = Self.socketChannels.first(where: { $0.1 == channel })?.0 else { return nil }
+        if let wire = graph.link(into: output, socket: name) {
+            return wire.from == paint && wire.fromSocket == name ? images[channel] : processed[channel]
+        }
+        return graph.links.contains { $0.to == output && $0.toSocket.hasPrefix(name + ".") } ? processed[channel] : nil
+    }
+
     var displayImages: [Channel: PixelImage] {
         guard hasPaintSource, let g = nodeGraph, let paint = g.paintID else { return images }
         guard let output = g.outputNode?.id else { return [:] }
