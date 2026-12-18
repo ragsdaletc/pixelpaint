@@ -254,3 +254,16 @@ final class NodeGeneratorTests: XCTestCase {
         XCTAssertNotNil(NodeKind(rawValue: "gradient"))
     }
 }
+
+extension NodeGeneratorTests {
+    func testHexTileBodyAndCell() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        let params: [String: NodeValue] = ["columns": .int(4), "pairs": .int(2), "gap": .float(0.2)]
+        let body = try roughnessBytes(.hexTiles, params, size: 32)
+        XCTAssertTrue(body.contains(0))
+        XCTAssertTrue(body.contains(255))
+        let cells = try roughnessBytes(.hexTiles, params, size: 32, socket: "Cell")
+        XCTAssertEqual(cells.first, cells[(32 - 1) * 4])
+        XCTAssertGreaterThan(Set(stride(from: 0, to: cells.count, by: 4).map { cells[$0] }).count, 3)
+    }
+}

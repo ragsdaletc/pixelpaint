@@ -230,3 +230,36 @@ kernel void node_image(NODE_ARGS) {
     nodeWrite(out0, gid, c);
     nodeWrite(out1, gid, nodeValueOut(c.a));
 }
+
+// Alpha-weighted samples prevent transparent colors bleeding into opaque edges.
+kernel void node_directionalBlur(NODE_ARGS) {
+    NODE_GUARD
+    int r = clamp(nodeInt(p, 0), 0, 32);
+    float angle = p.f[0].x * (M_PI_F / 180.0);
+    float2 axis = float2(cos(angle), sin(angle));
+    float4 sum = float4(0.0);
+    for (int i = -r; i <= r; ++i) {
+        int2 q = int2(gid) + int2(round(axis * float(i)));
+        float4 c = nodeInAt(in0, adjustWrap(q, nodeSize(p), nodeInt(p, 1) != 0));
+        sum += float4(c.rgb * c.a, c.a);
+    }
+    float3 rgb = sum.a > 1e-6 ? sum.rgb / sum.a : float3(0.0);
+    nodeWrite(out0, gid, float4(rgb, sum.a / float(2 * r + 1)));
+}
+
+// Grayscale dilation (positive) or erosion (negative) with a disk footprint.
+kernel void node_growShrink(NODE_ARGS) {
+    NODE_GUARD
+    int radius = clamp(nodeInt(p, 0), -8, 8);
+    int r = abs(radius);
+    float result = nodeIn(in0, gid).x;
+    for (int y = -r; y <= r; ++y) {
+        for (int x = -r; x <= r; ++x) {
+            if (x*x + y*y > r*r) continue;
+            int2 q = adjustWrap(int2(gid) + int2(x,y), nodeSize(p), nodeInt(p, 1) != 0);
+            float v = nodeInAt(in0, q).x;
+            result = radius < 0 ? min(result, v) : max(result, v);
+        }
+    }
+    nodeWrite(out0, gid, nodeValueOut(result));
+}

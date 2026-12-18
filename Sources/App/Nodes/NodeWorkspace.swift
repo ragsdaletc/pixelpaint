@@ -887,6 +887,11 @@ struct NodeWorkspace: View {
             .toggleStyle(.button)
             Menu {
                 Button("Re-bake model maps", systemImage: "arrow.clockwise") { rebake() }
+                Button("Arrange nodes", systemImage: "rectangle.3.group") {
+                    let arranged = GraphEditing.arranged(model.graph)
+                    if arranged != model.graph { model.apply(arranged, changed: []) }
+                    model.fit(in: canvasSize)
+                }
                 Button("Fit", systemImage: "arrow.up.left.and.arrow.down.right") { model.fit(in: canvasSize) }
                 Button("Delete selection", systemImage: "trash", role: .destructive) {
                     if let s = model.selection { model.delete([s]) }

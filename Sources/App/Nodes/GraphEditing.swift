@@ -829,3 +829,30 @@ enum RampEditing {
         return out
     }
 }
+
+extension GraphEditing {
+    /// Longest upstream path determines the column. Preserve vertical ordering
+    /// within each column and include disconnected work in the current scope.
+    static func arranged(_ source: NodeGraph) -> NodeGraph {
+        var result = source
+        let incoming = Dictionary(grouping: source.links, by: { $0.to })
+        var columns: [UUID: Int] = [:]
+        for id in source.fullEvaluationOrder() {
+            columns[id] = (incoming[id] ?? []).compactMap { columns[$0.from].map { $0 + 1 } }.max() ?? 0
+        }
+        let rows = source.nodes.indices.sorted { a, b in
+            let y = source.nodes[a].position.y, other = source.nodes[b].position.y
+            return y == other ? a < b : y < other
+        }
+        var bottom: [Int: CGFloat] = [:]
+        for index in rows {
+            let node = source.nodes[index]
+            let col = columns[node.id] ?? 0
+            let y = bottom[col] ?? 0
+            let x = CGFloat(col) * (NodeGeometry.width + 84)
+            result.nodes[index].position = SIMD2(Float(x), Float(y))
+            bottom[col] = y + NodeGeometry.size(node).height + 36
+        }
+        return result
+    }
+}

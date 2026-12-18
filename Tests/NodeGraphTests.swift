@@ -88,7 +88,7 @@ final class NodeGraphTests: XCTestCase {
         }
         XCTAssertEqual(NodeKind.output.spec.inputs.map(\.name),
                        ["Color", "Roughness", "Metal", "Opacity", "Height", "Emissive", "AO", "Mask"])
-        XCTAssertEqual(NodeKind.allCases.count, 45)
+        XCTAssertEqual(NodeKind.allCases.count, 48)
     }
 
     func testOptionParamDefaultsAreListed() {
@@ -612,5 +612,26 @@ final class NodeGraphTests: XCTestCase {
         XCTAssertThrowsError(try g.connect(link(noise, "Value", grp.id, "Nope"))) {
             XCTAssertEqual($0 as? NodeGraphError, .unknownSocket)
         }
+    }
+}
+
+extension NodeGraphTests {
+    func testArrangePreservesConnectionsAndDisconnectedNodes() throws {
+        let (g, noise, ramp, _, _) = try noiseRampGraph()
+        let arranged = GraphEditing.arranged(g)
+        XCTAssertEqual(arranged.links, g.links)
+        XCTAssertEqual(arranged.nodes.map { $0.id }, g.nodes.map { $0.id })
+        XCTAssertEqual(GraphEditing.arranged(arranged), arranged)
+        for edge in g.links {
+            let a = try XCTUnwrap(arranged.node(edge.from))
+            let b = try XCTUnwrap(arranged.node(edge.to))
+            XCTAssertLessThan(NodeGeometry.rect(a).maxX, NodeGeometry.rect(b).minX)
+        }
+        for a in arranged.nodes {
+            for b in arranged.nodes where a.id != b.id {
+                XCTAssertFalse(NodeGeometry.rect(a).intersects(NodeGeometry.rect(b)))
+            }
+        }
+        XCTAssertEqual(g.affectedNodes([noise, ramp, UUID()]), g.downstream(of: noise).union(g.downstream(of: ramp)))
     }
 }
