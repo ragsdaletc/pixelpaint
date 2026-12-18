@@ -2,6 +2,19 @@ import Foundation
 import simd
 
 extension PaintDocument {
+    /// A texture-first fill starts visible, with no solid channels contributing.
+    func addTextureFill() {
+        editLayers { m in
+            var fill = BrushMaterial(name: "Texture")
+            fill.channels = []
+            var node = LayerNode.fill(name: "Texture fill", material: fill, width: m.width, height: m.height)
+            node.mask = PixelImage(width: m.width, height: m.height, fill: SIMD4(repeating: 255))
+            m.insertAboveActive(node)
+            m.activeLayerID = node.id
+            m.editingMask = true
+        }
+    }
+
     static func sourceImage(_ decoded: (width: Int, height: Int, bytes: [UInt8]), channel: Channel) -> PixelImage {
         let result = PixelImage(width: decoded.width, height: decoded.height)
         var bytes = decoded.bytes
@@ -17,14 +30,15 @@ extension PaintDocument {
         return result
     }
 
-    func refreshSources(_ layer: inout LayerNode, channel: Channel? = nil, all: Bool = false) -> Bool {
-        let m = activeMaterialObject
+    func refreshSources(_ layer: inout LayerNode, channel: Channel? = nil, all: Bool = false, material: Int? = nil) -> Bool {
+        let index = material ?? activeMaterial
+        let m = materials[index]
         let b = mesh.bounds()
         let size = b.max - b.min
         for (ch, source) in layer.sources {
             if !all && (channel != nil ? channel != ch : layer.overrides[ch] != nil) { continue }
             let settings = layer.overrides[ch] ?? layer.mapping
-            let pm = settings.projection == .uv ? nil : positionMap(for: activeMaterial)
+            let pm = settings.projection == .uv ? nil : positionMap(for: index)
             if let pm, !pm.covered.contains(true) {
                 flash("Model projection requires UV coverage.")
                 return false
@@ -58,5 +72,28 @@ extension PaintDocument {
         node.overrides[channel] = nil
         guard refreshSources(&node, channel: channel) else { return }
         editLayers { m in m.layers.update(id) { $0 = node } }
+    }
+}
+
+extension PaintDocument {
+    func setFillConstant(_ value: SIMD4<Float>?, channel: Channel, layer id: UUID) {
+        guard activeLayerIDForEdit == id, !refusedByLock(id),
+              var fill = activeMaterialObject.activeLayer?.fillMaterial else { return }
+        if let value {
+            fill.channels.insert(channel)
+            fill.setValue(channel, value)
+        } else {
+            fill.channels.remove(channel)
+        }
+        editLayers { m in
+            m.layers.update(id) { node in
+                node.fillMaterial = fill
+                node.sources[channel] = nil
+                node.overrides[channel] = nil
+                if value != nil { node.enabledChannels.insert(channel) }
+                node.images[channel] = value == nil ? nil :
+                    PixelImage(width: m.width, height: m.height, fill: fill.sourceColor(channel))
+            }
+        }
     }
 }
