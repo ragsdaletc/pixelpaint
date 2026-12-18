@@ -659,7 +659,16 @@ private struct LayerSettings: View {
                 Button("Flatten mask") { doc.flattenMask(layer.id) }
             }
             if let graph = layer.nodeGraph {
-                nodeControls(graph)
+                nodeControls(graph, owner: layer)
+            } else if layer.isGroup {
+                ForEach(layer.parameterLayers) { child in
+                    if let graph = child.nodeGraph {
+                        DisclosureGroup(child.name) {
+                            nodeControls(graph, owner: child)
+                                .disabled(doc.activeMaterialObject.layers.isLocked(child.id))
+                        }
+                    }
+                }
             }
             HStack {
                 Text("Opacity")
@@ -706,12 +715,12 @@ private struct LayerSettings: View {
     }
 
     /// "Edit nodes" and the exposed parameters, above opacity.
-    private func nodeControls(_ graph: NodeGraph) -> some View {
+    private func nodeControls(_ graph: NodeGraph, owner: LayerNode) -> some View {
         let m = doc.activeMaterialObject
-        let layerID = layer.id
+        let layerID = owner.id
         let d = doc
         return VStack(alignment: .leading, spacing: 10) {
-            Button(layer.procedural == nil ? "Edit nodes" : "Edit mask graph", systemImage: "point.3.connected.trianglepath.dotted") {
+            Button(owner.procedural == nil ? "Edit nodes" : "Edit mask graph", systemImage: "point.3.connected.trianglepath.dotted") {
                 d.openNodeWorkspace(layerID)
             }
             .buttonStyle(.bordered)

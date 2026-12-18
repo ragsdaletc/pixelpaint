@@ -118,7 +118,7 @@ enum ProjectFile {
         var rawBlobs: [Data]
     }
 
-    static func snapshot(_ doc: PaintDocument, preset: LayerNode? = nil) -> Snapshot {
+    static func snapshot(_ doc: PaintDocument, preset: LayerNode? = nil, presetSize: Int? = nil) -> Snapshot {
         var blobs: [Data] = []
         func add(_ d: Data) -> Int {
             blobs.append(d)
@@ -161,7 +161,7 @@ enum ProjectFile {
         let ib = add(mesh.indices.withUnsafeBytes { Data($0) })
 
         let mats = (preset == nil ? doc.materials : [doc.activeMaterialObject]).map { m in
-            MaterialRec(name: m.name, width: m.width, height: m.height,
+            MaterialRec(name: m.name, width: presetSize ?? m.width, height: presetSize ?? m.height,
                         fill: Dictionary(uniqueKeysWithValues: m.fill.map { ($0.key.rawValue, [$0.value.x, $0.value.y, $0.value.z, $0.value.w]) }),
                         normalStrength: m.normalStrength, emissiveStrength: m.emissiveStrength,
                         layers: preset.map { [rec($0)] } ?? m.layers.map(rec), activeLayerID: preset?.id ?? m.activeLayerID, editingMask: m.editingMask,
@@ -245,8 +245,9 @@ enum ProjectFile {
         func blob(_ i: Int) throws -> Data {
             guard i >= 0, i < manifest.blobs.count else { throw LoadError.damaged("missing data") }
             let b = manifest.blobs[i]
+            guard b.offset >= 0, b.offset <= bytes.count - bodyStart, b.length >= 0,
+                  b.length <= bytes.count - bodyStart - b.offset else { throw LoadError.damaged("truncated") }
             let s = bodyStart + b.offset
-            guard b.offset >= 0, b.length >= 0, s + b.length <= bytes.count else { throw LoadError.damaged("truncated") }
             let stored = Data(bytes[s..<(s + b.length)])
             if b.rawLength < 0 { return stored } // stored uncompressed
             guard let raw = try? (stored as NSData).decompressed(using: .zlib) as Data, raw.count == b.rawLength else {
@@ -257,7 +258,7 @@ enum ProjectFile {
 
         // Mesh
         let vdata = try blob(manifest.vertexBlob)
-        guard vdata.count == manifest.vertexCount * 32 else { throw LoadError.damaged("vertices") }
+        guard vdata.count % 32 == 0, vdata.count / 32 == manifest.vertexCount else { throw LoadError.damaged("vertices") }
         var vertices: [Vertex] = []
         vertices.reserveCapacity(manifest.vertexCount)
         vdata.withUnsafeBytes { raw in
@@ -276,7 +277,7 @@ enum ProjectFile {
         mesh.vertices = vertices
         mesh.indices = indices
         mesh.submeshes = manifest.submeshes.map { Submesh(indexStart: $0.start, indexCount: $0.count, materialIndex: $0.material) }
-        guard mesh.submeshes.allSatisfy({ $0.indexStart >= 0 && $0.indexStart + $0.indexCount <= indices.count }) else {
+        guard mesh.submeshes.allSatisfy({ $0.indexStart >= 0 && $0.indexCount >= 0 && $0.indexStart <= indices.count - $0.indexCount }) else {
             throw LoadError.damaged("submeshes")
         }
         mesh.materialNames = manifest.materialNames
