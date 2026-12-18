@@ -6,6 +6,7 @@ import simd
 /// What a node layer's graph can read. Independent of PaintDocument; the layer manager
 /// (Task 9) fills it in. Textures must come from `NodeGPU.shared`'s device.
 struct NodeInputs {
+    var projectionFrame = SIMD4<Float>(0, 0, 0, 1)
     var paint: [Channel: MTLTexture] = [:]
     var paintMask: MTLTexture?
     var maps: ModelMaps?
@@ -248,6 +249,7 @@ final class NodeEvaluator {
             }
         }
         if node.kind == .image {
+            params.f[15] = inputs.projectionFrame
             if case .image(let imageID?) = node.value("image"), let t = inputs.images[imageID] {
                 ins[1] = t
                 mask |= 1 << 1

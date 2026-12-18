@@ -36,6 +36,13 @@ struct NodeCard: View {
                 }
                 ScrollView {
                     switch node.kind {
+                    case .paint:
+                        Text(node.name == "Fill source" ? "Edit the original fill and its textures in layer properties." :
+                             "Paint on the layer thumbnail. Connect these channels through filters to keep the original strokes editable.")
+                            .font(.callout)
+                    case .paintMask:
+                        Text("Select the mask thumbnail to paint. White reveals and black hides.")
+                            .font(.callout)
                     case .group:
                         VStack(alignment: .leading, spacing: 12) {
                             GroupControls(model: model, node: node)

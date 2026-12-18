@@ -791,6 +791,13 @@ final class NodeLayerManager {
         if let mm = modelMaps, mm.width == m.width, mm.height == m.height { inputs.maps = mm }
         inputs.palette = Self.paletteColors(doc.activePalette?.colors ?? [])
         inputs.images = imageTextures(graph, gpu: gpu)
+        if !inputs.images.isEmpty {
+            let box = doc.mesh.bounds()
+            let center = (box.min + box.max) / 2
+            let extent = box.max - box.min
+            let unit = max(0.000001, doc.positionMap(for: i).texelWorldSize)
+            inputs.projectionFrame = SIMD4(center / unit, max(0.000001, max(extent.x, extent.y, extent.z) / unit))
+        }
         if layer.hasPaintSource {
             func texture(_ image: PixelImage) -> MTLTexture? {
                 if sameDevice { return image.gpuTexture() }

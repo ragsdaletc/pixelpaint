@@ -35,6 +35,10 @@ struct GraphNode: Codable, Identifiable, Equatable {
     /// Sockets and label of this node: the catalog for fixed kinds, the inner pins for groups.
     var spec: NodeSpec {
         switch kind {
+        case .paint:
+            let base = kind.spec
+            return NodeSpec(kind: kind, label: name ?? base.label, category: base.category, inputs: [],
+                            outputs: base.outputs, params: [], listed: false)
         case .group:
             let inner = subgraph?.nodes
             let ins = inner?.first { $0.kind == .groupInputs }?.pins ?? []
@@ -72,6 +76,7 @@ struct GraphNode: Codable, Identifiable, Equatable {
             }
         }
         if let v = params[name] { return v }
+        if kind == .image, name == "wrap", params["tile"] == .bool(false) { return .option("Clamp") }
         return kind.spec.params.first { $0.name == name }?.defaultValue ?? .float(0)
     }
 

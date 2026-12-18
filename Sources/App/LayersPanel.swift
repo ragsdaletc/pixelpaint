@@ -493,7 +493,7 @@ private struct LayerRow: View {
             presetName = node.name
             savingSmart = true
         }
-        if node.hasGraph || node.isPaintLayer {
+        if node.hasGraph || node.isPaintLayer || node.isFill {
             Button(node.procedural == nil ? "Edit graph" : "Edit mask graph", systemImage: "point.3.connected.trianglepath.dotted") {
                 doc.openNodeWorkspace(node.id)
             }
@@ -545,7 +545,7 @@ private struct LayerRow: View {
 
     /// The thumbnail; double-tapping a node layer's opens its workspace.
     @ViewBuilder private var thumb: some View {
-        if node.isNodeLayer || node.isPaintLayer {
+        if node.isNodeLayer || node.isPaintLayer || node.isFill {
             ThumbView(node: node, channel: channel, badge: badge)
                 .highPriorityGesture(TapGesture(count: 2).onEnded { doc.openNodeWorkspace(node.id) })
         } else {
@@ -638,7 +638,7 @@ private struct LayerSettings: View {
             }
             if let graph = layer.nodeGraph {
                 nodeControls(graph, owner: layer)
-            } else if layer.isPaintLayer {
+            } else if layer.isPaintLayer || layer.isFill {
                 Button("Edit graph", systemImage: "point.3.connected.trianglepath.dotted") { doc.openNodeWorkspace(layer.id) }
                     .buttonStyle(.bordered)
             } else if layer.isGroup {

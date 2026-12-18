@@ -344,7 +344,7 @@ struct NodeMenu: View {
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
             } else {
-                Text("The Output node can't be removed.")
+                Text(node.kind.isPaintSource ? "This source belongs to the layer." : "The Output node cannot be removed.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .frame(minHeight: 44)
