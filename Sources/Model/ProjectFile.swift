@@ -52,6 +52,8 @@ enum ProjectFile {
         var nodeGraph: NodeGraph?
         /// Full layer lock (optional: older files load unlocked).
         var locked: Bool? = nil
+        var mapping: TextureMapping? = nil
+        var mappingSource: [String: Int]? = nil
     }
 
     struct MaterialRec: Codable {
@@ -126,7 +128,11 @@ enum ProjectFile {
                      channelBlend: n.channelBlend.isEmpty ? nil : Dictionary(uniqueKeysWithValues: n.channelBlend.filter { !$0.value.isDefault }.map { ($0.key.rawValue, $0.value) }),
                      lockAlpha: n.lockAlpha, enabledChannels: n.enabledChannels.map(\.rawValue).sorted(),
                      isExpanded: n.isExpanded, fill: n.fillMaterial, adjustment: n.adjustment,
-                     nodeGraph: n.isNodeLayer ? n.nodeGraph : nil, locked: n.locked ? true : nil)
+                     nodeGraph: n.isNodeLayer ? n.nodeGraph : nil, locked: n.locked ? true : nil,
+                     mapping: n.mappingSource == nil ? nil : n.mapping,
+                     mappingSource: n.mappingSource.map { source in
+                         Dictionary(uniqueKeysWithValues: source.map { ($0.key.rawValue, addImage($0.value)) })
+                     })
         }
 
         let mesh = doc.mesh
@@ -290,6 +296,15 @@ enum ProjectFile {
                 n.fillMaterial = r.fill
                 n.adjustment = r.adjustment
                 n.nodeGraph = r.nodeGraph
+                if let mapping = r.mapping, let source = r.mappingSource, n.canMapTexture {
+                    var originals: [Channel: PixelImage] = [:]
+                    for ch in imgs.keys {
+                        guard let index = source[ch.rawValue] else { throw LoadError.damaged("mapping source") }
+                        originals[ch] = try image(index)
+                    }
+                    n.mappingSource = originals
+                    n.mapping = mapping
+                }
                 return n
             }
             let m = PaintMaterial(name: mr.name, width: mr.width, height: mr.height)

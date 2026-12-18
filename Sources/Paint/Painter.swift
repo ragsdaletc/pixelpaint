@@ -112,6 +112,7 @@ final class Painter {
             let g = maskGray(brush.sourceColor(.baseColor))
             return [PaintTarget(image: mask, isMask: true, lockAlpha: false, channel: nil, color: SIMD4(g, g, g, 255))]
         }
+        guard layer.mappingSource == nil else { return [] }
         var out: [PaintTarget] = []
         if erasing {
             // The eraser clears every channel the layer has.
@@ -135,7 +136,7 @@ final class Painter {
     static func shadeTargets(for m: PaintMaterial) -> [PaintTarget] {
         guard let id = m.activeLayerID, m.layers.isEffectivelyVisible(id), !m.layers.isLocked(id),
               let layer = m.activeLayer, !layer.isGroup, !m.editingMask, !layer.isFill, !layer.isAdjustment,
-              !layer.isNodeLayer,
+              !layer.isNodeLayer, layer.mappingSource == nil,
               layer.enabledChannels.contains(.baseColor), let image = layer.images[.baseColor] else { return [] }
         return [PaintTarget(image: image, isMask: false, lockAlpha: layer.lockAlpha, channel: .baseColor, color: .zero)]
     }
