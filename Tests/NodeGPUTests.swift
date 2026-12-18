@@ -385,7 +385,13 @@ extension NodeGPUTests {
         let top = LayerNode.nodeLayer(name: "Top", graph: b.graph, width: 4, height: 4)
         m.layers = [top, paint]
         let cb = try XCTUnwrap(gpu.queue.makeCommandBuffer())
-        let textures = doc.nodes.belowTextures(top.id, m, gpu: gpu, commands: cb)
+        // Simulator Metal lacks framebuffer fetch. Supply the premultiplied layer result.
+        let pre = PixelImage(width: 4, height: 4)
+        pre.set(0, 0, SIMD4(128, 0, 0, 128))
+        let textures = doc.nodes.belowTextures(top.id, m, gpu: gpu, commands: cb) { channel in
+            XCTAssertEqual(channel, .baseColor)
+            return pre.gpuTexture()
+        }
         cb.commit()
         cb.waitUntilCompleted()
         XCTAssertNil(cb.error)
