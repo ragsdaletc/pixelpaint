@@ -466,3 +466,22 @@ kernel void node_uvMapping(NODE_ARGS) {
     nodeWrite(out0, gid, float4(c, 0.0, 1.0));
     nodeWrite(out1, gid, nodeValueOut(inside ? 1.0 : 0.0));
 }
+
+// Two staggered lattices form a periodic hex grid. Wrap cell IDs as well as geometry.
+kernel void node_hexTiles(NODE_ARGS) {
+    NODE_GUARD
+    int2 count = max(int2(1), int2(nodeInt(p, 0), nodeInt(p, 1)));
+    float2 uv = fract(genCoords(in0, p, gid).xy) * float2(count);
+    float2 period = float2(1.0, 1.732050808);
+    float2 a = (uv - floor(uv + 0.5)) * period;
+    float2 b = (fract(uv) - 0.5) * period;
+    bool odd = dot(b,b) < dot(a,a);
+    float2 d = abs(odd ? b : a);
+    float dist = max(2.0 * d.x, d.x + 1.732050808 * d.y);
+    float margin = 1.0 - clamp(p.f[0].x, 0.0, 1.0) - dist;
+    float bevel = clamp(p.f[1].x, 0.0, 1.0);
+    float value = bevel > 0.0 ? saturate(margin / bevel) : (margin > 0.0 ? 1.0 : 0.0);
+    int2 cell = int2(floor(uv + (odd ? 0.0 : 0.5))) % count;
+    nodeWrite(out0, gid, nodeValueOut(value));
+    nodeWrite(out1, gid, nodeValueOut(hash1(int3(cell, odd ? 1 : 0), p.info.w)));
+}

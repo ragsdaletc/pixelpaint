@@ -128,13 +128,14 @@ final class NodeEvaluator {
         } else {
             var changed = dirty
             if let last = lastGraph {
+                let prior = Dictionary(last.nodes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
                 for n in graph.nodes {
-                    let old = last.node(n.id)
+                    let old = prior[n.id]
                     if old?.params != n.params || old?.inputValues != n.inputValues { changed.insert(n.id) }
                 }
             }
             for (hidden, ownerID) in owner where changed.contains(ownerID) { changed.insert(hidden) }
-            for id in changed where graph.node(id) != nil { toRun.formUnion(graph.downstream(of: id)) }
+            toRun = graph.affectedNodes(changed)
         }
         lastGraph = graph
         lastAlias = expanded.outputAlias

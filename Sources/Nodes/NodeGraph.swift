@@ -295,3 +295,19 @@ extension NodeGraph {
         try c.encode(raw, forKey: .images)
     }
 }
+
+extension NodeGraph {
+    /// Shared downstream branches only enter the work list once per edit.
+    func affectedNodes(_ changed: Set<UUID>) -> Set<UUID> {
+        guard !changed.isEmpty else { return [] }
+        var result = changed.intersection(nodes.map { $0.id })
+        var stack = Array(result)
+        let outgoing = Dictionary(grouping: links, by: { $0.from })
+        while let id = stack.popLast() {
+            for link in outgoing[id] ?? [] where result.insert(link.to).inserted {
+                stack.append(link.to)
+            }
+        }
+        return result
+    }
+}

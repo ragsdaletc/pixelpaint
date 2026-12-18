@@ -10,10 +10,10 @@ enum NodeKind: String, Codable, CaseIterable {
     case uv, position, texel, normal, curvature, ambientOcclusion, islandID
     case layerInput, everythingBelow, value, color, image
     case noise, gradient
-    case shape, bricks, checker, stripes, splatter, uvMapping
+    case shape, bricks, hexTiles, checker, stripes, splatter, uvMapping
     case math, vectorMath, mapRange, clamp, splitColor, combineColor, splitVector, combineVector
     case blend, levels, colorRamp, invert, hsvAdjust, threshold
-    case transform, warp, blur, edgeDetect, posterize, snapToPalette, dither
+    case transform, warp, blur, directionalBlur, growShrink, edgeDetect, posterize, snapToPalette, dither
     case output
     case group, groupInputs, groupOutputs
 }
@@ -223,6 +223,11 @@ enum NodeCatalog {
                      [p("columns", "Columns", .int(4), range: 1...64), p("rows", "Rows", .int(8), range: 1...64),
                       f("mortar", "Mortar", 0.05, 0...0.5), f("offset", "Offset", 0.5, 0...1),
                       f("sizeJitter", "Size jitter", 0, 0...1), seed()])
+        case .hexTiles:
+            return s("Hex tiles", .generators, [coords], [v("Value"), v("Cell")],
+                     [p("columns", "Columns", .int(10), range: 1...128),
+                      p("pairs", "Row pairs", .int(6), range: 1...64),
+                      f("gap", "Gap", 0.08, 0...1), f("bevel", "Bevel", 0.1, 0...1), seed()])
         case .checker:
             return s("Checker", .generators, [coords], [v("Value")],
                      [p("countX", "Count X", .int(8), range: 1...128),
@@ -327,6 +332,14 @@ enum NodeCatalog {
                                 options: [], clamp: false)])
         case .blur:
             return s("Blur", .adjust, [col("Color")], [col("Color")], [f("radius", "Radius", 1, 1...4)])
+        case .directionalBlur:
+            return s("Directional blur", .adjust, [col("Color")], [col("Color")],
+                     [p("radius", "Radius", .int(4), range: 0...32),
+                      f("angle", "Angle", 0, 0...180), p("tile", "Tile", .bool(true))])
+        case .growShrink:
+            return s("Grow / shrink", .adjust, [v("Value")], [v("Value")],
+                     [p("radius", "Signed radius", .int(1), range: -8...8),
+                      p("tile", "Tile", .bool(true))])
         case .edgeDetect:
             return s("Edge detect", .adjust, [v("Value")], [v("Value")], [f("width", "Width", 1, 1...8)])
         case .posterize:
