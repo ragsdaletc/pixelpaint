@@ -214,8 +214,8 @@ vertex LineOut uv_line_vertex(uint vid [[vertex_id]],
     return o;
 }
 
-fragment float4 uv_line_fragment(LineOut in [[stage_in]]) {
-    return float4(1.0, 1.0, 1.0, 0.35);
+fragment float4 uv_line_fragment(LineOut in [[stage_in]], constant float4 &tint [[buffer(1)]]) {
+    return tint;
 }
 
 // MARK: - Layer compositing
@@ -307,8 +307,8 @@ vertex LineOut wire3d_vertex(uint vid [[vertex_id]],
     return o;
 }
 
-fragment float4 wire3d_fragment(LineOut in [[stage_in]]) {
-    return float4(1.0, 1.0, 1.0, 0.45);
+fragment float4 wire3d_fragment(LineOut in [[stage_in]], constant float4 &tint [[buffer(1)]]) {
+    return tint;
 }
 
 // Stencil image drawn over the 3D view; uv_quad_vertex places it (viewSize.z = opacity).

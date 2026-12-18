@@ -8,8 +8,6 @@ struct PaintTarget {
     let lockAlpha: Bool
     let channel: Channel?
     let color: SIMD4<UInt8>
-    /// Fill-layer masks: the brush reveals (paints white) and the eraser hides.
-    var revealMask = false
 }
 
 /// One material of the model: its layer stack, per-channel GPU composites, and the
@@ -21,8 +19,18 @@ final class PaintMaterial {
 
     var layers: [LayerNode]
     /// Choosing any layer (new, duplicated, selected, undone to) leaves the Base row.
-    var activeLayerID: UUID? { didSet { baseSelected = false } }
-    var editingMask = false
+    var activeLayerID: UUID? {
+        didSet {
+            baseSelected = false
+            if oldValue != activeLayerID {
+                maskView = false
+                let layer = activeLayer
+                editingMask = layer?.isFill == true || layer?.isAdjustment == true
+            }
+        }
+    }
+    var maskView = false
+    var editingMask = false { didSet { if !editingMask { maskView = false } } }
 
     /// Unpainted value per channel (sRGB for colors, 0...1 for scalars).
     var fill: [Channel: SIMD4<Float>] = Dictionary(uniqueKeysWithValues: Channel.allCases.map { ($0, $0.defaultFill) })

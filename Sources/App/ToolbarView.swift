@@ -5,6 +5,7 @@ struct ToolbarView: View {
     @ObservedObject var doc: PaintDocument
     @Binding var importMode: ImportMode?
     var onSaveProject: () -> Void
+    @State private var showWireStyle = false
     @State private var showExport = false
     @State private var showTextureSetup = false
     @State private var showPalette = false
@@ -25,7 +26,9 @@ struct ToolbarView: View {
             Divider().frame(height: 28)
 
             HStack(spacing: 6) {
-                Image(systemName: "circle.fill").font(.system(size: 6)).foregroundStyle(.secondary)
+                Circle().fill(doc.displayedBrushColor)
+                    .frame(width: 12, height: 12)
+                    .overlay(Circle().stroke(Color.secondary, lineWidth: 1))
                 Slider(value: Binding(get: { Double(doc.brushSize) },
                                       set: { doc.brushSize = Int($0.rounded()) }),
                        in: 1...64, step: 1)
@@ -245,6 +248,7 @@ struct ToolbarView: View {
                 ForEach(ViewMode.allCases) { Text($0.label).tag($0) }
             }
             Section("Wireframe") {
+                Button("Color and opacity…") { showWireStyle = true }
                 Toggle("On the model", isOn: $doc.show3DWire)
                 Toggle("In the UV view", isOn: $doc.showUVWire)
             }
@@ -253,6 +257,18 @@ struct ToolbarView: View {
             Image(systemName: "eye")
         }
         .accessibilityLabel("View: \(doc.viewMode.label)")
+        .popover(isPresented: $showWireStyle) {
+            VStack(spacing: 16) {
+                ColorPicker("Wireframe color", selection: $doc.wireColor, supportsOpacity: false)
+                HStack {
+                    Text("Opacity")
+                    Spacer()
+                    Text(doc.wireOpacity, format: .percent.precision(.fractionLength(0)))
+                }
+                Slider(value: $doc.wireOpacity, in: 0...1).accessibilityLabel("Wireframe opacity")
+            }
+            .frame(width: 260).padding()
+        }
         .sheet(isPresented: $showRadialEditor) { RadialEditor() }
     }
 }

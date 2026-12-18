@@ -129,12 +129,12 @@ final class NodeDependencyTests: XCTestCase {
         m.activeLayerID = layer.id
         m.editingMask = false
         XCTAssertEqual(doc.paintBlockReason(),
-                       "This is a node layer. Paint its mask, or open it to edit nodes.")
+                       "This is a node layer. Tap its mask to paint it, or open it to edit nodes.")
         m.editingMask = true
         XCTAssertNil(doc.paintBlockReason())
         m.layers[0].mask = nil
         XCTAssertEqual(doc.paintBlockReason(),
-                       "Add a mask to this layer to paint where it applies.")
+                       "Add a white or black mask to this layer to paint where it applies.")
     }
 
     // MARK: - Final fixes
@@ -148,7 +148,7 @@ final class NodeDependencyTests: XCTestCase {
         m.editingMask = false
         XCTAssertNil(layer.mask)
         XCTAssertEqual(doc.paintBlockReason(),
-                       "This is a node layer. Paint its mask, or open it to edit nodes.")
+                       "This is a node layer. Tap its mask to paint it, or open it to edit nodes.")
     }
 
     func testReadableExcludesFillAndAdjustmentLayers() {

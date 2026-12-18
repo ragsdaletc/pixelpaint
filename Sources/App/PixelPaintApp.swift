@@ -49,6 +49,7 @@ struct ContentView: View {
                 }
             }
         }
+        .background(EndEditingOnTap())
         .background(KeyboardShortcuts(doc: doc))
         .fileImporter(isPresented: Binding(get: { importMode != nil }, set: { if !$0 { importMode = nil } }),
                       allowedContentTypes: importMode?.types ?? [.item],
@@ -166,6 +167,23 @@ struct CanvasArea: View {
             UVPane(doc: doc)
         }
         .background(Color.black)
+        .overlay(alignment: .bottomTrailing) {
+            if doc.tool == .brush || doc.tool == .eraser {
+                let erase = doc.tool == .eraser
+                HStack(spacing: 6) {
+                    if !erase {
+                        Circle().fill(doc.displayedBrushColor).frame(width: 16, height: 16)
+                            .overlay(Circle().stroke(.white, lineWidth: 1))
+                    }
+                    Label(erase ? "Erase" : "Paint", systemImage: erase ? "eraser.fill" : "paintbrush.fill")
+                    if doc.paintingMask { Text("Mask") }
+                }
+                .font(.caption.bold()).foregroundStyle(.white)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(erase ? Color.red.opacity(0.9) : Color.black.opacity(0.8), in: Capsule())
+                .padding().allowsHitTesting(false)
+            }
+        }
         .overlay(alignment: .top) {
             if let message = doc.toast {
                 Text(message)

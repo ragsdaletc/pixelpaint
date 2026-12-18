@@ -184,9 +184,9 @@ extension PaintDocument {
             let node = LayerNode.fill(name: "Fill: \(mat.name)", material: mat, width: m.width, height: m.height)
             m.insertAboveActive(node)
             m.activeLayerID = node.id
-            m.editingMask = false
+            m.editingMask = true
         }
-        flash("Paint to reveal the fill; erase to hide it.")
+        flash("White reveals the fill. Black hides it.")
     }
 
     /// Replaces the active fill layer's material with the current brush.
@@ -221,7 +221,7 @@ extension PaintDocument {
             let node = LayerNode.adjustment(Adjustment(kind: kind), name: name, width: m.width, height: m.height)
             m.insertAboveActive(node)
             m.activeLayerID = node.id
-            m.editingMask = false
+            m.editingMask = true
         }
     }
 

@@ -76,6 +76,14 @@ final class PaintDocument: ObservableObject {
     @Published var shapeFilled = false
     @Published var hiddenMaterials: Set<Int> = []
     @Published var showUVWire = true
+    @Published var wireColor = Color.white
+    @Published var wireOpacity = 0.4
+
+    var wireRGBA: SIMD4<Float> {
+        let c = wireColor.resolve(in: EnvironmentValues())
+        return SIMD4(c.red, c.green, c.blue, Float(wireOpacity))
+    }
+
     @Published var show3DWire = false
 
     // Palettes
@@ -523,10 +531,10 @@ final class PaintDocument: ObservableObject {
         if !m.layers.isEffectivelyVisible(layer.id) { return "This layer is hidden." }
         if hiddenMaterials.contains(activeMaterial) { return "This material is hidden." }
         if layer.isNodeLayer && !m.editingMask {
-            return "This is a node layer. Paint its mask, or open it to edit nodes."
+            return "This is a node layer. Tap its mask to paint it, or open it to edit nodes."
         }
         if (layer.isFill || layer.isAdjustment || layer.isNodeLayer) && layer.mask == nil {
-            return "Add a mask to this layer to paint where it applies."
+            return "Add a white or black mask to this layer to paint where it applies."
         }
         if tool == .shade {
             if m.editingMask || layer.isFill || layer.isAdjustment || layer.isNodeLayer {
@@ -706,13 +714,15 @@ final class PaintDocument: ObservableObject {
     }
 
     func selectBase() {
-        editLayers(undoable: false) { m in m.baseSelected = true }
+        editLayers(undoable: false) { m in m.baseSelected = true; m.maskView = false }
     }
 
     func selectLayer(_ id: UUID) {
         editLayers(undoable: false) { m in
+            guard m.baseSelected || m.activeLayerID != id, let layer = m.layers.find(id) else { return }
             m.activeLayerID = id
-            if m.layers.find(id)?.mask == nil { m.editingMask = false }
+            m.editingMask = layer.isFill || layer.isAdjustment
+            m.maskView = false
         }
     }
 
@@ -899,11 +909,12 @@ final class PaintDocument: ObservableObject {
         }
     }
 
-    func addMask() {
+    func addMask(white: Bool) {
         if refusedByLock(activeLayerIDForEdit) { return }
         editLayers { m in
             guard let id = m.activeLayerID else { return }
-            let mask = PixelImage(width: m.width, height: m.height, fill: SIMD4<UInt8>(255, 255, 255, 255))
+            let v: UInt8 = white ? 255 : 0
+            let mask = PixelImage(width: m.width, height: m.height, fill: SIMD4(v, v, v, 255))
             m.layers.update(id) { n in n.mask = mask }
             m.editingMask = true
         }
@@ -918,8 +929,69 @@ final class PaintDocument: ObservableObject {
         }
     }
 
-    func setEditingMask(_ on: Bool) {
-        editLayers(undoable: false) { m in m.editingMask = on }
+    func invertMask() {
+        guard let id = activeLayerIDForEdit, !refusedByLock(id),
+              let source = activeMaterialObject.activeLayer?.mask else { return }
+        // Layer snapshots share images. Replace the image so undo retains the original.
+        let mask = source.copy()
+        var bytes = source.pixels
+        for i in stride(from: 0, to: bytes.count, by: 4) {
+            let v = 255 - bytes[i]
+            bytes[i] = v
+            bytes[i + 1] = v
+            bytes[i + 2] = v
+        }
+        mask.replacePixels(bytes)
+        editLayers { m in m.layers.update(id) { $0.mask = mask } }
+    }
+
+    func paintLayer(_ id: UUID) {
+        editLayers(undoable: false) { m in
+            guard let layer = m.layers.find(id) else { return }
+            m.activeLayerID = id
+            m.editingMask = layer.isFill || layer.isAdjustment
+            m.maskView = false
+        }
+    }
+
+    func paintMask(_ id: UUID) { selectMask(id, toggleView: false) }
+    func toggleMaskView(_ id: UUID) { selectMask(id, toggleView: true) }
+
+    private func selectMask(_ id: UUID, toggleView: Bool) {
+        guard !materials.isEmpty, activeMaterialObject.layers.find(id)?.mask != nil else { return }
+        editLayers(undoable: false) { m in
+            m.activeLayerID = id
+            m.editingMask = true
+            m.maskView = toggleView && !m.maskView
+        }
+    }
+
+    func maskViewLayer(material: Int) -> UUID? {
+        guard materials.indices.contains(material) else { return nil }
+        let m = materials[material]
+        return m.maskView && m.activeLayer?.mask != nil ? m.activeLayerID : nil
+    }
+
+    func maskViewTexture(material: Int) -> MTLTexture? {
+        guard maskViewLayer(material: material) != nil else { return nil }
+        return materials[material].activeLayer?.mask?.gpuTexture()
+    }
+
+    var paintingMask: Bool {
+        guard !materials.isEmpty else { return false }
+        let m = activeMaterialObject
+        return !m.baseSelected && m.editingMask && m.activeLayer?.mask != nil
+    }
+
+    var displayedBrushColor: Color {
+        let c = Self.swatchColor(brush: brush.color, onMask: paintingMask)
+        return Color(red: Double(c.x) / 255, green: Double(c.y) / 255, blue: Double(c.z) / 255)
+    }
+
+    static func swatchColor(brush: SIMD4<UInt8>, onMask: Bool) -> SIMD4<UInt8> {
+        guard onMask else { return brush }
+        let g = Painter.maskGray(brush)
+        return SIMD4(g, g, g, 255)
     }
 
     /// The selected layer, if a layer (not the base) is selected.

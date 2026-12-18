@@ -86,6 +86,8 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         undoTap.numberOfTouchesRequired = 2
         undoTap.allowedTouchTypes = fingers
         undoTap.delegate = self
+        undoTap.require(toFail: pinch)
+        undoTap.require(toFail: pan)
         let redoTap = UITapGestureRecognizer(target: self, action: #selector(handleRedoTap))
         redoTap.numberOfTouchesRequired = 3
         redoTap.allowedTouchTypes = fingers
@@ -249,6 +251,8 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         let wire = doc.wireframe(for: mi)
         if doc.showUVWire, let buffer = wire.buffer, wire.count > 0 {
             enc.setRenderPipelineState(linePipeline)
+            var tint = doc.wireRGBA
+            enc.setFragmentBytes(&tint, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
             enc.setVertexBytes(&u, length: MemoryLayout<UVUniforms>.stride, index: 0)
             enc.setVertexBuffer(buffer, offset: 0, index: 1)
             enc.drawPrimitives(type: .line, vertexStart: 0, vertexCount: wire.count)
@@ -261,7 +265,11 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
 
     /// The preview shows the inspected node when it belongs to the material on screen.
     private func inspectedTexture(material: Int) -> (texture: MTLTexture, type: Int32)? {
-        guard isPreview, let inspect = doc.inspectedNodeTexture(), inspect.material == material,
+        if !isPreview {
+            guard let mask = doc.maskViewTexture(material: material) else { return nil }
+            return (mask, SocketType.value.gpuIndex)
+        }
+        guard let inspect = doc.inspectedNodeTexture(), inspect.material == material,
               (inspect.texture.device as AnyObject) === (GPU.shared.device as AnyObject) else { return nil }
         return (inspect.texture, inspect.type.gpuIndex)
     }
@@ -288,6 +296,7 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         if isPreview { return }
+        if EndEditingOnTap.dismissIfEditing(in: window) { return }
         noteFingerDown(touches, event)
         for touch in touches where touch.type == .pencil {
             doc.lastPencilPoint = touch.overlayLocation(from: self)

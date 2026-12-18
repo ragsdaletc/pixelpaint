@@ -122,17 +122,13 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         doc.register(self)
 
         let fingers = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
-        let orbit = UIPanGestureRecognizer(target: self, action: #selector(handleOrbit(_:)))
-        orbit.maximumNumberOfTouches = 1
-        orbit.allowedTouchTypes = fingers
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
-        pan.minimumNumberOfTouches = 2
+        pan.maximumNumberOfTouches = 2
         pan.allowedTouchTypes = fingers
         pan.delegate = self
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
         pinch.allowedTouchTypes = fingers
         pinch.delegate = self
-        addGestureRecognizer(orbit)
         addGestureRecognizer(pan)
         addGestureRecognizer(pinch)
 
@@ -150,6 +146,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         undoTap.numberOfTouchesRequired = 2
         undoTap.allowedTouchTypes = fingers
         undoTap.delegate = self
+        undoTap.require(toFail: pinch)
+        undoTap.require(toFail: pan)
         let redoTap = UITapGestureRecognizer(target: self, action: #selector(handleRedoTap))
         redoTap.numberOfTouchesRequired = 3
         redoTap.allowedTouchTypes = fingers
@@ -268,7 +266,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         setNeedsDisplay()
     }
 
-    @objc private func handleOrbit(_ g: UIPanGestureRecognizer) {
+    private func handleOrbit(_ g: UIPanGestureRecognizer) {
         let t = g.translation(in: self)
         if let s = movingStencil {
             s.origin.x += t.x
@@ -284,6 +282,10 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     }
 
     @objc private func handlePan(_ g: UIPanGestureRecognizer) {
+        guard g.state == .began || g.state == .changed else { return }
+        // UIKit keeps translation continuous when the touch count changes.
+        if g.numberOfTouches == 1 { handleOrbit(g); return }
+        guard g.numberOfTouches == 2 else { return }
         let t = g.translation(in: self)
         if let s = movingStencil {
             s.origin.x += t.x
@@ -401,7 +403,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             commands.commit()
             return
         }
-        if isPreview { updateOverride() }
+        updateOverride()
         encodeMesh(enc, pipeline: mainPipeline, override: overrideTexture)
         if !isPreview && !doc.hoverPreview.isEmpty { encodeHover(enc) }
         if doc.show3DWire { encodeWireframe(enc) }
@@ -413,6 +415,12 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     /// The preview follows the inspected node (only if it lives on this view's GPU).
     private func updateOverride() {
+        if !isPreview {
+            overrideMaterial = doc.activeMaterial
+            overrideTexture = doc.maskViewTexture(material: overrideMaterial)
+            overrideType = SocketType.value.gpuIndex
+            return
+        }
         guard let inspect = doc.inspectedNodeTexture(),
               (inspect.texture.device as AnyObject) === (GPU.shared.device as AnyObject) else {
             overrideTexture = nil
@@ -427,6 +435,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         var frame = FrameUniforms(viewProj: viewProjection(), cameraPos: SIMD4(eye, 1),
                                   lightDir: .zero, params: .zero)
         enc.setRenderPipelineState(wirePipeline)
+        var tint = doc.wireRGBA
+        enc.setFragmentBytes(&tint, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
         enc.setDepthStencilState(wireDepth)
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
         for mi in doc.materials.indices where !doc.hiddenMaterials.contains(mi) {
@@ -572,6 +582,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         if isPreview { return }
+        if EndEditingOnTap.dismissIfEditing(in: window) { return }
         noteFingerDown(touches, event)
         for touch in touches where touch.type == .pencil {
             doc.lastPencilPoint = touch.overlayLocation(from: self)
