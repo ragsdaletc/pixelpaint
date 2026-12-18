@@ -830,7 +830,9 @@ final class NodeLayerManager {
             inputs.maskInverted = layer.procedural?.inverted ?? false
         }
         if sameDevice, needsBelow, graph.flattenedNodes().contains(where: { $0.kind == .everythingBelow }) {
-            inputs.below = belowTextures(id, m, gpu: gpu, commands: commands)
+            inputs.below = belowTextures(id, m, gpu: gpu, commands: commands) { channel in
+                Compositor.shared.composeBelow(id, in: m, channel: channel, commands: commands)
+            }
         }
         inputs.layerMask = { lid in
             guard let target = m.layers.find(lid) else { return nil }
@@ -1037,7 +1039,7 @@ final class NodeLayerManager {
 
     /// The layers beneath the node layer within its parent, composited, per channel.
     func belowTextures(_ id: UUID, _ m: PaintMaterial, gpu: NodeGPU,
-                               commands: MTLCommandBuffer) -> [Channel: MTLTexture] {
+                       commands: MTLCommandBuffer, composite: (Channel) -> MTLTexture) -> [Channel: MTLTexture] {
         guard let loc = m.layers.location(of: id) else { return [:] }
         let below = Array(m.layers.siblings(parent: loc.parent).dropFirst(loc.index + 1))
         var out: [Channel: MTLTexture] = [:]
@@ -1049,7 +1051,7 @@ final class NodeLayerManager {
                 out[ch] = gpu.constant(base)
                 continue
             }
-            let pre = Compositor.shared.composeBelow(id, in: m, channel: ch, commands: commands)
+            let pre = composite(ch)
             let key = StraightKey(layer: id, channel: ch, below: true)
             if let t = straighten(pre, key: key, gpu: gpu, commands: commands, base: base) { out[ch] = t }
         }
