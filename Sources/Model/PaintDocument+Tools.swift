@@ -271,7 +271,15 @@ extension PaintDocument {
             undo.push(LayerSnapshot(material: i, layers: m.layers, activeLayerID: m.activeLayerID,
                                     editingMask: m.editingMask))
         }
-        m.layers.update(layer) { n in n.nodeGraph = graph }
+        m.layers.update(layer) { n in
+            n.nodeGraph = graph
+            if n.hasPaintSource && !graph.needsProcessing {
+                n.processed = [:]
+                n.processedMask = nil
+            }
+        }
+        m.compositeDirty = true
+        markEdited()
         nodes.markGraphChanged(layer: layer, nodes: changed)
         refreshUndoState()
         objectWillChange.send()

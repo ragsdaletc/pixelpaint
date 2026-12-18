@@ -172,6 +172,7 @@ struct NodeGraph: Codable, Equatable {
 
     @discardableResult
     mutating func add(_ kind: NodeKind, at position: SIMD2<Float>) -> UUID {
+        if kind.isPaintSource, let existing = nodes.first(where: { $0.kind == kind }) { return existing.id }
         if kind == .output, let existing = outputNode { return existing.id }
         let n = GraphNode(id: UUID(), kind: kind, position: position, params: [:], exposed: [])
         nodes.append(n)

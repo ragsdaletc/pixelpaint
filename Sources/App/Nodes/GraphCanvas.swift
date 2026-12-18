@@ -327,7 +327,7 @@ struct NodeMenu: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if node.kind != .output {
+            if node.kind != .output && !node.kind.isPaintSource {
                 Button {
                     model.menu = nil
                     model.duplicate(node.id)

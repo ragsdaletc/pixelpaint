@@ -368,6 +368,6 @@ final class LayerLockTests: XCTestCase {
         let json = #"{"id":"\#(UUID().uuidString)","name":"L","isGroup":false,"children":[],"images":{},"visible":true,"opacity":1,"lockAlpha":false,"enabledChannels":["baseColor"],"isExpanded":true}"#
         let r = try JSONDecoder().decode(ProjectFile.LayerRec.self, from: Data(json.utf8))
         XCTAssertNil(r.locked)
-        XCTAssertEqual(ProjectFile.version, 6)
+        XCTAssertEqual(ProjectFile.version, 7)
     }
 }

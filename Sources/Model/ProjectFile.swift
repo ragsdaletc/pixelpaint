@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 /// material's layer tree and fill values, and the brush settings.
 enum ProjectFile {
     static let magic: [UInt8] = Array("PXPT".utf8)
-    static let version: UInt32 = 6
+    static let version: UInt32 = 7
 
     enum LoadError: LocalizedError {
         case notAProject, newerVersion, damaged(String)
@@ -65,6 +65,8 @@ enum ProjectFile {
         var generatedMask: Int? = nil
         var maskCorrections: Int? = nil
         var maskInverted: Bool? = nil
+        var processed: [String: Int]? = nil
+        var processedMask: Int? = nil
     }
 
     struct MaterialRec: Codable {
@@ -149,7 +151,10 @@ enum ProjectFile {
                                                 mapping: n.overrides[ch]))
                      }), generatedMask: n.procedural.map { addImage($0.generated) },
                      maskCorrections: n.procedural.map { addImage($0.corrections) },
-                     maskInverted: n.procedural?.inverted)
+                     maskInverted: n.procedural?.inverted,
+                     processed: n.processed.isEmpty ? nil : Dictionary(uniqueKeysWithValues: n.processed.map {
+                         ($0.key.rawValue, addImage($0.value))
+                     }), processedMask: n.processedMask.map(addImage))
         }
 
         let mesh = preset == nil ? doc.mesh : MeshData.sampleCube()
@@ -314,6 +319,12 @@ enum ProjectFile {
                 n.fillMaterial = r.fill
                 n.adjustment = r.adjustment
                 n.nodeGraph = r.nodeGraph
+                if n.hasPaintSource {
+                    for (key, index) in r.processed ?? [:] {
+                        if let ch = Channel(rawValue: key) { n.processed[ch] = try image(index) }
+                    }
+                    n.processedMask = try r.processedMask.map(image)
+                }
                 if let index = r.generatedMask {
                     guard let corrections = r.maskCorrections, n.mask != nil, n.nodeGraph != nil, !n.isGroup else {
                         throw LoadError.damaged("procedural mask")

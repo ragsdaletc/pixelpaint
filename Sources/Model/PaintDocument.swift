@@ -641,7 +641,9 @@ final class PaintDocument: ObservableObject {
         }
         // Another layer's session ends first (its undo step is kept).
         if editingNodeLayer != nil { closeNodeWorkspace() }
-        guard let i = materials.firstIndex(where: { $0.layers.find(layer)?.hasGraph == true }) else { return }
+        guard let i = materials.firstIndex(where: { $0.layers.find(layer) != nil }) else { return }
+        materials[i].layers.update(layer) { $0.materializePaintGraph() }
+        guard materials[i].layers.find(layer)?.hasGraph == true else { return }
         let m = materials[i]
         endExposedParamDrag()
         nodeOpenSnapshot = LayerSnapshot(material: i, layers: m.layers, activeLayerID: m.activeLayerID,
@@ -935,7 +937,10 @@ final class PaintDocument: ObservableObject {
             guard let id = m.activeLayerID else { return }
             let v: UInt8 = white ? 255 : 0
             let mask = PixelImage(width: m.width, height: m.height, fill: SIMD4(v, v, v, 255))
-            m.layers.update(id) { n in n.mask = mask }
+            m.layers.update(id) { n in
+                n.mask = mask
+                if n.hasPaintSource { n.nodeGraph?.attachPaintMask() }
+            }
             m.editingMask = true
         }
     }
@@ -946,6 +951,12 @@ final class PaintDocument: ObservableObject {
             guard let id = m.activeLayerID else { return }
             m.layers.update(id) { n in
                 n.mask = nil
+                if n.hasPaintSource, var graph = n.nodeGraph {
+                    if let source = graph.maskID { graph.remove(source) }
+                    if let output = graph.outputNode { graph.disconnect(to: output.id, socket: "Mask") }
+                    n.nodeGraph = graph
+                    n.processedMask = nil
+                }
                 if n.procedural != nil { n.procedural = nil; n.nodeGraph = nil }
             }
             m.editingMask = false

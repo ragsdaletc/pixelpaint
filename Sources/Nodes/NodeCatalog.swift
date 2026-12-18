@@ -7,6 +7,7 @@ enum NodeCategory: String, CaseIterable {
 
 /// Raw values are the stable names saved to disk.
 enum NodeKind: String, Codable, CaseIterable {
+    case paint, paintMask
     case uv, position, texel, normal, curvature, ambientOcclusion, islandID
     case layerInput, everythingBelow, value, color, image
     case noise, gradient
@@ -151,6 +152,13 @@ enum NodeCatalog {
         }
         let coords = SocketSpec("Coords", .vector, editable: false)
         switch kind {
+        case .paint:
+            return NodeSpec(kind: kind, label: "Paint", category: .inputs, inputs: [],
+                            outputs: outputChannels.dropLast().map { $0 == "Color" || $0 == "Emissive" ? col($0) : v($0) },
+                            params: [], listed: false)
+        case .paintMask:
+            return NodeSpec(kind: kind, label: "Paint mask", category: .inputs, inputs: [],
+                            outputs: [v("Value")], params: [], listed: false)
         case .uv: return s("UV", .inputs, [], [vec("Vector")])
         case .position: return s("Position", .inputs, [], [vec("Vector")])
         case .texel: return s("Texel", .inputs, [], [vec("Vector")])
