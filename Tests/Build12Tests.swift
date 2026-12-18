@@ -111,3 +111,27 @@ extension Build12Tests {
         XCTAssertEqual(Array(data.prefix(4)), Array("glTF".utf8))
     }
 }
+
+extension Build12Tests {
+    // A repeatable CPU timing for material commits, separate from Metal slider previews.
+    func testMaterialStackCommitTiming() throws {
+        let d = PaintDocument()
+        d.resizeActive(width: 512, height: 512)
+        let source = PixelImage(width: 1024, height: 1024, fill: SIMD4(64, 128, 192, 255))
+        for _ in 0..<4 {
+            d.addTextureFill()
+            let id = try XCTUnwrap(d.activeLayerIDForEdit)
+            for ch in [Channel.baseColor, .roughness, .metallic] {
+                d.assignSource(source, channel: ch, layer: id)
+            }
+        }
+        let id = try XCTUnwrap(d.activeLayerIDForEdit)
+        var t = TextureMapping()
+        t.angle = 35
+        let start = ProcessInfo.processInfo.systemUptime
+        d.setMapping(t, layer: id)
+        let elapsed = ProcessInfo.processInfo.systemUptime - start
+        print("Material commit 512x512, four fills, three channels on active layer: \(elapsed) s")
+        XCTAssertEqual(d.activeMaterialObject.activeLayer?.mapping, t)
+    }
+}
