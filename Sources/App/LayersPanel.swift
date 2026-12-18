@@ -7,6 +7,7 @@ struct LayersPanel: View {
     @ObservedObject var doc: PaintDocument
     @State private var properties = false
     @State private var renamingID: UUID?
+    @State private var smartLibrary = false
     @State private var pickingNodePreset = false
     /// The row swiped open to show Lock / Duplicate / Delete (one at a time).
     @State private var openRowID: UUID?
@@ -103,6 +104,7 @@ struct LayersPanel: View {
                     Button { doc.addLayer() } label: { Image(systemName: "plus") }
                     Button { doc.addGroup() } label: { Image(systemName: "folder.badge.plus") }
                     Menu {
+                        Button("Smart materials…", systemImage: "square.stack.3d.up") { smartLibrary = true }
                         Button("Texture fill layer", systemImage: "photo") {
                             doc.addTextureFill()
                             properties = true
@@ -133,6 +135,7 @@ struct LayersPanel: View {
                 .onChange(of: g.frame(in: .global)) { _, f in panelFrame = f }
         })
         .onChange(of: rows.map(\.node.id)) { _, _ in openRowID = nil }
+        .sheet(isPresented: $smartLibrary) { SmartMaterialLibrary(doc: doc) }
         .sheet(isPresented: $pickingNodePreset) {
             NodePresetPicker { preset in doc.addNodeLayer(from: preset) }
         }
@@ -365,6 +368,7 @@ private struct LayerRow: View {
     let locked: Bool
     @Binding var renamingID: UUID?
     @State private var draft = ""
+    @State private var savingSmart = false
     @State private var savingPreset = false
     @State private var pickingMask = false
     @State private var presetName = ""
@@ -466,6 +470,25 @@ private struct LayerRow: View {
                 if preset == nil { doc.openNodeWorkspace(node.id) }
             }
         }
+        .alert("Save as smart material", isPresented: $savingSmart) {
+            TextField("Name", text: $presetName)
+            Button("Save") {
+                let title = presetName
+                let snapshot = ProjectFile.snapshot(doc, preset: node)
+                let document = doc
+                DispatchQueue.global(qos: .userInitiated).async {
+                    do {
+                        try SmartMaterial.save(snapshot, named: title)
+                        DispatchQueue.main.async { document.flash("Smart material saved.") }
+                    } catch {
+                        DispatchQueue.main.async { document.flash(error.localizedDescription) }
+                    }
+                }
+            }.disabled(presetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Saved on this iPad. Layer inputs outside the selection will be unassigned when applied.")
+        }
         .alert("Save as node preset", isPresented: $savingPreset) {
             TextField("Name", text: $presetName)
             Button("Save") {
@@ -480,6 +503,10 @@ private struct LayerRow: View {
     /// The row's actions, behind the "…" button (press-and-hold on a row now moves it, so
     /// these no longer live in a long-press context menu).
     @ViewBuilder private var menuItems: some View {
+        Button("Save as smart material…", systemImage: "square.stack.3d.up") {
+            presetName = node.name
+            savingSmart = true
+        }
         if node.hasGraph {
             Button(node.procedural == nil ? "Edit nodes" : "Edit mask graph", systemImage: "point.3.connected.trianglepath.dotted") {
                 doc.openNodeWorkspace(node.id)
