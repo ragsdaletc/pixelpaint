@@ -115,7 +115,7 @@ struct LayersPanel: View {
             } else if let layer = m.activeLayer {
                 Divider()
                 ScrollView {
-                    LayerSettings(doc: doc, layer: layer, editingMask: m.editingMask,
+                    LayerSettings(doc: doc, layer: layer,
                                   locked: m.layers.isLocked(layer.id))
                         .padding(12)
                 }
@@ -287,16 +287,26 @@ struct LayersPanel: View {
     }
 }
 
+enum LayerRowMenu {
+    static func maskItems(hasMask: Bool, isGroup: Bool) -> [String] {
+        if isGroup { return [] }
+        return hasMask ? ["Invert mask", "Remove mask"] : ["Add white mask", "Add black mask"]
+    }
+}
+
 /// Thumbnail square for a row.
 private struct ThumbView: View {
     let node: LayerNode
     let channel: Channel
     var badge: LayerThumbnail.NodeBadge = .hidden
+    var mask: PixelImage? = nil
 
     var body: some View {
         let s = CGFloat(LayerThumbnail.size)
         ZStack {
-            if node.isGroup {
+            if let mask, let img = LayerThumbnail.image(mask, keyPrefix: "mask-\(node.id)") {
+                Image(uiImage: img).interpolation(.none).resizable()
+            } else if node.isGroup {
                 Image(systemName: "folder").foregroundStyle(.secondary)
             } else if node.isAdjustment {
                 Image(systemName: "slider.horizontal.3").foregroundStyle(.secondary)
@@ -381,6 +391,23 @@ private struct LayerRow: View {
             }
             .buttonStyle(.plain)
             thumb
+                .overlay(outline(selected && !maskEditing))
+                .onTapGesture { doc.paintLayer(node.id) }
+            if let mask = node.mask {
+                ThumbView(node: node, channel: channel, mask: mask)
+                    .overlay(outline(maskEditing))
+                    .overlay(alignment: .bottomTrailing) {
+                        if selected && doc.activeMaterialObject.maskView {
+                            Image(systemName: "eye.fill").font(.caption2)
+                                .foregroundStyle(.white).padding(2).background(.black, in: Circle())
+                        }
+                    }
+                    .accessibilityLabel("Mask")
+                    .highPriorityGesture(
+                        TapGesture(count: 2).onEnded { doc.toggleMaskView(node.id) }
+                            .exclusively(before: TapGesture().onEnded { doc.paintMask(node.id) })
+                    )
+            }
             if renamingID == node.id {
                 TextField("Name", text: $draft)
                     .textFieldStyle(.roundedBorder)
@@ -416,15 +443,7 @@ private struct LayerRow: View {
                     .foregroundStyle(Color.primary)
                     .accessibilityLabel("Locked")
             }
-            if node.mask != nil {
-                Text("M")
-                    .font(.caption.bold())
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(maskEditing ? Color.accentColor : Color.gray.opacity(0.3),
-                                in: RoundedRectangle(cornerRadius: 4))
-                    .foregroundStyle(maskEditing ? Color.white : Color.primary)
-            }
+
         }
         .padding(.horizontal, 10)
         .frame(height: Self.height)
@@ -472,15 +491,16 @@ private struct LayerRow: View {
             } else {
                 Button("Put in a group", systemImage: "folder") { doc.groupLayer(node.id) }
             }
-            if node.mask == nil {
-                Button("Add mask", systemImage: "circle.lefthalf.filled") {
+            ForEach(LayerRowMenu.maskItems(hasMask: node.mask != nil, isGroup: node.isGroup), id: \.self) { title in
+                Button(title) {
                     doc.selectLayer(node.id)
-                    doc.addMask()
-                }
-            } else {
-                Button("Remove mask", systemImage: "circle.slash") {
-                    doc.selectLayer(node.id)
-                    doc.removeMask()
+                    switch title {
+                    case "Add white mask": doc.addMask(white: true)
+                    case "Add black mask": doc.addMask(white: false)
+                    case "Invert mask": doc.invertMask()
+                    case "Remove mask": doc.removeMask()
+                    default: break
+                    }
                 }
             }
             if !node.isGroup && !node.isAdjustment {
@@ -509,6 +529,10 @@ private struct LayerRow: View {
         } else {
             ThumbView(node: node, channel: channel, badge: badge)
         }
+    }
+
+    private func outline(_ active: Bool) -> some View {
+        RoundedRectangle(cornerRadius: 3).stroke(active ? Color.accentColor : Color.clear, lineWidth: 2)
     }
 
     private func startRename() {
@@ -553,7 +577,6 @@ private struct BaseRow: View {
 private struct LayerSettings: View {
     @ObservedObject var doc: PaintDocument
     let layer: LayerNode
-    let editingMask: Bool
     /// Locked itself or by a group it's in: the settings are read-only.
     let locked: Bool
 
@@ -604,7 +627,7 @@ private struct LayerSettings: View {
             } else if let adj = layer.adjustment {
                 AdjustmentSettings(doc: doc, adjustment: adj)
                 Divider()
-                Text("The brush hides the adjustment; the eraser brings it back.")
+                Text("White reveals the adjustment. Black hides it.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 HStack {
@@ -617,7 +640,7 @@ private struct LayerSettings: View {
                                                                 set: { doc.setLayerLockAlpha($0) }))
             }
 
-            if !layer.isFill && !layer.isAdjustment {
+            if !layer.isGroup {
                 maskControls
             }
         }
@@ -655,13 +678,10 @@ private struct LayerSettings: View {
         VStack(alignment: .leading, spacing: 10) {
             Divider()
             if layer.mask != nil {
-                Toggle("Paint on mask", isOn: Binding(get: { editingMask }, set: { doc.setEditingMask($0) }))
-                Text("On the mask, the brush hides and the eraser reveals.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                 Button("Remove mask", role: .destructive) { doc.removeMask() }
             } else {
-                Button("Add mask") { doc.addMask() }
+                Button("Add white mask") { doc.addMask(white: true) }
+                Button("Add black mask") { doc.addMask(white: false) }
             }
         }
     }
@@ -679,7 +699,7 @@ private struct FillLayerSettings: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Button("Use the current brush material", systemImage: "paintbrush") { doc.setFillFromBrush() }
-            Text("Paint to reveal this material; erase to hide it.")
+            Text("White reveals this material. Black hides it.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             HStack {

@@ -25,6 +25,14 @@ enum ShapeKind { case line, rect }
 
 /// Applies brush, eraser, fill and shape strokes to layer images. Whole texels only.
 final class Painter {
+    static func maskGray(_ c: SIMD4<UInt8>) -> UInt8 {
+        byte(0.2126 * Float(c.x) + 0.7152 * Float(c.y) + 0.0722 * Float(c.z))
+    }
+
+    static func maskTexel(current: UInt8, goal: UInt8, amount: Float) -> UInt8 {
+        byte(Float(current) + (Float(goal) - Float(current)) * amount)
+    }
+
     unowned let doc: PaintDocument
 
     /// Per-texel stroke state for opacity mode.
@@ -101,8 +109,8 @@ final class Painter {
               !layer.isNodeLayer || m.editingMask else { return [] } // node pixels come from nodes
         if m.editingMask || layer.isFill || layer.isAdjustment {
             guard let mask = layer.mask else { return [] }
-            return [PaintTarget(image: mask, isMask: true, lockAlpha: false, channel: nil, color: .zero,
-                                revealMask: layer.isFill)]
+            let g = maskGray(brush.sourceColor(.baseColor))
+            return [PaintTarget(image: mask, isMask: true, lockAlpha: false, channel: nil, color: SIMD4(g, g, g, 255))]
         }
         var out: [PaintTarget] = []
         if erasing {
@@ -321,7 +329,7 @@ final class Painter {
         guard x >= 0, y >= 0, x < w, y < h else { return false }
         let channel = doc.viewMode.channel
         let allLayers = doc.fillAllLayers
-        let activeImage: PixelImage? = mat.activeLayer?.images[channel]
+        let activeImage = mat.editingMask ? mat.activeLayer?.mask : mat.activeLayer?.images[channel]
         let tol = doc.fillTolerance
 
         func key(_ x: Int, _ y: Int) -> SIMD4<Int> {
@@ -576,9 +584,8 @@ final class Painter {
 
             var result: SIMD4<UInt8>
             if target.isMask {
-                // On a mask: brush hides (toward black), eraser reveals (toward white).
-                let goal: Float = (doc.tool == .eraser) != target.revealMask ? 255 : 0
-                let v = Self.byte(Float(base.x) + (goal - Float(base.x)) * amount)
+                let goal = doc.tool == .eraser ? 255 : target.color.x
+                let v = Self.maskTexel(current: base.x, goal: goal, amount: amount)
                 result = SIMD4(v, v, v, 255)
             } else if doc.tool == .eraser {
                 result = SIMD4(base.x, base.y, base.z, Self.byte(Float(base.w) * (1 - amount)))

@@ -431,6 +431,8 @@ struct GraphGestureView: UIViewRepresentable {
         doubleTap.numberOfTapsRequired = 2
         let twoTap = UITapGestureRecognizer(target: c, action: #selector(Coordinator.twoFingerTap(_:)))
         twoTap.numberOfTouchesRequired = 2
+        twoTap.require(toFail: pinch)
+        twoTap.require(toFail: pan)
         let long = UILongPressGestureRecognizer(target: c, action: #selector(Coordinator.longPress(_:)))
         long.minimumPressDuration = 0.5
 

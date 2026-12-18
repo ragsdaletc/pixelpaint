@@ -278,7 +278,7 @@ final class LayerLockTests: XCTestCase {
         d.setLayerOpacity(0.3)
         d.setChannelBlend(nil, ChannelBlend(mode: .multiply))
         d.setLayerChannel(.baseColor, false)
-        d.addMask()
+        d.addMask(white: true)
         let after = d.activeMaterialObject.layers[0]
         XCTAssertEqual(after.opacity, 1)
         XCTAssertTrue(after.channelBlend.isEmpty)

@@ -200,7 +200,7 @@ struct RadialMenuOverlay: View {
                         doc.openPanel(.color, at: at)
                     } label: {
                         Circle()
-                            .fill(doc.brushColorBinding.wrappedValue)
+                            .fill(doc.displayedBrushColor)
                             .frame(width: RadialLayout.centerRadius * 1.6, height: RadialLayout.centerRadius * 1.6)
                             .overlay(Circle().stroke(Color.primary.opacity(0.5), lineWidth: 2))
                     }

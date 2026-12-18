@@ -24,3 +24,12 @@ final class PencilActionTests: XCTestCase {
         XCTAssertEqual(PencilActions.resolveTap(.ignore, current: .brush, previous: .eraser), .none)
     }
 }
+
+extension PencilActionTests {
+    func testEndEditingOnlyOutsideField() {
+        let frame = CGRect(x: 0, y: 0, width: 100, height: 40)
+        XCTAssertFalse(EndEditingOnTap.shouldEndEditing(firstResponderFrame: nil, touch: .zero))
+        XCTAssertFalse(EndEditingOnTap.shouldEndEditing(firstResponderFrame: frame, touch: CGPoint(x: 50, y: 20)))
+        XCTAssertTrue(EndEditingOnTap.shouldEndEditing(firstResponderFrame: frame, touch: CGPoint(x: 200, y: 200)))
+    }
+}
