@@ -54,7 +54,7 @@ final class Compositor {
         for channel in Channel.allCases where dirty.contains(channel) {
             if material.layers.usesChannel(channel) {
                 let target = material.compositeTexture(for: channel)
-                compose(material.layers, channel: channel, into: target, depth: 0, commands)
+                compose(material.layers, channel: channel, into: target, depth: 0, commands, preview: material.mappingPreview)
             } else {
                 material.dropComposite(channel)
             }
@@ -106,13 +106,27 @@ final class Compositor {
         return enc
     }
 
-    private struct BlendParams { var a: SIMD4<Float>; var b: SIMD4<Float> }
+    private struct BlendParams {
+        var a: SIMD4<Float>
+        var b: SIMD4<Float>
+        var transform = SIMD4<Float>.zero
+        var rotation = SIMD4<Float>.zero
+    }
 
     private func draw(_ enc: MTLRenderCommandEncoder?, layer: MTLTexture, mask: MTLTexture?, outerMask: MTLTexture?,
-                      opacity: Float, blend: BlendMode, premultiplied: Bool, isColor: Bool) {
+                      opacity: Float, blend: BlendMode, premultiplied: Bool, isColor: Bool, preview: MappingPreview? = nil) {
         guard let enc = enc else { return }
         var p = BlendParams(a: SIMD4(opacity, Float(blend.rawValue), premultiplied ? 1 : 0, mask != nil ? 1 : 0),
                             b: SIMD4(isColor ? 1 : 0, outerMask != nil ? 1 : 0, 0, 0))
+        if let preview {
+            let t = preview.settings
+            let r = t.angle * .pi / 180
+            p.b.z = preview.coordinates == nil ? 1 : 2
+            p.b.w = Float(TextureMapping.Wrap.allCases.firstIndex(of: t.wrap) ?? 0)
+            p.transform = SIMD4(t.tileU, t.tileV, t.offsetU, t.offsetV)
+            p.rotation = SIMD4(cos(r), sin(r), 0, 0)
+        }
+        enc.setFragmentTexture(preview?.coordinates ?? white, index: 3)
         enc.setFragmentTexture(layer, index: 0)
         enc.setFragmentTexture(mask ?? white, index: 1)
         enc.setFragmentTexture(outerMask ?? white, index: 2)
@@ -121,11 +135,11 @@ final class Compositor {
     }
 
     private func compose(_ nodes: [LayerNode], channel: Channel, into target: MTLTexture,
-                         depth: Int, _ commands: MTLCommandBuffer) {
+                         depth: Int, _ commands: MTLCommandBuffer, preview: MappingPreview? = nil) {
         var enc = beginPass(target, clear: true, commands)
         if depth < 16 {
             composeInto(&enc, nodes, channel: channel, target: target, depth: depth, commands,
-                        opacityMul: 1, outerMask: nil)
+                        opacityMul: 1, outerMask: nil, preview: preview)
         }
         enc?.endEncoding()
     }
@@ -134,7 +148,7 @@ final class Compositor {
     /// opacity and mask applied to each child; other groups are composited separately first.
     private func composeInto(_ enc: inout MTLRenderCommandEncoder?, _ nodes: [LayerNode], channel: Channel,
                              target: MTLTexture, depth: Int, _ commands: MTLCommandBuffer,
-                             opacityMul: Float, outerMask: MTLTexture?) {
+                             opacityMul: Float, outerMask: MTLTexture?, preview: MappingPreview? = nil) {
         for node in nodes.reversed() where node.visible && node.opacity > 0 {
             let cb = node.blend(for: channel)
             let opacity = node.opacity * cb.opacity * opacityMul
@@ -144,12 +158,12 @@ final class Compositor {
                 if cb.mode == .passthrough {
                     // Innermost mask wins on the GPU when passthrough groups nest.
                     composeInto(&enc, node.children, channel: channel, target: target, depth: depth + 1, commands,
-                                opacityMul: opacity, outerMask: node.mask?.gpuTexture() ?? outerMask)
+                                opacityMul: opacity, outerMask: node.mask?.gpuTexture() ?? outerMask, preview: preview)
                     continue
                 }
                 enc?.endEncoding()
                 let groupTex = temp(depth: depth + 1, width: target.width, height: target.height)
-                compose(node.children, channel: channel, into: groupTex, depth: depth + 1, commands)
+                compose(node.children, channel: channel, into: groupTex, depth: depth + 1, commands, preview: preview)
                 enc = beginPass(target, clear: false, commands)
                 draw(enc, layer: groupTex, mask: node.mask?.gpuTexture(), outerMask: outerMask, opacity: opacity,
                      blend: cb.mode, premultiplied: true, isColor: channel.isColor)
@@ -168,8 +182,10 @@ final class Compositor {
                 e.setRenderPipelineState(blendPipeline)
             } else if node.enabledChannels.contains(channel), let image = node.images[channel] {
                 let mode: BlendMode = cb.mode == .passthrough ? .normal : cb.mode
-                draw(enc, layer: image.gpuTexture(), mask: node.mask?.gpuTexture(), outerMask: outerMask,
-                     opacity: opacity, blend: mode, premultiplied: false, isColor: channel.isColor)
+                let live = preview?.layer == node.id ? preview : nil
+                let input = live == nil ? image : (node.mappingSource?[channel] ?? image)
+                draw(enc, layer: input.gpuTexture(), mask: node.mask?.gpuTexture(), outerMask: outerMask,
+                     opacity: opacity, blend: mode, premultiplied: false, isColor: channel.isColor, preview: live)
             }
         }
     }

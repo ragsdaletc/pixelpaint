@@ -72,3 +72,32 @@ final class TextureMappingTests: XCTestCase {
         XCTAssertNil(m.activeLayer?.mappingSource)
     }
 }
+
+extension TextureMappingTests {
+    func testPreviewCommitsOnceAndCancelsCleanly() throws {
+        let doc = PaintDocument()
+        let m = doc.activeMaterialObject
+        doc.addLayer()
+        let id = try XCTUnwrap(m.activeLayerID)
+        doc.undo.clear()
+        doc.refreshUndoState()
+        var t = TextureMapping()
+        for i in 1...20 {
+            t.angle = Float(i)
+            doc.previewMapping(t, layer: id)
+        }
+        XCTAssertFalse(doc.canUndo)
+        XCTAssertEqual(m.activeLayer?.mapping, TextureMapping())
+        XCTAssertEqual(m.mappingPreview?.settings, t)
+        doc.endMappingPreview(layer: id, commit: true)
+        XCTAssertNil(m.mappingPreview)
+        XCTAssertEqual(m.activeLayer?.mapping, t)
+        doc.performUndo()
+        XCTAssertEqual(m.activeLayer?.mapping, TextureMapping())
+        XCTAssertFalse(doc.canUndo)
+        doc.previewMapping(t, layer: id)
+        doc.endMappingPreview(layer: id, commit: false)
+        XCTAssertNil(m.mappingPreview)
+        XCTAssertFalse(doc.canUndo)
+    }
+}

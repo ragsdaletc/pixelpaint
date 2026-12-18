@@ -65,7 +65,9 @@ enum TriangleFill {
     /// triangle contains `uv`, skipping the scan. When no UV triangle contains `uv` (a face whose UVs
     /// collapsed to a line or point can't be hit through UV), the material's triangle whose 3D closest
     /// point is nearest `position` is returned.
-    static func triangle(in mesh: MeshData, material: Int, uv: SIMD2<Float>, position: SIMD3<Float>,
+    /// UV-only input has no depth to disambiguate overlaps. Take the first hit and
+    /// never fall back to the nearest surface outside a UV island.
+    static func triangle(in mesh: MeshData, material: Int, uv: SIMD2<Float>, position: SIMD3<Float>? = nil,
                          preferring: Int? = nil) -> Int? {
         if let t = preferring, let (i0, i1, i2) = corners(t, in: mesh),
            materialIndex(ofTriangle: t, in: mesh) == material,
@@ -84,13 +86,14 @@ enum TriangleFill {
                 guard let (i0, i1, i2) = corners(t, in: mesh) else { continue }
                 let v0 = mesh.vertices[Int(i0)], v1 = mesh.vertices[Int(i1)], v2 = mesh.vertices[Int(i2)]
                 if let w = barycentric(uv, v0.uv, v1.uv, v2.uv) {
+                    guard let position else { return t }
                     let point = v0.position * w.x + v1.position * w.y + v2.position * w.z
                     let d = simd_length_squared(point - position)
                     if d < bestDistance {
                         bestDistance = d
                         best = t
                     }
-                } else if best == nil {
+                } else if best == nil, let position {
                     let d = simd_length_squared(closestPoint(position, v0.position, v1.position, v2.position) - position)
                     if d < nearestDistance {
                         nearestDistance = d

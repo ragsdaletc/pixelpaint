@@ -88,9 +88,6 @@ struct LayersPanel: View {
                 Button { doc.addLayer() } label: { Image(systemName: "plus") }
                 Button { doc.addGroup() } label: { Image(systemName: "folder.badge.plus") }
                 Menu {
-                    Button("Bake quick AO layer", systemImage: "circle.lefthalf.filled.inverse") {
-                        doc.bakeQuickAO()
-                    }
                     Button("Fill layer (current brush)", systemImage: "drop.halffull") { doc.addFillLayer() }
                     Button("Hue / saturation", systemImage: "paintpalette") { doc.addAdjustment(.hueSaturation) }
                     Button("Levels", systemImage: "chart.bar") { doc.addAdjustment(.levels) }
@@ -511,12 +508,6 @@ private struct LayerRow: View {
                     case "Remove mask": doc.removeMask()
                     default: break
                     }
-                }
-            }
-            if node.isPaintLayer && node.mappingSource == nil {
-                Button("Paint 1 px outline", systemImage: "square.dashed") {
-                    doc.paintLayer(node.id)
-                    doc.outlineActiveLayer()
                 }
             }
         }
