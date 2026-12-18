@@ -957,7 +957,10 @@ final class PaintDocument: ObservableObject {
                     n.nodeGraph = graph
                     n.processedMask = nil
                 }
-                if n.procedural != nil { n.procedural = nil; n.nodeGraph = nil }
+                if n.procedural != nil {
+                    if !n.hasPaintSource { n.nodeGraph = nil }
+                    n.procedural = nil
+                }
             }
             m.editingMask = false
         }
@@ -992,14 +995,32 @@ final class PaintDocument: ObservableObject {
         }
     }
 
-    func paintMask(_ id: UUID) { selectMask(id, toggleView: false) }
+    func paintMask(_ id: UUID) {
+        if let layer = activeMaterialObject.layers.find(id), layer.hasPaintSource,
+           layer.mask == nil, layer.nodeGraph?.hasMaskOutput == true {
+            guard !refusedByLock(id) else { return }
+            editLayers { m in
+                m.activeLayerID = id
+                m.layers.update(id) { n in
+                    n.mask = PixelImage(width: m.width, height: m.height, fill: SIMD4(repeating: 255))
+                    n.procedural = ProceduralMask(generated: n.processedMask ?? PixelImage(width: m.width, height: m.height),
+                                                  corrections: PixelImage(width: m.width, height: m.height))
+                    n.nodeGraph?.attachPaintMask(corrections: true)
+                }
+                m.editingMask = true
+                m.maskView = false
+            }
+            return
+        }
+        selectMask(id, toggleView: false)
+    }
     func toggleMaskView(_ id: UUID) { selectMask(id, toggleView: true) }
 
     private func selectMask(_ id: UUID, toggleView: Bool) {
-        guard !materials.isEmpty, activeMaterialObject.layers.find(id)?.mask != nil else { return }
+        guard !materials.isEmpty, let target = activeMaterialObject.layers.find(id), target.mask != nil || target.resolvedMask != nil else { return }
         editLayers(undoable: false) { m in
             m.activeLayerID = id
-            m.editingMask = true
+            m.editingMask = m.activeLayer?.mask != nil
             m.maskView = toggleView && !m.maskView
         }
     }
@@ -1007,7 +1028,7 @@ final class PaintDocument: ObservableObject {
     func maskViewLayer(material: Int) -> UUID? {
         guard materials.indices.contains(material) else { return nil }
         let m = materials[material]
-        return m.maskView && m.activeLayer?.mask != nil ? m.activeLayerID : nil
+        return m.maskView && m.activeLayer?.resolvedMask != nil ? m.activeLayerID : nil
     }
 
     func maskViewTexture(material: Int) -> MTLTexture? {

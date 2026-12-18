@@ -125,7 +125,13 @@ extension PaintDocument {
             m.layers.update(id) { n in
                 n.mask = pixels
                 n.procedural = nil
-                n.nodeGraph = nil
+                if n.hasPaintSource, var graph = n.nodeGraph, let output = graph.outputNode {
+                    graph.disconnect(to: output.id, socket: "Mask")
+                    if let mid = graph.maskID { graph.remove(mid) }
+                    graph.attachPaintMask()
+                    n.nodeGraph = graph
+                    n.processedMask = nil
+                } else { n.nodeGraph = nil }
             }
         }
     }

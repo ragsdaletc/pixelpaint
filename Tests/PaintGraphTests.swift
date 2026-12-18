@@ -51,3 +51,30 @@ final class PaintGraphTests: XCTestCase {
         XCTAssertEqual(m.activeLayer?.displayImages[.baseColor]?.get(0,0).w, 0)
     }
 }
+
+extension PaintGraphTests {
+    func testOpeningOldMaskKeepsPaintAndCorrections() throws {
+        let doc = PaintDocument()
+        doc.addLayer()
+        let m = doc.activeMaterialObject
+        let id = try XCTUnwrap(m.activeLayerID)
+        let g = try XCTUnwrap(NodeStarters.all.first { $0.graph.hasMaskOutput }).maskGraph()
+        doc.attachMaskGraph(g, to: id)
+        doc.setMaskEverywhere(show: false)
+        let prior = try XCTUnwrap(m.activeLayer?.procedural?.corrections)
+        doc.openNodeWorkspace(id)
+        let combined = try XCTUnwrap(m.activeLayer?.nodeGraph)
+        let mask = try XCTUnwrap(combined.maskID)
+        XCTAssertNotNil(combined.link(into: mask, socket: "Base"))
+        XCTAssertTrue(combined.processingGraph.hasMaskOutput)
+        XCTAssertEqual(LayerNode.wiredChannels(combined), Set(Channel.allCases))
+        XCTAssertTrue(m.activeLayer?.procedural?.corrections === prior)
+        XCTAssertEqual(m.activeLayer?.resolvedMask?.get(0,0).x, 0)
+        doc.closeNodeWorkspace()
+        doc.removeMask()
+        XCTAssertEqual(m.activeLayer?.nodeGraph?.paintID, combined.paintID)
+        XCTAssertNil(m.activeLayer?.nodeGraph?.maskID)
+        doc.performUndo()
+        XCTAssertEqual(m.activeLayer?.nodeGraph?.maskID, mask)
+    }
+}

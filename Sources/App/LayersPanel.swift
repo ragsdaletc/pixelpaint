@@ -393,7 +393,7 @@ private struct LayerRow: View {
             thumb
                 .overlay(outline(selected && !maskEditing))
                 .onTapGesture { doc.paintLayer(node.id) }
-            if let mask = node.resolvedMask {
+            if let mask = node.resolvedMask ?? node.mask {
                 ThumbView(node: node, channel: channel, mask: mask)
                     .overlay(outline(maskEditing))
                     .overlay(alignment: .bottomTrailing) {
@@ -494,7 +494,7 @@ private struct LayerRow: View {
             savingSmart = true
         }
         if node.hasGraph || node.isPaintLayer || node.isFill {
-            Button(node.procedural == nil ? "Edit graph" : "Edit mask graph", systemImage: "point.3.connected.trianglepath.dotted") {
+            Button("Edit graph", systemImage: "point.3.connected.trianglepath.dotted") {
                 doc.openNodeWorkspace(node.id)
             }
             .disabled(locked)
@@ -701,7 +701,7 @@ private struct LayerSettings: View {
         let layerID = owner.id
         let d = doc
         return VStack(alignment: .leading, spacing: 10) {
-            Button(owner.procedural == nil ? "Edit graph" : "Edit mask graph", systemImage: "point.3.connected.trianglepath.dotted") {
+            Button("Edit graph", systemImage: "point.3.connected.trianglepath.dotted") {
                 d.openNodeWorkspace(layerID)
             }
             .buttonStyle(.bordered)

@@ -330,3 +330,11 @@ kernel void node_thumbnail(texture2d<float, access::read> src [[texture(0)]],
     else { c = clamp(v, 0.0, 1.0); }
     nodeWrite(dst, gid, float4(c.rgb * c.a, c.a));
 }
+
+kernel void node_paintMask(NODE_ARGS) {
+    NODE_GUARD
+    float base = nodeConnected(p, 0) ? saturate(nodeInValue(in0, gid)) : 1.0;
+    float4 correction = nodeIn(in2, gid);
+    float value = mix(base * nodeInValue(in1, gid), correction.r, correction.a);
+    nodeWrite(out0, gid, nodeValueOut(nodeInt(p, 0) == 1 ? 1.0 - value : value));
+}

@@ -237,6 +237,8 @@ struct NodeSchedule {
         var index: Int
         var raw: [Channel: ImageStamp]
         var rawMask: ImageStamp?
+        var correction: ImageStamp?
+        var inverted: Bool
         var images: [Channel: ImageStamp]
         var mask: ImageStamp?
         var opacity: Float
@@ -256,6 +258,8 @@ struct NodeSchedule {
             out[n.id] = LayerStamp(parent: parent, index: i,
                                    raw: n.hasPaintSource ? n.images.mapValues { ImageStamp($0) } : [:],
                                    rawMask: n.hasPaintSource ? n.mask.map { ImageStamp($0) } : nil,
+                                   correction: n.procedural.map { ImageStamp($0.corrections) },
+                                   inverted: n.procedural?.inverted ?? false,
                                    images: n.displayImages.mapValues { ImageStamp($0) },
                                    mask: n.resolvedMask.map { ImageStamp($0) }, opacity: n.opacity,
                                    blend: n.channelBlend, enabled: n.enabledChannels, adjustment: n.adjustment)
@@ -702,7 +706,8 @@ final class NodeLayerManager {
                 guard let g = tree.find(id)?.nodeGraph else { continue }
                 if let source = g.paintID, g.needsProcessing || openLayer == id {
                     let previous = seen[i]?.stamps[id]
-                    if previous == nil || previous?.raw != stamps[id]?.raw || previous?.rawMask != stamps[id]?.rawMask {
+                    if previous == nil || previous?.raw != stamps[id]?.raw || previous?.rawMask != stamps[id]?.rawMask ||
+                        previous?.correction != stamps[id]?.correction || previous?.inverted != stamps[id]?.inverted {
                         var dirty: Set<UUID> = [source]
                         if let mask = g.maskID { dirty.insert(mask) }
                         schedule.mark(material: i, layer: id, NodeSchedule.Dirt(full: previous == nil, nodes: dirty))
@@ -808,6 +813,8 @@ final class NodeLayerManager {
             }
             inputs.paint = layer.images.compactMapValues { texture($0) }
             inputs.paintMask = layer.mask.flatMap { texture($0) }
+            inputs.corrections = layer.procedural.flatMap { texture($0.corrections) }
+            inputs.maskInverted = layer.procedural?.inverted ?? false
         }
         if sameDevice, needsBelow, graph.flattenedNodes().contains(where: { $0.kind == .everythingBelow }) {
             inputs.below = belowTextures(id, m, gpu: gpu, commands: commands)
