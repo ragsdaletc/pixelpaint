@@ -72,7 +72,7 @@ struct TextureMapping: Codable, Equatable {
                         let b = SIMD4<Float>(sample(SIMD2(p.x, p.z))) * weights.y
                         let d = SIMD4<Float>(sample(SIMD2(p.x, -p.y))) * weights.z
                         let mix = (a + b + d) / max(1e-10, weights.x + weights.y + weights.z)
-                        pixel = SIMD4<UInt8>(mix.rounded())
+                        pixel = SIMD4<UInt8>(mix.rounded(.toNearestOrAwayFromZero))
                     } else {
                         pixel = sample(projected(p, normal: n))
                     }
