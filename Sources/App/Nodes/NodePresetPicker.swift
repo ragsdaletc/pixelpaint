@@ -24,7 +24,7 @@ struct NodePresetPicker: View {
                 Section("My presets") {
                     let mine = presets.filter { !$0.builtIn }
                     if mine.isEmpty {
-                        Text("Save a node layer as a preset from its menu or the workspace.")
+                        Text("Save a graph preset from the workspace.")
                             .font(.callout)
                             .foregroundStyle(.secondary)
                     }
@@ -37,7 +37,7 @@ struct NodePresetPicker: View {
                 }
             }
             .scrollBounceBehavior(.basedOnSize)
-            .navigationTitle(maskOnly ? "Procedural mask" : "New node layer")
+            .navigationTitle(maskOnly ? "Procedural mask" : "Graph presets")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

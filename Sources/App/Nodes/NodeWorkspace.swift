@@ -924,7 +924,7 @@ struct NodeWorkspace: View {
                 Button("Delete selection", systemImage: "trash", role: .destructive) {
                     if let s = model.selection { model.delete([s]) }
                 }
-                .disabled(model.selection == nil || model.selection == model.graph.outputNode?.id)
+                .disabled(model.selection == nil || model.selection == model.graph.outputNode?.id || model.selection.flatMap { model.graph.node($0) }?.kind.isPaintSource == true)
             } label: {
                 Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
             }

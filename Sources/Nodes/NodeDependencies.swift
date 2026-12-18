@@ -199,7 +199,7 @@ enum NodeDependencies {
 }
 
 extension LayerNode {
-    var isNodeLayer: Bool { nodeGraph != nil && procedural == nil }
+    var isNodeLayer: Bool { nodeGraph != nil && procedural == nil && !hasPaintSource }
 
     /// Output sockets, in the Output node's order, that map to a material channel.
     static let socketChannels: [(String, Channel)] = [
@@ -211,6 +211,11 @@ extension LayerNode {
     static func nodeLayer(name: String, graph: NodeGraph, width: Int, height: Int) -> LayerNode {
         var n = LayerNode(id: UUID(), name: name, isGroup: false)
         n.nodeGraph = graph
+        if graph.paintID != nil {
+            n.images = [.baseColor: PixelImage(width: width, height: height)]
+            if graph.maskID != nil { n.mask = PixelImage(width: width, height: height, fill: SIMD4(repeating: 255)) }
+            return n
+        }
         for ch in Channel.allCases {
             n.images[ch] = PixelImage(width: width, height: height)
         }

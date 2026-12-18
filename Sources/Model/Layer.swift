@@ -134,6 +134,8 @@ struct LayerNode: Identifiable {
     /// Set for an adjustment layer.
     var adjustment: Adjustment?
     /// Set for a node layer: its pixels come from this graph. Keep last (memberwise init).
+    var processed: [Channel: PixelImage] = [:]
+    var processedMask: PixelImage?
     var nodeGraph: NodeGraph?
 
     // Native-resolution sources are immutable. images holds the material-sized result.
@@ -191,6 +193,8 @@ struct LayerNode: Identifiable {
         var c = LayerNode(id: UUID(), name: name + nameSuffix, isGroup: isGroup)
         c.children = children.map { $0.duplicated(nameSuffix: "") }
         c.images = images.mapValues { $0.copy() }
+        c.processed = processed.mapValues { $0.copy() }
+        c.processedMask = processedMask?.copy()
         c.sources = sources
         c.overrides = overrides
         c.mapping = mapping
@@ -216,6 +220,8 @@ struct LayerNode: Identifiable {
         var c = self
         c.children = children.map { $0.resized(width: width, height: height) }
         c.images = images.mapValues { $0.resizedNearest(width: width, height: height) }
+        c.processed = processed.mapValues { $0.resizedNearest(width: width, height: height) }
+        c.processedMask = processedMask?.resizedNearest(width: width, height: height)
         c.mappingSource = mappingSource?.mapValues { $0.resizedNearest(width: width, height: height) }
         c.procedural = procedural?.resized(width, height)
         c.mask = mask?.resizedNearest(width: width, height: height)
@@ -349,6 +355,6 @@ extension Array where Element == LayerNode {
 
     /// True if any layer in the tree has pixels for this channel.
     func usesChannel(_ channel: Channel) -> Bool {
-        contains { $0.images[channel] != nil || $0.children.usesChannel(channel) }
+        contains { $0.displayImages[channel] != nil || $0.children.usesChannel(channel) }
     }
 }

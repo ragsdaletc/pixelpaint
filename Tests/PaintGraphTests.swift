@@ -1,0 +1,53 @@
+import XCTest
+@testable import PixelPaint
+
+final class PaintGraphTests: XCTestCase {
+    func testSingleSourceAndDirectStorage() throws {
+        let doc = PaintDocument()
+        doc.addLayer()
+        let m = doc.activeMaterialObject
+        let id = try XCTUnwrap(m.activeLayerID)
+        let original = try XCTUnwrap(m.activeLayer?.images[.baseColor])
+        doc.openNodeWorkspace(id)
+        var g = try XCTUnwrap(m.activeLayer?.nodeGraph)
+        let paint = try XCTUnwrap(g.paintID)
+        XCTAssertEqual(g.add(.paint, at: .zero), paint)
+        XCTAssertNil(GraphEditing.duplicate(paint, in: g))
+        XCTAssertEqual(GraphEditing.delete([paint], in: g), g)
+        XCTAssertNil(GraphEditing.group([paint], in: g))
+        XCTAssertFalse(g.needsProcessing)
+        XCTAssertEqual(LayerNode.wiredChannels(g), Set(Channel.allCases))
+        XCTAssertTrue(m.activeLayer?.displayImages[.baseColor] === original)
+        doc.closeNodeWorkspace()
+        XCTAssertNil(doc.paintBlockReason())
+        doc.addMask(white: false)
+        XCTAssertNotNil(m.activeLayer?.nodeGraph?.maskID)
+        XCTAssertEqual(m.activeLayer?.resolvedMask?.get(0,0).x, 0)
+        doc.removeMask()
+        XCTAssertNil(m.activeLayer?.nodeGraph?.maskID)
+    }
+
+    func testProcessedChannelsKeepSourceThroughSave() throws {
+        let doc = PaintDocument()
+        doc.addLayer()
+        let m = doc.activeMaterialObject
+        let id = try XCTUnwrap(m.activeLayerID)
+        doc.openNodeWorkspace(id)
+        var graph = try XCTUnwrap(m.activeLayer?.nodeGraph)
+        let invert = graph.add(.invert, at: .zero)
+        let paint = try XCTUnwrap(graph.paintID)
+        let output = try XCTUnwrap(graph.outputNode?.id)
+        try graph.connect(NodeLink(from: paint, fromSocket: "Color", to: invert, toSocket: "Color"))
+        try graph.connect(NodeLink(from: invert, fromSocket: "Color", to: output, toSocket: "Color"))
+        XCTAssertEqual(LayerNode.wiredChannels(graph.processingGraph), [.baseColor])
+        doc.setNodeGraph(graph, layer: id, changed: [invert], undoable: false)
+        doc.nodes.applyPaint([.baseColor: [UInt8](repeating: 123, count: m.width*m.height*4)],
+                             coverage: [], layer: id, material: m, doc: doc)
+        doc.closeNodeWorkspace()
+        let restored = try ProjectFile.decode(doc.projectData()).materials[doc.activeMaterial]
+        XCTAssertEqual(restored.activeLayer?.images[.baseColor]?.get(0,0).w, 0)
+        XCTAssertEqual(restored.activeLayer?.displayImages[.baseColor]?.get(0,0).w, 123)
+        doc.performUndo()
+        XCTAssertEqual(m.activeLayer?.displayImages[.baseColor]?.get(0,0).w, 0)
+    }
+}

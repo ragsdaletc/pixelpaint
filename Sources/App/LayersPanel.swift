@@ -105,14 +105,7 @@ struct LayersPanel: View {
                     Button { doc.addGroup() } label: { Image(systemName: "folder.badge.plus") }
                     Menu {
                         Button("Smart materials…", systemImage: "square.stack.3d.up") { smartLibrary = true }
-                        Button("Texture fill layer", systemImage: "photo") {
-                            doc.addTextureFill()
-                            properties = true
-                        }
-                        Button("Fill layer (current brush)", systemImage: "drop.halffull") { doc.addFillLayer() }
-                        Button("Hue / saturation", systemImage: "paintpalette") { doc.addAdjustment(.hueSaturation) }
-                        Button("Levels", systemImage: "chart.bar") { doc.addAdjustment(.levels) }
-                        Button("Node layer\u{2026}", systemImage: "point.3.connected.trianglepath.dotted") {
+                        Button("Graph presets…", systemImage: "point.3.connected.trianglepath.dotted") {
                             pickingNodePreset = true
                         }
                     } label: {
@@ -370,7 +363,6 @@ private struct LayerRow: View {
     @State private var draft = ""
     @State private var savingSmart = false
     @State private var savingPreset = false
-    @State private var pickingMask = false
     @State private var presetName = ""
     @FocusState private var nameFocused: Bool
 
@@ -464,12 +456,6 @@ private struct LayerRow: View {
         .background(selected ? Color.accentColor.opacity(0.22) : Color.clear)
         .contentShape(Rectangle())
         .onTapGesture { doc.selectLayer(node.id) }
-        .sheet(isPresented: $pickingMask) {
-            NodePresetPicker(maskOnly: true) { preset in
-                doc.attachMaskGraph(preset?.maskGraph() ?? .empty(), to: node.id)
-                if preset == nil { doc.openNodeWorkspace(node.id) }
-            }
-        }
         .alert("Save as smart material", isPresented: $savingSmart) {
             TextField("Name", text: $presetName)
             Button("Save") {
@@ -507,15 +493,11 @@ private struct LayerRow: View {
             presetName = node.name
             savingSmart = true
         }
-        if node.hasGraph {
-            Button(node.procedural == nil ? "Edit nodes" : "Edit mask graph", systemImage: "point.3.connected.trianglepath.dotted") {
+        if node.hasGraph || node.isPaintLayer {
+            Button(node.procedural == nil ? "Edit graph" : "Edit mask graph", systemImage: "point.3.connected.trianglepath.dotted") {
                 doc.openNodeWorkspace(node.id)
             }
             .disabled(locked)
-            Button("Save as node preset\u{2026}", systemImage: "square.and.arrow.down") {
-                presetName = node.name
-                savingPreset = true
-            }
         }
         if node.locked {
             Button("Unlock", systemImage: "lock.open") { doc.toggleLock(node.id) }
@@ -541,10 +523,6 @@ private struct LayerRow: View {
             } else {
                 Button("Put in a group", systemImage: "folder") { doc.groupLayer(node.id) }
             }
-            if !node.isGroup && !node.isNodeLayer {
-                Button(node.procedural == nil ? "Add procedural mask…" : "Replace mask graph…",
-                       systemImage: "sparkles") { pickingMask = true }
-            }
             ForEach(LayerRowMenu.maskItems(hasMask: node.mask != nil, isGroup: node.isGroup), id: \.self) { title in
                 Button(title) {
                     doc.selectLayer(node.id)
@@ -567,7 +545,7 @@ private struct LayerRow: View {
 
     /// The thumbnail; double-tapping a node layer's opens its workspace.
     @ViewBuilder private var thumb: some View {
-        if node.isNodeLayer {
+        if node.isNodeLayer || node.isPaintLayer {
             ThumbView(node: node, channel: channel, badge: badge)
                 .highPriorityGesture(TapGesture(count: 2).onEnded { doc.openNodeWorkspace(node.id) })
         } else {
@@ -660,6 +638,9 @@ private struct LayerSettings: View {
             }
             if let graph = layer.nodeGraph {
                 nodeControls(graph, owner: layer)
+            } else if layer.isPaintLayer {
+                Button("Edit graph", systemImage: "point.3.connected.trianglepath.dotted") { doc.openNodeWorkspace(layer.id) }
+                    .buttonStyle(.bordered)
             } else if layer.isGroup {
                 ForEach(layer.parameterLayers) { child in
                     if let graph = child.nodeGraph {
@@ -720,7 +701,7 @@ private struct LayerSettings: View {
         let layerID = owner.id
         let d = doc
         return VStack(alignment: .leading, spacing: 10) {
-            Button(owner.procedural == nil ? "Edit nodes" : "Edit mask graph", systemImage: "point.3.connected.trianglepath.dotted") {
+            Button(owner.procedural == nil ? "Edit graph" : "Edit mask graph", systemImage: "point.3.connected.trianglepath.dotted") {
                 d.openNodeWorkspace(layerID)
             }
             .buttonStyle(.bordered)

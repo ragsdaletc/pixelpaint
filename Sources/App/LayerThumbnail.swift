@@ -26,7 +26,7 @@ enum LayerThumbnail {
 
     /// Preview of one channel of a paint layer, cached until its pixels change.
     static func image(for node: LayerNode, channel: Channel) -> UIImage? {
-        guard let img = node.images[channel] ?? node.images.values.first else { return nil }
+        guard let img = node.displayImages[channel] ?? node.displayImages.values.first else { return nil }
         return image(img, keyPrefix: "\(node.id)-\(channel.rawValue)")
     }
 

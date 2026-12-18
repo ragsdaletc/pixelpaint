@@ -252,7 +252,7 @@ enum GraphEditing {
 
     /// A copy of the node (not Output), offset down-right, with no wires and nothing exposed.
     static func duplicate(_ id: UUID, in graph: NodeGraph) -> (graph: NodeGraph, id: UUID)? {
-        guard let n = graph.node(id), n.kind != .output else { return nil }
+        guard let n = graph.node(id), n.kind != .output, !n.kind.isPaintSource else { return nil }
         var copy = n
         copy.id = UUID()
         copy.position = n.position + SIMD2<Float>(24, 24)
@@ -265,7 +265,7 @@ enum GraphEditing {
     /// Removes the nodes (never Output) with their wires, and images nothing uses any more.
     static func delete(_ ids: Set<UUID>, in graph: NodeGraph) -> NodeGraph {
         var g = graph
-        for id in ids where g.node(id)?.kind != .output { g.remove(id) }
+        for id in ids where g.node(id)?.kind != .output && g.node(id)?.kind.isPaintSource != true { g.remove(id) }
         return pruneImages(g)
     }
 
@@ -337,7 +337,7 @@ extension GraphEditing {
 
     /// Kinds a selection edit never takes: Output, and the pin nodes of the level being edited.
     private static func isFixed(_ kind: NodeKind) -> Bool {
-        kind == .output || kind == .groupInputs || kind == .groupOutputs
+        kind.isPaintSource || kind == .output || kind == .groupInputs || kind == .groupOutputs
     }
 
     /// `base`, or "base 2", "base 3"… — the first not in `existing`.

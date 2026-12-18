@@ -42,6 +42,8 @@ final class UndoStack {
         func visit(_ layers: [LayerNode]) {
             for layer in layers {
                 layer.images.values.forEach(count)
+                layer.processed.values.forEach(count)
+                if let mask = layer.processedMask { count(mask) }
                 layer.mappingSource?.values.forEach(count)
                 layer.sources.values.forEach(count)
                 if let mask = layer.mask { count(mask) }

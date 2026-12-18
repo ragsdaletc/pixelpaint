@@ -68,6 +68,10 @@ final class MaskCache {
 
 extension LayerNode {
     var resolvedMask: PixelImage? {
+        if hasPaintSource, let graph = nodeGraph {
+            guard graph.hasMaskOutput else { return nil }
+            return graph.processingGraph.hasMaskOutput ? processedMask : mask
+        }
         guard let procedural, let mask else { return mask }
         return procedural.resolve(base: mask)
     }

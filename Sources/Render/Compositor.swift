@@ -181,7 +181,7 @@ final class Compositor {
                 e.setFragmentBytes(&p, length: MemoryLayout<AdjustParams>.stride, index: 0)
                 e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
                 e.setRenderPipelineState(blendPipeline)
-            } else if node.enabledChannels.contains(channel), let image = node.images[channel] {
+            } else if node.enabledChannels.contains(channel), let image = node.displayImages[channel] {
                 let mode: BlendMode = cb.mode == .passthrough ? .normal : cb.mode
                 let applies = preview?.channel.map { $0 == channel } ?? (node.overrides[channel] == nil)
                 let textured = node.sources.isEmpty || node.sources[channel] != nil
@@ -285,7 +285,7 @@ final class Compositor {
                 cpuComposite(node.children, channel, x, y, into: &inner, opacityMul: 1, depth: depth + 1)
                 dst = blendPixel(dst: dst, src: inner, srcPremultiplied: true, opacity: opacity, mode: cb.mode,
                                  isColor: channel.isColor)
-            } else if node.enabledChannels.contains(channel), let image = node.images[channel], image.contains(x, y) {
+            } else if node.enabledChannels.contains(channel), let image = node.displayImages[channel], image.contains(x, y) {
                 let c = image.get(x, y)
                 let src = SIMD4<Float>(Float(c.x), Float(c.y), Float(c.z), Float(c.w)) / 255
                 let mode: BlendMode = cb.mode == .passthrough ? .normal : cb.mode

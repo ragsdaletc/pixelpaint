@@ -6,6 +6,8 @@ import simd
 /// What a node layer's graph can read. Independent of PaintDocument; the layer manager
 /// (Task 9) fills it in. Textures must come from `NodeGPU.shared`'s device.
 struct NodeInputs {
+    var paint: [Channel: MTLTexture] = [:]
+    var paintMask: MTLTexture?
     var maps: ModelMaps?
     /// A layer's own channel textures (straight-alpha rgba8), or nil if it doesn't exist.
     var layer: (UUID) -> [Channel: MTLTexture]?
@@ -173,6 +175,7 @@ final class NodeEvaluator {
         var needed: [SocketKey: MTLPixelFormat] = [:]
         for id in order {
             guard let node = graph.node(id) else { continue }
+            if node.kind.isPaintSource { continue }
             let outs = node.spec.outputs
             for (s, socket) in outs.enumerated() {
                 let read = graph.links.contains { $0.from == id && $0.fromSocket == socket.name }
@@ -208,6 +211,13 @@ final class NodeEvaluator {
     private func encodeNode(_ node: GraphNode, graph: NodeGraph, inputs: NodeInputs, gpu: NodeGPU,
                             commands: MTLCommandBuffer) {
         for s in node.spec.outputs.indices { results[SocketKey(node: node.id, socket: s)] = nil }
+        if node.kind.isPaintSource {
+            for s in node.spec.outputs.indices {
+                let source = node.kind == .paintMask ? inputs.paintMask : inputs.paint[Channel.allCases[s]]
+                results[SocketKey(node: node.id, socket: s)] = source ?? gpu.constant(.zero)
+            }
+            return
+        }
         guard let pipe = gpu.pipeline(node.kind) else {
             if !Self.loggedMissing.contains(node.kind) {
                 Self.loggedMissing.insert(node.kind)
@@ -479,7 +489,7 @@ final class NodeEvaluator {
 
     private func encodeOutputPack(_ node: GraphNode, graph: NodeGraph, inputs: NodeInputs, gpu: NodeGPU,
                                   commands: MTLCommandBuffer) {
-        guard let pipe = gpu.pipeline(named: "node_output_pack"), ensurePackTargets(gpu),
+        guard let pipe = gpu.pipeline(named: "node_output_pack"), ensurePackTargets(gpu, node: node, graph: graph),
               let coverage = coverageTexture, let coverageBuffer,
               let maps = mapTextures(inputs, gpu: gpu) else { return }
         let sockets = node.spec.inputs
@@ -495,7 +505,7 @@ final class NodeEvaluator {
             }
         }
         var p = NodeParams()
-        p.info = SIMD4<UInt32>(UInt32(width), UInt32(height), mask, 0)
+        p.info = SIMD4<UInt32>(UInt32(width), UInt32(height), mask, graph.paintID == nil ? 0 : 1)
         let textures = ins + [maps[2]] + channelTextures + [coverage]
         dispatch(pipe, textures: textures, params: p, extra: nil, commands: commands)
 
@@ -517,19 +527,23 @@ final class NodeEvaluator {
                   destinationBytesPerImage: tex.width * tex.height * bytesPerPixel)
     }
 
-    private func ensurePackTargets(_ gpu: NodeGPU) -> Bool {
-        if channelTextures.count == Channel.allCases.count, coverageTexture != nil { return true }
+    private var allocatedChannels = Set<Channel>()
+    private func ensurePackTargets(_ gpu: NodeGPU, node: GraphNode, graph: NodeGraph) -> Bool {
+        let needed = LayerNode.wiredChannels(graph)
+        if allocatedChannels == needed, coverageTexture != nil { return true }
         let n = width * height
         var texs: [MTLTexture] = []
         var bufs: [MTLBuffer] = []
-        for _ in Channel.allCases {
-            guard let t = gpu.makeTexture(width: width, height: height, format: .rgba8Unorm),
-                  let b = gpu.device.makeBuffer(length: n * 4, options: .storageModeShared) else { return false }
+        for channel in Channel.allCases {
+            let active = needed.contains(channel)
+            guard let t = gpu.makeTexture(width: active ? width : 1, height: active ? height : 1, format: .rgba8Unorm),
+                  let b = gpu.device.makeBuffer(length: active ? n * 4 : 4, options: .storageModeShared) else { return false }
             texs.append(t)
             bufs.append(b)
         }
         guard let cov = gpu.makeTexture(width: width, height: height, format: .r8Unorm),
               let covBuf = gpu.device.makeBuffer(length: n, options: .storageModeShared) else { return false }
+        allocatedChannels = needed
         channelTextures = texs
         channelBuffers = bufs
         coverageTexture = cov

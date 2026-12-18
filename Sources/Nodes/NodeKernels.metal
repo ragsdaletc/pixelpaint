@@ -294,6 +294,8 @@ kernel void node_output_pack(texture2d<float, access::read> in0 [[texture(0)]],
     float mask = nodeConnected(p, 7) ? clamp(nodeInValue(in7, gid), 0.0, 1.0) : 1.0;
     float alpha = mask * covered;
     nodeWrite(cov, gid, float4(alpha));
+    // Paint graphs composite the mask separately, exactly once.
+    if (p.info.w != 0) alpha = covered;
     if (nodeConnected(p, 0)) {
         float4 c = clamp(nodeIn(in0, gid), 0.0, 1.0);
         nodeWrite(c0, gid, float4(c.rgb, alpha * c.a));
