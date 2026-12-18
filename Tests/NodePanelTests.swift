@@ -719,3 +719,54 @@ final class NodePanelTests: XCTestCase {
         doc.closeNodeWorkspace()
     }
 }
+
+extension NodePanelTests {
+    func testBrowserRevealsNestedNodeWithoutEditing() throws {
+        let (doc, model, layer, group, ramp) = try groupedRampWorkspace(groupName: "Stone")
+        let original = try XCTUnwrap(storedGraph(doc, layer))
+        let entry = try XCTUnwrap(model.locations.first { $0.node == ramp })
+        XCTAssertTrue(NodeLocation.matches("RAMP stone", in: entry.keywords))
+        XCTAssertEqual(entry.path, [group])
+        let size = CGSize(width: 1024, height: 768)
+        model.reveal(entry, in: size)
+        XCTAssertEqual(model.path, [group])
+        XCTAssertEqual(model.selection, ramp)
+        let rect = NodeGeometry.rect(try XCTUnwrap(model.graph.node(ramp)))
+        let center = model.transform.toScreen(CGPoint(x: rect.midX, y: rect.midY))
+        XCTAssertEqual(center.y, 384, accuracy: 0.01)
+        XCTAssertLessThan(center.x, size.width - 344)
+        let output = try XCTUnwrap(model.locations.first { $0.node == original.outputNode?.id })
+        model.reveal(output, in: size)
+        XCTAssertTrue(model.path.isEmpty)
+        XCTAssertEqual(storedGraph(doc, layer), original)
+    }
+
+    func testBrowserFindsMissingInputInGroup() throws {
+        let (doc, model, _, group, _) = try groupedRampWorkspace()
+        model.open(group)
+        model.add(.image, at: .zero)
+        let image = try XCTUnwrap(model.selection)
+        model.goUp(toDepth: 0)
+        let issues = model.locations.filter { $0.missing }
+        XCTAssertEqual(issues.map { $0.node }, [image])
+        XCTAssertEqual(issues.first?.path, [group])
+        XCTAssertEqual(doc.activeMaterialObject.activeLayerID, model.layerID)
+    }
+
+    func testBrowserFiltersWireAndBlockedKinds() {
+        let wire = WireDrop(source: SocketRef(node: UUID(), socket: "Value", isInput: false), type: .value)
+        let items = NodeLibrary.items(hasOutput: true, blocked: [], custom: [], wire: wire)
+        XCTAssertTrue(items.contains(.kind(.colorRamp)))
+        XCTAssertFalse(items.contains(.kind(.value)))
+        let allowed = NodeLibrary.items(hasOutput: true, blocked: [.everythingBelow], custom: [], wire: nil)
+        XCTAssertFalse(allowed.contains(.kind(.everythingBelow)))
+        XCTAssertFalse(allowed.contains(.kind(.output)))
+        XCTAssertTrue(NodeLocation.matches("blur angle", in: WheelItem.kind(.directionalBlur).searchTerms))
+        XCTAssertEqual(Set(allowed.map { $0.browserKey }).count, allowed.count)
+    }
+
+    func testBrowserHistoryIsBoundedAndUnique() {
+        let recent = (0..<10).reduce([String]()) { NodeLibrary.recording(String($1), in: $0) }
+        XCTAssertEqual(NodeLibrary.recording("5", in: recent), ["5","9","8","7","6","4","3","2"])
+    }
+}
