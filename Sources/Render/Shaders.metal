@@ -293,7 +293,7 @@ fragment float4 layer_blend_fragment(FSOut in [[stage_in]],
     float k = p.a.x * m;
     int mode = int(p.a.y + 0.5);
 
-    if (mode == 1) { // replace: painted pixels replace what's below, alpha included
+    if (mode == 1 && p.rotation.w < 0.5) { // replace: painted pixels replace what's below, alpha included
         float cov = (sa > 0.0 ? 1.0 : 0.0) * k;
         return mix(dst, float4(cs * sa, sa), cov);
     }
@@ -302,6 +302,9 @@ fragment float4 layer_blend_fragment(FSOut in [[stage_in]],
     float ab = dst.a;
     float3 cb = ab > 0.0 ? dst.rgb / ab : float3(0.0);
     float3 b = blendColor(mode, cb, cs, p.b.x > 0.5);
+    if (p.rotation.w > 0.5) {
+        return float4(mix(dst.rgb, (mode == 1 ? cs : b) * ab, a), ab);
+    }
     float3 co = a * (1.0 - ab) * cs + a * ab * b + (1.0 - a) * dst.rgb;
     return float4(co, a + ab * (1.0 - a));
 }

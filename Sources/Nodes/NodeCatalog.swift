@@ -138,7 +138,7 @@ enum NodeCatalog {
     private static func seed() -> ParamSpec { p("seed", "Seed", .int(0), range: 0...999) }
 
     private static let layerChannels: [SocketSpec] = [
-        col("Color"), v("Roughness"), v("Metal"), v("Opacity"), v("Height"), v("Emissive"), v("AO"), v("Coverage")
+        col("Color"), v("Roughness"), v("Metal"), v("Opacity"), v("Height"), col("Emissive"), v("AO"), v("Coverage")
     ]
 
     static func make(_ kind: NodeKind) -> NodeSpec {
@@ -374,8 +374,8 @@ enum NodeCatalog {
                         options: ditherOptions)])
         case .output:
             // Unwired Output channels mean "don't write this channel": no typed-in values.
-            let ins = outputChannels.map { SocketSpec($0, $0 == "Color" ? .color : .value, editable: false) }
-            return s("Output", .output, ins, [])
+            let ins = outputChannels.map { SocketSpec($0, ($0 == "Color" || $0 == "Emissive") ? .color : .value, editable: false) }
+            return s("Output", .output, ins, [], [p("preserveAlpha", "Adjust existing pixels", .bool(false))])
         case .group, .groupInputs, .groupOutputs:
             // Sockets come from `GraphNode.spec` (the group's pins), not the catalog.
             return NodeSpec(kind: kind, label: kind == .group ? "Group" : kind == .groupInputs ? "Group inputs" : "Group outputs",

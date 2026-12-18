@@ -10,7 +10,7 @@ enum NodeDependencies {
         let all = graph.flattenedNodes()
         for node in all where node.kind == .layerInput {
             if case .layer(let id?) = node.value("layer"), let target = layers.find(id) {
-                if target.isAdjustment { out.formUnion(belowIDs(of: id, in: layers)) }
+                if target.isAdjustment || (target.adjustsStack && node.value("source") == .option("Processed")) { out.formUnion(belowIDs(of: id, in: layers)) }
                 out.insert(target.id)
                 out.formUnion(descendantIDs(of: target))
             }
@@ -30,7 +30,7 @@ enum NodeDependencies {
         let all = graph.flattenedNodes()
         for node in all where node.kind == .layerInput {
             if case .layer(let id?) = node.value("layer"), let target = layers.find(id) {
-                if target.isAdjustment { out.formUnion(belowIDs(of: id, in: layers)) }
+                if target.isAdjustment || (target.adjustsStack && node.value("source") == .option("Processed")) { out.formUnion(belowIDs(of: id, in: layers)) }
                 out.formUnion(descendantIDs(of: target))
             }
         }
@@ -47,7 +47,7 @@ enum NodeDependencies {
         all.remove(layerID)
         all.subtract(ancestors(of: layerID, in: layers))
         for id in all {
-            if layers.find(id)?.isAdjustment == true {
+            if let target = layers.find(id), target.isAdjustment || target.adjustsStack {
                 let below = belowIDs(of: id, in: layers)
                 if below.contains(layerID) || below.contains(where: { transitiveReads(of: $0, in: layers).contains(layerID) }) {
                     all.remove(id)

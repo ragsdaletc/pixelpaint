@@ -114,7 +114,7 @@ final class Compositor {
     }
 
     private func draw(_ enc: MTLRenderCommandEncoder?, layer: MTLTexture, mask: MTLTexture?, outerMask: MTLTexture?,
-                      opacity: Float, blend: BlendMode, premultiplied: Bool, isColor: Bool, preview: MappingPreview? = nil) {
+                      opacity: Float, blend: BlendMode, premultiplied: Bool, isColor: Bool, adjustsStack: Bool = false, preview: MappingPreview? = nil) {
         guard let enc = enc else { return }
         var p = BlendParams(a: SIMD4(opacity, Float(blend.rawValue), premultiplied ? 1 : 0, mask != nil ? 1 : 0),
                             b: SIMD4(isColor ? 1 : 0, outerMask != nil ? 1 : 0, 0, 0))
@@ -126,6 +126,7 @@ final class Compositor {
             p.transform = SIMD4(t.tileU, t.tileV, t.offsetU, t.offsetV)
             p.rotation = SIMD4(cos(r), sin(r), t.sharpness ?? 4, 0)
         }
+        p.rotation.w = adjustsStack ? 1 : 0
         enc.setFragmentTexture(preview?.normals ?? white, index: 4)
         enc.setFragmentTexture(preview?.coordinates ?? white, index: 3)
         enc.setFragmentTexture(layer, index: 0)
@@ -188,7 +189,7 @@ final class Compositor {
                 let live = preview?.layer == node.id && applies && textured ? preview : nil
                 let input = live == nil ? image : (node.sources[channel] ?? node.mappingSource?[channel] ?? image)
                 draw(enc, layer: input.gpuTexture(), mask: node.resolvedMask?.gpuTexture(), outerMask: outerMask,
-                     opacity: opacity, blend: mode, premultiplied: false, isColor: channel.isColor, preview: live)
+                     opacity: opacity, blend: mode, premultiplied: false, isColor: channel.isColor, adjustsStack: node.adjustsStack, preview: live)
             }
         }
     }
@@ -290,17 +291,17 @@ final class Compositor {
                 let src = SIMD4<Float>(Float(c.x), Float(c.y), Float(c.z), Float(c.w)) / 255
                 let mode: BlendMode = cb.mode == .passthrough ? .normal : cb.mode
                 dst = blendPixel(dst: dst, src: src, srcPremultiplied: false, opacity: opacity, mode: mode,
-                                 isColor: channel.isColor)
+                                 isColor: channel.isColor, adjustsStack: node.adjustsStack)
             }
         }
     }
 
     static func blendPixel(dst: SIMD4<Float>, src: SIMD4<Float>, srcPremultiplied: Bool,
-                           opacity k: Float, mode: BlendMode, isColor: Bool) -> SIMD4<Float> {
+                           opacity k: Float, mode: BlendMode, isColor: Bool, adjustsStack: Bool = false) -> SIMD4<Float> {
         let sa = src.w
         var cs = SIMD3<Float>(src.x, src.y, src.z)
         if srcPremultiplied { cs = sa > 0 ? cs / sa : .zero }
-        if mode == .replace {
+        if mode == .replace && !adjustsStack {
             let cov: Float = (sa > 0 ? 1 : 0) * k
             let target = SIMD4<Float>(cs * sa, sa)
             return dst + (target - dst) * cov
@@ -310,6 +311,10 @@ final class Compositor {
         let dr = SIMD3<Float>(dst.x, dst.y, dst.z)
         let cb = ab > 0 ? dr / ab : SIMD3<Float>.zero
         let b = BlendMath.blend(cb, cs, mode, isColor: isColor)
+        if adjustsStack {
+            let adjusted = mode == .replace ? cs : b
+            return SIMD4<Float>(dr + (adjusted * ab - dr) * a, ab)
+        }
         let t1: SIMD3<Float> = a * (1 - ab) * cs
         let t2: SIMD3<Float> = a * ab * b
         let t3: SIMD3<Float> = (1 - a) * dr

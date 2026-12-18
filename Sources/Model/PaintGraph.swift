@@ -53,6 +53,7 @@ extension NodeGraph {
 }
 
 extension LayerNode {
+    var adjustsStack: Bool { nodeGraph?.outputNode?.params["preserveAlpha"] == .bool(true) }
     var hasPaintSource: Bool { nodeGraph?.paintID != nil }
     var displayImages: [Channel: PixelImage] {
         guard hasPaintSource, let g = nodeGraph, let paint = g.paintID else { return images }
