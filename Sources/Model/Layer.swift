@@ -135,10 +135,14 @@ struct LayerNode: Identifiable {
     /// Set for a node layer: its pixels come from this graph. Keep last (memberwise init).
     var nodeGraph: NodeGraph?
 
+    // Native-resolution sources are immutable. images holds the material-sized result.
+    var sources: [Channel: PixelImage] = [:]
+    var overrides: [Channel: TextureMapping] = [:]
     var mapping = TextureMapping()
     var mappingSource: [Channel: PixelImage]?
+    var requiresFlatten: Bool { mappingSource != nil || (isPaintLayer && !sources.isEmpty) }
     var isPaintLayer: Bool { !isGroup && !isFill && !isAdjustment && !isNodeLayer }
-    var canMapTexture: Bool { isPaintLayer && !images.isEmpty }
+    var canMapTexture: Bool { (isPaintLayer && !images.isEmpty) || (isFill && !sources.isEmpty) }
 
     func blend(for ch: Channel) -> ChannelBlend { channelBlend[ch] ?? .normal }
 
@@ -186,6 +190,8 @@ struct LayerNode: Identifiable {
         var c = LayerNode(id: UUID(), name: name + nameSuffix, isGroup: isGroup)
         c.children = children.map { $0.duplicated(nameSuffix: "") }
         c.images = images.mapValues { $0.copy() }
+        c.sources = sources
+        c.overrides = overrides
         c.mapping = mapping
         c.mappingSource = mappingSource?.mapValues { $0.copy() }
         c.mask = mask?.copy()

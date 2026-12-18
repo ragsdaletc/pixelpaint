@@ -5,6 +5,7 @@ import QuartzCore
 /// actions), the pinned Base row, action buttons, and the selected layer's settings.
 struct LayersPanel: View {
     @ObservedObject var doc: PaintDocument
+    @State private var properties = false
     @State private var renamingID: UUID?
     @State private var pickingNodePreset = false
     /// The row swiped open to show Lock / Duplicate / Delete (one at a time).
@@ -42,14 +43,28 @@ struct LayersPanel: View {
         let channel = doc.viewMode.thumbnailChannel
         VStack(spacing: 0) {
             HStack {
-                Text("Layers").font(.headline)
+                Button { properties.toggle() } label: {
+                    Label(properties ? "Layers" : "Properties",
+                          systemImage: properties ? "chevron.left" : "slider.horizontal.3")
+                }
+                .disabled(!properties && !m.baseSelected && m.activeLayer == nil)
                 Spacer()
-                Text(m.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(properties ? (m.baseSelected ? "Base" : m.activeLayer?.name ?? "") : m.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             Divider()
 
+            if properties {
+                ScrollView {
+                    if m.baseSelected {
+                        BaseSettings(doc: doc).padding(12)
+                    } else if let layer = m.activeLayer {
+                        LayerSettings(doc: doc, layer: layer, locked: m.layers.isLocked(layer.id))
+                            .id(layer.id).padding(12)
+                    }
+                }
+            } else {
             let lifted = lift.map { LayerDrop.excluded(rows: Self.dropRows(rows), dragged: $0.id) }
             let boundary = slotBoundary(rows)
             ScrollView {
@@ -105,22 +120,6 @@ struct LayersPanel: View {
             }
             .padding(.vertical, 10)
 
-            if m.baseSelected {
-                Divider()
-                ScrollView {
-                    BaseSettings(doc: doc).padding(12)
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: 420)
-            } else if let layer = m.activeLayer {
-                Divider()
-                ScrollView {
-                    LayerSettings(doc: doc, layer: layer,
-                                  locked: m.layers.isLocked(layer.id))
-                        .padding(12)
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: 420)
             }
         }
         .background(Color(uiColor: .secondarySystemBackground))
@@ -310,7 +309,7 @@ private struct ThumbView: View {
                 Image(systemName: "folder").foregroundStyle(.secondary)
             } else if node.isAdjustment {
                 Image(systemName: "slider.horizontal.3").foregroundStyle(.secondary)
-            } else if let fill = node.fillMaterial {
+            } else if let fill = node.fillMaterial, node.sources.isEmpty {
                 let c = fill.sourceColor(fill.channels.contains(channel) ? channel : (fill.channels.first ?? channel))
                 LayerThumbnail.swatch(SIMD4<Float>(Float(c.x), Float(c.y), Float(c.z), 255) / 255)
             } else {
@@ -613,6 +612,9 @@ private struct LayerSettings: View {
                    in: 0...1,
                    onEditingChanged: { editing in if editing { doc.beginLayerPropertyEdit() } })
 
+            if layer.isFill || !layer.sources.isEmpty {
+                SourceControls(doc: doc, layer: layer)
+            }
             if layer.canMapTexture {
                 TextureMappingControls(doc: doc, layer: layer).id(layer.id)
             }
@@ -681,7 +683,7 @@ private struct FillLayerSettings: View {
         VStack(alignment: .leading, spacing: 10) {
             Divider()
             Text("Fill material").font(.subheadline)
-            Text(Channel.allCases.filter { fill.channels.contains($0) }.map(\.label).joined(separator: ", "))
+            Text(Channel.allCases.filter { fill.channels.contains($0) && doc.activeMaterialObject.activeLayer?.sources[$0] == nil }.map(\.label).joined(separator: ", "))
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Button("Use the current brush material", systemImage: "paintbrush") { doc.setFillFromBrush() }

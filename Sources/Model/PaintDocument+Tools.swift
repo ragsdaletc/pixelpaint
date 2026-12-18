@@ -109,7 +109,7 @@ extension PaintDocument {
                 flash(Self.lockedMessage)
                 return
             }
-            if m.activeLayer?.mappingSource != nil { flash(Self.mappedMessage); return }
+            if m.activeLayer?.requiresFlatten == true { flash(Self.mappedMessage); return }
             if m.activeLayer?.isNodeLayer == true {
                 flash(Self.nodeLayerSwapMessage)
                 return
@@ -119,7 +119,7 @@ extension PaintDocument {
             // Node layers' pixels come from their nodes (the next evaluation would undo it).
             // Locked layers are left alone.
             let layers = m.layers
-            images = layers.allPaintLayers.filter { !$0.isNodeLayer && $0.mappingSource == nil && !layers.isLocked($0.id) }
+            images = layers.allPaintLayers.filter { !$0.isNodeLayer && !$0.requiresFlatten && !layers.isLocked($0.id) }
                 .compactMap { $0.images[.baseColor] }
         }
         guard !images.isEmpty else {
@@ -200,6 +200,7 @@ extension PaintDocument {
             m.layers.update(id) { n in
                 n.fillMaterial = mat
                 n.images = imgs
+                for ch in n.sources.keys { n.images[ch] = layer.images[ch] }
                 if n.name.hasPrefix("Fill: ") { n.name = "Fill: \(mat.name)" }
             }
         }

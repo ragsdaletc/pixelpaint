@@ -530,7 +530,7 @@ final class PaintDocument: ObservableObject {
         if m.layers.isLocked(layer.id) { return Self.lockedMessage }
         if !m.layers.isEffectivelyVisible(layer.id) { return "This layer is hidden." }
         if hiddenMaterials.contains(activeMaterial) { return "This material is hidden." }
-        if layer.mappingSource != nil && !m.editingMask { return Self.mappedMessage }
+        if layer.requiresFlatten && !m.editingMask { return Self.mappedMessage }
         if layer.isNodeLayer && !m.editingMask {
             return "This is a node layer. Tap its mask to paint it, or open it to edit nodes."
         }
@@ -1070,27 +1070,18 @@ final class PaintDocument: ObservableObject {
             return
         }
         let m = activeMaterialObject
-        let img = PixelImage(width: m.width, height: m.height)
-        ImportedTextures.resample(src, m.width, m.height) { (x: Int, y: Int, p: SIMD4<UInt8>) in
-            if channel.isColor {
-                img.set(x, y, p)
-            } else {
-                let r: Float = 0.2126 * Float(p.x)
-                let g: Float = 0.7152 * Float(p.y)
-                let b: Float = 0.0722 * Float(p.z)
-                let l = UInt8(min(Float(255), (r + g + b).rounded()))
-                img.set(x, y, SIMD4(l, l, l, p.w))
-            }
-        }
+        let original = Self.sourceImage(src, channel: channel)
+        let img = original.resizedNearest(width: m.width, height: m.height)
         editLayers { mat in
             var node = LayerNode.paint(name: name, width: mat.width, height: mat.height)
             node.images = [channel: img]
+            node.sources = [channel: original]
             mat.insertAboveActive(node)
             mat.activeLayerID = node.id
             mat.editingMask = false
         }
         if src.width != m.width || src.height != m.height {
-            flash("Image resized from \(src.width)×\(src.height) to \(m.width)×\(m.height).")
+            flash("Source preserved. Preview scaled from \(src.width)×\(src.height) to \(m.width)×\(m.height).")
         }
     }
 
@@ -1098,6 +1089,10 @@ final class PaintDocument: ObservableObject {
 
     func resizeActive(width: Int, height: Int) {
         activeMaterialObject.resize(width: width, height: height)
+        let m = activeMaterialObject
+        for var node in m.layers.allPaintLayers where !node.sources.isEmpty {
+            if refreshSources(&node, all: true) { m.layers.update(node.id) { $0 = node } }
+        }
         nodes.sizeChanged(material: activeMaterial)
         undo.clear()
         // Undo is gone, so an open node workspace no longer adds its step on close.

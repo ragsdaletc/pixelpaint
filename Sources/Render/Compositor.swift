@@ -121,11 +121,12 @@ final class Compositor {
         if let preview {
             let t = preview.settings
             let r = t.angle * .pi / 180
-            p.b.z = preview.coordinates == nil ? 1 : 2
+            p.b.z = preview.normals != nil ? 3 : (preview.coordinates == nil ? 1 : 2)
             p.b.w = Float(TextureMapping.Wrap.allCases.firstIndex(of: t.wrap) ?? 0)
             p.transform = SIMD4(t.tileU, t.tileV, t.offsetU, t.offsetV)
-            p.rotation = SIMD4(cos(r), sin(r), 0, 0)
+            p.rotation = SIMD4(cos(r), sin(r), t.sharpness ?? 4, 0)
         }
+        enc.setFragmentTexture(preview?.normals ?? white, index: 4)
         enc.setFragmentTexture(preview?.coordinates ?? white, index: 3)
         enc.setFragmentTexture(layer, index: 0)
         enc.setFragmentTexture(mask ?? white, index: 1)
@@ -182,8 +183,10 @@ final class Compositor {
                 e.setRenderPipelineState(blendPipeline)
             } else if node.enabledChannels.contains(channel), let image = node.images[channel] {
                 let mode: BlendMode = cb.mode == .passthrough ? .normal : cb.mode
-                let live = preview?.layer == node.id ? preview : nil
-                let input = live == nil ? image : (node.mappingSource?[channel] ?? image)
+                let applies = preview?.channel.map { $0 == channel } ?? (node.overrides[channel] == nil)
+                let textured = node.sources.isEmpty || node.sources[channel] != nil
+                let live = preview?.layer == node.id && applies && textured ? preview : nil
+                let input = live == nil ? image : (node.sources[channel] ?? node.mappingSource?[channel] ?? image)
                 draw(enc, layer: input.gpuTexture(), mask: node.mask?.gpuTexture(), outerMask: outerMask,
                      opacity: opacity, blend: mode, premultiplied: false, isColor: channel.isColor, preview: live)
             }
