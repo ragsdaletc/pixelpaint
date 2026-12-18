@@ -77,7 +77,10 @@ struct NodeSchedule {
 
     /// Every node layer of the material re-runs every node.
     mutating func markAll(material: Int, in tree: [LayerNode]) {
-        for id in Self.nodeLayerIDs(tree) { mark(material: material, layer: id, Dirt(full: true)) }
+        for id in Self.nodeLayerIDs(tree) {
+            if let graph = tree.find(id)?.nodeGraph, graph.paintID != nil, !graph.needsProcessing { continue }
+            mark(material: material, layer: id, Dirt(full: true))
+        }
     }
 
     mutating func reset() {
@@ -245,6 +248,7 @@ struct NodeSchedule {
         var blend: [Channel: ChannelBlend]
         var enabled: Set<Channel>
         var adjustment: Adjustment?
+        var adjustsStack = false
     }
 
     static func stamps(_ tree: [LayerNode]) -> [UUID: LayerStamp] {
@@ -262,7 +266,7 @@ struct NodeSchedule {
                                    inverted: n.procedural?.inverted ?? false,
                                    images: n.displayImages.mapValues { ImageStamp($0) },
                                    mask: n.resolvedMask.map { ImageStamp($0) }, opacity: n.opacity,
-                                   blend: n.channelBlend, enabled: n.enabledChannels, adjustment: n.adjustment)
+                                   blend: n.channelBlend, enabled: n.enabledChannels, adjustment: n.adjustment, adjustsStack: n.adjustsStack)
             addStamps(n.children, parent: n.id, into: &out)
         }
     }
@@ -692,7 +696,10 @@ final class NodeLayerManager {
         for (i, m) in doc.materials.enumerated() {
             let tree = m.layers
             everyID.formUnion(Self.allLayerIDs(tree))
-            let nodeLayers = NodeSchedule.nodeLayerIDs(tree)
+            let nodeLayers = NodeSchedule.nodeLayerIDs(tree).filter { id in
+                guard id != openLayer, let graph = tree.find(id)?.nodeGraph, graph.paintID != nil else { return true }
+                return graph.needsProcessing
+            }
             if nodeLayers.isEmpty {
                 seen[i] = nil
                 continue
@@ -850,7 +857,13 @@ final class NodeLayerManager {
             guard let doc, let m else { return }
             if self.openLayer == id { doc.nodeThumbnailsChanged() }
             if layer.hasPaintSource {
-                guard m.layers.find(id)?.nodeGraph == graph else { return }
+                guard m.layers.find(id)?.nodeGraph == graph else {
+                    if m.layers.find(id)?.nodeGraph?.needsProcessing == true {
+                        self.schedule.mark(material: i, layer: id, NodeSchedule.Dirt(full: true))
+                        doc.requestRedraw()
+                    }
+                    return
+                }
                 self.applyPaint(channels, coverage: coverage, layer: id, material: m, doc: doc)
             } else if layer.procedural != nil {
                 guard m.layers.find(id)?.nodeGraph == graph else {

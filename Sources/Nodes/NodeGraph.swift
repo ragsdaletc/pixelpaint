@@ -280,6 +280,12 @@ extension NodeGraph {
         }
         let all = try c.decode([FailableNode].self, forKey: .nodes)
         let kept = all.compactMap { $0.node }
+        let sources = kept.filter { $0.kind.isPaintSource }
+        guard Set(sources.map { $0.kind }).count == sources.count,
+              !kept.contains(where: { $0.subgraph?.flattenedNodes().contains(where: { $0.kind.isPaintSource }) == true }) else {
+            throw DecodingError.dataCorruptedError(forKey: .nodes, in: c,
+                debugDescription: "Paint sources must be unique and belong to the root graph.")
+        }
         let ids = Set(kept.map { $0.id })
         let allLinks = try c.decode([NodeLink].self, forKey: .links)
         let keptLinks = allLinks.filter { ids.contains($0.from) && ids.contains($0.to) }

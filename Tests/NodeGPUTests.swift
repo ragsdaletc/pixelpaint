@@ -330,3 +330,40 @@ extension NodeGPUTests {
         XCTAssertEqual(finalMask[0], 0)
     }
 }
+
+extension NodeGPUTests {
+    func testPassthroughDropsReadbackAfterFilteredGraph() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        let gpu = try XCTUnwrap(NodeGPU.shared)
+        let original = NodeGraph.painting()
+        var g = original
+        let output = try XCTUnwrap(g.outputNode?.id)
+        let source = try XCTUnwrap(g.paintID)
+        let invert = g.add(.invert, at: .zero)
+        let mask = g.add(.value, at: .zero)
+        let i = try XCTUnwrap(g.nodes.firstIndex { $0.id == mask })
+        g.nodes[i].params["value"] = .float(0.5)
+        try g.connect(NodeLink(from: source, fromSocket: "Color", to: invert, toSocket: "Color"))
+        try g.connect(NodeLink(from: invert, fromSocket: "Color", to: output, toSocket: "Color"))
+        try g.connect(NodeLink(from: mask, fromSocket: "Value", to: output, toSocket: "Mask"))
+        var inputs = NodeInputs()
+        inputs.paint[.baseColor] = gpu.constant(SIMD4(0.25, 0, 0, 0.5))
+        let evaluator = NodeEvaluator(width: 4, height: 4)
+        let (result, coverage) = try run(g.processingGraph, inputs: inputs, evaluator: evaluator)
+        XCTAssertEqual(Set(result.keys), [.baseColor])
+        let color = try XCTUnwrap(result[.baseColor])
+        XCTAssertEqual(Int(color[0]), 191, accuracy: 1)
+        XCTAssertEqual(Int(color[3]), 128, accuracy: 1)
+        XCTAssertEqual(Int(try XCTUnwrap(coverage.first)), 128, accuracy: 1)
+        let (direct, emptyMask) = try run(original.processingGraph, inputs: inputs, evaluator: evaluator)
+        XCTAssertTrue(direct.isEmpty)
+        XCTAssertTrue(emptyMask.isEmpty)
+    }
+
+    func testInvalidDuplicatePaintSourceIsRejected() throws {
+        var g = NodeGraph.painting()
+        g.nodes.append(try XCTUnwrap(NodeGraph.painting().nodes.first { $0.kind == .paint }))
+        let data = try JSONEncoder().encode(g)
+        XCTAssertThrowsError(try JSONDecoder().decode(NodeGraph.self, from: data))
+    }
+}

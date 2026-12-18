@@ -355,6 +355,6 @@ extension Array where Element == LayerNode {
 
     /// True if any layer in the tree has pixels for this channel.
     func usesChannel(_ channel: Channel) -> Bool {
-        contains { $0.displayImages[channel] != nil || $0.children.usesChannel(channel) }
+        contains { $0.displayImage(channel) != nil || $0.children.usesChannel(channel) }
     }
 }
