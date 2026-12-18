@@ -385,9 +385,6 @@ final class NodeGraphTests: XCTestCase {
         XCTAssertNotNil(model.canvas.liveWire)
         model.dragEnded(at: CGPoint(x: -1000, y: -1000))
         XCTAssertNil(model.canvas.liveWire)
-        // The wire-drop wheel opens; dismissing it leaves the wire removed.
-        XCTAssertNotNil(model.wheel)
-        model.dismissWheel()
         XCTAssertNil(model.wheel)
         XCTAssertNil(model.graph.link(into: out.id, socket: "Height"))
         XCTAssertNil(doc.activeMaterialObject.layers.find(id)?.nodeGraph?.link(into: out.id, socket: "Height"))
@@ -633,5 +630,24 @@ extension NodeGraphTests {
             }
         }
         XCTAssertEqual(g.affectedNodes([noise, ramp, UUID()]), g.downstream(of: noise).union(g.downstream(of: ramp)))
+    }
+}
+
+extension NodeGraphTests {
+    func testMoveExistingWireAndStartFreshWire() throws {
+        let (doc, model, _, source) = try workspace()
+        defer { doc.closeNodeWorkspace() }
+        let out = try XCTUnwrap(model.graph.outputNode)
+        let height = try XCTUnwrap(NodeGeometry.socketCenter(out, socket: "Height", isInput: true))
+        let roughness = try XCTUnwrap(NodeGeometry.socketCenter(out, socket: "Roughness", isInput: true))
+        model.dragBegan(at: height)
+        model.dragEnded(at: roughness)
+        XCTAssertNil(model.wheel)
+        XCTAssertNil(model.graph.link(into: out.id, socket: "Height"))
+        XCTAssertEqual(model.graph.link(into: out.id, socket: "Roughness")?.from, source)
+        let value = try XCTUnwrap(model.graph.node(source))
+        model.dragBegan(at: try XCTUnwrap(NodeGeometry.socketCenter(value, socket: "Value", isInput: false)))
+        model.dragEnded(at: CGPoint(x: -1000, y: -1000))
+        XCTAssertNotNil(model.wheel)
     }
 }

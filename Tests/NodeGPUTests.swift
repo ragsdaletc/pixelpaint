@@ -367,3 +367,34 @@ extension NodeGPUTests {
         XCTAssertThrowsError(try JSONDecoder().decode(NodeGraph.self, from: data))
     }
 }
+
+extension NodeGPUTests {
+    func testEverythingBelowIncludesBaseUnderPaintAndOnUnusedChannels() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        let gpu = try XCTUnwrap(NodeGPU.shared)
+        let doc = PaintDocument()
+        let m = PaintMaterial(name: "Test", width: 4, height: 4)
+        m.fill[.baseColor] = SIMD4(0, 0, 1, 1)
+        m.fill[.roughness] = SIMD4(repeating: 0.25)
+        let paint = LayerNode.paint(name: "Ink", width: 4, height: 4)
+        paint.images[.baseColor]?.set(0, 0, SIMD4(255, 0, 0, 128))
+        var b = Built()
+        let below = b.add(.everythingBelow)
+        try b.wire(below, "Color", b.outputID, "Color")
+        try b.wire(below, "Roughness", b.outputID, "Roughness")
+        let top = LayerNode.nodeLayer(name: "Top", graph: b.graph, width: 4, height: 4)
+        m.layers = [top, paint]
+        let cb = try XCTUnwrap(gpu.queue.makeCommandBuffer())
+        let textures = doc.nodes.belowTextures(top.id, m, gpu: gpu, commands: cb)
+        cb.commit()
+        cb.waitUntilCompleted()
+        XCTAssertNil(cb.error)
+        let (channels, _) = try run(b.graph, inputs: NodeInputs(below: textures))
+        let color = try XCTUnwrap(channels[.baseColor])
+        XCTAssertEqual(Int(color[0]), 128, accuracy: 1)
+        XCTAssertEqual(Int(color[2]), 127, accuracy: 1)
+        XCTAssertEqual(color[3], 255)
+        XCTAssertEqual(color[6], 255)
+        XCTAssertEqual(Int(try XCTUnwrap(channels[.roughness]?.first)), 64, accuracy: 1)
+    }
+}
