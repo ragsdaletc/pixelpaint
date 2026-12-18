@@ -270,6 +270,12 @@ final class PaintDocument: ObservableObject {
                 self.flash("Textures imported. Normal maps aren't (paint height instead).")
             }
         }
+        for material in mats {
+            let protected = LayerNode.rawGraphInputs(in: material.layers)
+            for i in material.layers.indices {
+                material.layers[i].upgradeGraphs(width: material.width, height: material.height, preserving: protected)
+            }
+        }
         materials = mats
         activeMaterial = 0
         modelName = name
@@ -750,7 +756,8 @@ final class PaintDocument: ObservableObject {
 
     func addLayer() {
         editLayers { m in
-            let node = LayerNode.paint(name: m.nextLayerName(), width: m.width, height: m.height)
+            var node = LayerNode.paint(name: m.nextLayerName(), width: m.width, height: m.height)
+            node.materializePaintGraph()
             m.insertAboveActive(node)
             m.activeLayerID = node.id
             m.editingMask = false

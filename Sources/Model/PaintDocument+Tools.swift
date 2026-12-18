@@ -245,7 +245,8 @@ extension PaintDocument {
     /// Adds a node layer above the active layer (nil = an empty graph) and selects it.
     func addNodeLayer(from preset: NodePreset?) {
         guard !materials.isEmpty else { return }
-        let graph = preset?.graphForNewLayer() ?? NodeGraph.empty()
+        var graph = preset?.graphForNewLayer() ?? NodeGraph.empty()
+        if preset != nil { graph.installPaintSource() }
         let name = preset?.name ?? "Node layer"
         var added: LayerNode?
         editLayers { m in

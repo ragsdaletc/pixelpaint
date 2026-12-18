@@ -95,3 +95,53 @@ extension LayerNode {
         }
     }
 }
+
+extension NodeGraph {
+    /// Keep authored outputs, including split sockets. Only unclaimed channels get default wires.
+    mutating func installPaintSource() {
+        guard paintID == nil, let output = outputNode else { return }
+        let x = nodes.map { $0.position.x }.min() ?? output.position.x
+        let paint = add(.paint, at: SIMD2(x - 360, output.position.y))
+        let used = LayerNode.wiredChannels(self)
+        for (name, channel) in LayerNode.socketChannels where !used.contains(channel) && !output.split.contains(name) {
+            links.append(NodeLink(from: paint, fromSocket: name, to: output.id, toSocket: name))
+        }
+    }
+}
+
+extension LayerNode {
+    /// Legacy Raw inputs read generated pixels. Do not silently replace them with blank paint.
+    static func rawGraphInputs(in tree: [LayerNode]) -> Set<UUID> {
+        var ids = Set<UUID>()
+        for layer in tree {
+            for input in layer.nodeGraph?.flattenedNodes() ?? [] where input.kind == .layerInput {
+                if input.value("source") != .option("Processed"), case .layer(let id?) = input.value("layer") {
+                    ids.insert(id)
+                }
+            }
+            ids.formUnion(rawGraphInputs(in: layer.children))
+        }
+        return ids
+    }
+
+    mutating func upgradeGraphs(width: Int, height: Int, preserving rawInputs: Set<UUID>) {
+        for i in children.indices {
+            children[i].upgradeGraphs(width: width, height: height, preserving: rawInputs)
+        }
+        guard !isGroup, !isAdjustment, !hasPaintSource else { return }
+        guard isNodeLayer, var graph = nodeGraph else {
+            materializePaintGraph()
+            return
+        }
+        // Older generators baked Mask into each output's alpha. Preserve their original
+        // packing and any separate painted mask until the two can be migrated losslessly.
+        guard !graph.hasMaskOutput, !rawInputs.contains(id), graph.outputNode != nil else { return }
+        let wired = Self.wiredChannels(graph)
+        graph.installPaintSource()
+        if mask != nil { graph.attachPaintMask() }
+        processed = images.filter { wired.contains($0.key) }
+        images = [.baseColor: PixelImage(width: width, height: height)]
+        enabledChannels.formUnion(Set(Channel.allCases).subtracting(wired))
+        nodeGraph = graph
+    }
+}
