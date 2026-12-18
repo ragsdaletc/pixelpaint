@@ -78,3 +78,43 @@ extension PaintGraphTests {
         XCTAssertEqual(m.activeLayer?.nodeGraph?.maskID, mask)
     }
 }
+
+extension PaintGraphTests {
+    private func adjustmentGraph() throws -> LayerNode {
+        var layer = LayerNode.paint(name: "Adjust", width: 1, height: 1)
+        var g = NodeGraph.painting()
+        let i = try XCTUnwrap(g.nodes.firstIndex { $0.kind == .output })
+        g.nodes[i].params["preserveAlpha"] = .bool(true)
+        layer.nodeGraph = g
+        layer.images[.baseColor]?.set(0, 0, SIMD4(255, 0, 0, 255))
+        return layer
+    }
+
+    func testAdjustExistingPixelsRespectsCoverageAndOpacity() throws {
+        var top = try adjustmentGraph()
+        top.opacity = 0.5
+        let bottom = LayerNode.paint(name: "Ink", width: 1, height: 1)
+        XCTAssertEqual(Compositor.cpuSample([top, bottom], .baseColor, 0, 0), .zero)
+        bottom.images[.baseColor]?.set(0, 0, SIMD4(0, 0, 255, 128))
+        let result = Compositor.cpuSample([top, bottom], .baseColor, 0, 0)
+        XCTAssertEqual(result.w, 128.0 / 255, accuracy: 0.001)
+        XCTAssertEqual(result.x, result.z, accuracy: 0.001)
+        XCTAssertEqual(result.x, result.w / 2, accuracy: 0.001)
+    }
+
+    func testOnlyProcessedAdjustmentReferencesDependOnBackdrop() throws {
+        let top = try adjustmentGraph()
+        let bottom = LayerNode.paint(name: "Ink", width: 1, height: 1)
+        var reader = try adjustmentGraph()
+        var g = NodeGraph.painting()
+        let id = g.add(.layerInput, at: .zero)
+        let i = try XCTUnwrap(g.nodes.firstIndex { $0.id == id })
+        g.nodes[i].params["layer"] = .layer(top.id)
+        reader.nodeGraph = g
+        XCTAssertEqual(NodeDependencies.directReads(of: reader.id, in: [reader, top, bottom]), [top.id])
+        g.nodes[i].params["source"] = .option("Processed")
+        reader.nodeGraph = g
+        XCTAssertEqual(NodeDependencies.directReads(of: reader.id, in: [reader, top, bottom]), [top.id, bottom.id])
+        XCTAssertFalse(NodeDependencies.readable(for: bottom.id, in: [reader, top, bottom]).contains(top.id))
+    }
+}

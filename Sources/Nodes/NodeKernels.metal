@@ -47,7 +47,7 @@ kernel void node_islandID(NODE_ARGS) {
 /// Layer channel socket s from a straight-alpha rgba8 layer texture: socket 0 is the color,
 /// the rest are scalar channels stored in r.
 static float4 layerSocket(int s, float4 t) {
-    if (s == 0) { return t; }
+    if (s == 0 || s == 5) { return t; }
     return nodeValueOut(t.r);
 }
 

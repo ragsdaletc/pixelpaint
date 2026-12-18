@@ -979,7 +979,7 @@ final class NodeLayerManager {
                                sameDevice: Bool, processed: Bool = false) -> [Channel: MTLTexture]? {
         guard var node = m.layers.find(lid) else { return nil }
         var out: [Channel: MTLTexture] = [:]
-        if node.isAdjustment, let loc = m.layers.location(of: lid) {
+        if node.isAdjustment || (processed && node.adjustsStack), let loc = m.layers.location(of: lid) {
             // Adjustments need the stack beneath them to have meaningful pixels.
             let below = m.layers.siblings(parent: loc.parent).dropFirst(loc.index + 1)
             node.visible = true
