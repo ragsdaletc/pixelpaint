@@ -94,6 +94,7 @@ enum ProjectFile {
         var pressureMode: String
         var activeMaterial: Int
         var viewMode: Int
+        var dynamics: BrushDynamics? = nil
     }
 
     struct Manifest: Codable {
@@ -169,7 +170,7 @@ enum ProjectFile {
         }
         let settings = Settings(brush: preset == nil ? doc.brush : BrushMaterial(name: "Custom"), brushSize: doc.brushSize, roundBrush: doc.brushShape == .round,
                                 pressureMode: doc.pressureMode.rawValue, activeMaterial: preset == nil ? doc.activeMaterial : 0,
-                                viewMode: doc.viewMode.rawValue)
+                                viewMode: doc.viewMode.rawValue, dynamics: preset == nil ? doc.dynamics : nil)
         let manifest = Manifest(modelName: preset?.name ?? doc.modelName, vertexCount: mesh.vertices.count, vertexBlob: vb,
                                 indexBlob: ib,
                                 submeshes: mesh.submeshes.map { SubmeshRec(start: $0.indexStart, count: $0.indexCount, material: $0.materialIndex) },

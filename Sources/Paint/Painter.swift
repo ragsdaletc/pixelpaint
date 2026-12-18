@@ -142,7 +142,19 @@ final class Painter {
         return [PaintTarget(image: image, isMask: false, lockAlpha: layer.lockAlpha, channel: .baseColor, color: .zero)]
     }
 
+    var sampler = StrokeSampler()
+    private var tip: BrushTip? {
+        doc.tool == .brush || doc.tool == .eraser ? doc.dynamics.tip : nil
+    }
+
+    func spaced(_ point: SIMD3<Float>, pressure: Float, unit: Float) -> Bool {
+        guard doc.dynamics.spacing > 0, doc.tool == .brush || doc.tool == .eraser else { return true }
+        let diameter = Float(brushParams(pressure: pressure).size) * unit
+        return sampler.accepts(point, interval: diameter * Float(doc.dynamics.spacing) / 100)
+    }
+
     func beginStroke() {
+        sampler = StrokeSampler()
         doc.strokeBegan()
         doc.undo.begin()
         strokeTexels.removeAll(keepingCapacity: true)
@@ -190,8 +202,11 @@ final class Painter {
         stampID += 1
         let (size, opacity) = brushParams(pressure: pressure)
         stampSquare(material: m, at: texel, size: size, opacity: opacity)
-        guard !mirrorSets.isEmpty, m < doc.materials.count else { return }
+        guard tip == nil, !mirrorSets.isEmpty, m < doc.materials.count else { return }
+        mirrorUV(m, at: texel, size: size, opacity: opacity)
+    }
 
+    private func mirrorUV(_ m: Int, at texel: SIMD2<Float>, size: Int, opacity: Float) {
         // Mirror through the model: find this texel's 3D point, reflect it, paint there.
         let pm = doc.positionMap(for: m)
         let cx = Int(texel.x.rounded(.down)), cy = Int(texel.y.rounded(.down))
@@ -211,8 +226,18 @@ final class Painter {
         let half = Float(size) / 2
         let ox = Int((texel.x - half + 0.5).rounded(.down))
         let oy = Int((texel.y - half + 0.5).rounded(.down))
+        let c = cos(brushRotation), s = sin(brushRotation)
+        let alpha = tip
         for o in Footprint.square(size: size, rotation: brushRotation, round: doc.brushShape == .round) {
-            applyTexel(m, ox + o.x, oy + o.y, opacity: opacity, stencilPos: nil)
+            let x = (Float(o.x) + 0.5 - half) / half
+            let y = (Float(o.y) + 0.5 - half) / half
+            let weight = alpha?.sample(c*x + s*y, c*y - s*x) ?? 1
+            guard weight > 0 else { continue }
+            applyTexel(m, ox + o.x, oy + o.y, opacity: opacity * weight, stencilPos: nil)
+            if alpha != nil, !mirrorSets.isEmpty, m < doc.materials.count {
+                let point = SIMD2(Float(ox + o.x) + 0.5, Float(oy + o.y) + 0.5)
+                mirrorUV(m, at: point, size: 1, opacity: opacity * weight)
+            }
         }
     }
 
@@ -249,7 +274,10 @@ final class Painter {
         let hitMat = doc.materials[hit.material]
         let hx = min(hitMat.width - 1, max(0, Int((hit.uv.x * Float(hitMat.width)).rounded(.down))))
         let hy = min(hitMat.height - 1, max(0, Int((hit.uv.y * Float(hitMat.height)).rounded(.down))))
-        applyTexel(hit.material, hx, hy, opacity: opacity, stencilPos: hit.position)
+        if tip == nil || size == 1 {
+            let weight = tip?.sample(0, 0) ?? 1
+            if weight > 0 { applyTexel(hit.material, hx, hy, opacity: opacity * weight, stencilPos: hit.position) }
+        }
 
         let tws = doc.positionMap(for: hit.material).texelWorldSize
         let radius = Float(size) / 2 * tws
@@ -274,6 +302,7 @@ final class Painter {
         let rotated = camera != nil && !round && brushRotation != 0
         let searchRadius = nearestOnly ? radius * 2 : (rotated ? radius * 1.4143 : radius)
         let cosR = cos(brushRotation), sinR = sin(brushRotation)
+        let alpha = tip
         var best: (mi: Int, idx: Int, d: Float)?
         for mi in doc.materials.indices where !doc.hiddenMaterials.contains(mi) {
             let pm = doc.positionMap(for: mi)
@@ -302,14 +331,23 @@ final class Painter {
                     return
                 }
                 let sp = mirror.map { Self.reflect(p, $0, mirrorCenter) } ?? p
-                applyTexel(mi, idx % pm.width, idx / pm.width, opacity: opacity, stencilPos: sp)
+                var weight: Float = 1
+                if let alpha, let cam = camera, radius > 0 {
+                    let dx = simd_dot(d, cam.right) / radius
+                    let dy = -simd_dot(d, cam.up) / radius
+                    weight = alpha.sample(dx*cosR - dy*sinR, dy*cosR + dx*sinR)
+                }
+                if weight > 0 {
+                    applyTexel(mi, idx % pm.width, idx / pm.width, opacity: opacity * weight, stencilPos: sp)
+                }
             }
         }
         if let b = best {
             let pm = doc.positionMap(for: b.mi)
             let p = pm.positions[b.idx]
             let sp = mirror.map { Self.reflect(p, $0, mirrorCenter) } ?? p
-            applyTexel(b.mi, b.idx % pm.width, b.idx / pm.width, opacity: opacity, stencilPos: sp)
+            let weight = camera == nil ? 1 : (alpha?.sample(0, 0) ?? 1)
+            if weight > 0 { applyTexel(b.mi, b.idx % pm.width, b.idx / pm.width, opacity: opacity * weight, stencilPos: sp) }
         }
     }
 
@@ -550,7 +588,7 @@ final class Painter {
 
         // Effective opacity for this texel (shared by every channel the brush writes).
         var amount = opacity
-        let opacityMode = doc.pressureMode == .opacity && !recordingShape
+        let opacityMode = (doc.pressureMode == .opacity || tip != nil) && !recordingShape
         if opacityMode {
             var s = strokeTexels[texelKey] ?? TexelState(committed: 0, pass: 0, lastStamp: -10)
             if s.lastStamp >= stampID - 1 {

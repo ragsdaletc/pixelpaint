@@ -681,6 +681,10 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if strokeActive, doc.dynamics.stabilization > 0, doc.tool == .brush || doc.tool == .eraser,
+           let pencil = touches.first(where: { $0.type == .pencil }) {
+            process(pencil, nil, ending: true)
+        }
         finishStroke(touches)
     }
 
@@ -706,18 +710,24 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         }
     }
 
-    private func process(_ touch: UITouch, _ event: UIEvent?) {
+    private func process(_ touch: UITouch, _ event: UIEvent?, ending: Bool = false) {
         let samples = event?.coalescedTouches(for: touch) ?? [touch]
         let cam = basis
         for sample in samples {
-            let p = sample.location(in: self)
+            let location = sample.location(in: self)
+            let active = doc.tool == .brush || doc.tool == .eraser
+            let point = doc.painter.sampler.smooth(SIMD2(Float(location.x), Float(location.y)),
+                amount: active ? doc.dynamics.stabilization : 0, ending: ending)
+            let p = active && doc.dynamics.stabilization > 0 ? CGPoint(x: CGFloat(point.x), y: CGFloat(point.y)) : location
             if #available(iOS 17.5, *), doc.barrelRoll, doc.brushShape == .square {
                 doc.painter.brushRotation = Float(sample.rollAngle)
             } else {
                 doc.painter.brushRotation = 0
             }
-            let pressure: Float = sample.maximumPossibleForce > 0
+            let force: Float = sample.maximumPossibleForce > 0
                 ? Float(sample.force / sample.maximumPossibleForce) : 1
+            let pressure = ending ? doc.painter.sampler.pressure : force
+            doc.painter.sampler.pressure = pressure
             if doc.tool == .eyedropper {
                 if let hit = pick(at: p), hit.material < doc.materials.count {
                     let m = doc.materials[hit.material]
@@ -735,7 +745,10 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
                 let f = CGFloat(k) / CGFloat(steps)
                 let q = CGPoint(x: from.x + (p.x - from.x) * f, y: from.y + (p.y - from.y) * f)
                 if let hit = pick(at: q) {
-                    doc.painter.stampWorld(hit: hit, pressure: pressure, camera: cam)
+                    if doc.dynamics.spacing <= 0 || doc.painter.spaced(hit.position, pressure: pressure,
+                        unit: doc.positionMap(for: hit.material).texelWorldSize) {
+                        doc.painter.stampWorld(hit: hit, pressure: pressure, camera: cam)
+                    }
                 }
             }
             lastPoint = p

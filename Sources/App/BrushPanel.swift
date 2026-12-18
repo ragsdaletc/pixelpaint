@@ -9,6 +9,7 @@ struct BrushPanel: View {
 
     var body: some View {
         List {
+            BrushStrokeControls(doc: doc)
             Section {
                 PressureCurveEditor(curve: $doc.pressureCurve)
             } header: {
@@ -59,7 +60,7 @@ struct BrushPanel: View {
             } header: {
                 Text("My presets")
             } footer: {
-                Text("The eyedropper picks up every channel at once, so you can sample a spot and save it.")
+                Text("New presets include the tip, size, pressure curve, stroke settings and material channels.")
             }
         }
         .listStyle(.insetGrouped)
@@ -110,7 +111,13 @@ struct BrushPanel: View {
                     .fill(swatch(p))
                     .frame(width: 22, height: 22)
                     .overlay(RoundedRectangle(cornerRadius: 3).stroke(.secondary.opacity(0.5)))
-                Text(p.name).foregroundStyle(.primary)
+                VStack(alignment: .leading) {
+                    Text(p.name).foregroundStyle(.primary)
+                    if let setup = p.setup {
+                        Text("\(setup.size) px · \(setup.dynamics.tip == nil ? (setup.round ? "Round" : "Square") : "Image tip")")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 Spacer()
                 Text(p.channels.count == 1 ? (p.channels.first?.label ?? "") : "\(p.channels.count) channels")
                     .font(.caption)

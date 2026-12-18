@@ -401,6 +401,10 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if strokeActive, doc.dynamics.stabilization > 0, doc.tool == .brush || doc.tool == .eraser,
+           let pencil = touches.first(where: { $0.type == .pencil }) {
+            process(pencil, nil, ending: true)
+        }
         if triangleMaterial != nil, let pencil = touches.first(where: { $0.type == .pencil }) {
             paintTriangles(pencil, nil)
         }
@@ -430,19 +434,26 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         }
     }
 
-    private func process(_ touch: UITouch, _ event: UIEvent?) {
+    private func process(_ touch: UITouch, _ event: UIEvent?, ending: Bool = false) {
         guard !doc.materials.isEmpty else { return }
         let mi = min(max(doc.activeMaterial, 0), doc.materials.count - 1)
         let samples = event?.coalescedTouches(for: touch) ?? [touch]
         for sample in samples {
-            let t = texelPoint(sample.location(in: self))
+            let location = sample.location(in: self)
+            let active = doc.tool == .brush || doc.tool == .eraser
+            let point = doc.painter.sampler.smooth(SIMD2(Float(location.x), Float(location.y)),
+                amount: active ? doc.dynamics.stabilization : 0, ending: ending)
+            let p = active && doc.dynamics.stabilization > 0 ? CGPoint(x: CGFloat(point.x), y: CGFloat(point.y)) : location
+            let t = texelPoint(p)
             if #available(iOS 17.5, *), doc.barrelRoll, doc.brushShape == .square {
                 doc.painter.brushRotation = Float(sample.rollAngle)
             } else {
                 doc.painter.brushRotation = 0
             }
-            let pressure: Float = sample.maximumPossibleForce > 0
+            let force: Float = sample.maximumPossibleForce > 0
                 ? Float(sample.force / sample.maximumPossibleForce) : 1
+            let pressure = ending ? doc.painter.sampler.pressure : force
+            doc.painter.sampler.pressure = pressure
             if doc.tool == .eyedropper {
                 doc.sampleColor(material: mi, x: Int(t.x.rounded(.down)), y: Int(t.y.rounded(.down)))
                 continue
@@ -453,7 +464,9 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
             let steps = max(1, Int(max(abs(d.x), abs(d.y)).rounded(.up)))
             for k in 1...steps {
                 let q = from + d * (Float(k) / Float(steps))
-                doc.painter.stampUV(material: mi, at: q, pressure: pressure)
+                if doc.painter.spaced(SIMD3(q.x, q.y, 0), pressure: pressure, unit: 1) {
+                    doc.painter.stampUV(material: mi, at: q, pressure: pressure)
+                }
             }
             lastTexel = t
         }
