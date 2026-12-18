@@ -16,13 +16,15 @@ extension NodePreset {
 
 extension NodeGraph {
     /// Layer params cleared at every depth.
-    func unassigningLayers() -> NodeGraph {
+    func unassigningLayers() -> NodeGraph { remappingLayers([:]) }
+
+    func remappingLayers(_ ids: [UUID: UUID]) -> NodeGraph {
         var g = self
         for i in g.nodes.indices {
             for (key, value) in g.nodes[i].params {
-                if case .layer = value { g.nodes[i].params[key] = .layer(nil) }
+                if case .layer(let id) = value { g.nodes[i].params[key] = .layer(id.flatMap { ids[$0] }) }
             }
-            if let sub = g.nodes[i].subgraph { g.nodes[i].subgraph = sub.unassigningLayers() }
+            if let sub = g.nodes[i].subgraph { g.nodes[i].subgraph = sub.remappingLayers(ids) }
         }
         return g
     }

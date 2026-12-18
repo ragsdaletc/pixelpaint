@@ -113,7 +113,7 @@ struct Adjustment: Codable, Equatable {
 /// A paint layer or a group. Value type, so the whole tree can be snapshotted for undo;
 /// the pixel images inside are shared references.
 struct LayerNode: Identifiable {
-    let id: UUID
+    var id: UUID
     var name: String
     var isGroup: Bool
     var children: [LayerNode] = []

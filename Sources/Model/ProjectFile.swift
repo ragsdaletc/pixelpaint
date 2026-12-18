@@ -118,7 +118,7 @@ enum ProjectFile {
         var rawBlobs: [Data]
     }
 
-    static func snapshot(_ doc: PaintDocument) -> Snapshot {
+    static func snapshot(_ doc: PaintDocument, preset: LayerNode? = nil) -> Snapshot {
         var blobs: [Data] = []
         func add(_ d: Data) -> Int {
             blobs.append(d)
@@ -151,7 +151,7 @@ enum ProjectFile {
                      maskInverted: n.procedural?.inverted)
         }
 
-        let mesh = doc.mesh
+        let mesh = preset == nil ? doc.mesh : MeshData.sampleCube()
         var floats: [Float] = []
         floats.reserveCapacity(mesh.vertices.count * 8)
         for v in mesh.vertices {
@@ -160,17 +160,17 @@ enum ProjectFile {
         let vb = add(floats.withUnsafeBytes { Data($0) })
         let ib = add(mesh.indices.withUnsafeBytes { Data($0) })
 
-        let mats = doc.materials.map { m in
+        let mats = (preset == nil ? doc.materials : [doc.activeMaterialObject]).map { m in
             MaterialRec(name: m.name, width: m.width, height: m.height,
                         fill: Dictionary(uniqueKeysWithValues: m.fill.map { ($0.key.rawValue, [$0.value.x, $0.value.y, $0.value.z, $0.value.w]) }),
                         normalStrength: m.normalStrength, emissiveStrength: m.emissiveStrength,
-                        layers: m.layers.map(rec), activeLayerID: m.activeLayerID, editingMask: m.editingMask,
+                        layers: preset.map { [rec($0)] } ?? m.layers.map(rec), activeLayerID: preset?.id ?? m.activeLayerID, editingMask: m.editingMask,
                         layerCounter: m.layerCounter, groupCounter: m.groupCounter)
         }
-        let settings = Settings(brush: doc.brush, brushSize: doc.brushSize, roundBrush: doc.brushShape == .round,
-                                pressureMode: doc.pressureMode.rawValue, activeMaterial: doc.activeMaterial,
+        let settings = Settings(brush: preset == nil ? doc.brush : BrushMaterial(name: "Custom"), brushSize: doc.brushSize, roundBrush: doc.brushShape == .round,
+                                pressureMode: doc.pressureMode.rawValue, activeMaterial: preset == nil ? doc.activeMaterial : 0,
                                 viewMode: doc.viewMode.rawValue)
-        let manifest = Manifest(modelName: doc.modelName, vertexCount: mesh.vertices.count, vertexBlob: vb,
+        let manifest = Manifest(modelName: preset?.name ?? doc.modelName, vertexCount: mesh.vertices.count, vertexBlob: vb,
                                 indexBlob: ib,
                                 submeshes: mesh.submeshes.map { SubmeshRec(start: $0.indexStart, count: $0.indexCount, material: $0.materialIndex) },
                                 materialNames: mesh.materialNames, hasUVs: mesh.hasUVs, materials: mats,
