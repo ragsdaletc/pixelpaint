@@ -41,7 +41,7 @@ struct NodeCard: View {
                              "Paint on the layer thumbnail. Connect these channels through filters to keep the original strokes editable.")
                             .font(.callout)
                     case .paintMask:
-                        Text("Select the mask thumbnail to paint. White reveals and black hides.")
+                        Text("Select the mask thumbnail to paint. White reveals and black hides. Connect a procedural pattern to Base to combine it with your painted mask.")
                             .font(.callout)
                     case .group:
                         VStack(alignment: .leading, spacing: 12) {

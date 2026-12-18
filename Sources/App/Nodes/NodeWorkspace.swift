@@ -106,7 +106,7 @@ final class NodeWorkspaceModel: ObservableObject {
 
     var layerName: String {
         guard let layer = material?.layers.find(layerID) else { return "Node layer" }
-        return layer.procedural == nil ? layer.name : layer.name + " • Mask"
+        return layer.procedural == nil || layer.hasPaintSource ? layer.name : layer.name + " • Mask"
     }
 
     /// Layer inputs and images that point at nothing, or inputs that read this layer back

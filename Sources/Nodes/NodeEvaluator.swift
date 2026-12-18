@@ -9,6 +9,8 @@ struct NodeInputs {
     var projectionFrame = SIMD4<Float>(0, 0, 0, 1)
     var paint: [Channel: MTLTexture] = [:]
     var paintMask: MTLTexture?
+    var corrections: MTLTexture?
+    var maskInverted = false
     var maps: ModelMaps?
     /// A layer's own channel textures (straight-alpha rgba8), or nil if it doesn't exist.
     var layer: (UUID) -> [Channel: MTLTexture]?
@@ -176,7 +178,7 @@ final class NodeEvaluator {
         var needed: [SocketKey: MTLPixelFormat] = [:]
         for id in order {
             guard let node = graph.node(id) else { continue }
-            if node.kind.isPaintSource { continue }
+            if node.kind == .paint { continue }
             let outs = node.spec.outputs
             for (s, socket) in outs.enumerated() {
                 let read = graph.links.contains { $0.from == id && $0.fromSocket == socket.name }
@@ -212,9 +214,9 @@ final class NodeEvaluator {
     private func encodeNode(_ node: GraphNode, graph: NodeGraph, inputs: NodeInputs, gpu: NodeGPU,
                             commands: MTLCommandBuffer) {
         for s in node.spec.outputs.indices { results[SocketKey(node: node.id, socket: s)] = nil }
-        if node.kind.isPaintSource {
+        if node.kind == .paint {
             for s in node.spec.outputs.indices {
-                let source = node.kind == .paintMask ? inputs.paintMask : inputs.paint[Channel.allCases[s]]
+                let source = inputs.paint[Channel.allCases[s]]
                 results[SocketKey(node: node.id, socket: s)] = source ?? gpu.constant(.zero)
             }
             return
@@ -247,6 +249,12 @@ final class NodeEvaluator {
                 guard let d = gpu.constant(value) else { return }
                 ins.append(d)
             }
+        }
+        if node.kind == .paintMask {
+            guard let white = gpu.constant(SIMD4(repeating: 1)), let clear = gpu.constant(.zero) else { return }
+            ins[1] = inputs.paintMask ?? white
+            ins[2] = inputs.corrections ?? clear
+            params.setInt(0, inputs.maskInverted ? 1 : 0)
         }
         if node.kind == .image {
             params.f[15] = inputs.projectionFrame

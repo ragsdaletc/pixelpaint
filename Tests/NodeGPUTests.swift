@@ -308,3 +308,25 @@ final class NodeGPUTests: XCTestCase {
         XCTAssertEqual(c[3], 255)
     }
 }
+
+extension NodeGPUTests {
+    func testPaintMaskCombinationAndInversion() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        let gpu = try XCTUnwrap(NodeGPU.shared)
+        var b = Built()
+        let value = b.add(.value, ["value": .float(0.5)])
+        let mask = b.add(.paintMask)
+        try b.wire(value, "Value", mask, "Base")
+        try b.wire(mask, "Value", b.outputID, "Mask")
+        var inputs = NodeInputs()
+        inputs.paintMask = gpu.constant(SIMD4(repeating: 0.5))
+        let (_, first) = try run(b.graph, inputs: inputs)
+        XCTAssertEqual(Int(first[0]), 64, accuracy: 1)
+        inputs.maskInverted = true
+        let (_, second) = try run(b.graph, inputs: inputs)
+        XCTAssertEqual(Int(second[0]), 191, accuracy: 1)
+        inputs.corrections = gpu.constant(SIMD4(repeating: 1))
+        let (_, finalMask) = try run(b.graph, inputs: inputs)
+        XCTAssertEqual(finalMask[0], 0)
+    }
+}

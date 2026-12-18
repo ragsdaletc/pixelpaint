@@ -163,7 +163,7 @@ enum NodeCatalog {
                             outputs: outputChannels.dropLast().map { $0 == "Color" || $0 == "Emissive" ? col($0) : v($0) },
                             params: [], listed: false)
         case .paintMask:
-            return NodeSpec(kind: kind, label: "Paint mask", category: .inputs, inputs: [],
+            return NodeSpec(kind: kind, label: "Paint mask", category: .inputs, inputs: [SocketSpec("Base", .value, editable: false)],
                             outputs: [v("Value")], params: [], listed: false)
         case .uv: return s("UV", .inputs, [], [vec("Vector")])
         case .position: return s("Position", .inputs, [], [vec("Vector")])

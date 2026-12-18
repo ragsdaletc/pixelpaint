@@ -19,18 +19,17 @@ extension NodeGraph {
         return g
     }
 
-    mutating func attachPaintMask() {
+    mutating func attachPaintMask(corrections: Bool = false) {
         guard let output = outputNode, maskID == nil else { return }
         let id = add(.paintMask, at: output.position + SIMD2(-400, 360))
-        var source = id
         if let prior = link(into: output.id, socket: "Mask") {
             disconnect(to: output.id, socket: "Mask")
-            source = add(.math, at: output.position + SIMD2(-200, 360))
-            if let i = nodes.firstIndex(where: { $0.id == source }) { nodes[i].params["op"] = .option("multiply") }
-            links.append(NodeLink(from: prior.from, fromSocket: prior.fromSocket, to: source, toSocket: "A"))
-            links.append(NodeLink(from: id, fromSocket: "Value", to: source, toSocket: "B"))
+            links.append(NodeLink(from: prior.from, fromSocket: prior.fromSocket, to: id, toSocket: "Base"))
         }
-        links.append(NodeLink(from: source, fromSocket: "Value", to: output.id, toSocket: "Mask"))
+        if corrections, let i = nodes.firstIndex(where: { $0.id == id }) {
+            nodes[i].params["corrections"] = .bool(true)
+        }
+        links.append(NodeLink(from: id, fromSocket: "Value", to: output.id, toSocket: "Mask"))
     }
 
     /// Bypass passthrough wires in the evaluator only. The editor retains every wire.
@@ -38,10 +37,11 @@ extension NodeGraph {
         var g = self
         guard let output = outputNode?.id, let paint = paintID else { return g }
         let mask = maskID
+        let directMask = mask.map { link(into: $0, socket: "Base") == nil && node($0)?.params["corrections"] != .bool(true) } ?? false
         g.links.removeAll { link in
             guard link.to == output else { return false }
             if link.from == paint && link.fromSocket == link.toSocket { return true }
-            return link.from == mask && link.toSocket == "Mask"
+            return directMask && link.from == mask && link.toSocket == "Mask"
         }
         return g
     }
@@ -53,7 +53,7 @@ extension NodeGraph {
 }
 
 extension LayerNode {
-    var hasPaintSource: Bool { nodeGraph?.paintID != nil && procedural == nil }
+    var hasPaintSource: Bool { nodeGraph?.paintID != nil }
     var displayImages: [Channel: PixelImage] {
         guard hasPaintSource, let g = nodeGraph, let paint = g.paintID else { return images }
         guard let output = g.outputNode?.id else { return [:] }
@@ -70,6 +70,23 @@ extension LayerNode {
 
     /// Initial paint layers use an implicit identity graph until the editor needs node IDs.
     mutating func materializePaintGraph() {
+        if procedural != nil, !isAdjustment, !hasPaintSource, var graph = nodeGraph, let output = graph.outputNode {
+            // Retain existing node IDs, exposures and source images. The previous workspace
+            // used only Mask, so its dormant material wires must not replace painted data.
+            let base = graph.link(into: output.id, socket: "Mask")
+            processedMask = resolvedMask?.copy()
+            graph.links.removeAll { $0.to == output.id }
+            let paint = graph.add(.paint, at: output.position + SIMD2(-390, -360))
+            for (name, _) in Self.socketChannels {
+                graph.links.append(NodeLink(from: paint, fromSocket: name, to: output.id, toSocket: name))
+            }
+            let mask = graph.add(.paintMask, at: output.position + SIMD2(-220, 340))
+            if let i = graph.nodes.firstIndex(where: { $0.id == mask }) { graph.nodes[i].params["corrections"] = .bool(true) }
+            if let base { graph.links.append(NodeLink(from: base.from, fromSocket: base.fromSocket, to: mask, toSocket: "Base")) }
+            graph.links.append(NodeLink(from: mask, fromSocket: "Value", to: output.id, toSocket: "Mask"))
+            nodeGraph = graph
+            return
+        }
         guard isPaintLayer || isFill, nodeGraph == nil else { return }
         nodeGraph = .painting(mask: mask != nil)
         if isFill, let index = nodeGraph?.nodes.firstIndex(where: { $0.kind == .paint }) {
