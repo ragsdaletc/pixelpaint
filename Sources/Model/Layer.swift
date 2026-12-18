@@ -135,6 +135,11 @@ struct LayerNode: Identifiable {
     /// Set for a node layer: its pixels come from this graph. Keep last (memberwise init).
     var nodeGraph: NodeGraph?
 
+    var mapping = TextureMapping()
+    var mappingSource: [Channel: PixelImage]?
+    var isPaintLayer: Bool { !isGroup && !isFill && !isAdjustment && !isNodeLayer }
+    var canMapTexture: Bool { isPaintLayer && !images.isEmpty }
+
     func blend(for ch: Channel) -> ChannelBlend { channelBlend[ch] ?? .normal }
 
     var isFill: Bool { fillMaterial != nil }
@@ -181,6 +186,8 @@ struct LayerNode: Identifiable {
         var c = LayerNode(id: UUID(), name: name + nameSuffix, isGroup: isGroup)
         c.children = children.map { $0.duplicated(nameSuffix: "") }
         c.images = images.mapValues { $0.copy() }
+        c.mapping = mapping
+        c.mappingSource = mappingSource?.mapValues { $0.copy() }
         c.mask = mask?.copy()
         c.visible = visible
         c.opacity = opacity
@@ -198,6 +205,7 @@ struct LayerNode: Identifiable {
         var c = self
         c.children = children.map { $0.resized(width: width, height: height) }
         c.images = images.mapValues { $0.resizedNearest(width: width, height: height) }
+        c.mappingSource = mappingSource?.mapValues { $0.resizedNearest(width: width, height: height) }
         c.mask = mask?.resizedNearest(width: width, height: height)
         return c
     }

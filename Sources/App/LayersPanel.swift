@@ -88,6 +88,9 @@ struct LayersPanel: View {
                 Button { doc.addLayer() } label: { Image(systemName: "plus") }
                 Button { doc.addGroup() } label: { Image(systemName: "folder.badge.plus") }
                 Menu {
+                    Button("Bake quick AO layer", systemImage: "circle.lefthalf.filled.inverse") {
+                        doc.bakeQuickAO()
+                    }
                     Button("Fill layer (current brush)", systemImage: "drop.halffull") { doc.addFillLayer() }
                     Button("Hue / saturation", systemImage: "paintpalette") { doc.addAdjustment(.hueSaturation) }
                     Button("Levels", systemImage: "chart.bar") { doc.addAdjustment(.levels) }
@@ -480,6 +483,13 @@ private struct LayerRow: View {
             Button("Lock", systemImage: "lock") { doc.toggleLock(node.id) }
                 .disabled(locked) // locked by its group: unlock the group
         }
+        if node.isPaintLayer {
+            Toggle("Lock transparent pixels", isOn: Binding(get: { node.lockAlpha }, set: { on in
+                doc.selectLayer(node.id)
+                doc.setLayerLockAlpha(on)
+            }))
+            .disabled(locked)
+        }
         Button("Rename", systemImage: "pencil") { renamingID = node.id }
             .disabled(locked)
         Button("Duplicate", systemImage: "plus.square.on.square") {
@@ -503,18 +513,14 @@ private struct LayerRow: View {
                     }
                 }
             }
-            if !node.isGroup && !node.isAdjustment {
-                Button("Outline layer", systemImage: "square.dashed") {
-                    doc.selectLayer(node.id)
+            if node.isPaintLayer && node.mappingSource == nil {
+                Button("Paint 1 px outline", systemImage: "square.dashed") {
+                    doc.paintLayer(node.id)
                     doc.outlineActiveLayer()
                 }
             }
         }
         .disabled(locked)
-        Button("Bake quick AO", systemImage: "circle.lefthalf.filled.inverse") {
-            doc.selectLayer(node.id)
-            doc.bakeQuickAO()
-        }
         Button("Delete", systemImage: "trash", role: .destructive) {
             doc.deleteLayer(node.id)
         }
@@ -616,6 +622,9 @@ private struct LayerSettings: View {
                    in: 0...1,
                    onEditingChanged: { editing in if editing { doc.beginLayerPropertyEdit() } })
 
+            if layer.canMapTexture {
+                TextureMappingControls(doc: doc, layer: layer).id(layer.id)
+            }
             ChannelChips(doc: doc, layer: layer)
             Text(layer.isAdjustment ? "Tap a channel to choose what this adjusts."
                                     : "Tap a channel to use it; press and hold to set its blend.")
@@ -635,13 +644,11 @@ private struct LayerSettings: View {
                     Button("Nowhere") { doc.setMaskEverywhere(show: false) }
                 }
                 .buttonStyle(.bordered)
-            } else if !layer.isGroup && !layer.isNodeLayer {
-                Toggle("Lock transparent pixels", isOn: Binding(get: { layer.lockAlpha },
-                                                                set: { doc.setLayerLockAlpha($0) }))
             }
 
-            if !layer.isGroup {
-                maskControls
+            if !layer.isGroup && layer.mask != nil {
+                Divider()
+                Button("Remove mask", role: .destructive) { doc.removeMask() }
             }
         }
     }
@@ -673,18 +680,6 @@ private struct LayerSettings: View {
         .onDisappear { d.endExposedParamDrag() }
     }
 
-    @ViewBuilder
-    private var maskControls: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Divider()
-            if layer.mask != nil {
-                Button("Remove mask", role: .destructive) { doc.removeMask() }
-            } else {
-                Button("Add white mask") { doc.addMask(white: true) }
-                Button("Add black mask") { doc.addMask(white: false) }
-            }
-        }
-    }
 }
 
 private struct FillLayerSettings: View {

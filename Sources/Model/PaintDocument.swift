@@ -530,6 +530,7 @@ final class PaintDocument: ObservableObject {
         if m.layers.isLocked(layer.id) { return Self.lockedMessage }
         if !m.layers.isEffectivelyVisible(layer.id) { return "This layer is hidden." }
         if hiddenMaterials.contains(activeMaterial) { return "This material is hidden." }
+        if layer.mappingSource != nil && !m.editingMask { return Self.mappedMessage }
         if layer.isNodeLayer && !m.editingMask {
             return "This is a node layer. Tap its mask to paint it, or open it to edit nodes."
         }

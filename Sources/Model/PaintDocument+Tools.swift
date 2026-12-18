@@ -109,6 +109,7 @@ extension PaintDocument {
                 flash(Self.lockedMessage)
                 return
             }
+            if m.activeLayer?.mappingSource != nil { flash(Self.mappedMessage); return }
             if m.activeLayer?.isNodeLayer == true {
                 flash(Self.nodeLayerSwapMessage)
                 return
@@ -118,7 +119,7 @@ extension PaintDocument {
             // Node layers' pixels come from their nodes (the next evaluation would undo it).
             // Locked layers are left alone.
             let layers = m.layers
-            images = layers.allPaintLayers.filter { !$0.isNodeLayer && !layers.isLocked($0.id) }
+            images = layers.allPaintLayers.filter { !$0.isNodeLayer && $0.mappingSource == nil && !layers.isLocked($0.id) }
                 .compactMap { $0.images[.baseColor] }
         }
         guard !images.isEmpty else {
