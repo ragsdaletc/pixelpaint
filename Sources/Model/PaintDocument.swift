@@ -490,6 +490,7 @@ final class PaintDocument: ObservableObject {
         }
         var b = preset
         b.setup = nil
+        b.favorite = nil
         b.id = brush.id
         brush = b
     }
@@ -503,6 +504,13 @@ final class PaintDocument: ObservableObject {
         p.setup = BrushSetup(dynamics: dynamics, size: brushSize, round: brushShape == .round,
                              pressure: pressureMode.rawValue, curve: pressureCurve)
         savedPresets.append(p)
+        BrushPresetStore.save(savedPresets)
+    }
+
+    func toggleBrushFavorite(_ id: UUID) {
+        guard let index = savedPresets.firstIndex(where: { $0.id == id }) else { return }
+        let value = savedPresets[index].favorite != true
+        savedPresets[index].favorite = value
         BrushPresetStore.save(savedPresets)
     }
 

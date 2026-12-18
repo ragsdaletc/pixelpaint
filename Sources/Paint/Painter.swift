@@ -143,6 +143,17 @@ final class Painter {
     }
 
     var sampler = StrokeSampler()
+    private var sequence = DabSequence(seed: 0)
+    private func dab(_ point: SIMD2<Float>, pressure: Float) -> BrushDab {
+        let (size, opacity) = brushParams(pressure: pressure)
+        guard doc.tool == .brush || doc.tool == .eraser, let options = doc.dynamics.variation else {
+            return BrushDab(size: size, opacity: opacity, angle: 0)
+        }
+        if previewSink != nil {
+            return BrushDab(size: size, opacity: opacity, angle: Float(options.angle) * .pi / 180)
+        }
+        return sequence.next(options, point: point, size: size, opacity: opacity)
+    }
     private var tip: BrushTip? {
         doc.tool == .brush || doc.tool == .eraser ? doc.dynamics.tip : nil
     }
@@ -155,6 +166,7 @@ final class Painter {
 
     func beginStroke() {
         sampler = StrokeSampler()
+        sequence = DabSequence(seed: UInt64.random(in: .min ... .max))
         doc.strokeBegan()
         doc.undo.begin()
         strokeTexels.removeAll(keepingCapacity: true)
@@ -200,10 +212,14 @@ final class Painter {
     /// Stamp in texel space (UV view). `texel` is a continuous texel coordinate.
     func stampUV(material m: Int, at texel: SIMD2<Float>, pressure: Float) {
         stampID += 1
-        let (size, opacity) = brushParams(pressure: pressure)
-        stampSquare(material: m, at: texel, size: size, opacity: opacity)
+        let mark = dab(texel, pressure: pressure)
+        let roll = brushRotation
+        defer { brushRotation = roll }
+        brushRotation += mark.angle
+        let center = texel + mark.offset
+        stampSquare(material: m, at: center, size: mark.size, opacity: mark.opacity)
         guard tip == nil, !mirrorSets.isEmpty, m < doc.materials.count else { return }
-        mirrorUV(m, at: texel, size: size, opacity: opacity)
+        mirrorUV(m, at: center, size: mark.size, opacity: mark.opacity)
     }
 
     private func mirrorUV(_ m: Int, at texel: SIMD2<Float>, size: Int, opacity: Float) {
@@ -267,10 +283,24 @@ final class Painter {
     }
 
     /// Stamp on the model (3D view).
-    func stampWorld(hit: PickHit, pressure: Float, camera: CameraBasis) {
-        guard hit.material < doc.materials.count else { return }
+    func stampWorld(hit original: PickHit, pressure: Float, camera: CameraBasis,
+                    repick: (SIMD3<Float>) -> PickHit? = { _ in nil }) {
+        guard doc.materials.indices.contains(original.material) else { return }
+        let point = SIMD2(simd_dot(original.position, camera.right), -simd_dot(original.position, camera.up))
+        let mark = dab(point, pressure: pressure)
+        var hit = original
+        if mark.offset != .zero {
+            let unit = doc.positionMap(for: original.material).texelWorldSize
+            let delta = camera.right * mark.offset.x - camera.up * mark.offset.y
+            guard let moved = repick(original.position + delta * unit),
+                  doc.materials.indices.contains(moved.material) else { return }
+            hit = moved
+        }
+        let roll = brushRotation
+        defer { brushRotation = roll }
+        brushRotation -= mark.angle
         stampID += 1
-        let (size, opacity) = brushParams(pressure: pressure)
+        let (size, opacity) = (mark.size, mark.opacity)
         let hitMat = doc.materials[hit.material]
         let hx = min(hitMat.width - 1, max(0, Int((hit.uv.x * Float(hitMat.width)).rounded(.down))))
         let hy = min(hitMat.height - 1, max(0, Int((hit.uv.y * Float(hitMat.height)).rounded(.down))))
@@ -588,7 +618,8 @@ final class Painter {
 
         // Effective opacity for this texel (shared by every channel the brush writes).
         var amount = opacity
-        let opacityMode = (doc.pressureMode == .opacity || tip != nil) && !recordingShape
+        let varied = (doc.tool == .brush || doc.tool == .eraser) && doc.dynamics.options.opacity > 0
+        let opacityMode = (doc.pressureMode == .opacity || tip != nil || varied) && !recordingShape
         if opacityMode {
             var s = strokeTexels[texelKey] ?? TexelState(committed: 0, pass: 0, lastStamp: -10)
             if s.lastStamp >= stampID - 1 {
