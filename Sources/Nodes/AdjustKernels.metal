@@ -212,23 +212,57 @@ kernel void node_edgeDetect(NODE_ARGS) {
 
 // MARK: - Image
 
-/// in0 Coords (UV when unconnected, 0...1), in1 the picture (own size), bit 1 of info.z set
-/// when it resolved. out0 color, out1 alpha. i[0].x = tile. Nearest, wrap or clamp.
+static float4 sampleProjected(texture2d<float, access::read> picture, float2 coord,
+                              constant NodeParams& p) {
+    float angle = p.f[2].x * M_PI_F / 180.0;
+    float2 v = coord - float2(p.f[3].x, p.f[4].x);
+    float2 rot = float2(cos(angle)*v.x + sin(angle)*v.y, cos(angle)*v.y - sin(angle)*v.x);
+    float2 uv = rot * float2(p.f[0].x, p.f[1].x) + 0.5;
+    int wrap = nodeInt(p, 1);
+    if (wrap == 0) uv = fract(uv);
+    if (wrap == 1) uv = 1.0 - abs(fract(uv * 0.5) * 2.0 - 1.0);
+    if (wrap == 3 && (any(uv < 0.0) || any(uv > 1.0))) return float4(0.0);
+    uint2 sz = uint2(picture.get_width(), picture.get_height());
+    return picture.read(min(uint2(saturate(uv) * float2(sz)), sz - 1u));
+}
+
 kernel void node_image(NODE_ARGS) {
     NODE_GUARD
-    if (!nodeConnected(p, 1)) {
-        nodeWrite(out0, gid, float4(0.0));
-        nodeWrite(out1, gid, nodeValueOut(0.0));
-        return;
+    float4 c = float4(0.0);
+    if (nodeConnected(p, 1)) {
+        int projection = nodeInt(p, 0);
+        if (projection == 0) {
+            float2 uv = nodeCoords(in0, nodeConnected(p, 0), gid, nodeSize(p)).xy;
+            if (nodeTexelCoords(p)) uv /= float2(max(nodeSize(p), uint2(1)));
+            c = sampleProjected(in1, uv - 0.5, p);
+        } else {
+            float3 q = (nodeIn(position, gid).xyz - p.f[15].xyz) / max(p.f[15].w, 1e-6);
+            float3 n = abs(nodeIn(normal, gid).xyz);
+            float2 front = float2(q.x, -q.y), side = float2(q.z, -q.y), top = q.xz;
+            if (projection == 4) projection = n.z >= max(n.x, n.y) ? 1 : (n.x >= n.y ? 2 : 3);
+            if (projection == 5) {
+                float3 w = pow(n, float3(clamp(p.f[5].x, 1.0, 16.0)));
+                w /= max(w.x + w.y + w.z, 1e-10);
+                c = w.x * sampleProjected(in1, side, p) + w.y * sampleProjected(in1, top, p)
+                    + w.z * sampleProjected(in1, front, p);
+            } else {
+                c = sampleProjected(in1, projection == 1 ? front : (projection == 2 ? side : top), p);
+            }
+        }
     }
-    float2 uv = nodeCoords(in0, nodeConnected(p, 0), gid, nodeSize(p)).xy;
-    if (nodeTexelCoords(p)) { uv /= float2(max(nodeSize(p), uint2(1))); }   // texels -> 0...1
-    float2 isz = float2(in1.get_width(), in1.get_height());
-    int2 q = int2(floor(uv * isz));
-    q = adjustWrap(q, uint2(in1.get_width(), in1.get_height()), nodeInt(p, 0) != 0);
-    float4 c = in1.read(uint2(q));
     nodeWrite(out0, gid, c);
     nodeWrite(out1, gid, nodeValueOut(c.a));
+}
+
+static float4 fillChannel(int slot, constant NodeParams& p) {
+    return slot == 0 || slot == 5 ? p.f[slot] : nodeValueOut(p.f[slot].x);
+}
+
+kernel void node_materialFill(NODE_ARGS) {
+    NODE_GUARD
+    int base = NODE_PAIR_BASE(p);
+    nodeWrite(out0, gid, fillChannel(base, p));
+    nodeWrite(out1, gid, fillChannel(base + 1, p));
 }
 
 // Alpha-weighted samples prevent transparent colors bleeding into opaque edges.

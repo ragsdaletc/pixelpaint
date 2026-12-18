@@ -7,7 +7,7 @@ enum NodeCategory: String, CaseIterable {
 
 /// Raw values are the stable names saved to disk.
 enum NodeKind: String, Codable, CaseIterable {
-    case paint, paintMask
+    case paint, paintMask, materialFill
     case uv, position, texel, normal, curvature, ambientOcclusion, islandID
     case layerInput, everythingBelow, value, color, image
     case noise, gradient
@@ -152,6 +152,12 @@ enum NodeCatalog {
         }
         let coords = SocketSpec("Coords", .vector, editable: false)
         switch kind {
+        case .materialFill:
+            return s("Material fill", .inputs, [], NodeKind.paint.spec.outputs,
+                     [p("color", "Base color", .color(SIMD4<Float>(0.5, 0.5, 0.5, 1))),
+                      f("roughness", "Roughness", 0.6, 0...1), f("metal", "Metallic", 0, 0...1),
+                      f("opacity", "Opacity", 1, 0...1), f("height", "Height", 0.5, 0...1),
+                      p("emissive", "Emissive", .color(SIMD4<Float>(0, 0, 0, 1))), f("ao", "AO", 1, 0...1)])
         case .paint:
             return NodeSpec(kind: kind, label: "Paint", category: .inputs, inputs: [],
                             outputs: outputChannels.dropLast().map { $0 == "Color" || $0 == "Emissive" ? col($0) : v($0) },
@@ -182,7 +188,13 @@ enum NodeCatalog {
                      [p("color", "Color", .color(SIMD4<Float>(0.5, 0.5, 0.5, 1)))])
         case .image:
             return s("Image", .inputs, [coords], [col("Color"), v("Alpha")],
-                     [p("image", "Image", .image(nil)), p("tile", "Tile", .bool(true))])
+                     [p("image", "Image", .image(nil)),
+                      p("projection", "Projection", .option("UV"), options: TextureMapping.Projection.allCases.map { $0.rawValue }),
+                      p("wrap", "Wrap", .option("Repeat"), options: TextureMapping.Wrap.allCases.map { $0.rawValue }),
+                      f("tileU", "Tiling U", 1, 0.01...64), f("tileV", "Tiling V", 1, 0.01...64),
+                      f("angle", "Rotation", 0, -180...180),
+                      f("offsetU", "Offset U", 0, -2...2), f("offsetV", "Offset V", 0, -2...2),
+                      pv("sharpness", "Sharpness", .float(4), 1...16, when: "projection", ["Triplanar"])])
         case .noise:
             let fractal = ["perlin", "simplex", "value", "ridged", "billow"]
             let notWhite = noiseTypes.filter { $0 != "white" }

@@ -70,7 +70,10 @@ extension LayerNode {
 
     /// Initial paint layers use an implicit identity graph until the editor needs node IDs.
     mutating func materializePaintGraph() {
-        guard isPaintLayer, nodeGraph == nil else { return }
+        guard isPaintLayer || isFill, nodeGraph == nil else { return }
         nodeGraph = .painting(mask: mask != nil)
+        if isFill, let index = nodeGraph?.nodes.firstIndex(where: { $0.kind == .paint }) {
+            nodeGraph?.nodes[index].name = "Fill source"
+        }
     }
 }
