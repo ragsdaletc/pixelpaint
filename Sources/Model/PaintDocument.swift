@@ -44,6 +44,7 @@ final class PaintDocument: ObservableObject {
     }
     /// The tool before the current one (Pencil double-tap "switch to previous").
     private(set) var previousTool: Tool = .eraser
+    @Published var dynamics = BrushDynamics()
     @Published var brushSize = 1
     @Published var brushShape: BrushShape = .square
     @Published var pressureMode: PressureMode = .size
@@ -480,7 +481,15 @@ final class PaintDocument: ObservableObject {
     // MARK: Brush presets
 
     func applyPreset(_ preset: BrushMaterial) {
+        if let setup = preset.setup {
+            dynamics = setup.dynamics
+            brushSize = max(1, min(64, setup.size))
+            brushShape = setup.round ? .round : .square
+            pressureMode = PressureMode(rawValue: setup.pressure) ?? .size
+            pressureCurve = setup.curve
+        }
         var b = preset
+        b.setup = nil
         b.id = brush.id
         brush = b
     }
@@ -491,6 +500,8 @@ final class PaintDocument: ObservableObject {
         var p = brush
         p.id = UUID()
         p.name = trimmed
+        p.setup = BrushSetup(dynamics: dynamics, size: brushSize, round: brushShape == .round,
+                             pressure: pressureMode.rawValue, curve: pressureCurve)
         savedPresets.append(p)
         BrushPresetStore.save(savedPresets)
     }
@@ -1062,6 +1073,7 @@ final class PaintDocument: ObservableObject {
         let st = d.settings
         brush = st.brush
         brushSize = max(1, min(64, st.brushSize))
+        dynamics = st.dynamics ?? BrushDynamics()
         brushShape = st.roundBrush ? .round : .square
         pressureMode = PressureMode(rawValue: st.pressureMode) ?? .size
         activeMaterial = min(max(0, st.activeMaterial), max(0, materials.count - 1))
