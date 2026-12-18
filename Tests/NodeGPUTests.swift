@@ -204,6 +204,17 @@ final class NodeGPUTests: XCTestCase {
         XCTAssertEqual(coverage, [UInt8](repeating: 0, count: 16))
     }
 
+    func testLayerMaskSocket() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        var b = Built()
+        let layer = b.add(.layerInput, ["layer": .layer(UUID())])
+        try b.wire(layer, "Mask", b.outputID, "Mask")
+        var inputs = NodeInputs()
+        inputs.layerMask = { _ in NodeGPU.shared?.constant(SIMD4(repeating: 0.5)) }
+        let (_, coverage) = try run(b.graph, inputs: inputs)
+        XCTAssertEqual(Int(coverage[0]), 128, accuracy: 1)
+    }
+
     func testMaskSocketSetsCoverageNotOpacityChannel() throws {
         try XCTSkipUnless(NodeGPU.isAvailable)
         var b = Built()

@@ -366,6 +366,7 @@ private struct LayerRow: View {
     @Binding var renamingID: UUID?
     @State private var draft = ""
     @State private var savingPreset = false
+    @State private var pickingMask = false
     @State private var presetName = ""
     @FocusState private var nameFocused: Bool
 
@@ -396,7 +397,7 @@ private struct LayerRow: View {
             thumb
                 .overlay(outline(selected && !maskEditing))
                 .onTapGesture { doc.paintLayer(node.id) }
-            if let mask = node.mask {
+            if let mask = node.resolvedMask {
                 ThumbView(node: node, channel: channel, mask: mask)
                     .overlay(outline(maskEditing))
                     .overlay(alignment: .bottomTrailing) {
@@ -405,7 +406,13 @@ private struct LayerRow: View {
                                 .foregroundStyle(.white).padding(2).background(.black, in: Circle())
                         }
                     }
-                    .accessibilityLabel("Mask")
+                    .overlay(alignment: .topLeading) {
+                        if node.procedural != nil {
+                            Image(systemName: "sparkles").font(.system(size: 9)).foregroundStyle(.white)
+                                .padding(2).background(Color.accentColor, in: Circle()).offset(x: -4, y: -4)
+                        }
+                    }
+                    .accessibilityLabel(node.procedural == nil ? "Mask" : "Procedural mask")
                     .highPriorityGesture(
                         TapGesture(count: 2).onEnded { doc.toggleMaskView(node.id) }
                             .exclusively(before: TapGesture().onEnded { doc.paintMask(node.id) })
@@ -453,6 +460,12 @@ private struct LayerRow: View {
         .background(selected ? Color.accentColor.opacity(0.22) : Color.clear)
         .contentShape(Rectangle())
         .onTapGesture { doc.selectLayer(node.id) }
+        .sheet(isPresented: $pickingMask) {
+            NodePresetPicker(maskOnly: true) { preset in
+                doc.attachMaskGraph(preset?.maskGraph() ?? .empty(), to: node.id)
+                if preset == nil { doc.openNodeWorkspace(node.id) }
+            }
+        }
         .alert("Save as node preset", isPresented: $savingPreset) {
             TextField("Name", text: $presetName)
             Button("Save") {
@@ -467,8 +480,8 @@ private struct LayerRow: View {
     /// The row's actions, behind the "…" button (press-and-hold on a row now moves it, so
     /// these no longer live in a long-press context menu).
     @ViewBuilder private var menuItems: some View {
-        if node.isNodeLayer {
-            Button("Edit nodes", systemImage: "point.3.connected.trianglepath.dotted") {
+        if node.hasGraph {
+            Button(node.procedural == nil ? "Edit nodes" : "Edit mask graph", systemImage: "point.3.connected.trianglepath.dotted") {
                 doc.openNodeWorkspace(node.id)
             }
             .disabled(locked)
@@ -500,6 +513,10 @@ private struct LayerRow: View {
                 Button("Ungroup", systemImage: "folder.badge.minus") { doc.ungroup(node.id) }
             } else {
                 Button("Put in a group", systemImage: "folder") { doc.groupLayer(node.id) }
+            }
+            if !node.isGroup && !node.isNodeLayer {
+                Button(node.procedural == nil ? "Add procedural mask…" : "Replace mask graph…",
+                       systemImage: "sparkles") { pickingMask = true }
             }
             ForEach(LayerRowMenu.maskItems(hasMask: node.mask != nil, isGroup: node.isGroup), id: \.self) { title in
                 Button(title) {
@@ -603,7 +620,18 @@ private struct LayerSettings: View {
 
     private var settings: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if layer.isNodeLayer, let graph = layer.nodeGraph {
+            if layer.procedural != nil {
+                Text("Procedural mask").font(.headline)
+                Text("Output → Mask controls coverage. Paint black to hide or white to reveal. Clear corrections to follow the graph again.")
+                    .font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Button("Paint mask") { doc.paintMask(layer.id) }
+                    Button("View mask") { doc.toggleMaskView(layer.id) }
+                }.buttonStyle(.bordered)
+                Button("Clear painted corrections") { doc.clearMaskCorrections(layer.id) }
+                Button("Flatten mask") { doc.flattenMask(layer.id) }
+            }
+            if let graph = layer.nodeGraph {
                 nodeControls(graph)
             }
             HStack {
@@ -656,7 +684,7 @@ private struct LayerSettings: View {
         let layerID = layer.id
         let d = doc
         return VStack(alignment: .leading, spacing: 10) {
-            Button("Edit nodes", systemImage: "point.3.connected.trianglepath.dotted") {
+            Button(layer.procedural == nil ? "Edit nodes" : "Edit mask graph", systemImage: "point.3.connected.trianglepath.dotted") {
                 d.openNodeWorkspace(layerID)
             }
             .buttonStyle(.bordered)

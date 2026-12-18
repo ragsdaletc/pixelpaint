@@ -159,25 +159,25 @@ final class Compositor {
                 if cb.mode == .passthrough {
                     // Innermost mask wins on the GPU when passthrough groups nest.
                     composeInto(&enc, node.children, channel: channel, target: target, depth: depth + 1, commands,
-                                opacityMul: opacity, outerMask: node.mask?.gpuTexture() ?? outerMask, preview: preview)
+                                opacityMul: opacity, outerMask: node.resolvedMask?.gpuTexture() ?? outerMask, preview: preview)
                     continue
                 }
                 enc?.endEncoding()
                 let groupTex = temp(depth: depth + 1, width: target.width, height: target.height)
                 compose(node.children, channel: channel, into: groupTex, depth: depth + 1, commands, preview: preview)
                 enc = beginPass(target, clear: false, commands)
-                draw(enc, layer: groupTex, mask: node.mask?.gpuTexture(), outerMask: outerMask, opacity: opacity,
+                draw(enc, layer: groupTex, mask: node.resolvedMask?.gpuTexture(), outerMask: outerMask, opacity: opacity,
                      blend: cb.mode, premultiplied: true, isColor: channel.isColor)
             } else if let adj = node.adjustment {
                 guard node.enabledChannels.contains(channel), let e = enc else { continue }
                 struct AdjustParams { var a: SIMD4<Float>; var b: SIMD4<Float>; var c: SIMD4<Float> }
                 var p = AdjustParams(
-                    a: SIMD4(node.opacity * opacityMul, Float(adj.kind.rawValue), node.mask != nil ? 1 : 0, 0),
+                    a: SIMD4(node.opacity * opacityMul, Float(adj.kind.rawValue), node.resolvedMask != nil ? 1 : 0, 0),
                     b: adj.kind == .hueSaturation ? SIMD4(adj.hue, adj.saturation, adj.lightness, 0)
                                                   : SIMD4(adj.inBlack, adj.inWhite, adj.gamma, 0),
                     c: SIMD4(adj.outBlack, adj.outWhite, 0, 0))
                 e.setRenderPipelineState(adjustPipeline)
-                e.setFragmentTexture(node.mask?.gpuTexture() ?? white, index: 1)
+                e.setFragmentTexture(node.resolvedMask?.gpuTexture() ?? white, index: 1)
                 e.setFragmentBytes(&p, length: MemoryLayout<AdjustParams>.stride, index: 0)
                 e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
                 e.setRenderPipelineState(blendPipeline)
@@ -187,7 +187,7 @@ final class Compositor {
                 let textured = node.sources.isEmpty || node.sources[channel] != nil
                 let live = preview?.layer == node.id && applies && textured ? preview : nil
                 let input = live == nil ? image : (node.sources[channel] ?? node.mappingSource?[channel] ?? image)
-                draw(enc, layer: input.gpuTexture(), mask: node.mask?.gpuTexture(), outerMask: outerMask,
+                draw(enc, layer: input.gpuTexture(), mask: node.resolvedMask?.gpuTexture(), outerMask: outerMask,
                      opacity: opacity, blend: mode, premultiplied: false, isColor: channel.isColor, preview: live)
             }
         }
@@ -254,7 +254,7 @@ final class Compositor {
     }
 
     private static func maskValue(_ node: LayerNode, _ x: Int, _ y: Int) -> Float {
-        guard let mask = node.mask, mask.contains(x, y) else { return 1 }
+        guard let mask = node.resolvedMask, mask.contains(x, y) else { return 1 }
         return Float(mask.get(x, y).x) / 255
     }
 

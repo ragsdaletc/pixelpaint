@@ -9,6 +9,8 @@ struct NodeInputs {
     var maps: ModelMaps?
     /// A layer's own channel textures (straight-alpha rgba8), or nil if it doesn't exist.
     var layer: (UUID) -> [Channel: MTLTexture]?
+    var layerMask: (UUID) -> MTLTexture? = { _ in nil }
+    var processedLayer: (UUID) -> [Channel: MTLTexture]? = { _ in nil }
     /// The combined result of everything below the node layer, per channel.
     var below: [Channel: MTLTexture]
     /// Image node pictures by image id (rgba8, straight alpha).
@@ -262,7 +264,11 @@ final class NodeEvaluator {
             if isLayer {
                 guard let c0 = layerTexture(channels, base, gpu: gpu),
                       let c1 = layerTexture(channels, base + 1, gpu: gpu) else { return }
-                bound[0] = c0
+                if base == 8, node.kind == .layerInput, case .layer(let id?) = node.value("layer") {
+                    bound[0] = inputs.layerMask(id) ?? c0
+                } else {
+                    bound[0] = c0
+                }
                 bound[1] = c1
             }
             let textures = bound + [o0 ?? dummy, o1 ?? dummy] + maps
@@ -403,6 +409,7 @@ final class NodeEvaluator {
     private func layerChannels(_ node: GraphNode, inputs: NodeInputs) -> [Channel: MTLTexture] {
         if node.kind == .everythingBelow { return inputs.below }
         guard case .layer(let id?) = node.value("layer") else { return [:] }
+        if case .option("Processed") = node.value("source") { return inputs.processedLayer(id) ?? [:] }
         return inputs.layer(id) ?? [:]
     }
 

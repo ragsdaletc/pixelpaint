@@ -108,9 +108,10 @@ final class Painter {
               let layer = m.activeLayer, !layer.isGroup,
               !layer.isNodeLayer || m.editingMask else { return [] } // node pixels come from nodes
         if m.editingMask || layer.isFill || layer.isAdjustment {
-            guard let mask = layer.mask else { return [] }
+            guard let mask = layer.procedural?.corrections ?? layer.mask else { return [] }
             let g = maskGray(brush.sourceColor(.baseColor))
-            return [PaintTarget(image: mask, isMask: true, lockAlpha: false, channel: nil, color: SIMD4(g, g, g, 255))]
+            return [PaintTarget(image: mask, isMask: true, lockAlpha: false, channel: nil, color: SIMD4(g, g, g, 255),
+                                correction: layer.procedural != nil, inverted: layer.procedural?.inverted == true)]
         }
         guard !layer.requiresFlatten else { return [] }
         var out: [PaintTarget] = []
@@ -330,7 +331,7 @@ final class Painter {
         guard x >= 0, y >= 0, x < w, y < h else { return false }
         let channel = doc.viewMode.channel
         let allLayers = doc.fillAllLayers
-        let activeImage = mat.editingMask ? mat.activeLayer?.mask : mat.activeLayer?.images[channel]
+        let activeImage = mat.editingMask ? mat.activeLayer?.resolvedMask : mat.activeLayer?.images[channel]
         let tol = doc.fillTolerance
 
         func key(_ x: Int, _ y: Int) -> SIMD4<Int> {
@@ -586,8 +587,13 @@ final class Painter {
             var result: SIMD4<UInt8>
             if target.isMask {
                 let goal = doc.tool == .eraser ? 255 : target.color.x
-                let v = Self.maskTexel(current: base.x, goal: goal, amount: amount)
-                result = SIMD4(v, v, v, 255)
+                if target.correction {
+                    let v = target.inverted ? 255 - goal : goal
+                    result = Self.blend(src: SIMD4(v, v, v, 255), opacity: amount, dst: base)
+                } else {
+                    let v = Self.maskTexel(current: base.x, goal: goal, amount: amount)
+                    result = SIMD4(v, v, v, 255)
+                }
             } else if doc.tool == .eraser {
                 result = SIMD4(base.x, base.y, base.z, Self.byte(Float(base.w) * (1 - amount)))
             } else if target.lockAlpha {

@@ -159,7 +159,9 @@ enum NodeCatalog {
         case .ambientOcclusion: return s("Ambient occlusion", .inputs, [], [v("Value")])
         case .islandID: return s("Island ID", .inputs, [], [v("Value")])
         case .layerInput:
-            return s("Layer input", .inputs, [], layerChannels, [p("layer", "Layer", .layer(nil))])
+            return s("Layer input", .inputs, [], layerChannels + [v("Mask")],
+                     [p("layer", "Layer", .layer(nil)),
+                      p("source", "Source", .option("Raw"), options: ["Raw", "Processed"])])
         case .everythingBelow:
             return s("Everything below", .inputs, [], layerChannels)
         case .value:

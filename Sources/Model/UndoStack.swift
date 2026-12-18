@@ -45,6 +45,7 @@ final class UndoStack {
                 layer.mappingSource?.values.forEach(count)
                 layer.sources.values.forEach(count)
                 if let mask = layer.mask { count(mask) }
+                if let p = layer.procedural { count(p.generated); count(p.corrections) }
                 visit(layer.children)
             }
         }

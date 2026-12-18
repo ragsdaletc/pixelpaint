@@ -8,6 +8,8 @@ struct PaintTarget {
     let lockAlpha: Bool
     let channel: Channel?
     let color: SIMD4<UInt8>
+    var correction = false
+    var inverted = false
 }
 
 /// One material of the model: its layer stack, per-channel GPU composites, and the

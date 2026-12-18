@@ -261,7 +261,7 @@ extension PaintDocument {
 
     /// Replaces a node layer's graph; `changed` nodes (and everything downstream) re-evaluate.
     func setNodeGraph(_ graph: NodeGraph, layer: UUID, changed: Set<UUID>, undoable: Bool) {
-        guard let i = materials.firstIndex(where: { $0.layers.find(layer)?.isNodeLayer == true }) else { return }
+        guard let i = materials.firstIndex(where: { $0.layers.find(layer)?.hasGraph == true }) else { return }
         let m = materials[i]
         if undoable {
             undo.push(LayerSnapshot(material: i, layers: m.layers, activeLayerID: m.activeLayerID,
