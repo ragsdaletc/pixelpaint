@@ -145,3 +145,24 @@ extension PaintGraphTests {
         XCTAssertEqual(doc.activeMaterialObject.activeLayer?.nodeGraph?.nodes.filter { $0.kind == .paint }.count, 1)
     }
 }
+
+extension PaintGraphTests {
+    func testChannelPropertiesRemainIndependentThroughToggleAndUndo() throws {
+        let doc = PaintDocument()
+        doc.addLayer()
+        let m = doc.activeMaterialObject
+        let blend = ChannelBlend(mode: .multiply, opacity: 0.35)
+        doc.beginLayerPropertyEdit()
+        doc.setChannelBlend(.roughness, blend)
+        doc.setLayerChannel(.roughness, false)
+        XCTAssertEqual(m.activeLayer?.enabledChannels.contains(.roughness), false)
+        XCTAssertEqual(m.activeLayer?.blend(for: .roughness), blend)
+        doc.setLayerChannel(.roughness, true)
+        XCTAssertEqual(m.activeLayer?.blend(for: .roughness), blend)
+        XCTAssertEqual(m.activeLayer?.blend(for: .baseColor), ChannelBlend.normal)
+        XCTAssertEqual(m.activeLayer?.opacity, 1)
+        doc.performUndo()
+        XCTAssertEqual(m.activeLayer?.enabledChannels.contains(.roughness), false)
+        XCTAssertEqual(m.activeLayer?.blend(for: .roughness), blend)
+    }
+}
