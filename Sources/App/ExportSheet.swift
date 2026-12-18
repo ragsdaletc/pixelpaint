@@ -7,6 +7,7 @@ struct ExportSheet: View {
     @AppStorage("export.preset") private var presetRaw = ExportPreset.gltf.rawValue
     @AppStorage("export.scale") private var scale = 1
     @AppStorage("export.glb") private var includeGLB = true
+    @State private var failure: String?
     @State private var working = false
     @State private var folder: FolderDocument?
     @State private var saving = false
@@ -63,10 +64,14 @@ struct ExportSheet: View {
                 }
             }
             .scrollBounceBehavior(.basedOnSize)
+            .interactiveDismissDisabled(working)
+            .alert("Export failed", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+                Button("OK") { failure = nil }
+            } message: { Text(failure ?? "") }
             .navigationTitle("Export")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(working) }
             }
             .fileExporter(isPresented: $saving, document: folder, contentType: .folder,
                           defaultFilename: folder?.wrapper.preferredFilename) { result in
@@ -75,7 +80,7 @@ struct ExportSheet: View {
                     doc.flash("Export saved.")
                     dismiss()
                 case .failure(let error):
-                    doc.errorMessage = error.localizedDescription
+                    failure = error.localizedDescription
                 }
                 folder = nil
             }
@@ -103,7 +108,7 @@ struct ExportSheet: View {
                 folder = FolderDocument(wrapper: wrapper)
                 saving = true
             case .failure(let error):
-                doc.errorMessage = error.localizedDescription
+                failure = error.localizedDescription
             }
         }
     }

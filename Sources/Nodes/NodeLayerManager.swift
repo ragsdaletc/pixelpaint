@@ -558,6 +558,16 @@ final class NodeLayerManager {
 
     /// Node layers are waiting to evaluate or for results (export may be out of date).
     /// Layers held back inside hidden groups don't count.
+    private var failedLayers = Set<UUID>()
+    func failedExportLayer(in doc: PaintDocument) -> String? {
+        for m in doc.materials {
+            for id in failedLayers where m.layers.isEffectivelyVisible(id) {
+                if let node = m.layers.find(id), node.isNodeLayer { return node.name }
+            }
+        }
+        return nil
+    }
+
     var hasPendingWork: Bool {
         if !busy.isEmpty { return true }
         guard let doc else { return false }
@@ -774,8 +784,10 @@ final class NodeLayerManager {
         }
 
         guard ev.evaluate(graph: graph, inputs: inputs, dirty: dirt.dirtyNodes(in: graph), commands: commands) else {
+            failedLayers.insert(id)
             return
         }
+        failedLayers.remove(id)
         lastUsed[id] = ProcessInfo.processInfo.systemUptime
         let token = beginEvaluation(id, material: i)
         let epoch = self.epoch

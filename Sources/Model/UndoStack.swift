@@ -29,6 +29,40 @@ final class UndoStack {
     static let tileSize = 32
     static let maxSteps = 200
 
+    // Bound retained pixel storage across both stacks. Count shared images once.
+    var byteBudget = 384 * 1024 * 1024
+    private func trim() {
+        var seen = Set<ObjectIdentifier>()
+        var bytes = 0
+        func count(_ image: PixelImage) {
+            if seen.insert(ObjectIdentifier(image)).inserted { bytes += image.pixels.count }
+        }
+        func visit(_ layers: [LayerNode]) {
+            for layer in layers {
+                layer.images.values.forEach(count)
+                layer.mappingSource?.values.forEach(count)
+                layer.sources.values.forEach(count)
+                if let mask = layer.mask { count(mask) }
+                visit(layer.children)
+            }
+        }
+        func keep(_ records: inout [UndoRecord], minimum: Int) {
+            for i in records.indices.reversed() {
+                switch records[i] {
+                case .pixels(let tiles):
+                    for tile in tiles.values { bytes += tile.bytes.count; count(tile.image) }
+                case .structure(let snap): visit(snap.layers)
+                }
+                if bytes > byteBudget {
+                    records.removeFirst(min(i + 1, records.count - minimum))
+                    break
+                }
+            }
+        }
+        keep(undoRecords, minimum: undoRecords.isEmpty ? 0 : 1)
+        keep(redoRecords, minimum: redoRecords.isEmpty ? 0 : 1)
+    }
+
     private var undoRecords: [UndoRecord] = []
     private var redoRecords: [UndoRecord] = []
     private var current: [TileKey: TileData]?
@@ -70,6 +104,7 @@ final class UndoStack {
         undoRecords.append(record)
         if undoRecords.count > Self.maxSteps { undoRecords.removeFirst() }
         redoRecords.removeAll()
+        trim()
     }
 
     // MARK: Undo / redo
@@ -77,12 +112,14 @@ final class UndoStack {
     func undo(_ materials: [PaintMaterial]) -> Bool {
         guard let record = undoRecords.popLast() else { return false }
         redoRecords.append(apply(record, materials))
+        trim()
         return true
     }
 
     func redo(_ materials: [PaintMaterial]) -> Bool {
         guard let record = redoRecords.popLast() else { return false }
         undoRecords.append(apply(record, materials))
+        trim()
         return true
     }
 

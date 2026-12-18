@@ -3,7 +3,7 @@ import simd
 
 struct TextureMapping: Codable, Equatable {
     enum Projection: String, Codable, CaseIterable {
-        case uv = "UV", front = "Planar XY", side = "Planar ZY", top = "Planar XZ", box = "Box"
+        case uv = "UV", front = "Planar XY", side = "Planar ZY", top = "Planar XZ", box = "Box", triplanar = "Triplanar"
     }
     enum Wrap: String, Codable, CaseIterable {
         case tile = "Repeat", mirror = "Mirror", clamp = "Clamp", clip = "Clip"
@@ -16,6 +16,8 @@ struct TextureMapping: Codable, Equatable {
     var angle: Float = 0
     var offsetU: Float = 0
     var offsetV: Float = 0
+    var sharpness: Float? = nil
+    var linked: Bool? = nil
 
     // Box projection uses the dominant normal axis to preserve hard pixel edges.
     func projected(_ p: SIMD3<Float>, normal n: SIMD3<Float>) -> SIMD2<Float> {
@@ -46,28 +48,39 @@ struct TextureMapping: Codable, Equatable {
         let radians = angle * .pi / 180
         let c = cos(radians), s = sin(radians)
         let tiles = SIMD2(tileU, tileV), offset = SIMD2(offsetU, offsetV)
-        // Compute the nearest-neighbor lookup once across all PBR channels.
-        var indices = [Int32](repeating: -1, count: w * h)
-        for i in indices.indices {
-            let pos: SIMD2<Float>
-            if let map {
-                guard map.covered[i] else { continue }
-                let p = (map.positions[i] - center) / max(extent, 0.000001)
-                pos = projected(p, normal: map.normals[i])
-            } else {
-                pos = SIMD2((Float(i % w) + 0.5) / Float(w), (Float(i / w) + 0.5) / Float(h)) - 0.5
-            }
-            let v = pos - offset
-            let uv = SIMD2(c * v.x + s * v.y, c * v.y - s * v.x) * tiles + 0.5
-            guard let u = wrapped(uv.x), let t = wrapped(uv.y) else { continue }
-            let x = min(w - 1, Int(u * Float(w))), y = min(h - 1, Int(t * Float(h)))
-            indices[i] = Int32(y * w + x)
-        }
         return source.mapValues { image in
+            func sample(_ pos: SIMD2<Float>) -> SIMD4<UInt8> {
+                let v = pos - offset
+                let uv = SIMD2(c * v.x + s * v.y, c * v.y - s * v.x) * tiles + 0.5
+                guard let u = wrapped(uv.x), let t = wrapped(uv.y) else { return .zero }
+                let x = min(image.width - 1, Int(u * Float(image.width)))
+                let y = min(image.height - 1, Int(t * Float(image.height)))
+                return image.get(x, y)
+            }
             let output = PixelImage(width: w, height: h)
-            for i in indices.indices where indices[i] >= 0 {
-                let j = Int(indices[i])
-                output.set(i % w, i / w, image.get(j % w, j / w))
+            for i in 0..<(w * h) {
+                let x = i % w, y = i / w
+                let pixel: SIMD4<UInt8>
+                if let map {
+                    guard map.covered[i] else { continue }
+                    let p = (map.positions[i] - center) / max(extent, 0.000001)
+                    let n = map.normals[i]
+                    if projection == .triplanar {
+                        let k = sharpness ?? 4
+                        let weights = SIMD3(pow(abs(n.x), k), pow(abs(n.y), k), pow(abs(n.z), k))
+                        let a = SIMD4<Float>(sample(SIMD2(p.z, -p.y))) * weights.x
+                        let b = SIMD4<Float>(sample(SIMD2(p.x, p.z))) * weights.y
+                        let d = SIMD4<Float>(sample(SIMD2(p.x, -p.y))) * weights.z
+                        let mix = (a + b + d) / max(1e-10, weights.x + weights.y + weights.z)
+                        pixel = SIMD4<UInt8>(mix.rounded())
+                    } else {
+                        pixel = sample(projected(p, normal: n))
+                    }
+                } else {
+                    let uv = SIMD2((Float(x) + 0.5) / Float(w), (Float(y) + 0.5) / Float(h))
+                    pixel = sample(uv - 0.5)
+                }
+                output.set(x, y, pixel)
             }
             return output
         }
@@ -77,9 +90,29 @@ struct TextureMapping: Codable, Equatable {
 extension PaintDocument {
     static let mappedMessage = "Flatten mapping before editing pixels, or paint a mask."
 
-    func setMapping(_ settings: TextureMapping, layer id: UUID, flatten: Bool = false) {
+    func setMapping(_ settings: TextureMapping, layer id: UUID, flatten: Bool = false, channel: Channel? = nil) {
         guard activeLayerIDForEdit == id, !refusedByLock(id),
               let layer = activeMaterialObject.activeLayer, layer.canMapTexture else { return }
+        if !layer.sources.isEmpty {
+            var next = layer
+            if flatten {
+                guard !layer.isFill else { return }
+                next.sources = [:]
+                next.overrides = [:]
+                next.mapping = TextureMapping()
+            } else {
+                if let channel {
+                    guard next.sources[channel] != nil, next.overrides[channel] != settings else { return }
+                    next.overrides[channel] = settings
+                } else {
+                    guard settings != next.mapping else { return }
+                    next.mapping = settings
+                }
+                guard refreshSources(&next, channel: channel) else { return }
+            }
+            editLayers { m in m.layers.update(id) { $0 = next } }
+            return
+        }
         let source = layer.mappingSource ?? layer.images
         let reset = settings == TextureMapping()
         guard flatten || settings != layer.mapping else { return }

@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 /// material's layer tree and fill values, and the brush settings.
 enum ProjectFile {
     static let magic: [UInt8] = Array("PXPT".utf8)
-    static let version: UInt32 = 4
+    static let version: UInt32 = 5
 
     enum LoadError: LocalizedError {
         case notAProject, newerVersion, damaged(String)
@@ -28,6 +28,13 @@ enum ProjectFile {
         var offset: Int
         var length: Int
         var rawLength: Int
+    }
+
+    struct SourceRec: Codable {
+        let width: Int
+        let height: Int
+        let blob: Int
+        let mapping: TextureMapping?
     }
 
     struct LayerRec: Codable {
@@ -54,6 +61,7 @@ enum ProjectFile {
         var locked: Bool? = nil
         var mapping: TextureMapping? = nil
         var mappingSource: [String: Int]? = nil
+        var sources: [String: SourceRec]? = nil
     }
 
     struct MaterialRec: Codable {
@@ -129,10 +137,13 @@ enum ProjectFile {
                      lockAlpha: n.lockAlpha, enabledChannels: n.enabledChannels.map(\.rawValue).sorted(),
                      isExpanded: n.isExpanded, fill: n.fillMaterial, adjustment: n.adjustment,
                      nodeGraph: n.isNodeLayer ? n.nodeGraph : nil, locked: n.locked ? true : nil,
-                     mapping: n.mappingSource == nil ? nil : n.mapping,
+                     mapping: n.mappingSource == nil && n.sources.isEmpty ? nil : n.mapping,
                      mappingSource: n.mappingSource.map { source in
                          Dictionary(uniqueKeysWithValues: source.map { ($0.key.rawValue, addImage($0.value)) })
-                     })
+                     }, sources: n.sources.isEmpty ? nil : Dictionary(uniqueKeysWithValues: n.sources.map { ch, image in
+                         (ch.rawValue, SourceRec(width: image.width, height: image.height, blob: addImage(image),
+                                                mapping: n.overrides[ch]))
+                     }))
         }
 
         let mesh = doc.mesh
@@ -296,6 +307,19 @@ enum ProjectFile {
                 n.fillMaterial = r.fill
                 n.adjustment = r.adjustment
                 n.nodeGraph = r.nodeGraph
+                for (key, record) in r.sources ?? [:] {
+                    guard let ch = Channel(rawValue: key), imgs[ch] != nil,
+                          (1...8192).contains(record.width), (1...8192).contains(record.height) else {
+                        throw LoadError.damaged("texture source")
+                    }
+                    let data = try blob(record.blob)
+                    guard data.count == record.width * record.height * 4 else { throw LoadError.damaged("source pixels") }
+                    let original = PixelImage(width: record.width, height: record.height)
+                    original.pixels = Array(data)
+                    n.sources[ch] = original
+                    n.overrides[ch] = record.mapping
+                    n.mapping = r.mapping ?? TextureMapping()
+                }
                 if let mapping = r.mapping, let source = r.mappingSource, n.canMapTexture {
                     var originals: [Channel: PixelImage] = [:]
                     for ch in imgs.keys {

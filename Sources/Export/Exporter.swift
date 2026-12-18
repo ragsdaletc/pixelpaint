@@ -39,9 +39,6 @@ enum Exporter {
     /// Composites every channel (if needed) and reads the results back. Main thread.
     static func readMaps(_ doc: PaintDocument, material index: Int) -> MaterialMaps? {
         let m = doc.materials[index]
-        if doc.nodes.hasPendingWork {
-            doc.flash("Node layers are still updating — export may be out of date")
-        }
         m.compositeDirty = true
         guard let commands = GPU.shared.queue.makeCommandBuffer() else { return nil }
         doc.prepareFrame(commands, evaluateNodes: false)
@@ -51,7 +48,10 @@ enum Exporter {
         guard let blit = commands.makeBlitCommandEncoder() else { return nil }
         for ch in Channel.allCases {
             guard let tex = m.existingComposite(ch),
-                  let buf = GPU.shared.device.makeBuffer(length: w * h * 8, options: .storageModeShared) else { continue }
+                  let buf = GPU.shared.device.makeBuffer(length: w * h * 8, options: .storageModeShared) else {
+                if m.layers.usesChannel(ch) { blit.endEncoding(); return nil }
+                continue
+            }
             blit.copy(from: tex, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
                       sourceSize: MTLSize(width: w, height: h, depth: 1), to: buf, destinationOffset: 0,
                       destinationBytesPerRow: w * 8, destinationBytesPerImage: w * h * 8)
@@ -66,6 +66,7 @@ enum Exporter {
         blit.endEncoding()
         commands.commit()
         commands.waitUntilCompleted()
+        guard commands.status == .completed, m.normalTexture == nil || normalBuffer != nil else { return nil }
 
         func byte(_ f: Float) -> UInt8 { UInt8(max(0, min(255, (f * 255).rounded()))) }
         var channels: [Channel: [UInt8]] = [:]
@@ -239,11 +240,42 @@ enum Exporter {
     /// Reads every material on the main thread, then packs and encodes in the background.
     static func export(_ doc: PaintDocument, options: Options,
                        completion: @escaping (Result<FileWrapper, Error>) -> Void) {
+        waitForNodes(doc, options, ProcessInfo.processInfo.systemUptime + 60, completion)
+    }
+
+    struct Failure: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    private static func waitForNodes(_ doc: PaintDocument, _ options: Options, _ deadline: TimeInterval,
+                                     _ completion: @escaping (Result<FileWrapper, Error>) -> Void) {
+        doc.nodes.observe(doc)
+        if doc.nodes.hasPendingWork {
+            guard ProcessInfo.processInfo.systemUptime < deadline,
+                  let commands = GPU.shared.queue.makeCommandBuffer() else {
+                completion(.failure(Failure(message: "Node layers did not finish. No files were exported.")))
+                return
+            }
+            doc.nodes.tick(doc, commands: commands)
+            commands.commit()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                waitForNodes(doc, options, deadline, completion)
+            }
+            return
+        }
+        if let name = doc.nodes.failedExportLayer(in: doc) {
+            completion(.failure(Failure(message: "Node evaluation failed for \(name). Recalculate it before exporting.")))
+            return
+        }
         let model = safeName(doc.modelName.isEmpty ? "Model" : doc.modelName)
         var mapsList: [(name: String, maps: MaterialMaps, emissiveStrength: Float)] = []
         var used = Set<String>()
         for i in doc.materials.indices {
-            guard let maps = readMaps(doc, material: i) else { continue }
+            guard let maps = readMaps(doc, material: i) else {
+                completion(.failure(Failure(message: "Could not read texture maps for \(doc.materials[i].name). Export cancelled.")))
+                return
+            }
             var name = doc.materials.count == 1 ? model : safeName(doc.materials[i].name)
             while used.contains(name) { name += "_\(i)" }
             used.insert(name)
@@ -251,23 +283,28 @@ enum Exporter {
         }
         let mesh = doc.mesh
         DispatchQueue.global(qos: .userInitiated).async {
+            do {
+            func encode(_ image: Image, scale: Int = 1) throws -> Data {
+                guard let bytes = png(upscale(image, scale)) else {
+                    throw Failure(message: "Could not encode \(image.name). Export cancelled.")
+                }
+                return bytes
+            }
             var files: [String: FileWrapper] = [:]
             var glbMaterials: [GLBWriter.MaterialImages] = []
             for entry in mapsList {
                 for img in pack(entry.maps, preset: options.preset, prefix: entry.name) {
-                    if let data = png(upscale(img, options.scale)) {
-                        let fw = FileWrapper(regularFileWithContents: data)
-                        fw.preferredFilename = img.name
-                        files[img.name] = fw
-                    }
+                    let fw = FileWrapper(regularFileWithContents: try encode(img, scale: options.scale))
+                    fw.preferredFilename = img.name
+                    files[img.name] = fw
                 }
                 if options.includeGLB {
                     let g = pack(entry.maps, preset: .gltf, prefix: entry.name)
                     glbMaterials.append(GLBWriter.MaterialImages(
                         name: entry.name,
-                        baseColor: png(g[0]), orm: png(g[1]), normal: png(g[2]),
+                        baseColor: try encode(g[0]), orm: try encode(g[1]), normal: try encode(g[2]),
                         emissive: entry.maps.channels[.emissive]!.enumerated()
-                            .contains { $0.offset % 4 != 3 && $0.element > 0 } ? png(g[3]) : nil,
+                            .contains { $0.offset % 4 != 3 && $0.element > 0 } ? try encode(g[3]) : nil,
                         alphaMask: g[0].hasAlpha,
                         emissiveStrength: entry.emissiveStrength))
                 }
@@ -281,6 +318,9 @@ enum Exporter {
             let folder = FileWrapper(directoryWithFileWrappers: files)
             folder.preferredFilename = "\(model) textures"
             DispatchQueue.main.async { completion(.success(folder)) }
+            } catch {
+                DispatchQueue.main.async { completion(.failure(error)) }
+            }
         }
     }
 }

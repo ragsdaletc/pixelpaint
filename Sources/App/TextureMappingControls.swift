@@ -3,14 +3,16 @@ import SwiftUI
 struct TextureMappingControls: View {
     @ObservedObject var doc: PaintDocument
     let layer: LayerNode
+    var channel: Channel? = nil
+    private var current: TextureMapping { channel.flatMap { layer.overrides[$0] } ?? layer.mapping }
     @State private var dragging = false
     @State private var draft = TextureMapping()
 
     private func choice<T>(_ key: WritableKeyPath<TextureMapping, T>) -> Binding<T> {
-        Binding(get: { layer.mapping[keyPath: key] }, set: { value in
-            var next = layer.mapping
+        Binding(get: { current[keyPath: key] }, set: { value in
+            var next = current
             next[keyPath: key] = value
-            doc.setMapping(next, layer: layer.id)
+            doc.setMapping(next, layer: layer.id, channel: channel)
         })
     }
     @State private var expanded = false
@@ -24,19 +26,32 @@ struct TextureMappingControls: View {
                 Picker("UV wrap", selection: choice(\.wrap)) {
                     ForEach(TextureMapping.Wrap.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
-                control("Tiling U", $draft.tileU, 0.1...16, 0.1)
-                control("Tiling V", $draft.tileV, 0.1...16, 0.1)
+                if draft.projection == .triplanar {
+                    control("Blend sharpness", Binding(get: { draft.sharpness ?? 4 },
+                                                       set: { draft.sharpness = $0 }), 1...16, 0.1)
+                }
+                Toggle("Link U and V", isOn: Binding(get: { current.linked == true }, set: { on in
+                    var next = current
+                    next.linked = on ? true : nil
+                    if on { next.tileV = next.tileU }
+                    doc.setMapping(next, layer: layer.id, channel: channel)
+                }))
+                control("Tiling U", Binding(get: { draft.tileU }, set: { v in
+                    draft.tileU = v
+                    if draft.linked == true { draft.tileV = v }
+                }), 0.1...16, 0.1)
+                if draft.linked != true { control("Tiling V", $draft.tileV, 0.1...16, 0.1) }
                 control("Rotation °", $draft.angle, -180...180, 1)
                 control("Offset U", $draft.offsetU, -1...1, 0.01)
                 control("Offset V", $draft.offsetV, -1...1, 0.01)
                 HStack {
                     Button("Reset") {
                         draft = TextureMapping()
-                        doc.setMapping(draft, layer: layer.id)
+                        doc.setMapping(draft, layer: layer.id, channel: channel)
                     }
                     .buttonStyle(.bordered)
                 }
-                if layer.mappingSource != nil {
+                if layer.requiresFlatten {
                     Text("Paint on a mask or flatten to edit pixels directly. Flattening keeps the current look and clears mapping settings.")
                         .font(.caption).foregroundStyle(.secondary)
                     Button("Flatten mapping") { doc.setMapping(layer.mapping, layer: layer.id, flatten: true) }
@@ -46,14 +61,14 @@ struct TextureMappingControls: View {
             .padding(.top, 8)
         } label: {
             HStack {
-                Text("Texture mapping")
+                Text(channel == nil ? "Texture mapping" : "Independent mapping")
                 Spacer()
-                if layer.mappingSource != nil {
-                    Text(layer.mapping.projection.rawValue).font(.caption).foregroundStyle(.secondary)
+                if layer.canMapTexture {
+                    Text(current.projection.rawValue).font(.caption).foregroundStyle(.secondary)
                 }
             }
         }
-        .onChange(of: layer.mapping, initial: true) { _, value in
+        .onChange(of: current, initial: true) { _, value in
             doc.endMappingPreview(layer: layer.id, commit: false)
             draft = value
         }
@@ -66,12 +81,16 @@ struct TextureMappingControls: View {
             HStack {
                 Text(label)
                 Spacer()
-                Text(value.wrappedValue, format: .number.precision(.fractionLength(0...2)))
-                    .monospacedDigit()
+                NumberField(value: Binding(get: { value.wrappedValue }, set: { next in
+                    value.wrappedValue = next
+                    doc.previewMapping(draft, layer: layer.id, channel: channel)
+                }), range: range, clamp: true, onEnd: {
+                    doc.endMappingPreview(layer: layer.id, commit: true)
+                }).frame(width: 88)
             }.font(.caption)
             Slider(value: Binding(get: { value.wrappedValue }, set: { next in
                 value.wrappedValue = next
-                doc.previewMapping(draft, layer: layer.id)
+                doc.previewMapping(draft, layer: layer.id, channel: channel)
                 // Accessibility increments may not have a drag lifecycle.
                 if !dragging {
                     DispatchQueue.main.async {
