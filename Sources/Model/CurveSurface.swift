@@ -1,7 +1,7 @@
 import Foundation
 import simd
 
-struct CurveSurface {
+struct CurveSurface: Equatable {
     typealias P = SIMD2<Float>
     typealias V = SIMD3<Float>
     var path: CurvePath
