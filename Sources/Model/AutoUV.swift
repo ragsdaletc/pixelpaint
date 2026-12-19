@@ -23,6 +23,9 @@ enum AutoUV {
             else { dir[t] = n.z >= 0 ? 4 : 5 }
         }
 
+        // Keep both halves in the same projection chart when generating missing UVs.
+        for pair in mesh.quads { dir[pair.y] = dir[pair.x] }
+
         // 2. Charts: triangles sharing a corner position and the same direction.
         var parent = Array(0..<triCount)
         func find(_ i: Int) -> Int {
@@ -132,6 +135,7 @@ enum AutoUV {
             }
         }
         out.indices = newIndices
+        out.quads = mesh.quads.filter { out.diagonal($0) != nil }
         out.submeshes = mesh.submeshes
         return out
     }

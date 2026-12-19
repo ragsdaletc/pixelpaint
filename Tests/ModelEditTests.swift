@@ -7,9 +7,9 @@ final class ModelEditTests: XCTestCase {
         let mesh = MeshData.sampleCube()
         let topo = EditTopology(mesh)
         XCTAssertEqual(Set(topo.corner).count, 8)
-        XCTAssertEqual(topo.edges.count, 18)
+        XCTAssertEqual(topo.edges.count, 12)
         XCTAssertEqual(topo.targets(.edge, [0]).count, 2)
-        XCTAssertEqual(topo.targets(.face, [0]).count, 3)
+        XCTAssertEqual(topo.targets(.face, [0]).count, 4)
         let point = topo.points[0]
         let moved = topo.transform(mesh, targets: [point], action: .move, axes: [2], value: 0.5)
         for i in mesh.vertices.indices {

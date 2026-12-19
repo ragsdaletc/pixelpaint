@@ -13,6 +13,7 @@ enum OBJLoader {
         var normals: [SIMD3<Float>] = []
         var vertices: [Vertex] = []
         var lookup: [SIMD3<Int32>: UInt32] = [:]
+        var quads: [Int: [Int]] = [:]
         var perMaterial: [[UInt32]] = [[]]
         var names = ["Default"]
         var materialIndex: [String: Int] = [:]
@@ -27,7 +28,7 @@ enum OBJLoader {
         }
 
         for rawLine in text.split(whereSeparator: \.isNewline) {
-            let parts = rawLine.split(whereSeparator: { $0 == " " || $0 == "\t" })
+            let parts = rawLine.prefix { $0 != "#" }.split(whereSeparator: { $0 == " " || $0 == "\t" })
             guard let head = parts.first else { continue }
             switch head {
             case "v" where parts.count >= 4:
@@ -70,6 +71,9 @@ enum OBJLoader {
                         corners.append(index)
                     }
                 }
+                if corners.count == 4 && parts.count == 5 {
+                    quads[current, default: []].append(perMaterial[current].count/3)
+                }
                 if corners.count >= 3 {
                     for k in 1..<(corners.count - 1) {
                         perMaterial[current] += [corners[0], corners[k], corners[k + 1]]
@@ -87,7 +91,7 @@ enum OBJLoader {
         }
         let imported = names.map { maps[$0] ?? ImportedMaterial() }
         return MeshData.assemble(vertices: vertices, perMaterial: perMaterial, names: names, hasUVs: anyUV,
-                                 imported: imported)
+                                 imported: imported, quadStarts: quads)
     }
 
     private static func fileName(_ path: String) -> String {

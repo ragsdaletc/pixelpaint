@@ -1308,7 +1308,7 @@ extension PaintDocument {
     func changeScene(_ change: (inout SceneState) -> Void) {
         var next = SceneState(self)
         change(&next)
-        guard next.mesh.validScene() else { return }
+        guard next.mesh.validScene(), next.mesh.validQuads() else { return }
         undo.pushScene(SceneState(self))
         installScene(next)
         refreshUndoState()

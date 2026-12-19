@@ -50,8 +50,8 @@ struct ModelWorkspace: View {
                             .padding(10).frame(maxWidth: .infinity, alignment: .trailing)
                     }
                     if let p = edit.wheel {
-                        wheel.position(x: max(116,min(geo.size.width-116,p.x)),
-                                       y: max(100,min(geo.size.height-100,p.y)))
+                        wheel.position(x: max(142,min(geo.size.width-142,p.x)),
+                                       y: max(118,min(geo.size.height-118,p.y)))
                     }
                     if let action = edit.action {
                         controls(action)
@@ -79,7 +79,8 @@ struct ModelWorkspace: View {
     }
 
     private var wheel: some View {
-        ZStack {
+        let extra = edit.canSplit || edit.joinPair != nil
+        return ZStack {
             Circle().fill(.ultraThinMaterial).frame(width: 180,height: 180)
             ForEach(Array(MeshAction.allCases.enumerated()), id: \.offset) { i, op in
                 Button(op.rawValue) {
@@ -87,7 +88,12 @@ struct ModelWorkspace: View {
 
                 }
                 .buttonStyle(.borderedProminent).controlSize(.large)
-                .offset(x: i == 0 ? 0 : i == 1 ? -64 : 64, y: i == 0 ? -66 : 42)
+                .offset(x: i == 0 ? 0 : i == 1 ? -76 : 76, y: i == 0 ? -72 : extra ? 0 : 42)
+            }
+            if extra {
+                Button(edit.canSplit ? "Triangulate" : "Join quad") { edit.changeFaces() }
+                    .buttonStyle(.borderedProminent).controlSize(.large)
+                    .offset(y: 72)
             }
             Button("Close", systemImage: "xmark.circle.fill") { edit.wheel = nil }
                 .labelStyle(.iconOnly).font(.title)
