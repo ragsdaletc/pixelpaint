@@ -1,0 +1,68 @@
+import Foundation
+import simd
+
+struct CurvePath: Codable, Equatable {
+    typealias Point = SIMD2<Float>
+    var points: [Point] = []
+    var smooth = true
+    var closed = false
+    var steps = 6
+    var plane = 0
+
+    func samples() throws -> [Point] {
+        guard points.count >= (closed ? 3 : 2), points.count <= 128,
+              (1...16).contains(steps), (0...2).contains(plane),
+              points.allSatisfy({ simd_length_squared($0) <= 4 }) else {
+            throw ModelingError.invalid("Draw at least two points, or three for a closed path.")
+        }
+        let n = points.count
+        func p(_ i: Int) -> Point {
+            points[closed ? (i+n)%n : min(n-1,max(0,i))]
+        }
+        var result = [Point]()
+        for i in 0..<(closed ? n : n-1) {
+            let a = p(i), b = p(i+1)
+            guard simd_distance(a,b) > 0.0001 else {
+                throw ModelingError.invalid("Separate adjacent control points.")
+            }
+            result.append(a)
+            if smooth {
+                let u = (b-p(i-1))*0.5, v = (p(i+2)-a)*0.5
+                for k in 1..<steps {
+                    let t = Float(k)/Float(steps)
+                    let h = t*t*(3-2*t)
+                    let chord = a + (b-a)*h
+                    let bend = u*(t*(1-t)*(1-t)) - v*(t*t*(1-t))
+                    let next = chord + bend
+                    if simd_distance(next,result.last!) > 0.00001 && simd_distance(next,b)>0.00001 {
+                        result.append(next)
+                    }
+                }
+            }
+        }
+        result.append(closed ? points[0] : points[n-1])
+        return result
+    }
+
+    func world(_ p: Point, depth: Float = 0) -> SIMD3<Float> {
+        switch plane {
+        case 1: return SIMD3(p.x,depth,-p.y)
+        case 2: return SIMD3(depth,p.x,p.y)
+        default: return SIMD3(p.x,p.y,depth)
+        }
+    }
+
+    func locations(_ count: Int) throws -> [(Point,Point)] {
+        let path = try samples()
+        var lengths: [Float] = [0]
+        for i in 1..<path.count { lengths.append(lengths.last! + simd_distance(path[i-1],path[i])) }
+        var segment = 1
+        return (0..<count).map { k in
+            let length = lengths.last! * Float(k)/Float(max(1,closed ? count : count-1))
+            while segment < path.count-1 && lengths[segment] < length { segment += 1 }
+            let delta = path[segment]-path[segment-1]
+            let tangent = simd_normalize(delta)
+            return (path[segment-1]+tangent*(length-lengths[segment-1]),tangent)
+        }
+    }
+}
