@@ -62,7 +62,13 @@ struct CurvePath: Codable, Equatable {
             while segment < path.count-1 && lengths[segment] < length { segment += 1 }
             let delta = path[segment]-path[segment-1]
             let tangent = simd_normalize(delta)
-            return (path[segment-1]+tangent*(length-lengths[segment-1]),tangent)
+            // Anchor endpoints exactly. A normalized SIMD vector may be
+            // slightly shorter than unit length on the simulator.
+            if length >= lengths[segment] || (!closed && count > 1 && k == count-1) {
+                return (path[segment],tangent)
+            }
+            let fraction = (length-lengths[segment-1])/(lengths[segment]-lengths[segment-1])
+            return (path[segment-1]+delta*fraction,tangent)
         }
     }
 }
