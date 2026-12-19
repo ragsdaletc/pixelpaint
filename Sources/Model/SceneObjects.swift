@@ -8,6 +8,7 @@ struct SceneItem: Codable, Identifiable, Equatable {
     var hidden = false
     var vertices: Range<Int>
     var indices: Range<Int>
+    var origin: SIMD3<Float>?
     var orientation: SIMD4<Float>?
     var rotation: simd_quatf {
         if let q = orientation, simd_length_squared(q) > 0.00001 { return simd_quatf(vector: simd_normalize(q)) }
@@ -62,6 +63,7 @@ extension MeshData {
 
     mutating func appendItem(_ item: SceneItem, from source: MeshData, offset: SIMD3<Float> = .zero, material: Int? = nil) {
         var obj = item
+        if let origin = item.origin { obj.origin = origin + offset }
         let v = vertices.count, t = indices.count
         let delta = v - item.vertices.lowerBound
         for var vertex in source.vertices[item.vertices] {

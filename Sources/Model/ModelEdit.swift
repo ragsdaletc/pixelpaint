@@ -96,11 +96,12 @@ struct EditTopology {
 
     func transform(_ source: MeshData, targets: Set<Int>, action: MeshAction, axes: Set<Int>, value: Float,
                    viewAxis: SIMD3<Float> = SIMD3(0,0,1), translation: SIMD3<Float>? = nil,
-                   frame: simd_quatf = simd_quatf(real: 1, imag: .zero), rotateObjects: Set<Int> = []) -> MeshData {
+                   frame: simd_quatf = simd_quatf(real: 1, imag: .zero), rotateObjects: Set<Int> = [], pivot: SIMD3<Float>? = nil) -> MeshData {
         guard !targets.isEmpty, value.isFinite, value != (action == .scale ? 1 : 0) else { return source }
         var center = SIMD3<Float>.zero
         for i in targets.sorted() { center += source.vertices[i].position }
         center /= Float(targets.count)
+        if let pivot { center = pivot }
         // Present Blender Z-up coordinates over the existing Y-up renderer.
         let directions: [SIMD3<Float>] = [SIMD3(1,0,0), SIMD3(0,0,-1), SIMD3(0,1,0)]
         guard !axes.isEmpty else { return source }
@@ -122,6 +123,14 @@ struct EditTopology {
             for i in rotateObjects {
                 let q = rotation * source.objects[i].rotation
                 result.objects[i].orientation = q.normalized.vector
+            }
+        }
+        for i in rotateObjects {
+            guard let p = source.objects[i].origin else { continue }
+            switch action {
+            case .move: result.objects[i].origin = p + delta
+            case .rotate: result.objects[i].origin = center + rotation.act(p-center)
+            case .scale: result.objects[i].origin = p + masked(p-center)*(value-1)
             }
         }
         let whole = targets.count == Set(corner).count
@@ -419,6 +428,20 @@ final class ModelEdit: ObservableObject {
         stage(op, constraint)
     }
 
+    enum Pivot: String, CaseIterable {
+        case origin = "Origin", median = "Median", bounds = "Bounds", world = "World"
+    }
+    @Published var pivotMode = Pivot.origin
+
+    func setOrigin(_ point: SIMD3<Float>) {
+        guard !busy, mode == .object, selection.count == 1, let i = selection.first else { return }
+        releaseIdle()
+        doc.changeScene { $0.mesh.objects[i].origin = point }
+        pivotMode = .origin
+        armed = true
+        retarget()
+    }
+
     func start(_ op: MeshAction) {
         guard !selection.isEmpty, action == nil else { return }
         if mode == .object {
@@ -434,6 +457,20 @@ final class ModelEdit: ObservableObject {
         pivot = .zero
         for i in targets.sorted() { pivot += doc.mesh.vertices[i].position }
         pivot /= Float(targets.count)
+        switch pivotMode {
+        case .origin:
+            if mode == .object, selection.count == 1, let i = selection.first, let p = doc.mesh.objects[i].origin { pivot = p }
+        case .world: pivot = .zero
+        case .bounds:
+            var low = SIMD3<Float>(repeating: Float.infinity), high = -low
+            for i in targets {
+                let p = doc.mesh.vertices[i].position
+                low = simd_min(low,p)
+                high = simd_max(high,p)
+            }
+            pivot = (low+high)/2
+        case .median: break
+        }
         axes = [0,1,2]
         movement = .zero
         dragDirection = nil
@@ -458,7 +495,7 @@ final class ModelEdit: ObservableObject {
         if value == neutral && staged == nil { preview = nil; buffer = nil; return }
         let mesh = topology.transform(staged ?? doc.mesh, targets: targets, action: action, axes: axes,
                                       value: value, viewAxis: viewAxis, translation: movement,
-                                      frame: frame, rotateObjects: mode == .object ? selectedObjects : [])
+                                      frame: frame, rotateObjects: mode == .object ? selectedObjects : [], pivot: pivot)
         preview = mesh
         buffer = GPU.shared.device.makeBuffer(bytes: mesh.vertices, length: mesh.vertices.count * MemoryLayout<Vertex>.stride, options: .storageModeShared)
     }

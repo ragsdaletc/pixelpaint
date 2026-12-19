@@ -18,6 +18,7 @@ struct ModelWorkspace: View {
     @GestureState private var dragging = CGSize.zero
     @State private var entry = KeypadEntry(value: 0, integer: false)
     @State private var showDisplay = false
+    @State private var originPanel = false
     @State private var creating = false
     @State private var keypad = false
 
@@ -159,6 +160,9 @@ struct ModelWorkspace: View {
                     edit.regionTool = .tap
                     edit.armed.toggle()
                 }
+                tool("Origin", "scope", edit.mode == .object && count == 1 && edit.selection.allSatisfy { !doc.mesh.objects[$0].group }) {
+                    originPanel = true
+                }.popover(isPresented: $originPanel) { OriginPanel(edit: edit) }
                 surface(.extrude, "cube", face || edge)
                 surface(.merge, "arrow.triangle.merge", edit.mode == .vertex && count > 1)
                 surface(.bevel, "square.dashed", edge)
@@ -261,6 +265,13 @@ struct ModelWorkspace: View {
             Button { edit.switchSpace() } label: {
                 Image(systemName: edit.local ? "cube" : "globe").frame(width: 44, height: 44)
             }.accessibilityLabel(edit.local ? "Local axes" : "World axes")
+            }
+            HStack {
+                Text("Pivot")
+                Spacer()
+                Picker("Pivot", selection: $edit.pivotMode) {
+                    ForEach(ModelEdit.Pivot.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.labelsHidden().onChange(of: edit.pivotMode) { _, _ in edit.retarget() }
             }
             HStack(spacing: 6) {
                 ForEach(0..<3, id: \.self) { axis in
