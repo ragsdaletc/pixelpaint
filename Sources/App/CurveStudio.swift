@@ -206,3 +206,58 @@ private struct CurvePreview: View {
         }
     }
 }
+
+struct ArrayPathEditor: View {
+    @State var path: CurvePath
+    let sources: [SceneItem]
+    var save: (CurvePath) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var snap = false
+    @State private var selected: Int?
+    @State private var undo: [CurvePath] = []
+    var body: some View {
+        NavigationStack {
+            VStack {
+                Picker("Plane",selection:$path.plane) {
+                    Text("XY").tag(0)
+                    Text("XZ").tag(1)
+                    Text("YZ").tag(2)
+                }.pickerStyle(.segmented)
+                CurvePad(path:$path,selected:$selected,snap:snap,axis:false) {
+                    undo.append(path)
+                } end: {}
+                Text("The first point anchors the array at the object origin.").font(.caption)
+                HStack {
+                    Button("Undo") { if let last = undo.popLast() { path = last; selected = nil } }.disabled(undo.isEmpty)
+                    Button("Delete") {
+                        if let i = selected, path.points.indices.contains(i) {
+                            undo.append(path)
+                            path.points.remove(at:i)
+                            selected = nil
+                        }
+                    }.disabled(selected == nil)
+                    Button("Clear") { undo.append(path); path.points = []; selected = nil }
+                    Spacer()
+                    Menu("Load curve") {
+                        ForEach(sources) { item in
+                            if let source = item.curveSource {
+                                Button(item.name) { undo.append(path); path = source; selected = nil }
+                            }
+                        }
+                    }.disabled(!sources.contains { $0.curveSource != nil })
+                }.frame(minHeight:44)
+                HStack {
+                    Toggle("Smooth",isOn:$path.smooth)
+                    Toggle("Closed",isOn:$path.closed)
+                    Toggle("Snap",isOn:$snap)
+                }
+            }.padding().navigationTitle("Array path").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement:.confirmationAction) {
+                    Button("Done") { save(path); dismiss() }.disabled((try? path.samples()) == nil)
+                }
+            }
+        }.preferredColorScheme(.dark)
+    }
+}

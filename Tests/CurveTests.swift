@@ -45,3 +45,23 @@ extension CurveTests {
         XCTAssertThrowsError(try CurveSurface(path:line,lathe:true).mesh())
     }
 }
+
+extension CurveTests {
+    func testArray() throws {
+        var base = MeshData.sampleCube()
+        base.ensureScene("Cube")
+        var modifier = MeshModifier(kind:.array)
+        modifier.arrayPath = line
+        modifier.usePath = true
+        modifier.alignPath = true
+        modifier.count = 3
+        modifier.distance = 2
+        base.objects[0].modifiers = [modifier]
+        let result = try base.evaluated()
+        XCTAssertEqual(result.bounds().max.x,4.5,accuracy:0.001)
+        XCTAssertEqual(result.indices.count,base.indices.count*3)
+        XCTAssertTrue(result.validScene() && result.validQuads())
+        let data = try JSONEncoder().encode(modifier)
+        XCTAssertEqual(try JSONDecoder().decode(MeshModifier.self,from:data),modifier)
+    }
+}

@@ -73,7 +73,7 @@ struct ModifierPanel: View {
                     } label: { Image(systemName:"ellipsis").frame(width:40,height:44) }
                 }
                 if expanded == item.id {
-                    ModifierSettings(item: item) { changed in
+                    ModifierSettings(item: item, sources:doc.mesh.objects) { changed in
                         edit.changeModifiers(index) { list in
                             if let k = list.firstIndex(where: { $0.id == changed.id }) { list[k] = changed }
                         }
@@ -86,7 +86,21 @@ struct ModifierPanel: View {
 
 private struct ModifierSettings: View {
     let item: MeshModifier
+    let sources: [SceneItem]
+    @State private var drawPath = false
     let commit: (MeshModifier) -> Void
+
+    private var pattern: Binding<Int> {
+        Binding(get:{ item.usePath == true ? 2 : (item.radial ? 1 : 0) },set:{ choice in
+            var updated = item
+            updated.radial = choice == 1
+            updated.usePath = choice == 2
+            if choice == 2 && updated.arrayPath == nil {
+                updated.arrayPath = CurvePath(points:[[-1,0],[0,0.6],[1,0]])
+            }
+            commit(updated)
+        })
+    }
 
     private func field<T>(_ key: WritableKeyPath<MeshModifier,T>) -> Binding<T> {
         Binding(get: { item[keyPath:key] }, set: { value in
@@ -125,13 +139,23 @@ private struct ModifierSettings: View {
                 Toggle("Weld center",isOn:field(\.weld))
                 if item.weld { ModifierNumber(title:"Tolerance",value:field(\.threshold),range:0...1) }
             case .array:
-                Picker("Pattern",selection:field(\.radial)) {
-                    Text("Linear").tag(false)
-                    Text("Radial").tag(true)
+                Picker("Pattern",selection:pattern) {
+                    Text("Linear").tag(0)
+                    Text("Radial").tag(1)
+                    Text("Path").tag(2)
                 }.pickerStyle(.segmented)
                 Stepper("Count  \(item.count)",value:field(\.count),in:2...128)
+                if item.usePath == true, let path = item.arrayPath {
+                    Button("Edit path") { drawPath = true }
+                        .sheet(isPresented:$drawPath) {
+                            ArrayPathEditor(path:path,sources:sources) { field(\.arrayPath).wrappedValue = $0 }
+                        }
+                    Toggle("Align axis to path",isOn:Binding(get:{ item.alignPath == true },set:{ field(\.alignPath).wrappedValue = $0 }))
+                    ModifierNumber(title:"Path scale",value:field(\.distance),range:0.001...1000)
+                } else {
                 ModifierNumber(title:item.radial ? "Radius" : "Spacing",value:field(\.distance),range:-1000...1000)
                 if item.radial { ModifierNumber(title:"Arc (°)",value:field(\.angle),range:-360...360) }
+                }
             }
         }
     }

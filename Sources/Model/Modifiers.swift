@@ -17,6 +17,9 @@ struct MeshModifier: Codable, Identifiable, Equatable {
     var count = 2
     var angle: Float = 360
     var radial = false
+    var arrayPath: CurvePath?
+    var alignPath: Bool?
+    var usePath: Bool?
     var weld = true
     var caps = true
     var clip = true
@@ -52,7 +55,26 @@ struct MeshModifier: Codable, Identifiable, Equatable {
             guard (1...128).contains(count) else { throw ModelingError.invalid("Invalid array count.") }
             try input.checkGrowth(count)
             var result = input
-            if radial {
+            if usePath == true, let path = arrayPath {
+                let center = input.modifierOrigin
+                let frames = try path.locations(count)
+                let first = frames[0].0
+                for (n,frame) in frames.enumerated() {
+                    if n > 0 { result.appendItem(item,from:input) }
+                    let offset = item.rotation.act(path.world(frame.0-first))*distance
+                    let tangent = item.rotation.act(path.world(frame.1))
+                    let spin = simd_quatf(from:direction,to:tangent)
+                    let start = n*input.vertices.count
+                    for (i,v) in input.vertices.enumerated() {
+                        var position = v.position
+                        if alignPath == true {
+                            position = center + spin.act(position-center)
+                            result.vertices[start+i].normal = spin.act(v.normal)
+                        }
+                        result.vertices[start+i].position = position+offset
+                    }
+                }
+            } else if radial {
                 let center = input.modifierOrigin
                 let offset = item.rotation.act(TransformGizmo.axes[(axis+1)%3])*distance
                 let divisor = abs(angle) == 360 ? count : count-1
