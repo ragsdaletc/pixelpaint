@@ -68,7 +68,7 @@ struct ModelWorkspace: View {
                     ForEach(MeshMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }.pickerStyle(.segmented).frame(maxWidth: 380)
                 Spacer()
-                Text(edit.action != nil ? "Pencil drag to adjust" : edit.selection.isEmpty ? "Tap to select" : "\(edit.selection.count) selected · Hold for tools")
+                Text(edit.action != nil ? (edit.surfaceTool?.immediate == true ? "Preview" : "Pencil drag to adjust") : edit.selection.isEmpty ? "Tap to select" : "\(edit.selection.count) selected · Hold for tools")
                     .font(.callout)
                 Button("Clear") { edit.select(nil) }.disabled(edit.selection.isEmpty)
             }.padding().disabled(edit.action != nil)
@@ -89,12 +89,19 @@ struct ModelWorkspace: View {
             if face || edge {
                 radial("Extrude",2) { edit.beginSurface(.extrude) }
             }
+            if edit.mode == .vertex && edit.selection.count > 1 {
+                radial("Merge",4) { edit.beginSurface(.merge) }
+            }
             if edge {
                 radial("Bevel",6) { edit.beginSurface(.bevel) }
                 if edit.selection.count == 1 {
                     radial("Loop",5) { expandEdges(false) }
                     radial("Ring",3) { expandEdges(true) }
                     radial("Loop cut",4) { edit.beginSurface(.cut) }
+                    radial("Dissolve",8) { edit.beginSurface(.dissolve) }
+                } else {
+                    radial("Dissolve",5) { edit.beginSurface(.dissolve) }
+                    radial("Bridge",3) { edit.beginSurface(.bridge) }
                 }
             }
             if face {
@@ -109,8 +116,8 @@ struct ModelWorkspace: View {
     }
 
     private func radial(_ label: String, _ slot: Int, _ run: @escaping () -> Void) -> some View {
-        let x: [CGFloat] = [0,91,112,91,0,-91,-112,-91]
-        let y: [CGFloat] = [-106,-62,0,62,106,62,0,-62]
+        let x: [CGFloat] = [0,91,112,91,0,-91,-112,-91,0]
+        let y: [CGFloat] = [-106,-62,0,62,106,62,0,-62,-50]
         return Button(action: run) {
             Text(label).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
                 .frame(width: 84,height: 44).background(Color.accentColor,in: Capsule()).foregroundStyle(.white)
@@ -185,6 +192,12 @@ struct ModelWorkspace: View {
                 }
             }
             }
+            if edit.surfaceTool?.immediate == true {
+                if edit.issue == nil {
+                    Text(edit.surfaceTool == .merge ? "Merge at the selection center" : "Inspect the preview before applying.")
+                        .font(.callout)
+                }
+            } else {
             HStack {
                 // A button has no text input responder for iPadOS Scribble to target.
                 Button {
@@ -229,6 +242,7 @@ struct ModelWorkspace: View {
                         Text(n * edit.factor, format: .number.precision(.fractionLength(0...4))).tag(n)
                     }
                 }.labelsHidden()
+            }
             }
             HStack {
                 Button("Cancel") { edit.finish(false) }
