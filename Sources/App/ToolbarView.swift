@@ -5,6 +5,7 @@ struct ToolbarView: View {
     @ObservedObject var doc: PaintDocument
     @Binding var importMode: ImportMode?
     var onSaveProject: () -> Void
+    @State private var modeling = false
     @State private var showWireStyle = false
     @State private var showExport = false
     @State private var showTextureSetup = false
@@ -21,6 +22,7 @@ struct ToolbarView: View {
     var body: some View {
         HStack(spacing: 12) {
             fileMenu
+                .fullScreenCover(isPresented: $modeling) { ModelWorkspace(doc: doc) }
             materialMenu
 
             Divider().frame(height: 28)
@@ -172,6 +174,8 @@ struct ToolbarView: View {
     private var fileMenu: some View {
         Menu {
             Section {
+                Button("Model workspace", systemImage: "cube.transparent") { modeling = true }
+                    .disabled(doc.mesh.indices.isEmpty || doc.strokeInProgress || doc.editingNodeLayer != nil)
                 Button("Import model…", systemImage: "cube") { importMode = .model }
                 Picker(selection: $doc.importTextureSize) {
                     ForEach(Self.textureSizes, id: \.self) { s in

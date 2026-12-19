@@ -215,6 +215,7 @@ final class PaintDocument: ObservableObject {
     private(set) lazy var painter = Painter(doc: self)
     private(set) var vertexBuffer: MTLBuffer?
     private(set) var indexBuffer: MTLBuffer?
+    private(set) var geometryRevision = 0
     private(set) var meshRevision = 0
     private(set) var frameRequest = 0
     private(set) var uvFitRequest = 0
@@ -1262,5 +1263,30 @@ struct NodeInspect: Equatable {
     static func toggled(_ current: NodeInspect?, layer: UUID, node: UUID, socket: String? = nil) -> NodeInspect? {
         let next = NodeInspect(layer: layer, node: node, socket: socket)
         return current == next ? nil : next
+    }
+}
+
+extension PaintDocument {
+    func commitGeometry(_ vertices: [Vertex]) {
+        guard vertices.count == mesh.vertices.count else { return }
+        undo.pushGeometry(mesh.vertices)
+        replaceGeometry(vertices)
+        refreshUndoState()
+    }
+
+    func replaceGeometry(_ vertices: [Vertex]) {
+        mesh.vertices = vertices
+        let b = mesh.bounds()
+        mirrorCenter = (b.min + b.max) / 2
+        wire3DCache.removeAll()
+        vertexBuffer = vertices.isEmpty ? nil : GPU.shared.device.makeBuffer(
+            bytes: vertices, length: vertices.count * MemoryLayout<Vertex>.stride, options: .storageModeShared)
+        for (i, material) in materials.enumerated() {
+            material.positionMap = nil
+            material.invalidateModelMaps()
+            nodes.sizeChanged(material: i)
+        }
+        geometryRevision += 1
+        requestRedraw()
     }
 }
