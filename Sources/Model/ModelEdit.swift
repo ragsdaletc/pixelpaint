@@ -30,7 +30,10 @@ struct EditTopology {
         }
         var open: [Side: SIMD2<Int>] = [:]
         func next(_ i: Int) -> Int { i % 3 == 2 ? i - 2 : i + 1 }
+        // An overlapping duplicate must never weld to its source, even at an open seam.
+        let boundaries = Set(mesh.objects.map { $0.indices.lowerBound })
         for i in ids.indices {
+            if boundaries.contains(i) { open.removeAll(keepingCapacity: true) }
             let a = ids[i], b = ids[next(i)]
             let p = mesh.vertices[a].position, q = mesh.vertices[b].position
             if p == q { continue }
@@ -116,7 +119,9 @@ struct EditTopology {
 
 final class ModelEdit: ObservableObject {
     let doc: PaintDocument
-    let topology: EditTopology
+    var topology: EditTopology
+    @Published var isolated: UUID?
+    @Published var expandedObjects = false
     @Published var mode = MeshMode.object
     @Published var selection = Set<Int>()
     @Published var wheel: CGPoint?
@@ -203,7 +208,12 @@ final class ModelEdit: ObservableObject {
 
     func start(_ op: MeshAction) {
         guard !selection.isEmpty, action == nil else { return }
-        targets = topology.targets(mode, selection)
+        if mode == .object {
+            targets.removeAll()
+            for i in selectedObjects {
+                for v in doc.mesh.objects[i].vertices { targets.insert(topology.corner[v]) }
+            }
+        } else { targets = topology.targets(mode, selection) }
         guard !targets.isEmpty else { return }
         pivot = .zero
         for i in targets.sorted() { pivot += doc.mesh.vertices[i].position }
@@ -239,5 +249,40 @@ final class ModelEdit: ObservableObject {
         buffer = nil
         action = nil
         targets.removeAll()
+    }
+}
+
+extension ModelEdit {
+    var selectedObjects: Set<Int> { doc.mesh.branch(selection) }
+
+    func visible(_ i: Int) -> Bool {
+        let mesh = doc.mesh
+        guard mesh.objects.indices.contains(i) else { return false }
+        let path = [i] + mesh.ancestors(i)
+        if let isolated { return path.contains { mesh.objects[$0].id == isolated } }
+        return !path.contains { mesh.objects[$0].hidden }
+    }
+
+    func rebuildScene() {
+        topology = EditTopology(doc.mesh)
+        wheel = nil
+        selection = []
+        isolated = nil
+        let b = doc.mesh.bounds()
+        span = max(0.001, simd_length(b.max-b.min) / 2)
+    }
+
+    func sceneChange(_ body: (inout SceneState) -> Void) {
+        guard action == nil else { return }
+        doc.changeScene(body)
+        rebuildScene()
+        mode = .object
+    }
+
+    func addPrimitive(_ shape: PrimitiveShape, size: Float, segments: Int) {
+        guard action == nil, size.isFinite, size > 0 else { return }
+        sceneChange { $0.add(shape, size: size, segments: segments) }
+        selection = [doc.mesh.objects.count-1]
+        doc.requestFrame()
     }
 }

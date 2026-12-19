@@ -39,6 +39,7 @@ struct ImportedMaterial {
 }
 
 struct MeshData {
+    var objects: [SceneItem] = []
     var vertices: [Vertex] = []
     var indices: [UInt32] = []
     var submeshes: [Submesh] = []

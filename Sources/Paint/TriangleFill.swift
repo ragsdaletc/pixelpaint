@@ -68,7 +68,7 @@ enum TriangleFill {
     /// UV-only input has no depth to disambiguate overlaps. Take the first hit and
     /// never fall back to the nearest surface outside a UV island.
     static func triangle(in mesh: MeshData, material: Int, uv: SIMD2<Float>, position: SIMD3<Float>? = nil,
-                         preferring: Int? = nil) -> Int? {
+                         preferring: Int? = nil, object: Int? = nil) -> Int? {
         if let t = preferring, let (i0, i1, i2) = corners(t, in: mesh),
            materialIndex(ofTriangle: t, in: mesh) == material,
            barycentric(uv, mesh.vertices[Int(i0)].uv, mesh.vertices[Int(i1)].uv, mesh.vertices[Int(i2)].uv) != nil {
@@ -79,6 +79,7 @@ enum TriangleFill {
         var nearest: Int?
         var nearestDistance = Float.greatestFiniteMagnitude
         for sub in mesh.submeshes where sub.materialIndex == material {
+            if let object, mesh.owner(sub) != object { continue }
             let first = sub.indexStart / 3
             let end = (sub.indexStart + sub.indexCount) / 3
             guard first < end else { continue }

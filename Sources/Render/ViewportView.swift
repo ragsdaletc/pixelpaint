@@ -64,6 +64,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private var handleDrag: TransformGizmo.Drag?
     private var initialMovement = SIMD3<Float>.zero
     private var initialDrag: Float = 0
+    private var pickIsolation: UUID?
     private var pickValid = false
     private var pickHidden: Set<Int> = []
 
@@ -369,6 +370,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         enc.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
         for sub in doc.mesh.submeshes where sub.indexCount > 0 && sub.materialIndex < doc.materials.count
             && !doc.hiddenMaterials.contains(sub.materialIndex) {
+            let owner = editor == nil ? 0 : (doc.mesh.owner(sub) ?? 0)
+            if let editor, !editor.visible(owner) { continue }
             if let override, sub.materialIndex == overrideMaterial {
                 enc.setRenderPipelineState(overridePipeline)
                 enc.setFragmentTexture(override, index: 0)
@@ -379,6 +382,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             }
             let m = doc.materials[sub.materialIndex]
             var mu = MaterialUniforms(material: m, index: sub.materialIndex, viewMode: doc.viewMode)
+            mu.view.z = Float(owner)
             enc.setFragmentBytes(&mu, length: MemoryLayout<MaterialUniforms>.stride, index: 2)
             let comp = Compositor.shared
             let order: [Channel] = [.baseColor, .roughness, .metallic, .opacity]
@@ -538,6 +542,10 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     }
 
     private func ensurePickBuffers() {
+        if pickIsolation != editor?.isolated {
+            pickIsolation = editor?.isolated
+            pickValid = false
+        }
         if geometryRevision != doc.geometryRevision {
             geometryRevision = doc.geometryRevision
             pickValid = false
@@ -587,7 +595,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         a.getBytes(&uvm, bytesPerRow: 16, from: region, mipmapLevel: 0)
         guard uvm.w > 0.5 else { return nil }
         b.getBytes(&wp, bytesPerRow: 16, from: region, mipmapLevel: 0)
-        return PickHit(material: Int(uvm.z.rounded()), uv: SIMD2(uvm.x, uvm.y), position: SIMD3(wp.x, wp.y, wp.z))
+        return PickHit(objectIndex: max(0, Int(wp.w)-1), material: Int(uvm.z.rounded()), uv: SIMD2(uvm.x, uvm.y), position: SIMD3(wp.x, wp.y, wp.z))
     }
 
     // MARK: Apple Pencil
@@ -895,8 +903,8 @@ extension ViewportView {
 
     private func selectElement(_ p: CGPoint, _ e: ModelEdit) {
         guard let hit = pick(at: p) else { e.select(nil); return }
-        if e.mode == .object { e.select(0); return }
-        guard let t = TriangleFill.triangle(in: doc.mesh, material: hit.material, uv: hit.uv, position: hit.position) else { return }
+        if e.mode == .object { e.select(hit.objectIndex); return }
+        guard let t = TriangleFill.triangle(in: doc.mesh, material: hit.material, uv: hit.uv, position: hit.position, object: hit.objectIndex) else { return }
         if e.mode == .face { e.select(t); return }
         let vp = viewProjection()
         var best: Int?
@@ -928,9 +936,11 @@ extension ViewportView {
             enc.drawPrimitives(type: type, vertexStart: 0, vertexCount: count)
         }
         let gold = SIMD4<Float>(1,0.62,0.08,1)
+        let selected = e.mode == .object ? e.selectedObjects : []
         for sub in mesh.submeshes where !doc.hiddenMaterials.contains(sub.materialIndex) {
+            guard let owner = mesh.owner(sub), e.visible(owner) else { continue }
             guard let ib = doc.indexBuffer, let vb = e.buffer ?? doc.vertexBuffer else { continue }
-            var tint = e.mode == .object && !e.selection.isEmpty ? gold : SIMD4<Float>(0.12,0.16,0.2,0.68)
+            var tint = selected.contains(owner) ? gold : SIMD4<Float>(0.12,0.16,0.2,0.68)
             enc.setFragmentBytes(&tint, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
             enc.setVertexBuffer(vb, offset: 0, index: 0)
             frame.params.x = 1

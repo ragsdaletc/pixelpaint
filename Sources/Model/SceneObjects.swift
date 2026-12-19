@@ -1,0 +1,160 @@
+import Foundation
+import simd
+
+struct SceneItem: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var name: String
+    var parent: UUID?
+    var hidden = false
+    var vertices: Range<Int>
+    var indices: Range<Int>
+    var group: Bool { indices.isEmpty }
+}
+
+extension MeshData {
+    mutating func ensureScene(_ name: String) {
+        if objects.isEmpty && !indices.isEmpty {
+            objects = [SceneItem(name: name, vertices: vertices.indices, indices: indices.indices)]
+        }
+    }
+
+    func owner(_ sub: Submesh) -> Int? {
+        objects.firstIndex { $0.indices.contains(sub.indexStart) }
+    }
+
+    func ancestors(_ i: Int) -> [Int] {
+        var result: [Int] = []
+        var parent = objects[i].parent
+        while let id = parent, let j = objects.firstIndex(where: { $0.id == id }), !result.contains(j) {
+            result.append(j)
+            parent = objects[j].parent
+        }
+        return result
+    }
+
+    func branch(_ roots: Set<Int>) -> Set<Int> {
+        Set(objects.indices.filter { roots.contains($0) || !roots.isDisjoint(with: ancestors($0)) })
+    }
+
+    func validScene() -> Bool {
+        guard Set(objects.map { $0.id }).count == objects.count else { return false }
+        var v = 0, t = 0
+        for i in objects.indices {
+            let item = objects[i]
+            if let p = item.parent, !objects.contains(where: { $0.id == p }) || ancestors(i).contains(i) { return false }
+            guard item.vertices.lowerBound == v, item.indices.lowerBound == t,
+                  item.vertices.upperBound <= vertices.count, item.indices.upperBound <= indices.count,
+                  item.indices.upperBound % 3 == 0, item.group == item.vertices.isEmpty,
+                  indices[item.indices].allSatisfy({ item.vertices.contains(Int($0)) }) else { return false }
+            v = item.vertices.upperBound
+            t = item.indices.upperBound
+        }
+        return v == vertices.count && t == indices.count && submeshes.allSatisfy { sub in
+            guard let i = owner(sub) else { return sub.indexCount == 0 }
+            return sub.indexStart + sub.indexCount <= objects[i].indices.upperBound
+        }
+    }
+
+    mutating func appendItem(_ item: SceneItem, from source: MeshData, offset: SIMD3<Float> = .zero, material: Int? = nil) {
+        var obj = item
+        let v = vertices.count, t = indices.count
+        let delta = v - item.vertices.lowerBound
+        for var vertex in source.vertices[item.vertices] {
+            vertex.position += offset
+            vertices.append(vertex)
+        }
+        for index in source.indices[item.indices] { indices.append(UInt32(Int(index) + delta)) }
+        for var sub in source.submeshes where item.indices.contains(sub.indexStart) {
+            sub.indexStart += t - item.indices.lowerBound
+            if let material { sub.materialIndex = material }
+            submeshes.append(sub)
+        }
+        obj.vertices = v..<vertices.count
+        obj.indices = t..<indices.count
+        objects.append(obj)
+    }
+}
+
+struct SceneState {
+    var mesh: MeshData
+    var materials: [PaintMaterial]
+    var active: Int
+    var hidden: Set<Int>
+
+    init(_ doc: PaintDocument) {
+        mesh = doc.mesh
+        materials = doc.materials
+        active = doc.activeMaterial
+        hidden = doc.hiddenMaterials
+    }
+
+    mutating func newMaterial(_ name: String) -> Int {
+        let source = materials[active]
+        let slot = materials.count
+        while mesh.materialNames.count < slot { mesh.materialNames.append(materials[mesh.materialNames.count].name) }
+        let label = "\(name) \(slot + 1)"
+        materials.append(PaintMaterial(name: label, width: source.width, height: source.height))
+        mesh.materialNames.append(label)
+        active = slot
+        return slot
+    }
+
+    mutating func add(_ shape: PrimitiveShape, size: Float, segments: Int) {
+        var part = shape.mesh(size: size, segments: segments)
+        part.computeTangents()
+        part.ensureScene(shape.rawValue)
+        let slot = newMaterial(shape.rawValue)
+        let bounds = mesh.bounds()
+        let offset = SIMD3<Float>(bounds.max.x + size * 0.65, 0, 0)
+        mesh.appendItem(part.objects[0], from: part, offset: offset, material: slot)
+    }
+
+    mutating func duplicate(_ i: Int) {
+        let source = mesh
+        let ids = source.branch([i]).sorted()
+        let fresh = Dictionary(uniqueKeysWithValues: ids.map { (source.objects[$0].id, UUID()) })
+        let b = source.bounds()
+        let offset = SIMD3<Float>(max(0.01,(b.max.x-b.min.x)*0.2),0,0)
+        for j in ids {
+            var item = source.objects[j]
+            item.id = fresh[item.id]!
+            if let parent = item.parent { item.parent = fresh[parent] ?? parent }
+            if j == i { item.name += " copy"; item.hidden = false }
+            mesh.appendItem(item, from: source, offset: offset)
+        }
+    }
+
+    mutating func remove(_ i: Int) {
+        let source = mesh
+        if !source.objects[i].group && source.objects.filter({ !$0.group }).count == 1 { return }
+        mesh.vertices = []
+        mesh.indices = []
+        mesh.objects = []
+        mesh.submeshes = []
+        for var item in source.objects where item.id != source.objects[i].id {
+            if item.parent == source.objects[i].id { item.parent = source.objects[i].parent }
+            mesh.appendItem(item, from: source)
+        }
+    }
+
+    mutating func group(_ selection: Set<Int>) {
+        let id = UUID()
+        for i in selection where selection.isDisjoint(with: mesh.ancestors(i)) { mesh.objects[i].parent = id }
+        let v = mesh.vertices.count, t = mesh.indices.count
+        mesh.objects.append(SceneItem(id: id, name: "Group", vertices: v..<v, indices: t..<t))
+    }
+
+    mutating func parent(_ i: Int, to j: Int?) {
+        if let j, mesh.branch([i]).contains(j) { return }
+        mesh.objects[i].parent = j.map { mesh.objects[$0].id }
+    }
+
+    mutating func assign(_ i: Int, slot: Int) {
+        guard materials.indices.contains(slot) else { return }
+        let range = mesh.objects[i].indices
+        for k in mesh.submeshes.indices where range.contains(mesh.submeshes[k].indexStart) {
+            mesh.submeshes[k].materialIndex = slot
+        }
+        active = slot
+    }
+}

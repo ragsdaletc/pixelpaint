@@ -17,6 +17,7 @@ struct ModelWorkspace: View {
     @State private var offset = CGSize.zero
     @GestureState private var dragging = CGSize.zero
     @State private var entry = KeypadEntry(value: 0, integer: false)
+    @State private var creating = false
     @State private var keypad = false
 
     init(doc: PaintDocument) {
@@ -31,9 +32,12 @@ struct ModelWorkspace: View {
                 Text("Model").bold()
                 Text(doc.modelName).lineLimit(1).foregroundStyle(.secondary)
                 Spacer()
-                Button("Undo", systemImage: "arrow.uturn.backward") { doc.performUndo() }
+                Button("Add", systemImage: "plus") { creating = true }
+                    .popover(isPresented: $creating) { PrimitivePanel(edit: edit) }
+                Button("Objects", systemImage: "square.stack.3d.up") { edit.expandedObjects.toggle() }
+                Button("Undo", systemImage: "arrow.uturn.backward") { doc.performUndo(); edit.rebuildScene() }
                     .disabled(!doc.canUndo)
-                Button("Redo", systemImage: "arrow.uturn.forward") { doc.performRedo() }
+                Button("Redo", systemImage: "arrow.uturn.forward") { doc.performRedo(); edit.rebuildScene() }
                     .disabled(!doc.canRedo)
             }
             .disabled(edit.action != nil)
@@ -41,6 +45,10 @@ struct ModelWorkspace: View {
             GeometryReader { geo in
                 ZStack {
                     ModelViewport(edit: edit)
+                    if edit.expandedObjects && edit.action == nil && edit.wheel == nil {
+                        ScenePanel(edit: edit, doc: doc)
+                            .padding(10).frame(maxWidth: .infinity, alignment: .trailing)
+                    }
                     if let p = edit.wheel {
                         wheel.position(x: max(116,min(geo.size.width-116,p.x)),
                                        y: max(100,min(geo.size.height-100,p.y)))
