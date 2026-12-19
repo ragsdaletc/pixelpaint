@@ -5,6 +5,7 @@ struct UVWorkspace: View {
     @ObservedObject var doc: PaintDocument
     let ribbon: ToolbarView
     @StateObject var edit: UVEditor
+    @State private var packing = false
     @State private var precision = false
     @State private var split: CGFloat = 0.46
     @GestureState private var drag: CGFloat = 0
@@ -81,7 +82,18 @@ struct UVWorkspace: View {
             Button("Align V") { edit.align(1) }
             Button("Straighten") { edit.align(nil) }
         }.disabled(edit.selected.isEmpty)
-        Button("Unwrap") { edit.action { try edit.chart.unwrapped(pins:edit.chart.pinned) } }
+        Button("Unwrap") { edit.action { try edit.chart.unwrapped(pins:edit.chart.pinned,margin:edit.paddingUV) } }
+        Button("Pack") { packing = true }.popover(isPresented:$packing) {
+            VStack(spacing:16) {
+                Stepper("Margin  \(edit.margin) px",value:$edit.margin,in:0...128)
+                Toggle("Equalize texel density",isOn:$edit.equalDensity)
+                Text("Pinned islands stay in place.").font(.caption)
+                Button("Pack islands") {
+                    packing = false
+                    edit.action { try edit.chart.packed(edit.uv,margin:edit.paddingUV,normalize:edit.equalDensity,fixed:edit.chart.pinned) }
+                }.buttonStyle(.borderedProminent)
+            }.padding().frame(width:290)
+        }
         Text(doc.activeMaterialObject.name).foregroundStyle(.secondary)
     }
 }

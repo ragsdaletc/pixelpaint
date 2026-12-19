@@ -13,6 +13,8 @@ final class UVEditor: ObservableObject {
     @Published private(set) var selected = Set<Int>()
     @Published var additive = false
     @Published var transformTool = UVTransform.select
+    @Published var margin = 2
+    @Published var equalDensity = true
     @Published var fit = 0
     @Published var uv: [UVPoint]
     private(set) var affected = Set<Int>()

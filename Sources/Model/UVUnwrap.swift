@@ -101,22 +101,14 @@ extension UVChart {
         for i in ids { values[i] = UVPoint(x[index[vertex[i]]!]) }
     }
 
-    func unwrapped(pins: Set<Int>) throws -> [UVPoint] {
+    func unwrapped(pins: Set<Int>, margin: UVPoint = UVPoint(repeating:0.01)) throws -> [UVPoint] {
         let flat = UVChart(mesh,material:material,topo:topo,respectUV:false)
         let charts = flat.groups.sorted { $0.key < $1.key }
         var result = coordinates
-        let grid = Float(max(1,Int(ceil(sqrt(Double(charts.count))))))
-        for (k,entry) in charts.enumerated() {
-            let ids = entry.value
-            try flat.flatten(ids,fixed:pins,into:&result)
-            if !pins.isDisjoint(with:ids) { continue }
-            var low = result[ids[0]], high = low
-            for i in ids { low = simd_min(low,result[i]); high = simd_max(high,result[i]) }
-            let scale = 0.96/(grid*simd_reduce_max(high-low))
-            let origin = (UVPoint(Float(k%Int(grid)),Float(k/Int(grid)))+UVPoint(repeating:0.02))/grid
-            for i in ids { result[i] = origin+(result[i]-low)*scale }
+        for entry in charts {
+            try flat.flatten(entry.value,fixed:pins,into:&result)
         }
-        return result
+        return try flat.packed(result,margin:margin,normalize:true,fixed:pins)
     }
 }
 
