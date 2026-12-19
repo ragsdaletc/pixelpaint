@@ -129,7 +129,7 @@ struct ModelWorkspace: View {
     private func tool(_ title: String, _ icon: String, _ enabled: Bool, active: Bool = false,
                       run: @escaping () -> Void) -> some View {
         let available = enabled && !edit.busy
-        Button { edit.releaseIdle(); run() } label: {
+        return Button { edit.releaseIdle(); run() } label: {
             VStack(spacing: 4) {
                 Image(systemName: icon).font(.title3)
                 Text(title).font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
