@@ -60,6 +60,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private var pickDepth: MTLTexture?
     var editor: ModelEdit?
     private var geometryRevision = -1
+    private var gizmo: GizmoOverlay?
+    private var handleDrag: TransformGizmo.Drag?
     private var initialMovement = SIMD3<Float>.zero
     private var initialDrag: Float = 0
     private var pickValid = false
@@ -399,6 +401,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             seenFrameRequest = doc.frameRequest
             frameModel()
         }
+        if let editor { refreshGizmo(editor) }
         guard let pass = currentRenderPassDescriptor,
               let drawable = currentDrawable,
               let commands = GPU.shared.queue.makeCommandBuffer() else { return }
@@ -823,6 +826,13 @@ extension ViewportView: UIPencilInteractionDelegate {
 extension ViewportView {
     func configureEditor(_ model: ModelEdit) {
         editor = model
+        let overlay = GizmoOverlay(frame: bounds)
+        overlay.backgroundColor = .clear
+        overlay.isOpaque = false
+        overlay.isUserInteractionEnabled = false
+        overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(overlay)
+        gizmo = overlay
         let hold = UILongPressGestureRecognizer(target: self, action: #selector(modelHold(_:)))
         hold.minimumPressDuration = 0.4
         let tap = UITapGestureRecognizer(target: self, action: #selector(modelTap(_:)))
@@ -832,13 +842,33 @@ extension ViewportView {
         for recognizer in [hold, tap, drag] as [UIGestureRecognizer] { addGestureRecognizer(recognizer) }
     }
 
+    private func refreshGizmo(_ e: ModelEdit) {
+        guard let action = e.action, let p = screenPoint(e.gizmoCenter, viewProjection()) else {
+            gizmo?.layoutData = nil
+            return
+        }
+        let depth = simd_dot(e.gizmoCenter - eye, basis.forward)
+        let units = 2 * depth * tan(fovY * 0.5) / Float(max(1,bounds.height))
+        gizmo?.layoutData = TransformGizmo(center: SIMD2(Float(p.x),Float(p.y)), operation: action,
+                                            enabled: e.axes, right: basis.right, up: basis.up, units: units)
+    }
+
     @objc private func modelDrag(_ g: UIPanGestureRecognizer) {
         guard let e = editor, e.action != nil else { return }
+        let d = g.translation(in: self)
         if g.state == .began {
+            let p = g.location(in: self)
+            let start = SIMD2<Float>(Float(p.x-d.x),Float(p.y-d.y))
+            handleDrag = gizmo?.layoutData?.hit(start)
+            if let handleDrag { e.constrainToHandle(handleDrag.axis) }
             initialDrag = e.value
             initialMovement = e.movement
         }
-        let d = g.translation(in: self)
+        if let handleDrag {
+            let delta = SIMD2<Float>(Float(d.x), Float(d.y))
+            e.update(initialDrag + handleDrag.change(delta))
+            return
+        }
         if e.action == .move && e.axes.count > 1 {
             let units = 2 * distance * tan(fovY * 0.5) / Float(max(1,bounds.height))
             let offset = basis.right * Float(d.x) - basis.up * Float(d.y)
