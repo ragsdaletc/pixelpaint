@@ -4,6 +4,7 @@ import Metal
 
 struct MeshModifier: Codable, Identifiable, Equatable {
     enum Kind: String, Codable, CaseIterable {
+        case mirror = "Mirror"
         case array = "Array"
     }
     var kind: Kind
@@ -15,16 +16,25 @@ struct MeshModifier: Codable, Identifiable, Equatable {
     var angle: Float = 360
     var radial = false
     var weld = true
-    var clip = false
+    var clip = true
+    var threshold: Float = 0.0001
+    var flipSide = false
     var segments = 1
     var exportLevel = 2
     var profile: Float = 0.42
+
+    init(kind: Kind) {
+        self.kind = kind
+        if kind == .mirror { distance = 0 }
+    }
 
     func generate(_ input: MeshData, exporting: Bool) throws -> MeshData {
         guard let item = input.objects.first, (0...2).contains(axis), distance.isFinite,
               angle.isFinite, profile.isFinite else { throw ModelingError.invalid("Invalid modifier parameters.") }
         let direction = item.rotation.act(TransformGizmo.axes[axis])
         switch kind {
+        case .mirror:
+            return try input.mirrored(axis: direction, settings: self)
         case .array:
             guard (1...128).contains(count) else { throw ModelingError.invalid("Invalid array count.") }
             try input.checkGrowth(count)

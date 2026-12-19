@@ -90,6 +90,12 @@ private struct ModifierSettings: View {
                 Text("Z").tag(2)
             }.pickerStyle(.segmented)
             switch item.kind {
+            case .mirror:
+                ModifierNumber(title:"Plane offset",value:field(\.distance),range:-1000...1000)
+                Toggle("Clip at plane",isOn:field(\.clip))
+                if item.clip { Toggle("Keep negative side",isOn:field(\.flipSide)) }
+                Toggle("Weld center",isOn:field(\.weld))
+                if item.weld { ModifierNumber(title:"Tolerance",value:field(\.threshold),range:0...1) }
             case .array:
                 Stepper("Count  \(item.count)",value:field(\.count),in:2...128)
                 ModifierNumber(title:"Spacing",value:field(\.distance),range:-1000...1000)
