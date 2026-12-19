@@ -15,6 +15,9 @@ final class UVEditor: ObservableObject {
     @Published var transformTool = UVTransform.select
     @Published var margin = 2
     @Published var equalDensity = true
+    @Published var inspection = UVInspection.layout {
+        didSet { model.objectWillChange.send() }
+    }
     @Published var fit = 0
     @Published var uv: [UVPoint]
     private(set) var affected = Set<Int>()

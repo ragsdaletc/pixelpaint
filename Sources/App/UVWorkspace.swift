@@ -54,6 +54,17 @@ struct UVWorkspace: View {
                         Button("Precision") { precision = true }.disabled(edit.affected.isEmpty)
                             .popover(isPresented:$precision) { UVPrecision(edit:edit) }
                     }
+                    Menu(edit.inspection.rawValue) {
+                        Picker("Display",selection:$edit.inspection) {
+                            ForEach(UVInspection.allCases,id: \.self) { Text($0.rawValue).tag($0) }
+                        }
+                        if edit.inspection == .overlap {
+                            Button("Select overlaps") {
+                                edit.mode = .face
+                                edit.select(Set(edit.chart.overlaps(edit.uv).map { edit.chart.topo.faceID[$0] }))
+                            }
+                        }
+                    }
                     Button("Fit") { edit.fit += 1 }
                     Button("All") { edit.select(Set(edit.chart.corners.map(edit.key)).subtracting([-1])) }
                     Button("Clear") { edit.select([]) }
@@ -209,6 +220,26 @@ final class UVSheetView: UIView {
         let sheet = CGRect(origin:origin,size:CGSize(width:size,height:size))
         UIColor(white:0.18,alpha:1).setFill()
         UIRectFill(sheet)
+        switch edit.inspection {
+        case .checker:
+            let cell = size/16
+            UIColor(white:0.57,alpha:1).setFill()
+            for y in 0..<16 {
+                for x in 0..<16 where (x+y)%2 == 0 {
+                    UIRectFill(CGRect(x:origin.x+CGFloat(x)*cell,y:origin.y+CGFloat(y)*cell,width:cell,height:cell))
+                }
+            }
+        case .stretch:
+            for t in edit.chart.triangles {
+                let value = CGFloat(edit.chart.distortion(t,edit.uv))
+                UIColor(hue:(1-value)*0.55,saturation:0.85,brightness:0.9,alpha:0.9).setFill()
+                triangle(t).fill()
+            }
+        case .overlap:
+            UIColor.systemRed.withAlphaComponent(0.85).setFill()
+            for t in edit.chart.overlaps(edit.uv) { triangle(t).fill() }
+        case .layout: break
+        }
         UIColor.gray.setStroke()
         UIBezierPath(rect:sheet).stroke()
         if edit.mode == .face || edit.mode == .island {
