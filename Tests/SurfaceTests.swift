@@ -53,3 +53,25 @@ final class SurfaceTests: XCTestCase {
         XCTAssertThrowsError(try t.extrude(m,mode: .edge,selected: [0],distance: 1,axis: 0,individual: false,slot: 1))
     }
 }
+
+extension SurfaceTests {
+    func testInsetQuadWidthAndCollapse() throws {
+        let m = PaintDocument().mesh
+        let t = EditTopology(m)
+        let r = try t.inset(m,selected:[0],width:0.1,individual:false,slot:1)
+        XCTAssertEqual(r.mesh.quads.count,10)
+        XCTAssertEqual(r.mesh.vertices[0].position.x,-0.4,accuracy:0.0001)
+        XCTAssertEqual(r.mesh.vertices[0].uv,m.vertices[0].uv)
+        XCTAssertThrowsError(try t.inset(m,selected:[0],width:0.6,individual:false,slot:1))
+    }
+
+    func testRegionInsetHasNoInternalWall() throws {
+        let m = PaintDocument().mesh
+        let t = EditTopology(m)
+        for separate in [false,true] {
+            let r = try t.inset(m,selected:[0,2],width:0.1,individual:separate,slot:1)
+            XCTAssertEqual(r.mesh.quads.count, separate ? 14 : 12)
+            XCTAssertTrue(r.mesh.validScene())
+        }
+    }
+}
