@@ -6,6 +6,8 @@ enum UVSelection: String, CaseIterable {
 }
 
 final class UVEditor: ObservableObject {
+    var projectionView = matrix_identity_float4x4
+    var projectionAspect: Float = 1
     let doc: PaintDocument
     let model: ModelEdit
     @Published var chart: UVChart

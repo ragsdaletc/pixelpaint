@@ -448,6 +448,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         if let editor {
             dial.refresh(basis)
             editor.cameraAxis = -basis.forward
+            editor.uvEditor?.projectionView = viewProjection()
+            editor.uvEditor?.projectionAspect = Float(bounds.width/max(1,bounds.height))
             refreshGizmo(editor)
         }
         guard let pass = currentRenderPassDescriptor,

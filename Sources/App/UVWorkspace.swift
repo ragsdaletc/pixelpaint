@@ -105,6 +105,13 @@ struct UVWorkspace: View {
                 }.buttonStyle(.borderedProminent)
             }.padding().frame(width:290)
         }
+        Menu("Project") {
+            Section(edit.mode == .face && !edit.selected.isEmpty ? "Selected faces" : "Active material") {
+                ForEach(UVProjection.allCases,id: \.self) { method in
+                    Button(method.rawValue) { edit.project(method) }
+                }
+            }
+        }
         Text(doc.activeMaterialObject.name).foregroundStyle(.secondary)
     }
 }
