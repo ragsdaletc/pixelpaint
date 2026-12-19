@@ -1,7 +1,7 @@
 import Foundation
 import simd
 
-struct CurveSurface {
+struct CurveSurface: Codable, Equatable {
     typealias P = SIMD2<Float>
     typealias V = SIMD3<Float>
     var path: CurvePath
@@ -108,7 +108,7 @@ struct CurveSurface {
         out.materialNames = [name]
         out.submeshes = [Submesh(indexStart:0,indexCount:out.indices.count,materialIndex:0)]
         out.ensureScene(name)
-        out.objects[0].curveSource = path
+        out.objects[0].curveRecipe = self
         out.computeTangents()
         return out
     }

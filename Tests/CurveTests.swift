@@ -65,3 +65,21 @@ extension CurveTests {
         XCTAssertEqual(try JSONDecoder().decode(MeshModifier.self,from:data),modifier)
     }
 }
+
+extension CurveTests {
+    func testCustomSection() throws {
+        let box = CurvePath(points:[[-1,-1],[-1,1],[1,1],[1,-1]],smooth:false,closed:true)
+        let recipe = CurveSurface(path:line,profile:box)
+        let mesh = try recipe.mesh()
+        XCTAssertEqual(mesh.quads.count,8)
+        XCTAssertTrue(mesh.validQuads())
+        XCTAssertEqual(mesh.objects[0].curveRecipe,recipe)
+        let encoded = try JSONEncoder().encode(mesh.objects)
+        XCTAssertEqual(try JSONDecoder().decode([SceneItem].self,from:encoded)[0].curveRecipe,recipe)
+        for i in stride(from:0,to:mesh.indices.count,by:3) {
+            let v = mesh.indices[i..<i+3].map { mesh.vertices[Int($0)] }
+            let n = simd_cross(v[1].position-v[0].position,v[2].position-v[0].position)
+            XCTAssertGreaterThan(simd_dot(n,v[0].normal),0)
+        }
+    }
+}

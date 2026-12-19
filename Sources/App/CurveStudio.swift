@@ -12,6 +12,7 @@ struct CurveStudio: View {
     @State private var message = ""
     @State private var yaw: Double = 25
     @State private var history: [CurveSurface] = []
+    @State private var profileSheet = false
     @State private var start: CurveSurface?
     private var drawing: Binding<CurvePath> { $draft.path }
 
@@ -61,6 +62,22 @@ struct CurveStudio: View {
                     Spacer()
                     Toggle("Snap",isOn:$snap).fixedSize()
                 }.frame(minHeight:44)
+                if !draft.lathe {
+                    HStack {
+                        Text("Bevel profile")
+                        Spacer()
+                        Button("Round") { history.append(draft); draft.profile = nil }
+                            .disabled(draft.profile == nil)
+                        Button(draft.profile == nil ? "Draw profile" : "Edit profile") { profileSheet = true }
+                            .sheet(isPresented:$profileSheet) {
+                                ArrayPathEditor(path:draft.profile ?? CurvePath(smooth:false,closed:true),
+                                                sources:sources,isProfile:true) { path in
+                                    history.append(draft)
+                                    draft.profile = path
+                                }
+                            }
+                    }
+                }
                 settings
             }.padding().navigationTitle("Draw curve").navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -96,8 +113,8 @@ struct CurveStudio: View {
                 selected = nil
             }
             ForEach(sources) { object in
-                if let path = object.curveSource {
-                    Button(object.name) { history.append(draft); draft.path = path; selected = nil }
+                if let recipe = object.curveRecipe {
+                    Button(object.name) { history.append(draft); draft = recipe; selected = nil }
                 }
             }
         }
@@ -107,10 +124,10 @@ struct CurveStudio: View {
         HStack {
             Toggle("Smooth",isOn:drawing.smooth)
             Toggle("Closed",isOn:drawing.closed)
-            Toggle("Caps",isOn:$draft.caps).disabled(draft.path.closed || (draft.lathe && draft.degrees != 360))
+            Toggle("Caps",isOn:$draft.caps).disabled(draft.path.closed || (draft.lathe ? draft.degrees != 360 : draft.profile != nil))
         }
         HStack {
-            Stepper("Sides  \(draft.sides)",value:$draft.sides,in:3...96)
+            Stepper("Sides  \(draft.sides)",value:$draft.sides,in:3...96).disabled(!draft.lathe && draft.profile != nil)
             Stepper("Steps  \(drawing.wrappedValue.steps)",value:drawing.steps,in:1...16).disabled(!drawing.wrappedValue.smooth)
         }
         HStack {
@@ -210,6 +227,7 @@ private struct CurvePreview: View {
 struct ArrayPathEditor: View {
     @State var path: CurvePath
     let sources: [SceneItem]
+    var isProfile = false
     var save: (CurvePath) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var snap = false
@@ -218,15 +236,17 @@ struct ArrayPathEditor: View {
     var body: some View {
         NavigationStack {
             VStack {
+                if !isProfile {
                 Picker("Plane",selection:$path.plane) {
                     Text("XY").tag(0)
                     Text("XZ").tag(1)
                     Text("YZ").tag(2)
                 }.pickerStyle(.segmented)
+                }
                 CurvePad(path:$path,selected:$selected,snap:snap,axis:false) {
                     undo.append(path)
                 } end: {}
-                Text("The first point anchors the array at the object origin.").font(.caption)
+                Text(isProfile ? "Draw a closed section around the center. Custom profiles have open ends." : "The first point anchors the array at the object origin.").font(.caption)
                 HStack {
                     Button("Undo") { if let last = undo.popLast() { path = last; selected = nil } }.disabled(undo.isEmpty)
                     Button("Delete") {
@@ -241,17 +261,17 @@ struct ArrayPathEditor: View {
                     Menu("Load curve") {
                         ForEach(sources) { item in
                             if let source = item.curveSource {
-                                Button(item.name) { undo.append(path); path = source; selected = nil }
+                                Button(item.name) { undo.append(path); path = source; if isProfile { path.closed = true }; selected = nil }
                             }
                         }
                     }.disabled(!sources.contains { $0.curveSource != nil })
                 }.frame(minHeight:44)
                 HStack {
                     Toggle("Smooth",isOn:$path.smooth)
-                    Toggle("Closed",isOn:$path.closed)
+                    if !isProfile { Toggle("Closed",isOn:$path.closed) }
                     Toggle("Snap",isOn:$snap)
                 }
-            }.padding().navigationTitle("Array path").navigationBarTitleDisplayMode(.inline)
+            }.padding().navigationTitle(isProfile ? "Bevel profile" : "Array path").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement:.confirmationAction) {
