@@ -37,6 +37,7 @@ struct ModelWorkspace: View {
                 Picker("Selection", selection: Binding(get: { edit.mode }, set: { mode in
                     edit.releaseIdle()
                     edit.select(nil)
+                    edit.knife = false
                     edit.mode = mode
                 })) {
                     ForEach(MeshMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -88,7 +89,7 @@ struct ModelWorkspace: View {
                 }
                 Spacer()
 
-                Text(edit.action != nil ? (edit.surfaceTool?.immediate == true ? "Preview" : "Pencil drag to adjust") : edit.selection.isEmpty ? "Tap to select" : "\(edit.selection.count) selected")
+                Text(edit.knife ? "Drag Pencil across faces · midpoint snap" : edit.action != nil ? (edit.surfaceTool?.immediate == true ? "Preview" : "Pencil drag to adjust") : edit.selection.isEmpty ? "Tap to select" : "\(edit.selection.count) selected")
                     .font(.callout)
                 Button("Clear") { edit.releaseIdle(); edit.select(nil) }.disabled(edit.selection.isEmpty)
             }.padding().disabled(edit.busy)
@@ -141,6 +142,7 @@ struct ModelWorkspace: View {
                         Button(shape.rawValue) {
                             edit.releaseIdle()
                             edit.armed = false
+                            edit.knife = false
                             edit.regionTool = shape
                         }
                     }
@@ -177,6 +179,11 @@ struct ModelWorkspace: View {
                 tool("Subdivide", "square.grid.2x2", edge || face) {
                     edit.performMesh { try edit.subdivide() }
                 }
+                tool("Knife", "pencil.tip", edit.mode == .face, active: edit.knife) {
+                    edit.armed = false
+                    edit.regionTool = .tap
+                    edit.knife.toggle()
+                }
                 surface(.slide, "arrow.left.and.right", count == 1 && (edge || edit.mode == .vertex))
                 surface(.cut, "scissors", edge && count == 1)
                 surface(.dissolve, "eraser", edge)
@@ -202,7 +209,7 @@ struct ModelWorkspace: View {
     private func tool(_ title: String, _ icon: String, _ enabled: Bool, active: Bool = false,
                       run: @escaping () -> Void) -> some View {
         let available = enabled && !edit.busy
-        return Button { edit.releaseIdle(); run() } label: {
+        return Button { edit.releaseIdle(); if title != "Knife" { edit.knife = false }; run() } label: {
             VStack(spacing: 4) {
                 Image(systemName: icon).font(.title3)
                 Text(title).font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)

@@ -299,6 +299,7 @@ final class ModelEdit: ObservableObject {
     @Published var action: MeshAction?
     @Published private(set) var axes: Set<Int> = [0,1,2]
     private(set) var pivot = SIMD3<Float>.zero
+    @Published var knife = false
     @Published var regionTool = RegionTool.tap
     @Published var selectionOp = SelectionOp.replace
     @Published var brushRadius: CGFloat = 32

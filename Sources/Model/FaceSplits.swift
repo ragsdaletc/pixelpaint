@@ -11,7 +11,7 @@ extension MeshBuilder {
 
 extension EditTopology {
     // Fractions always follow the canonical edge order. Each side interpolates its own UVs.
-    func splitFaces(_ mesh: MeshData, faces: Set<Int>, fractions: [Int:Float]) throws -> MeshResult {
+    func splitFaces(_ mesh: MeshData, faces: Set<Int>, fractions: [Int:Float], knifeFaces: Set<Int> = []) throws -> MeshResult {
         var builder = MeshBuilder(mesh,slot: 0)
         for sub in mesh.submeshes {
             guard let obj = mesh.owner(sub) else { continue }
@@ -35,7 +35,16 @@ extension EditTopology {
                     mids.append(id)
                     polygon.append(id)
                 }
-                if faces.contains(f) && mids.count == path.count {
+                if knifeFaces.contains(f), mids.count == 2,
+                   let a = polygon.firstIndex(of: mids[0]), let b = polygon.firstIndex(of: mids[1]) {
+                    let left = Array(polygon[a...b])
+                    let right = Array(polygon[b...]) + Array(polygon[...a])
+                    for piece in [left,right] {
+                        if piece.count == 4 {
+                            builder.insertions[obj,default: []].append(MeshPatch(ids:piece,slot:slot))
+                        } else { try builder.triangulate(piece,owner:obj,slot:slot) }
+                    }
+                } else if faces.contains(f) && mids.count == path.count {
                     if path.count == 4 {
                         var center = SIMD3<Float>.zero, uv = SIMD2<Float>.zero
                         for id in corners {

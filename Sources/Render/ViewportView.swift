@@ -65,6 +65,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private let dial = NavigationDial()
     private var draggingDial = false
     private var pickOrtho = false
+    private var knifeStart: CGPoint?
     private var region: RegionStroke?
     private let outline = CAShapeLayer()
     private var handleDrag: TransformGizmo.Drag?
@@ -900,6 +901,24 @@ extension ViewportView {
             if g.state == .began || g.state == .changed { handleOrbit(g) }
             return
         }
+        if e.knife && e.mode == .face && e.action == nil {
+            let point = g.location(in: self)
+            if g.state == .began {
+                let d = g.translation(in: self)
+                knifeStart = CGPoint(x: point.x-d.x, y: point.y-d.y)
+            }
+            guard let start = knifeStart else { return }
+            let line = UIBezierPath()
+            line.move(to: start)
+            line.addLine(to: point)
+            outline.path = line.cgPath
+            if g.state == .ended { cutStroke(start,point,e) }
+            if g.state == .ended || g.state == .cancelled || g.state == .failed {
+                outline.path = nil
+                knifeStart = nil
+            }
+            return
+        }
         if e.regionTool != .tap && e.action == nil {
             let point = g.location(in: self)
             if g.state == .began {
@@ -1114,5 +1133,53 @@ extension ViewportView {
         if mode == .face { draw(.triangle, buf, positions.count, SIMD4(1,0.55,0.06,0.65)) }
         if mode == .edge { draw(.line, buf, positions.count, gold) }
         draw(.point, buf, positions.count, gold)
+    }
+}
+
+extension ViewportView {
+    private func cutStroke(_ start: CGPoint, _ end: CGPoint, _ e: ModelEdit) {
+        let vp = viewProjection(), topo = e.topology
+        let mesh = doc.mesh
+        let dx = end.x-start.x, dy = end.y-start.y
+        var cuts = [Int:Float](), seen = Set<Int>(), faces = Set<Int>()
+        e.visibleTriangles { t, _, _ in
+            let f = topo.faceID[t]
+            guard f == t, e.selection.isEmpty || e.selection.contains(f) else { return }
+            let path = topo.boundary(f)
+            for i in path {
+                let edge = topo.sides[i]
+                guard seen.insert(edge).inserted else { continue }
+                let pair = topo.edges[edge]
+                let p = mesh.vertices[pair.x].position, q = mesh.vertices[pair.y].position
+                guard let a = screenPoint(p,vp), let b = screenPoint(q,vp) else { continue }
+                let x = b.x-a.x, y = b.y-a.y
+                let det = dx*y - dy*x
+                guard abs(det) > 0.001 else { continue }
+                let s = ((a.x-start.x)*y - (a.y-start.y)*x)/det
+                let u = ((a.x-start.x)*dy - (a.y-start.y)*dx)/det
+                guard s >= 0, s <= 1, u > 0.001, u < 0.999 else { continue }
+                let w0 = (vp * SIMD4<Float>(p,1)).w
+                let w1 = (vp * SIMD4<Float>(q,1)).w
+                let fraction = Float(u)*w0 / (Float(1-u)*w1 + Float(u)*w0)
+                cuts[edge] = abs(fraction-0.5)*Float(hypot(x,y)) < 7 ? 0.5 : fraction
+            }
+            let crossing = path.map { topo.sides[$0] }.filter { cuts[$0] != nil }
+            guard crossing.count == 2 else { return }
+            if !e.through {
+                let locations = crossing.map { edge -> SIMD3<Float> in
+                    let v = topo.edges[edge], a = mesh.vertices[v.x].position
+                    return a + (mesh.vertices[v.y].position-a)*(cuts[edge] ?? 0)
+                }
+                let mid = (locations[0]+locations[1])/2
+                guard let p = screenPoint(mid,vp), let hit = pick(at:p),
+                      simd_dot(mid-hit.position,basis.forward) < distance*0.003 else { return }
+            }
+            faces.insert(f)
+        }
+        guard !faces.isEmpty else { doc.errorMessage = "Cross two edges of the same face. Clear selection to cut any visible face."; return }
+        let used = Set(faces.flatMap { topo.boundary($0).map { topo.sides[$0] } })
+        e.performMesh {
+            try topo.splitFaces(mesh, faces: [], fractions: cuts.filter { used.contains($0.key) }, knifeFaces: faces)
+        }
     }
 }
