@@ -1,0 +1,136 @@
+import Foundation
+import simd
+import Metal
+
+struct MeshModifier: Codable, Identifiable, Equatable {
+    enum Kind: String, Codable, CaseIterable {
+        case array = "Array"
+    }
+    var kind: Kind
+    var id = UUID()
+    var enabled = true
+    var axis = 0
+    var distance: Float = 1.25
+    var count = 2
+    var angle: Float = 360
+    var radial = false
+    var weld = true
+    var clip = false
+    var segments = 1
+    var exportLevel = 2
+    var profile: Float = 0.42
+
+    func generate(_ input: MeshData, exporting: Bool) throws -> MeshData {
+        guard let item = input.objects.first, (0...2).contains(axis), distance.isFinite,
+              angle.isFinite, profile.isFinite else { throw ModelingError.invalid("Invalid modifier parameters.") }
+        let direction = item.rotation.act(TransformGizmo.axes[axis])
+        switch kind {
+        case .array:
+            guard (1...128).contains(count) else { throw ModelingError.invalid("Invalid array count.") }
+            try input.checkGrowth(count)
+            var result = input
+            for n in 1..<count {
+                result.appendItem(item, from: input, offset: direction * (Float(n)*distance))
+            }
+            result.collapseCopies()
+            return result
+        }
+    }
+}
+
+extension MeshData {
+    var hasModifiers: Bool { objects.contains { $0.modifiers?.contains(where: { $0.enabled }) == true } }
+
+    func checkGrowth(_ factor: Int) throws {
+        guard indices.count <= 1_500_000/factor, vertices.count <= 1_000_000/factor else {
+            throw ModelingError.invalid("Modifier exceeds the preview budget. Reduce count, segments or levels.")
+        }
+    }
+
+    mutating func collapseCopies() {
+        var item = objects[0]
+        item.vertices = vertices.indices
+        item.indices = indices.indices
+        objects = [item]
+    }
+
+    // Each evaluation starts from the saved cage. Applying a prefix bakes only that
+    // object's prefix and keeps every later modifier attached to the new cage.
+    func evaluated(exporting: Bool = false, applying: (index: Int, through: Int)? = nil) throws -> MeshData {
+        guard applying != nil || hasModifiers else { return self }
+        var out = MeshData()
+        out.materialNames = materialNames
+        out.hasUVs = hasUVs
+        out.imported = imported
+        for (i,item) in objects.enumerated() {
+            let stack = item.modifiers ?? []
+            if stack.isEmpty || item.group || (applying != nil && applying?.index != i) {
+                out.appendItem(item,from:self)
+                continue
+            }
+            var part = MeshData()
+            part.materialNames = materialNames
+            part.hasUVs = hasUVs
+            part.appendItem(item,from:self)
+            part.objects[0].parent = nil
+            part.objects[0].modifiers = nil
+            let limit = applying.map { $0.through+1 } ?? stack.count
+            for modifier in stack.prefix(limit) where modifier.enabled {
+                part = try modifier.generate(part, exporting: exporting)
+                try part.checkGrowth(1)
+                guard part.validScene(), part.validQuads() else { throw ModelingError.invalid("Modifier generated an invalid mesh.") }
+            }
+            var generated = part.objects[0]
+            generated.parent = item.parent
+            if limit < stack.count { generated.modifiers = Array(stack.dropFirst(limit)) }
+            out.appendItem(generated,from:part)
+            if out.indices.count > indices.count + 1_500_000 { throw ModelingError.invalid("Reduce the total modifier count.") }
+        }
+        out.computeTangents()
+        return out
+    }
+}
+
+final class GeneratedMesh {
+    let mesh: MeshData
+    let vertices: MTLBuffer
+    let indices: MTLBuffer
+    lazy var topology = EditTopology(mesh)
+    lazy var wires: MTLBuffer? = {
+        let ids = topology.wireIndices
+        guard !ids.isEmpty else { return nil }
+        return GPU.shared.device.makeBuffer(bytes: ids, length: ids.count*4, options: .storageModeShared)
+    }()
+    init(_ mesh: MeshData) throws {
+        let gpu = GPU.shared.device
+        guard let vb = gpu.makeBuffer(bytes: mesh.vertices, length: mesh.vertices.count * MemoryLayout<Vertex>.stride,options: .storageModeShared),
+              let ib = gpu.makeBuffer(bytes: mesh.indices, length: mesh.indices.count*4,options: .storageModeShared)
+        else { throw ModelingError.invalid("Not enough GPU memory for modifiers.") }
+        self.mesh = mesh
+        vertices = vb
+        indices = ib
+    }
+}
+
+extension ModelEdit {
+    func changeModifiers(_ index: Int, apply: Int? = nil, update: (inout [MeshModifier]) -> Void) {
+        guard !busy, doc.mesh.objects.indices.contains(index), !doc.mesh.objects[index].group else { return }
+        releaseIdle()
+        var mesh = doc.mesh
+        var stack = mesh.objects[index].modifiers ?? []
+        update(&stack)
+        mesh.objects[index].modifiers = stack.isEmpty ? nil : stack
+        do {
+            if let apply {
+                guard stack.indices.contains(apply) else { return }
+                mesh = try mesh.evaluated(applying: (index,apply))
+            }
+            _ = try mesh.evaluated()
+            doc.changeScene { $0.mesh = mesh }
+            if apply != nil { topology = EditTopology(mesh) }
+            mode = .object
+            selection = [index]
+        } catch ModelingError.invalid(let reason) { doc.errorMessage = reason }
+        catch { doc.errorMessage = "Unable to evaluate modifiers." }
+    }
+}

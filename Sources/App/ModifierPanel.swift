@@ -1,0 +1,117 @@
+import SwiftUI
+
+struct ModifierPanel: View {
+    @ObservedObject var edit: ModelEdit
+    @ObservedObject var doc: PaintDocument
+    let index: Int
+    @State private var expanded: UUID?
+    private var stack: [MeshModifier] { doc.mesh.objects[index].modifiers ?? [] }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Text(doc.mesh.objects[index].name).lineLimit(1).font(.headline)
+            Menu("Add modifier", systemImage: "plus") {
+                ForEach(MeshModifier.Kind.allCases, id: \.self) { kind in
+                    Button(kind.rawValue) {
+                        let item = MeshModifier(kind: kind)
+                        edit.changeModifiers(index) { $0.append(item) }
+                        expanded = item.id
+                    }
+                }
+            }.frame(minHeight: 44)
+            ScrollView {
+                VStack(spacing: 8) {
+                    ForEach(stack) { item in
+                        card(item)
+                    }
+                }
+            }
+            Text("Edit the base mesh in component modes. Object and Paint show the stack. Copies share UVs.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private func card(_ item: MeshModifier) -> some View {
+        if let i = stack.firstIndex(where: { $0.id == item.id }) {
+            VStack {
+                HStack {
+                    Button {
+                        expanded = expanded == item.id ? nil : item.id
+                    } label: {
+                        Label(item.kind.rawValue, systemImage: expanded == item.id ? "chevron.down" : "chevron.right")
+                    }
+                    Spacer()
+                    Button { edit.changeModifiers(index) { $0[i].enabled.toggle() } } label: {
+                        Image(systemName: item.enabled ? "eye" : "eye.slash").frame(width: 40,height: 44)
+                    }.accessibilityLabel(item.enabled ? "Disable" : "Enable")
+                    Menu {
+                        Button("Move up") { edit.changeModifiers(index) { $0.swapAt(i,i-1) } }.disabled(i == 0)
+                        Button("Move down") { edit.changeModifiers(index) { $0.swapAt(i,i+1) } }.disabled(i+1 == stack.count)
+                        Button("Duplicate") {
+                            var copy = item
+                            copy.id = UUID()
+                            edit.changeModifiers(index) { $0.insert(copy,at:i+1) }
+                        }
+                        Button(i == 0 ? "Apply" : "Apply through here") {
+                            edit.changeModifiers(index,apply:i) { _ in }
+                        }.disabled(!item.enabled)
+                        Button("Remove",role:.destructive) { edit.changeModifiers(index) { $0.remove(at:i) } }
+                    } label: { Image(systemName:"ellipsis").frame(width:40,height:44) }
+                }
+                if expanded == item.id {
+                    ModifierSettings(item: item) { changed in
+                        edit.changeModifiers(index) { list in
+                            if let k = list.firstIndex(where: { $0.id == changed.id }) { list[k] = changed }
+                        }
+                    }
+                }
+            }.padding(8).background(.thinMaterial,in:RoundedRectangle(cornerRadius:10))
+        }
+    }
+}
+
+private struct ModifierSettings: View {
+    let item: MeshModifier
+    let commit: (MeshModifier) -> Void
+
+    private func field<T>(_ key: WritableKeyPath<MeshModifier,T>) -> Binding<T> {
+        Binding(get: { item[keyPath:key] }, set: { value in
+            var changed = item
+            changed[keyPath:key] = value
+            commit(changed)
+        })
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Picker("Axis",selection:field(\.axis)) {
+                Text("X").tag(0)
+                Text("Y").tag(1)
+                Text("Z").tag(2)
+            }.pickerStyle(.segmented)
+            switch item.kind {
+            case .array:
+                Stepper("Count  \(item.count)",value:field(\.count),in:2...128)
+                ModifierNumber(title:"Spacing",value:field(\.distance),range:-1000...1000)
+            }
+        }
+    }
+}
+
+private struct ModifierNumber: View {
+    let title: String
+    @Binding var value: Float
+    let range: ClosedRange<Float>
+    @State private var draft: Float?
+    var body: some View {
+        HStack {
+            Text(title)
+            Spacer()
+            NumberField(value: Binding(get: { draft ?? value },set: { draft = $0 }),
+                        range: nil,clamp:false) {
+                if let n = draft { value = min(range.upperBound,max(range.lowerBound,n)) }
+                draft = nil
+            }.frame(width: 106)
+        }
+    }
+}

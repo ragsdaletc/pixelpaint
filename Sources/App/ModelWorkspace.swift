@@ -19,7 +19,6 @@ struct ModelWorkspace: View {
     @State private var entry = KeypadEntry(value: 0, integer: false)
     @State private var showDisplay = false
     @State private var originPanel = false
-    @State private var creating = false
     @State private var keypad = false
 
     init(doc: PaintDocument, ribbon: ToolbarView) {
@@ -47,15 +46,10 @@ struct ModelWorkspace: View {
                     Image(systemName: "eye").frame(width: 44, height: 44).contentShape(Rectangle())
                 }.accessibilityLabel("Viewport display")
                     .popover(isPresented: $showDisplay) { displayOptions }
-                headerButton("Add", "plus") { creating = true }
-                    .popover(isPresented: $creating) { PrimitivePanel(edit: edit) }
-                headerButton("Objects", "square.stack.3d.up") { edit.expandedObjects.toggle() }
-                headerButton("Undo", "arrow.uturn.backward") { doc.performUndo(); edit.rebuildScene() }
-                    .disabled(!doc.canUndo)
-                headerButton("Redo", "arrow.uturn.forward") { doc.performRedo(); edit.rebuildScene() }
-                    .disabled(!doc.canRedo)
                     }
                 }.scrollBounceBehavior(.basedOnSize)
+                headerButton("Objects", "square.stack.3d.up") { edit.expandedObjects.toggle() }
+                    .padding(.trailing,8)
             }.disabled(edit.busy)
             Divider()
             GeometryReader { geo in
@@ -162,53 +156,57 @@ struct ModelWorkspace: View {
                     edit.regionTool = .tap
                     edit.armed.toggle()
                 }
-                tool("Origin", "scope", edit.mode == .object && count == 1 && edit.selection.allSatisfy { !doc.mesh.objects[$0].group }) {
-                    originPanel = true
-                }.popover(isPresented: $originPanel) { OriginPanel(edit: edit) }
-                Menu {
-                    ForEach(NormalEdit.allCases, id: \.self) { op in
-                        Button(op.rawValue) {
-                            edit.performMesh { try edit.shade(op) }
-                        }.disabled((op == .sharp || op == .soften) != edge)
+                if edit.mode != .vertex {
+                    Menu {
+                        ForEach(NormalEdit.allCases.filter { ($0 == .sharp || $0 == .soften) == (edit.mode == .edge) }, id: \.self) { op in
+                            Button(op.rawValue) { edit.performMesh { try edit.shade(op) } }
+                        }
+                    } label: {
+                        VStack {
+                            Image(systemName: "circle.lefthalf.filled")
+                            Text("Normals").font(.caption)
+                        }.frame(width: 72, height: 46)
+                    }.disabled(edit.busy || count == 0)
+                }
+                if edit.mode == .edge || edit.mode == .face {
+                    surface(.extrude, "cube", face || edge)
+                    tool("Subdivide", "square.grid.2x2", edge || face) {
+                        edit.performMesh { try edit.subdivide() }
                     }
-                } label: {
-                    VStack {
-                        Image(systemName: "circle.lefthalf.filled")
-                        Text("Normals").font(.caption)
-                    }.frame(width: 72, height: 46)
-                }.disabled(edit.busy || count == 0 || edit.mode == .vertex)
-                tool("Join", "square.stack.3d.up", edit.mode == .object && count > 1) {
-                    edit.performMesh { try edit.joinObjects() }
                 }
-                tool("Separate", "square.on.square", face) {
-                    edit.performMesh { try edit.separateFaces() }
+                if edit.mode == .edge || edit.mode == .vertex {
+                    surface(.slide, "arrow.left.and.right", count == 1)
                 }
-                surface(.extrude, "cube", face || edge)
-                tool("Delete", "trash", edit.mode != .object && count > 0) {
-                    edit.performMesh { try edit.deleteComponents() }
+                switch edit.mode {
+                case .object:
+                    tool("Origin", "scope", count == 1 && edit.selection.allSatisfy { doc.mesh.objects.indices.contains($0) && !doc.mesh.objects[$0].group }) {
+                        originPanel = true
+                    }.popover(isPresented: $originPanel) { OriginPanel(edit: edit) }
+                    tool("Join", "square.stack.3d.up", count > 1) { edit.performMesh { try edit.joinObjects() } }
+                case .vertex:
+                    surface(.merge, "arrow.triangle.merge", count > 1)
+                case .edge:
+                    surface(.bevel, "square.dashed", edge)
+                    tool("Loop", "oval", count == 1) { expandEdges(false) }
+                    tool("Ring", "circle.circle", count == 1) { expandEdges(true) }
+                    surface(.cut, "scissors", count == 1)
+                    surface(.dissolve, "eraser", edge)
+                    surface(.bridge, "rectangle.split.3x1", count > 1)
+                    tool("Fill", "square.fill", count >= 3) { edit.performMesh { try edit.fillLoop() } }
+                case .face:
+                    surface(.inset, "square.inset.filled", face)
+                    tool("Knife", "pencil.tip", true, active: edit.knife) {
+                        edit.armed = false
+                        edit.regionTool = .tap
+                        edit.knife.toggle()
+                    }
+                    tool("Separate", "square.on.square", face) { edit.performMesh { try edit.separateFaces() } }
+                    tool("Triangulate", "triangle", edit.canSplit) { edit.changeFaces() }
+                    tool("Join quad", "square", edit.joinPair != nil) { edit.changeFaces() }
                 }
-                tool("Fill", "square.fill", edge && count >= 3) {
-                    edit.performMesh { try edit.fillLoop() }
+                if edit.mode != .object {
+                    tool("Delete", "trash", count > 0) { edit.performMesh { try edit.deleteComponents() } }
                 }
-                surface(.merge, "arrow.triangle.merge", edit.mode == .vertex && count > 1)
-                surface(.bevel, "square.dashed", edge)
-                tool("Loop", "oval", edge && count == 1) { expandEdges(false) }
-                tool("Ring", "circle.circle", edge && count == 1) { expandEdges(true) }
-                tool("Subdivide", "square.grid.2x2", edge || face) {
-                    edit.performMesh { try edit.subdivide() }
-                }
-                tool("Knife", "pencil.tip", edit.mode == .face, active: edit.knife) {
-                    edit.armed = false
-                    edit.regionTool = .tap
-                    edit.knife.toggle()
-                }
-                surface(.slide, "arrow.left.and.right", count == 1 && (edge || edit.mode == .vertex))
-                surface(.cut, "scissors", edge && count == 1)
-                surface(.dissolve, "eraser", edge)
-                surface(.bridge, "rectangle.split.3x1", edge && count > 1)
-                surface(.inset, "square.inset.filled", face)
-                tool("Triangulate", "triangle", edit.canSplit) { edit.changeFaces() }
-                tool("Join quad", "square", edit.joinPair != nil) { edit.changeFaces() }
             }.padding(5)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
         }

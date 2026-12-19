@@ -464,7 +464,7 @@ final class Painter {
         var seen = Set<Int>()
         var list: [Int] = []
         for t in triangles {
-            for i in TriangleFill.texels(ofTriangle: t, in: doc.mesh, width: pm.width, height: pm.height)
+            for i in TriangleFill.texels(ofTriangle: t, in: doc.paintMesh, width: pm.width, height: pm.height)
             where seen.insert(i).inserted { list.append(i) }
         }
         return paintList(material: m, list, width: pm.width)

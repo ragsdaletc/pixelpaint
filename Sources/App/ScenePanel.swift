@@ -3,6 +3,8 @@ import SwiftUI
 struct ScenePanel: View {
     @ObservedObject var edit: ModelEdit
     @ObservedObject var doc: PaintDocument
+    @State private var showingStack = false
+    @State private var creating = false
     @State private var collapsed: Set<UUID> = []
     @State private var rename: UUID?
     @State private var title = ""
@@ -34,6 +36,18 @@ struct ScenePanel: View {
                 Button("Close", systemImage: "xmark") { edit.expandedObjects = false }
                     .labelStyle(.iconOnly).frame(width: 36,height: 40)
             }
+            if edit.mode == .object, edit.selection.count == 1, let i = edit.selection.first,
+               items.indices.contains(i), !items[i].group {
+                Button(showingStack ? "Back to objects" : "Modifiers (\(items[i].modifiers?.count ?? 0))") {
+                    showingStack.toggle()
+                }.frame(minHeight: 44)
+                if showingStack { ModifierPanel(edit: edit, doc: doc, index: i).id(items[i].id) }
+            }
+            if !showingStack || edit.mode != .object || edit.selection.count != 1 ||
+                !edit.selection.contains(where: { items.indices.contains($0) && !items[$0].group }) {
+            Button("Add primitive", systemImage: "plus") { creating = true }
+                .frame(minHeight: 44)
+                .popover(isPresented: $creating) { PrimitivePanel(edit: edit) }
             if edit.mode == .object && !edit.selection.isEmpty {
                 Menu("Object transforms") {
                     Button("Apply transforms") { edit.performMesh { try edit.objectTransforms(reset: false) } }
@@ -52,6 +66,7 @@ struct ScenePanel: View {
             }
             Text("Visibility applies in Model. Duplicates share paint until you assign a new material.")
                 .font(.caption).foregroundStyle(.secondary)
+            }
         }
         .padding(12).frame(width: 320).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
         .alert("Rename", isPresented: Binding(get: { rename != nil }, set: { if !$0 { rename = nil } })) {

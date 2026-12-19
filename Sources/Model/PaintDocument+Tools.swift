@@ -346,6 +346,7 @@ extension PaintDocument {
     /// Replaces the model's UVs with packed box projection. Existing paint stays in the
     /// texture but will land in new places, so this clears undo.
     func generateBoxUVs() {
+        guard !mesh.objects.contains(where: { $0.modifiers?.isEmpty == false }) else { errorMessage = "Apply or remove modifiers before replacing UVs."; return }
         guard !materials.isEmpty else { return }
         let size = materials.map { max($0.width, $0.height) }.max() ?? 256
         let src = mesh
@@ -410,7 +411,7 @@ extension PaintDocument {
         let mi = activeMaterial
         let m = activeMaterialObject
         let pm = positionMap(for: mi)
-        let meshCopy = mesh
+        let meshCopy = paintMesh
         isLoading = true
         flash("Baking AO…")
         DispatchQueue.global(qos: .userInitiated).async {

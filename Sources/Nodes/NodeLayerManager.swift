@@ -810,7 +810,7 @@ final class NodeLayerManager {
         inputs.palette = Self.paletteColors(doc.activePalette?.colors ?? [])
         inputs.images = imageTextures(graph, gpu: gpu)
         if !inputs.images.isEmpty {
-            let box = doc.mesh.bounds()
+            let box = doc.paintMesh.bounds()
             let center = (box.min + box.max) / 2
             let extent = box.max - box.min
             let unit = max(0.000001, doc.positionMap(for: i).texelWorldSize)

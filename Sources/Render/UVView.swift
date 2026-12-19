@@ -51,7 +51,7 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
             for i in 1...steps {
                 let uv = (start + delta * (Float(i) / Float(steps))) / size
                 guard (0...1).contains(uv.x), (0...1).contains(uv.y) else { continue }
-                previousTriangle = TriangleFill.triangle(in: doc.mesh, material: mi, uv: uv,
+                previousTriangle = TriangleFill.triangle(in: doc.paintMesh, material: mi, uv: uv,
                                                          preferring: previousTriangle)
                 if let t = previousTriangle, filled.insert(t).inserted { batch.append(t) }
             }

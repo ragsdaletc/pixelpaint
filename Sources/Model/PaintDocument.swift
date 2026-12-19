@@ -215,6 +215,15 @@ final class PaintDocument: ObservableObject {
     private(set) lazy var painter = Painter(doc: self)
     private(set) var vertexBuffer: MTLBuffer?
     private(set) var indexBuffer: MTLBuffer?
+    private(set) var generated: GeneratedMesh?
+    var paintMesh: MeshData { generated?.mesh ?? mesh }
+    private func refreshModifiers() {
+        generated = nil
+        guard mesh.hasModifiers else { return }
+        do { generated = try GeneratedMesh(mesh.evaluated()) }
+        catch { errorMessage = "Cannot preview the modifier stack. Showing the base mesh. Check modifier settings." }
+    }
+
     private(set) var geometryRevision = 0
     private(set) var meshRevision = 0
     private(set) var frameRequest = 0
@@ -300,6 +309,7 @@ final class PaintDocument: ObservableObject {
         editingNodeLayer = nil
         nodeOpenSnapshot = nil
         refreshUndoState()
+        refreshModifiers()
         meshRevision += 1
         uvFitRequest += 1
         requestRedraw()
@@ -330,7 +340,7 @@ final class PaintDocument: ObservableObject {
     func positionMap(for index: Int) -> PositionMap {
         let m = materials[index]
         if let pm = m.positionMap { return pm }
-        let pm = PositionMap(mesh: mesh, materialIndex: index, width: m.width, height: m.height)
+        let pm = PositionMap(mesh: paintMesh, materialIndex: index, width: m.width, height: m.height)
         m.positionMap = pm
         return pm
     }
@@ -353,7 +363,7 @@ final class PaintDocument: ObservableObject {
         m.modelMapBaking = true
         let generation = m.modelMapGeneration
         let pm = positionMap(for: index)
-        let meshCopy = mesh
+        let meshCopy = paintMesh
         DispatchQueue.global(qos: .userInitiated).async {
             let data = ModelMapData.build(mesh: meshCopy, positionMap: pm)
             DispatchQueue.main.async {
@@ -382,6 +392,7 @@ final class PaintDocument: ObservableObject {
     func wireframe(for index: Int) -> (buffer: MTLBuffer?, count: Int) {
         let m = materials[index]
         if let w = m.wireframe { return w }
+        let mesh = paintMesh
         var seen = Set<UInt64>()
         var points: [SIMD2<Float>] = []
         for sub in mesh.submeshes where sub.materialIndex == index {
@@ -410,6 +421,7 @@ final class PaintDocument: ObservableObject {
     /// Model edges of one material as a line list in world space, for the 3D wireframe.
     func wireframe3D(for index: Int) -> (buffer: MTLBuffer?, count: Int) {
         if let w = wire3DCache[index] { return w }
+        let mesh = paintMesh
         var seen = Set<UInt64>()
         var points: [SIMD4<Float>] = []
         // Weld by position so UV seams don't show as doubled edges.
@@ -1277,12 +1289,14 @@ extension PaintDocument {
 
     func replaceGeometry(_ vertices: [Vertex]) {
         mesh.vertices = vertices
+        refreshModifiers()
         let b = mesh.bounds()
         mirrorCenter = (b.min + b.max) / 2
         wire3DCache.removeAll()
         vertexBuffer = vertices.isEmpty ? nil : GPU.shared.device.makeBuffer(
             bytes: vertices, length: vertices.count * MemoryLayout<Vertex>.stride, options: .storageModeShared)
         for (i, material) in materials.enumerated() {
+            material.wireframe = nil
             material.positionMap = nil
             material.invalidateModelMaps()
             nodes.sizeChanged(material: i)

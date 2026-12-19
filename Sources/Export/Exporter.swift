@@ -310,7 +310,7 @@ enum Exporter {
                     }
                 }
                 if options.includeGLB {
-                    let glb = try GLBWriter.write(mesh: mesh, materials: glbMaterials)
+                    let glb = try GLBWriter.write(mesh: mesh.evaluated(exporting: true), materials: glbMaterials)
                     let fw = FileWrapper(regularFileWithContents: glb)
                     fw.preferredFilename = "\(model).glb"
                     files["\(model).glb"] = fw

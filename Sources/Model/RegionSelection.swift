@@ -39,7 +39,7 @@ struct RegionStroke {
 
 extension ModelEdit {
     func visibleTriangles(_ visit: (Int, Int, Int) -> Void) {
-        let mesh = doc.mesh
+        let mesh = mode == .object ? doc.paintMesh : doc.mesh
         for sub in mesh.submeshes where !doc.hiddenMaterials.contains(sub.materialIndex) {
             guard let owner = mesh.owner(sub), visible(owner) else { continue }
             for t in stride(from: sub.indexStart, to: sub.indexStart+sub.indexCount, by: 3) {
@@ -52,8 +52,8 @@ extension ModelEdit {
     func regionHits(interior: (SIMD3<Float>,SIMD3<Float>,SIMD3<Float>) -> Bool,
                     edgeHit: (SIMD3<Float>,SIMD3<Float>) -> Bool,
                     _ matches: (SIMD3<Float>) -> Bool) -> Set<Int> {
-        let vertices = doc.mesh.vertices
-        let topo = topology
+        let vertices = (mode == .object ? doc.paintMesh : doc.mesh).vertices
+        let topo = mode == .object ? (doc.generated?.topology ?? topology) : topology
         var result = Set<Int>(), seen = Set<Int>()
         visibleTriangles { t, owner, _ in
             let start = t*3

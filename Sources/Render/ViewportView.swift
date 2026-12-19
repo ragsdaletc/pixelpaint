@@ -64,6 +64,13 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private var gizmo: GizmoOverlay?
     private let dial = NavigationDial()
     private var draggingDial = false
+    private var evaluated: GeneratedMesh? {
+        if let editor {
+            guard editor.mode == .object, editor.preview == nil else { return nil }
+        }
+        return doc.generated
+    }
+    private var pickGenerated = false
     private var pickOrtho = false
     private var knifeStart: CGPoint?
     private var region: RegionStroke?
@@ -155,8 +162,6 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         fitTap.allowedTouchTypes = fingers
         addGestureRecognizer(fitTap)
 
-        // The preview only looks: the rest belongs to the main 3D view.
-        if preview { return }
 
         let undoTap = UITapGestureRecognizer(target: self, action: #selector(handleUndoTap))
         undoTap.numberOfTouchesRequired = 2
@@ -168,8 +173,12 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         redoTap.numberOfTouchesRequired = 3
         redoTap.allowedTouchTypes = fingers
         redoTap.delegate = self
+        undoTap.require(toFail: redoTap)
+        redoTap.require(toFail: pinch)
+        redoTap.require(toFail: pan)
         addGestureRecognizer(undoTap)
         addGestureRecognizer(redoTap)
+        if preview { return }
 
         let hover = UIHoverGestureRecognizer(target: self, action: #selector(handleHover(_:)))
         addGestureRecognizer(hover)
@@ -241,8 +250,18 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
                                                   slop: g.allowableMovement + 2))
     }
 
-    @objc private func handleUndoTap() { doc.performUndo() }
-    @objc private func handleRedoTap() { doc.performRedo() }
+    @objc private func handleUndoTap() { history(redo: false) }
+    @objc private func handleRedoTap() { history(redo: true) }
+
+    private func history(redo: Bool) {
+        guard !isPreview || editor != nil, editor?.busy != true,
+              redo ? doc.canRedo : doc.canUndo else { return }
+        editor?.releaseIdle()
+        if redo { doc.performRedo() } else { doc.performUndo() }
+        editor?.rebuildScene()
+        pickValid = false
+        setNeedsDisplay()
+    }
 
     required init(coder: NSCoder) {
         fatalError("init(coder:) is not used")
@@ -274,7 +293,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     }
 
     private func frameModel() {
-        let b = doc.mesh.bounds()
+        let b = (evaluated?.mesh ?? doc.mesh).bounds()
         target = (b.min + b.max) * 0.5
         let radius = max(simd_length(b.max - b.min) * 0.5, 1e-3)
         distance = radius / sin(fovY * 0.5) * 1.1
@@ -349,14 +368,14 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     /// Outlines the texels the hovering Pencil would paint, on top of the lit model.
     private func encodeHover(_ enc: MTLRenderCommandEncoder) {
-        guard let vb = editor?.buffer ?? doc.vertexBuffer, let ib = doc.indexBuffer else { return }
+        guard let vb = evaluated?.vertices ?? editor?.buffer ?? doc.vertexBuffer, let ib = evaluated?.indices ?? doc.indexBuffer else { return }
         var frame = FrameUniforms(viewProj: viewProjection(), cameraPos: SIMD4(eye, 1),
                                   lightDir: .zero, params: .zero)
         enc.setRenderPipelineState(hoverPipeline)
         enc.setDepthStencilState(wireDepth)
         enc.setVertexBuffer(vb, offset: 0, index: 0)
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
-        for sub in doc.mesh.submeshes where sub.indexCount > 0 && !doc.hiddenMaterials.contains(sub.materialIndex) {
+        for sub in (evaluated?.mesh ?? doc.mesh).submeshes where sub.indexCount > 0 && !doc.hiddenMaterials.contains(sub.materialIndex) {
             guard let tex = doc.hoverPreview.texture(for: sub.materialIndex) else { continue }
             enc.setFragmentTexture(tex, index: 0)
             enc.drawIndexedPrimitives(type: .triangle, indexCount: sub.indexCount, indexType: .uint32,
@@ -366,8 +385,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     private func encodeMesh(_ enc: MTLRenderCommandEncoder, pipeline: MTLRenderPipelineState,
                             override: MTLTexture? = nil) {
-        let mesh = editor?.preview ?? doc.mesh
-        guard let vb = editor?.buffer ?? doc.vertexBuffer, let ib = editor?.surfaceIndices ?? doc.indexBuffer else { return }
+        let mesh = evaluated?.mesh ?? editor?.preview ?? doc.mesh
+        guard let vb = evaluated?.vertices ?? editor?.buffer ?? doc.vertexBuffer, let ib = evaluated?.indices ?? editor?.surfaceIndices ?? doc.indexBuffer else { return }
         let light = doc.lightDirection
         let typeIndex = Float(overrideType)
         var frame = FrameUniforms(viewProj: viewProjection(), cameraPos: SIMD4(eye, 1),
@@ -567,6 +586,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     }
 
     private func ensurePickBuffers() {
+        if pickGenerated != (evaluated != nil) { pickGenerated.toggle(); pickValid = false }
         let ortho = editor?.orthographic == true
         if pickOrtho != ortho { pickOrtho = ortho; pickValid = false }
         if pickIsolation != editor?.isolated {
@@ -701,7 +721,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         if let last = lastFillSample, last.material == hit.material, last.uv == hit.uv { return }
         lastFillSample = (hit.material, hit.uv)
         let preferred = lastFillTriangle.flatMap { $0.material == hit.material ? $0.triangle : nil }
-        guard let t = TriangleFill.triangle(in: doc.mesh, material: hit.material, uv: hit.uv,
+        guard let t = TriangleFill.triangle(in: doc.paintMesh, material: hit.material, uv: hit.uv,
                                             position: hit.position, preferring: preferred) else { return }
         lastFillTriangle = (hit.material, t)
         guard trianglesFilled[hit.material, default: []].insert(t).inserted else { return }
@@ -1076,7 +1096,7 @@ extension ViewportView {
         enc.setRenderPipelineState(wirePipeline)
         enc.setDepthStencilState(e.through ? overlayDepth : wireDepth)
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
-        let mesh = e.preview ?? doc.mesh
+        let mesh = evaluated?.mesh ?? e.preview ?? doc.mesh
         func draw(_ type: MTLPrimitiveType, _ buffer: MTLBuffer?, _ count: Int, _ color: SIMD4<Float>) {
             guard let buffer, count > 0 else { return }
             var tint = color
@@ -1103,8 +1123,8 @@ extension ViewportView {
         let selected = e.mode == .object ? e.selectedObjects : []
         for (index,sub) in mesh.submeshes.enumerated() where !doc.hiddenMaterials.contains(sub.materialIndex) {
             guard let owner = mesh.owner(sub), e.visible(owner) else { continue }
-            let range = e.displayTopology.wireRanges[index]
-            guard !range.isEmpty, let ib = e.wireIndexBuffer(), let vb = e.buffer ?? doc.vertexBuffer else { continue }
+            let range = (evaluated?.topology ?? e.displayTopology).wireRanges[index]
+            guard !range.isEmpty, let ib = evaluated?.wires ?? e.wireIndexBuffer(), let vb = evaluated?.vertices ?? e.buffer ?? doc.vertexBuffer else { continue }
             var tint = selected.contains(owner) ? gold : (e.through ? SIMD4<Float>(0.65,0.74,0.85,0.55) : SIMD4<Float>(0.12,0.16,0.2,0.68))
             enc.setFragmentBytes(&tint, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
             enc.setVertexBuffer(vb, offset: 0, index: 0)
