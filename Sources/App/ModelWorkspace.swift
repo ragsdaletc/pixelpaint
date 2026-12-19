@@ -79,41 +79,42 @@ struct ModelWorkspace: View {
     }
 
     private var wheel: some View {
-        let surface = edit.mode == .face || edit.mode == .edge
-        let extra = edit.canSplit || edit.joinPair != nil
+        let edge = edit.mode == .edge
+        let face = edit.mode == .face
         return ZStack {
-            Circle().fill(.ultraThinMaterial).frame(width: 180,height: 180)
-            ForEach(Array(MeshAction.allCases.enumerated()), id: \.offset) { i, op in
-                Button(op.rawValue) {
-                    edit.start(op)
-
+            Circle().fill(.ultraThinMaterial).frame(width: 240,height: 240)
+            radial("Move", 0) { edit.start(.move) }
+            radial("Rotate", 1) { edit.start(.rotate) }
+            radial("Scale", 7) { edit.start(.scale) }
+            if face || edge {
+                radial("Extrude",2) { edit.beginSurface(.extrude) }
+            }
+            if edge {
+                radial("Bevel",6) { edit.beginSurface(.bevel) }
+                if edit.selection.count == 1 {
+                    radial("Loop",5) { expandEdges(false) }
+                    radial("Ring",3) { expandEdges(true) }
+                    radial("Loop cut",4) { edit.beginSurface(.cut) }
                 }
-                .buttonStyle(.borderedProminent).controlSize(.large)
-                .offset(x: i == 0 ? 0 : i == 1 ? -76 : 76, y: i == 0 ? -72 : surface ? -14 : 42)
             }
-            if edit.mode == .edge && edit.selection.count == 1 {
-                Button("Loop") { expandEdges(false) }.buttonStyle(.borderedProminent).offset(x:-85,y:46)
-                Button("Ring") { expandEdges(true) }.buttonStyle(.borderedProminent).offset(x:85,y:46)
-                Button("Loop cut") { edit.beginSurface(.cut) }.buttonStyle(.borderedProminent).offset(y:100)
-            }
-            if surface {
-                Button("Extrude") { edit.beginSurface(.extrude) }
-                    .buttonStyle(.borderedProminent).controlSize(.large)
-                    .offset(x: edit.mode == .face ? -84 : 0, y: edit.mode == .face ? 48 : 42)
-            }
-            if edit.mode == .face {
-                Button("Inset") { edit.beginSurface(.inset) }
-                    .buttonStyle(.borderedProminent).controlSize(.large)
-                    .offset(x: 84, y: 48)
-            }
-            if extra {
-                Button(edit.canSplit ? "Triangulate" : "Join quad") { edit.changeFaces() }
-                    .buttonStyle(.borderedProminent).controlSize(.large)
-                    .offset(y: 103)
+            if face {
+                radial("Inset",6) { edit.beginSurface(.inset) }
+                if edit.canSplit || edit.joinPair != nil {
+                    radial(edit.canSplit ? "Triangulate" : "Join quad",4) { edit.changeFaces() }
+                }
             }
             Button("Close", systemImage: "xmark.circle.fill") { edit.wheel = nil }
-                .labelStyle(.iconOnly).font(.title)
-        }.frame(width: 220,height: 188)
+                .labelStyle(.iconOnly).font(.title).frame(width: 44,height: 44)
+        }.frame(width: 320,height: 260)
+    }
+
+    private func radial(_ label: String, _ slot: Int, _ run: @escaping () -> Void) -> some View {
+        let x: [CGFloat] = [0,91,112,91,0,-91,-112,-91]
+        let y: [CGFloat] = [-106,-62,0,62,106,62,0,-62]
+        return Button(action: run) {
+            Text(label).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
+                .frame(width: 84,height: 44).background(Color.accentColor,in: Capsule()).foregroundStyle(.white)
+        }.buttonStyle(.plain).offset(x:x[slot],y:y[slot])
     }
 
     private func expandEdges(_ ring: Bool) {
@@ -141,6 +142,17 @@ struct ModelWorkspace: View {
                         Text("Region").tag(false)
                         Text("Individual").tag(true)
                     }.pickerStyle(.segmented).onChange(of: edit.individual) { _, _ in edit.refreshSurface() }
+                }
+                if edit.surfaceTool == .bevel {
+                    Stepper("Segments  \(edit.segments)", value: $edit.segments, in: 1...12)
+                        .onChange(of: edit.segments) { _, _ in edit.refreshSurface() }
+                    if edit.segments > 1 {
+                        HStack {
+                            Text("Profile")
+                            Slider(value: $edit.profile,in: 0.05...0.8)
+                                .onChange(of: edit.profile) { _, _ in edit.refreshSurface() }
+                        }
+                    }
                 }
                 if edit.surfaceTool == .cut {
                     Stepper("Cuts  \(edit.cutCount)", value: $edit.cutCount, in: 1...16)

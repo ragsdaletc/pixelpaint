@@ -955,9 +955,10 @@ extension ViewportView {
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
         var positions: [SIMD4<Float>] = []
         let topology = e.displayTopology
+        let mode = e.surfaceResult?.mode ?? e.mode
         for i in e.surfaceResult?.selection ?? e.selection {
             let ids: [Int]
-            switch e.mode {
+            switch mode {
             case .vertex: ids = [i]
             case .edge: ids = [topology.edges[i].x, topology.edges[i].y]
             case .face: ids = topology.faceVertices(i)
@@ -967,8 +968,8 @@ extension ViewportView {
         }
         guard !positions.isEmpty else { return }
         let buf = GPU.shared.device.makeBuffer(bytes: positions, length: positions.count * 16, options: .storageModeShared)
-        if e.mode == .face { draw(.triangle, buf, positions.count, SIMD4(1,0.55,0.06,0.65)) }
-        if e.mode == .edge { draw(.line, buf, positions.count, gold) }
+        if mode == .face { draw(.triangle, buf, positions.count, SIMD4(1,0.55,0.06,0.65)) }
+        if mode == .edge { draw(.line, buf, positions.count, gold) }
         draw(.point, buf, positions.count, gold)
     }
 }

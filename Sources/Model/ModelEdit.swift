@@ -154,6 +154,8 @@ final class ModelEdit: ObservableObject {
     private(set) var surfaceResult: MeshResult?
     private(set) var wallMaterial: PaintMaterial?
     @Published var surfaceTool: SurfaceTool?
+    @Published var segments = 1
+    @Published var profile: Float = 0.42
     @Published var cutCount = 1
     @Published var individual = false
     @Published var surfaceAxis = -1
@@ -164,6 +166,8 @@ final class ModelEdit: ObservableObject {
         start(.move)
         surfaceTool = tool
         cutCount = 1
+        segments = 1
+        profile = 0.42
         surfaceAxis = -1
         individual = false
         issue = nil
@@ -188,6 +192,9 @@ final class ModelEdit: ObservableObject {
         do {
             let r: MeshResult
             switch tool {
+            case .bevel:
+                r = try topology.bevel(doc.mesh, selected: selection, width: value, segments: segments,
+                                       profile: profile, slot: doc.materials.count)
             case .cut:
                 guard let seed = selection.first else { return }
                 r = try topology.cut(doc.mesh, seed: seed, count: cutCount, slide: value, slot: doc.materials.count)
@@ -310,6 +317,7 @@ final class ModelEdit: ObservableObject {
     var factor: Float { surfaceTool == .cut ? 100 : action == .move ? units : 1 }
     var span: Float = 1
     var range: ClosedRange<Float> {
+        if surfaceTool == .bevel { return 0...span/2 }
         if surfaceTool == .cut { return -0.95...0.95 }
         switch action {
         case .rotate: return -180...180
@@ -359,6 +367,7 @@ final class ModelEdit: ObservableObject {
         let v = snap && step > 0 ? (input / step).rounded() * step : input
         guard v.isFinite, abs(v) <= 1_000_000 else { return }
         value = action == .scale ? max(0.001,v) : v
+        if surfaceTool == .bevel { value = max(0,v) }
         if surfaceTool == .cut { value = min(0.95,max(-0.95,v)) }
         if let surfaceTool { previewSurface(surfaceTool); return }
         if action == .move {
