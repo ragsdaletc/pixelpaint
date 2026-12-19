@@ -178,6 +178,7 @@ struct EditTopology {
 }
 
 final class ModelEdit: ObservableObject {
+    weak var uvEditor: UVEditor?
     let doc: PaintDocument
     var topology: EditTopology { didSet { wireBuffer = nil } }
     var displayTopology: EditTopology { surfaceTopology ?? topology }

@@ -257,6 +257,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private func history(redo: Bool) {
         guard !isPreview || editor != nil, editor?.busy != true,
               redo ? doc.canRedo : doc.canUndo else { return }
+        if let uv = editor?.uvEditor { uv.history(redo); return }
         editor?.releaseIdle()
         if redo { doc.performRedo() } else { doc.performUndo() }
         editor?.rebuildScene()
@@ -1072,10 +1073,14 @@ extension ViewportView {
     }
 
     private func selectElement(_ p: CGPoint, _ e: ModelEdit) {
-        guard let hit = pick(at: p) else { e.select(nil); return }
+        guard let hit = pick(at: p) else { if let uv = e.uvEditor { uv.tap(nil) } else { e.select(nil) }; return }
+        if let uv = e.uvEditor, hit.material != uv.chart.material { doc.activeMaterial = hit.material; uv.reload() }
         if e.mode == .object { e.select(hit.objectIndex); return }
         guard let t = TriangleFill.triangle(in: doc.mesh, material: hit.material, uv: hit.uv, position: hit.position, object: hit.objectIndex) else { return }
-        if e.mode == .face { e.select(e.topology.faceID[t]); return }
+        if e.mode == .face {
+            if let uv = e.uvEditor { uv.tap(t*3) } else { e.select(e.topology.faceID[t]) }
+            return
+        }
         let vp = viewProjection()
         var best: Int?
         var distance: CGFloat = 30
@@ -1087,9 +1092,9 @@ extension ViewportView {
             let projection = ((p.x-u.x)*dx + (p.y-u.y)*dy) / max(0.001, dx*dx+dy*dy)
             let f: CGFloat = e.mode == .edge ? min(1,max(0,projection)) : 0
             let d = hypot(p.x-u.x-dx*f,p.y-u.y-dy*f)
-            if d < distance { distance = d; best = e.mode == .edge ? e.topology.sides[i] : a }
+            if d < distance { distance = d; best = e.uvEditor != nil ? i : (e.mode == .edge ? e.topology.sides[i] : a) }
         }
-        if let best { e.select(best) }
+        if let uv = e.uvEditor { uv.tap(best) } else if let best { e.select(best) }
     }
 
     private func encodeEdit(_ enc: MTLRenderCommandEncoder, _ e: ModelEdit) {

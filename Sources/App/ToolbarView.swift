@@ -1,11 +1,13 @@
 import SwiftUI
 
+enum WorkspaceMode { case model, uv, paint }
+
 /// The one-row top bar. Tools, brush, color and stencil live in the radial menu.
 struct ToolbarView: View {
     @ObservedObject var doc: PaintDocument
     @Binding var importMode: ImportMode?
     var onSaveProject: () -> Void
-    @Binding var modeling: Bool
+    @Binding var modeling: WorkspaceMode
     @State private var showWireStyle = false
     @State private var showExport = false
     @State private var showTextureSetup = false
@@ -24,26 +26,27 @@ struct ToolbarView: View {
             fileMenu
             materialMenu
             HStack(spacing: 0) {
-                workspace("Model", true)
-                workspace("Paint", false)
+                workspace("Model", .model)
+                workspace("UV", .uv)
+                workspace("Paint", .paint)
             }.background(Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
             Divider().frame(height: 28)
-            if !modeling {
+            if modeling == .paint {
                 ScrollView(.horizontal, showsIndicators: false) { paintControls }
                     .scrollBounceBehavior(.basedOnSize)
             }
         }.padding(.horizontal, 8).frame(height: 56)
     }
 
-    private func workspace(_ name: String, _ model: Bool) -> some View {
+    private func workspace(_ name: String, _ model: WorkspaceMode) -> some View {
         Button { modeling = model } label: {
-            Text(name).font(.callout.weight(.medium)).frame(width: 66, height: 44)
+            Text(name).font(.callout.weight(.medium)).frame(width: model == .uv ? 44 : 62, height: 44)
                 .background(modeling == model ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 9))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(modeling == model ? .isSelected : [])
-        .disabled(model && !modeling && (doc.mesh.indices.isEmpty || doc.strokeInProgress || doc.editingNodeLayer != nil))
+        .disabled(model != .paint && (doc.mesh.indices.isEmpty || doc.strokeInProgress || doc.editingNodeLayer != nil))
     }
 
     private var paintControls: some View {

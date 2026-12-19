@@ -1,0 +1,184 @@
+import SwiftUI
+import simd
+
+struct UVWorkspace: View {
+    @ObservedObject var doc: PaintDocument
+    let ribbon: ToolbarView
+    @StateObject var edit: UVEditor
+    @State private var split: CGFloat = 0.46
+    @GestureState private var drag: CGFloat = 0
+
+    init(doc: PaintDocument, ribbon: ToolbarView) {
+        self.doc = doc
+        self.ribbon = ribbon
+        _edit = StateObject(wrappedValue: UVEditor(doc))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                ribbon.fixedSize(horizontal: true,vertical:false)
+                Picker("Selection",selection:$edit.mode) {
+                    ForEach(UVSelection.allCases,id: \.self) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented).frame(maxWidth:360)
+                Spacer()
+                Button { edit.additive.toggle() } label: {
+                    Image(systemName:edit.additive ? "plus.square.fill" : "plus.square").frame(width:44,height:44)
+                }.accessibilityLabel("Toggle multiple selection")
+            }
+            Divider()
+            GeometryReader { geo in
+                let width = max(1,geo.size.width-20)
+                let left = min(width*0.8,max(width*0.2,width*split+drag))
+                HStack(spacing:0) {
+                    ModelViewport(edit:edit.model).frame(width:left)
+                    Image(systemName:"line.3.vertical").font(.caption).frame(width:20)
+                        .frame(maxHeight:.infinity).contentShape(Rectangle())
+                        .gesture(DragGesture(coordinateSpace:.global)
+                            .updating($drag) { v,s,_ in s = v.translation.width }
+                            .onEnded { v in split = min(0.8,max(0.2,split+v.translation.width/width)) })
+                    UVSheet(edit:edit).frame(width:width-left).clipped()
+                }
+            }
+            Divider()
+            ScrollView(.horizontal, showsIndicators:false) {
+                HStack(spacing:18) {
+                    Button("Fit") { edit.fit += 1 }
+                    Button("All") { edit.select(Set(edit.chart.corners.map(edit.key)).subtracting([-1])) }
+                    Button("Clear") { edit.select([]) }
+                    Text("\(edit.selected.count) selected").foregroundStyle(.secondary)
+                    editingTools
+                }.padding(.horizontal).frame(minHeight:52)
+            }
+        }
+        .preferredColorScheme(.dark)
+        .onChange(of:doc.activeMaterial) { _,m in if m != edit.chart.material { edit.reload() } }
+        .onChange(of:doc.meshRevision) { _,_ in edit.reload() }
+    }
+
+    @ViewBuilder var editingTools: some View {
+        Text(doc.activeMaterialObject.name).foregroundStyle(.secondary)
+    }
+}
+
+private struct UVSheet: UIViewRepresentable {
+    @ObservedObject var edit: UVEditor
+    func makeUIView(context: Context) -> UVSheetView { UVSheetView(edit) }
+    func updateUIView(_ view: UVSheetView, context: Context) { view.refresh() }
+}
+
+final class UVSheetView: UIView {
+    let edit: UVEditor
+    private var pan = CGPoint.zero
+    private var zoom: CGFloat = 1
+    private var fit = 0
+    private var size: CGFloat { max(1,min(bounds.width,bounds.height)*0.92*zoom) }
+    private var origin: CGPoint { CGPoint(x:bounds.midX+pan.x-size/2,y:bounds.midY+pan.y-size/2) }
+    private func point(_ i: Int) -> CGPoint {
+        let v = edit.uv[i]
+        return CGPoint(x:origin.x+CGFloat(v.x)*size,y:origin.y+CGFloat(v.y)*size)
+    }
+
+    init(_ edit: UVEditor) {
+        self.edit = edit
+        super.init(frame:.zero)
+        backgroundColor = UIColor(white:0.09,alpha:1)
+        contentMode = .redraw
+        isMultipleTouchEnabled = true
+        let finger = [NSNumber(value:UITouch.TouchType.direct.rawValue)]
+        let move = UIPanGestureRecognizer(target:self,action:#selector(scrollSheet(_:)))
+        move.allowedTouchTypes = finger
+        move.maximumNumberOfTouches = 2
+        let pinch = UIPinchGestureRecognizer(target:self,action:#selector(scaleSheet(_:)))
+        pinch.allowedTouchTypes = finger
+        move.require(toFail:pinch)
+        addGestureRecognizer(pinch)
+        addGestureRecognizer(move)
+        let tap = UITapGestureRecognizer(target:self,action:#selector(selectAt(_:)))
+        addGestureRecognizer(tap)
+        for count in [2,3] {
+            let history = UITapGestureRecognizer(target:self,action:#selector(historyTap(_:)))
+            history.allowedTouchTypes = finger
+            history.numberOfTouchesRequired = count
+            history.require(toFail:move)
+            history.require(toFail:pinch)
+            addGestureRecognizer(history)
+        }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    func refresh() {
+        if fit != edit.fit { fit = edit.fit; zoom = 1; pan = .zero }
+        setNeedsDisplay()
+    }
+    @objc private func historyTap(_ g: UITapGestureRecognizer) { edit.history(g.numberOfTouchesRequired == 3) }
+    @objc private func scrollSheet(_ g: UIPanGestureRecognizer) {
+        let d = g.translation(in:self)
+        pan.x += d.x
+        pan.y += d.y
+        g.setTranslation(.zero,in:self)
+        setNeedsDisplay()
+    }
+    @objc private func scaleSheet(_ g: UIPinchGestureRecognizer) {
+        let p = g.location(in:self), old = zoom
+        zoom = min(64,max(0.1,zoom*g.scale))
+        pan.x += (p.x-bounds.midX-pan.x)*(1-zoom/old)
+        pan.y += (p.y-bounds.midY-pan.y)*(1-zoom/old)
+        g.scale = 1
+        setNeedsDisplay()
+    }
+    private func triangle(_ t: Int) -> UIBezierPath {
+        let path = UIBezierPath()
+        path.move(to:point(3*t))
+        path.addLine(to:point(3*t+1))
+        path.addLine(to:point(3*t+2))
+        path.close()
+        return path
+    }
+    @objc private func selectAt(_ g: UITapGestureRecognizer) {
+        let p = g.location(in:self)
+        if edit.mode == .face || edit.mode == .island {
+            edit.tap(edit.chart.triangles.last(where: { triangle($0).contains(p) }).map { $0*3 })
+            return
+        }
+        var best: Int?
+        var distance: CGFloat = 20
+        for i in edit.chart.corners where edit.key(i) >= 0 {
+            let a = point(i), b = point(EditTopology.next(i))
+            let x = b.x-a.x, y = b.y-a.y
+            let u = ((p.x-a.x)*x+(p.y-a.y)*y)/max(0.001,x*x+y*y)
+            let f = edit.mode == .edge ? max(0,min(1,u)) : 0
+            let d = hypot(p.x-a.x-f*x,p.y-a.y-f*y)
+            if d < distance { distance = d; best = i }
+        }
+        edit.tap(best)
+    }
+
+    override func draw(_ rect: CGRect) {
+        let sheet = CGRect(origin:origin,size:CGSize(width:size,height:size))
+        UIColor(white:0.18,alpha:1).setFill()
+        UIRectFill(sheet)
+        UIColor.gray.setStroke()
+        UIBezierPath(rect:sheet).stroke()
+        if edit.mode == .face || edit.mode == .island {
+            UIColor.systemOrange.withAlphaComponent(0.38).setFill()
+            for t in edit.chart.triangles where edit.selected.contains(edit.key(t*3)) { triangle(t).fill() }
+        }
+        let plain = UIBezierPath(), active = UIBezierPath()
+        for i in edit.chart.corners where edit.chart.topo.sides[i] >= 0 {
+            let path = edit.mode == .edge && edit.selected.contains(edit.key(i)) ? active : plain
+            path.move(to:point(i))
+            path.addLine(to:point(EditTopology.next(i)))
+        }
+        UIColor.lightGray.setStroke()
+        plain.stroke()
+        UIColor.systemOrange.setStroke()
+        active.lineWidth = 3
+        active.stroke()
+        if edit.mode == .vertex {
+            for i in edit.chart.corners where edit.chart.vertex[i] == i {
+                (edit.selected.contains(i) ? UIColor.systemOrange : .white).setFill()
+                UIBezierPath(ovalIn:CGRect(origin:point(i),size:.zero).insetBy(dx:-4,dy:-4)).fill()
+            }
+        }
+    }
+}

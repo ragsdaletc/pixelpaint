@@ -34,13 +34,15 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var importMode: ImportMode?
     @State private var projectDoc: ProjectDocument?
-    @State private var modeling = false
+    @State private var modeling = WorkspaceMode.paint
     @State private var savingProject = false
 
     var body: some View {
         VStack(spacing: 0) {
             let ribbon = ToolbarView(doc: doc, importMode: $importMode, onSaveProject: saveProject, modeling: $modeling)
-            if modeling {
+            if modeling == .uv {
+                UVWorkspace(doc: doc, ribbon: ribbon)
+            } else if modeling == .model {
                 ModelWorkspace(doc: doc, ribbon: ribbon)
             } else {
             ribbon
@@ -56,7 +58,7 @@ struct ContentView: View {
             }
         }
         .background(EndEditingOnTap())
-        .background { if !modeling { KeyboardShortcuts(doc: doc) } }
+        .background { if modeling == .paint { KeyboardShortcuts(doc: doc) } }
         .fileImporter(isPresented: Binding(get: { importMode != nil }, set: { if !$0 { importMode = nil } }),
                       allowedContentTypes: importMode?.types ?? [.item],
                       allowsMultipleSelection: importMode == .model) { result in
@@ -67,10 +69,10 @@ struct ContentView: View {
                 guard let first = urls.first else { return }
                 switch mode {
                 case .model, .none:
-                    modeling = false
+                    modeling = .paint
                     doc.importFiles(urls)
                 case .project:
-                    modeling = false
+                    modeling = .paint
                     doc.openProject(url: first)
                 case .imageLayer(let ch):
                     let scoped = first.startAccessingSecurityScopedResource()

@@ -1,6 +1,6 @@
 import SwiftUI
 
-private struct ModelViewport: UIViewRepresentable {
+struct ModelViewport: UIViewRepresentable {
     @ObservedObject var edit: ModelEdit
     func makeUIView(context: Context) -> ViewportView {
         let view = ViewportView(doc: edit.doc, preview: true)

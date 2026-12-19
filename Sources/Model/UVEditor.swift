@@ -1,0 +1,71 @@
+import SwiftUI
+import simd
+
+enum UVSelection: String, CaseIterable {
+    case vertex = "Vertex", edge = "Edge", face = "Face", island = "Island"
+}
+
+final class UVEditor: ObservableObject {
+    let doc: PaintDocument
+    let model: ModelEdit
+    @Published var chart: UVChart
+    @Published var mode = UVSelection.face { didSet { select([]) } }
+    @Published private(set) var selected = Set<Int>()
+    @Published var additive = false
+    @Published var fit = 0
+    @Published var uv: [UVPoint]
+    private(set) var affected = Set<Int>()
+
+    init(_ doc: PaintDocument) {
+        self.doc = doc
+        let m = ModelEdit(doc)
+        m.mode = .face
+        model = m
+        let c = UVChart(doc.mesh,material:doc.activeMaterial,topo:m.topology)
+        chart = c
+        uv = c.coordinates
+        m.uvEditor = self
+    }
+
+    func reload() {
+        model.rebuildScene()
+        chart = UVChart(doc.mesh,material:doc.activeMaterial,topo:model.topology)
+        uv = chart.coordinates
+        select([])
+    }
+
+    func key(_ i: Int) -> Int {
+        switch mode {
+        case .vertex: return chart.vertex[i]
+        case .edge: return chart.topo.sides[i]
+        case .face: return chart.topo.faceID[i/3]
+        case .island: return chart.island[i/3]
+        }
+    }
+
+    func select(_ ids: Set<Int>) {
+        selected = ids
+        let hits = chart.corners.filter { ids.contains(key($0)) }
+        var roots = Set(hits.map { chart.vertex[$0] })
+        if mode == .edge { for i in hits { roots.insert(chart.vertex[EditTopology.next(i)]) } }
+        affected = Set(chart.corners.filter { roots.contains(chart.vertex[$0]) })
+        model.mode = mode == .vertex ? .vertex : (mode == .edge ? .edge : .face)
+        switch mode {
+        case .vertex: model.selection = Set(hits.map { chart.topo.points[$0] })
+        case .edge: model.selection = ids
+        case .face, .island: model.selection = Set(hits.map { chart.topo.faceID[$0/3] })
+        }
+    }
+
+    func tap(_ corner: Int?) {
+        guard let corner else { select([]); return }
+        let id = key(corner)
+        if id < 0 { return }
+        select(additive ? selected.symmetricDifference([id]) : [id])
+    }
+
+    func history(_ redo: Bool) {
+        if redo { doc.performRedo() } else { doc.performUndo() }
+        reload()
+    }
+}
