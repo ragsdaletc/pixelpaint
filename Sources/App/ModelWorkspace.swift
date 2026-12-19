@@ -122,6 +122,9 @@ struct ModelWorkspace: View {
             if edit.display == .xray {
                 Slider(value: $edit.xrayOpacity, in: 0.05...0.95).accessibilityLabel("X-ray opacity")
             }
+            Divider()
+            Toggle("Orthographic", isOn: $edit.orthographic)
+            Toggle("Grid", isOn: $edit.showGrid)
             if edit.through { Text("Select through geometry").font(.caption) }
         }.padding().frame(width: 250)
     }

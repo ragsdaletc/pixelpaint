@@ -282,6 +282,8 @@ final class ModelEdit: ObservableObject {
     enum Display: String, CaseIterable {
         case material = "Material preview", solid = "Solid", wire = "Wireframe", xray = "X-ray"
     }
+    @Published var orthographic = false
+    @Published var showGrid = false
     @Published var display = Display.material
     @Published var xrayOpacity: Float = 0.35
     var through: Bool { display == .wire || display == .xray }

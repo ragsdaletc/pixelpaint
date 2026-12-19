@@ -62,6 +62,9 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     var editor: ModelEdit?
     private var geometryRevision = -1
     private var gizmo: GizmoOverlay?
+    private let dial = NavigationDial()
+    private var draggingDial = false
+    private var pickOrtho = false
     private var region: RegionStroke?
     private let outline = CAShapeLayer()
     private var handleDrag: TransformGizmo.Drag?
@@ -260,6 +263,11 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     private func viewProjection() -> simd_float4x4 {
         let w = Float(max(drawableSize.width, 1)), h = Float(max(drawableSize.height, 1))
+        if editor?.orthographic == true {
+            let hWorld = 2 * distance * tan(fovY * 0.5)
+            let ortho = parallelProjection(height: hWorld, aspect: w/h, near: distance*0.01, far: distance*100)
+            return ortho * lookAt(eye: eye, center: target, up: SIMD3<Float>(0,1,0))
+        }
         let proj = perspective(fovY: fovY, aspect: w / h, near: distance * 0.01, far: distance * 100)
         return proj * lookAt(eye: eye, center: target, up: SIMD3<Float>(0, 1, 0))
     }
@@ -414,6 +422,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             frameModel()
         }
         if let editor {
+            dial.refresh(basis)
             editor.cameraAxis = -basis.forward
             refreshGizmo(editor)
         }
@@ -556,6 +565,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     }
 
     private func ensurePickBuffers() {
+        let ortho = editor?.orthographic == true
+        if pickOrtho != ortho { pickOrtho = ortho; pickValid = false }
         if pickIsolation != editor?.isolated {
             pickIsolation = editor?.isolated
             pickValid = false
@@ -855,6 +866,11 @@ extension ViewportView {
         overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         addSubview(overlay)
         gizmo = overlay
+        dial.backgroundColor = .clear
+        dial.isUserInteractionEnabled = false
+        dial.frame = CGRect(x: bounds.width-134,y: 8,width: 124,height: 124)
+        dial.autoresizingMask = [.flexibleLeftMargin,.flexibleBottomMargin]
+        addSubview(dial)
         outline.fillColor = UIColor.systemOrange.withAlphaComponent(0.18).cgColor
         outline.strokeColor = UIColor.systemOrange.cgColor
         outline.lineWidth = 2
@@ -871,7 +887,7 @@ extension ViewportView {
             gizmo?.layoutData = nil
             return
         }
-        let depth = simd_dot(e.gizmoCenter - eye, basis.forward)
+        let depth = e.orthographic ? distance : simd_dot(e.gizmoCenter - eye, basis.forward)
         let units = 2 * depth * tan(fovY * 0.5) / Float(max(1,bounds.height))
         gizmo?.layoutData = TransformGizmo(center: SIMD2(Float(p.x),Float(p.y)), right: basis.right,
                                             up: basis.up, units: units, frame: e.frame)
@@ -879,6 +895,11 @@ extension ViewportView {
 
     @objc private func modelDrag(_ g: UIPanGestureRecognizer) {
         guard let e = editor else { return }
+        if g.state == .began { draggingDial = dial.frame.contains(g.location(in: self)) }
+        if draggingDial {
+            if g.state == .began || g.state == .changed { handleOrbit(g) }
+            return
+        }
         if e.regionTool != .tap && e.action == nil {
             let point = g.location(in: self)
             if g.state == .began {
@@ -983,6 +1004,16 @@ extension ViewportView {
     @objc private func modelTap(_ g: UITapGestureRecognizer) {
         guard let e = editor, e.surfaceTool == nil else { return }
         let p = g.location(in: self)
+        if dial.frame.contains(p) {
+            if var i = dial.axis(at: g.location(in: dial)) {
+                let v = TransformGizmo.axes[i%3] * Float(i < 3 ? 1 : -1)
+                if simd_dot(v,-basis.forward) > 0.99999 { i = (i+3)%6 }
+                yaw = [Float.pi/2, .pi, 0, -.pi/2, 0, 0][i]
+                pitch = i == 2 ? .pi/2-0.00001 : (i == 5 ? -.pi/2+0.00001 : 0)
+                cameraChanged()
+            }
+            return
+        }
         if e.action != nil, let h = gizmo?.layoutData?.hit(SIMD2(Float(p.x),Float(p.y)))?.handle {
             e.useHandle(h.operation, h.constraint)
             return
@@ -1032,6 +1063,21 @@ extension ViewportView {
             enc.setFragmentBytes(&tint, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
             enc.setVertexBuffer(buffer, offset: 0, index: 0)
             enc.drawPrimitives(type: type, vertexStart: 0, vertexCount: count)
+        }
+        if e.showGrid {
+            let unit = powf(10, floorf(log10(distance/4)))
+            let x = (target.x/unit).rounded()*unit
+            let z = (target.z/unit).rounded()*unit
+            var grid: [SIMD4<Float>] = []
+            for n in -30...30 {
+                let d = Float(n)*unit, width = 30*unit
+                grid.append(SIMD4(x+d,0,z-width,1))
+                grid.append(SIMD4(x+d,0,z+width,1))
+                grid.append(SIMD4(x-width,0,z+d,1))
+                grid.append(SIMD4(x+width,0,z+d,1))
+            }
+            let buffer = GPU.shared.device.makeBuffer(bytes: grid, length: grid.count*16, options: .storageModeShared)
+            draw(.line, buffer, grid.count, SIMD4(0.53,0.56,0.6,0.32))
         }
         let gold = SIMD4<Float>(1,0.62,0.08,1)
         let selected = e.mode == .object ? e.selectedObjects : []
