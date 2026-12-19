@@ -175,15 +175,17 @@ final class ModelEdit: ObservableObject {
     @Published var surfaceTool: SurfaceTool?
     @Published var segments = 1
     @Published var profile: Float = 0.42
+    @Published var slideDirection = 0
     @Published var cutCount = 1
     @Published var individual = false
     @Published var surfaceAxis = -1
     @Published var issue: String?
 
     func beginSurface(_ tool: SurfaceTool) {
-        guard action == nil, !selection.isEmpty, mode == .edge || mode == .face || (mode == .vertex && tool == .merge) else { return }
+        guard action == nil, !selection.isEmpty, mode == .edge || mode == .face || (mode == .vertex && (tool == .merge || tool == .slide)) else { return }
         start(.move)
         surfaceTool = tool
+        slideDirection = 0
         cutCount = 1
         segments = 1
         profile = 0.42
@@ -191,6 +193,7 @@ final class ModelEdit: ObservableObject {
         individual = false
         issue = nil
         let current = doc.activeMaterialObject
+        if tool == .slide { return }
         if tool == .cut || tool == .merge || tool == .dissolve { refreshSurface(); return }
         wallMaterial = PaintMaterial(name: "Sides", width: current.width, height: current.height)
         if tool == .bridge { refreshSurface() }
@@ -212,6 +215,9 @@ final class ModelEdit: ObservableObject {
         do {
             let r: MeshResult
             switch tool {
+            case .slide:
+                guard let id = selection.first else { return }
+                r = try topology.slide(doc.mesh, mode: mode, id: id, direction: slideDirection, amount: value)
             case .merge:
                 r = try mergeSelection()
             case .bridge:
@@ -387,10 +393,11 @@ final class ModelEdit: ObservableObject {
     private(set) var buffer: MTLBuffer?
     private var targets = Set<Int>()
     var neutral: Float { action == .scale ? 1 : 0 }
-    var factor: Float { surfaceTool == .cut ? 100 : action == .move ? units : 1 }
+    var factor: Float { (surfaceTool == .cut || surfaceTool == .slide) ? 100 : action == .move ? units : 1 }
     var span: Float = 1
     var range: ClosedRange<Float> {
         if surfaceTool == .bevel { return 0...span/2 }
+        if surfaceTool == .slide { return 0...0.99 }
         if surfaceTool == .cut { return -0.95...0.95 }
         switch action {
         case .rotate: return -180...180
@@ -494,6 +501,7 @@ final class ModelEdit: ObservableObject {
         guard v.isFinite, abs(v) <= 1_000_000 else { return }
         value = action == .scale ? max(0.001,v) : v
         if surfaceTool == .bevel { value = max(0,v) }
+        if surfaceTool == .slide { value = min(0.99,max(0,v)) }
         if surfaceTool == .cut { value = min(0.95,max(-0.95,v)) }
         if let surfaceTool { previewSurface(surfaceTool); return }
         if action == .move {

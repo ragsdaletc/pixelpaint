@@ -174,6 +174,10 @@ struct ModelWorkspace: View {
                 surface(.bevel, "square.dashed", edge)
                 tool("Loop", "oval", edge && count == 1) { expandEdges(false) }
                 tool("Ring", "circle.circle", edge && count == 1) { expandEdges(true) }
+                tool("Subdivide", "square.grid.2x2", edge || face) {
+                    edit.performMesh { try edit.subdivide() }
+                }
+                surface(.slide, "arrow.left.and.right", count == 1 && (edge || edit.mode == .vertex))
                 surface(.cut, "scissors", edge && count == 1)
                 surface(.dissolve, "eraser", edge)
                 surface(.bridge, "rectangle.split.3x1", edge && count > 1)
@@ -259,6 +263,9 @@ struct ModelWorkspace: View {
                         }
                     }
                 }
+                if edit.surfaceTool == .slide {
+                    Button("Next direction") { edit.slideDirection += 1; edit.refreshSurface() }
+                }
                 if edit.surfaceTool == .cut {
                     Stepper("Cuts  \(edit.cutCount)", value: $edit.cutCount, in: 1...16)
                         .onChange(of: edit.cutCount) { _, _ in edit.refreshSurface() }
@@ -334,7 +341,7 @@ struct ModelWorkspace: View {
                     }
                     .presentationCompactAdaptation(.popover)
                 }
-                if edit.surfaceTool == .cut { Text("Slide %") } else if op == .move {
+                if edit.surfaceTool == .cut || edit.surfaceTool == .slide { Text("Slide %") } else if op == .move {
                     Picker("Unit", selection: $edit.units) {
                         Text("m").tag(Float(1))
                         Text("cm").tag(Float(100))
@@ -371,7 +378,7 @@ struct ModelWorkspace: View {
     }
 
     private func increments(_ op: MeshAction) -> [Float] {
-        if edit.surfaceTool == .cut { return [0.01,0.05,0.1,0.25] }
+        if edit.surfaceTool == .cut || edit.surfaceTool == .slide { return [0.01,0.05,0.1,0.25] }
         switch op {
         case .move: return [0.001,0.01,0.1,1]
         case .rotate: return [1,5,15,45,90]
