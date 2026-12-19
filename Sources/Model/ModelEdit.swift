@@ -148,8 +148,90 @@ struct EditTopology {
 final class ModelEdit: ObservableObject {
     let doc: PaintDocument
     var topology: EditTopology { didSet { wireBuffer = nil } }
+    var displayTopology: EditTopology { surfaceTopology ?? topology }
+    private var surfaceTopology: EditTopology?
+    private(set) var surfaceIndices: MTLBuffer?
+    private(set) var surfaceResult: MeshResult?
+    private(set) var wallMaterial: PaintMaterial?
+    @Published var surfaceTool: SurfaceTool?
+    @Published var individual = false
+    @Published var surfaceAxis = -1
+    @Published var issue: String?
+
+    func beginSurface(_ tool: SurfaceTool) {
+        guard action == nil, !selection.isEmpty, mode == .edge || mode == .face else { return }
+        start(.move)
+        surfaceTool = tool
+        surfaceAxis = -1
+        individual = false
+        issue = nil
+        let current = doc.activeMaterialObject
+        wallMaterial = PaintMaterial(name: "Sides", width: current.width, height: current.height)
+    }
+
+    private func clearSurface() {
+        preview = nil
+        buffer = nil
+        surfaceIndices = nil
+        surfaceResult = nil
+        surfaceTopology = nil
+        wireBuffer = nil
+        issue = nil
+    }
+
+    private func previewSurface(_ tool: SurfaceTool) {
+        clearSurface()
+        guard value != 0 else { return }
+        do {
+            let r: MeshResult
+            switch tool {
+            case .extrude:
+                r = try topology.extrude(doc.mesh, mode: mode, selected: selection, distance: value,
+                                         axis: surfaceAxis < 0 ? nil : surfaceAxis, individual: individual, slot: doc.materials.count)
+            }
+            let mesh = r.mesh
+            let device = GPU.shared.device
+            guard let vb = device.makeBuffer(bytes: mesh.vertices, length: mesh.vertices.count * MemoryLayout<Vertex>.stride, options: .storageModeShared),
+                  let ib = device.makeBuffer(bytes: mesh.indices, length: mesh.indices.count * 4, options: .storageModeShared) else {
+                issue = "Insufficient memory for preview."
+                return
+            }
+            surfaceIndices = ib
+            buffer = vb
+            preview = mesh
+            surfaceResult = r
+            surfaceTopology = EditTopology(mesh)
+            issue = r.notice
+        } catch ModelingError.invalid(let message) { issue = message }
+        catch { issue = "Cannot preview this selection." }
+    }
+
+    func refreshSurface() { update(value, snap: false) }
+
+    private func endSurface(_ apply: Bool) {
+        if apply, let result = surfaceResult {
+            doc.changeScene { state in
+                state.mesh = result.mesh
+                if state.mesh.submeshes.contains(where: { $0.materialIndex == state.materials.count }) {
+                    let active = state.active
+                    _ = state.newMaterial("Sides")
+                    state.active = active
+                }
+            }
+            if let surfaceTopology { topology = surfaceTopology }
+            selection = result.selection
+            mode = result.mode
+        }
+        clearSurface()
+        wallMaterial = nil
+        surfaceTool = nil
+        action = nil
+        targets.removeAll()
+    }
+
     private var wireBuffer: MTLBuffer?
     func wireIndexBuffer() -> MTLBuffer? {
+        let topology = displayTopology
         if wireBuffer == nil && !topology.wireIndices.isEmpty {
             wireBuffer = GPU.shared.device.makeBuffer(bytes: topology.wireIndices, length: topology.wireIndices.count * 4, options: .storageModeShared)
         }
@@ -268,6 +350,7 @@ final class ModelEdit: ObservableObject {
         let v = snap && step > 0 ? (input / step).rounded() * step : input
         guard v.isFinite, abs(v) <= 1_000_000 else { return }
         value = action == .scale ? max(0.001,v) : v
+        if let surfaceTool { previewSurface(surfaceTool); return }
         if action == .move {
             let defaultDirection = SIMD3<Float>(axes.contains(0) ? 1 : 0, axes.contains(2) ? 1 : 0, axes.contains(1) ? -1 : 0)
             movement = (dragDirection ?? defaultDirection) * value
@@ -279,6 +362,7 @@ final class ModelEdit: ObservableObject {
     }
 
     func finish(_ apply: Bool) {
+        if surfaceTool != nil { endSurface(apply); return }
         if apply, let preview { doc.commitGeometry(preview.vertices) }
         preview = nil
         buffer = nil
