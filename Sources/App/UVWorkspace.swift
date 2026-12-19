@@ -62,6 +62,7 @@ struct UVWorkspace: View {
             Button("Clear seam") { edit.commit(seams:edit.chart.markedEdges.subtracting(edit.selected)) }.disabled(edit.selected.isEmpty)
             Button("Select seams") { edit.select(edit.chart.markedEdges) }
         }
+        Button("Unwrap") { edit.action { try edit.chart.unwrapped(pins:edit.chart.pinned) } }
         Text(doc.activeMaterialObject.name).foregroundStyle(.secondary)
     }
 }

@@ -1,0 +1,129 @@
+import simd
+import Foundation
+
+private typealias ComplexUV = SIMD2<Double>
+private func product(_ a: ComplexUV, _ b: ComplexUV) -> ComplexUV {
+    ComplexUV(a.x*b.x-a.y*b.y,a.x*b.y+a.y*b.x)
+}
+
+private struct ConformalTriangle {
+    let ids: SIMD3<Int>
+    let x,y,z: ComplexUV
+    func accumulate(_ p: [ComplexUV], into q: inout [ComplexUV]) {
+        let r = product(x,p[ids.x]) + product(y,p[ids.y]) + product(z,p[ids.z])
+        let conjugate = ComplexUV(1,-1)
+        q[ids.x] += product(x*conjugate,r)
+        q[ids.y] += product(y*conjugate,r)
+        q[ids.z] += product(z*conjugate,r)
+    }
+}
+
+extension UVChart {
+    // Least-squares conformal mapping. Anchor two boundary points to remove
+    // translation, rotation and scale freedom, then solve the sparse system.
+    func flatten(_ ids: [Int], fixed: Set<Int>, into values: inout [UVPoint]) throws {
+        let roots = Set(ids.map { vertex[$0] }).sorted()
+        let index = Dictionary(uniqueKeysWithValues:roots.enumerated().map { ($1,$0) })
+        let count = roots.count
+        let bad = ModelingError.invalid("Cannot flatten this island. Check for degenerate faces or add more seams.")
+        var edges = [SIMD2<Int>:Int]()
+        var terms = [ConformalTriangle]()
+        var diag = [Double](repeating:0,count:count)
+        for i in ids where i%3 == 0 {
+            let ab = position(i+1)-position(i), ac = position(i+2)-position(i)
+            let length = simd_length(ab), area = simd_length(simd_cross(ab,ac))
+            guard length > 0, area > 1e-16 else { throw bad }
+            let b = ComplexUV(Double(length),0)
+            let c = ComplexUV(Double(simd_dot(ab,ac)/length),Double(area/length))
+            let w = 1/sqrt(Double(area))
+            let tri = SIMD3(index[vertex[i]]!,index[vertex[i+1]]!,index[vertex[i+2]]!)
+            let row = ConformalTriangle(ids:tri,x:(c-b)*w,y: -c*w,z:b*w)
+            terms.append(row)
+            diag[tri.x] += simd_length_squared(row.x)
+            diag[tri.y] += simd_length_squared(row.y)
+            diag[tri.z] += simd_length_squared(row.z)
+            for k in 0..<3 {
+                let a = tri[k], d = tri[(k+1)%3]
+                edges[SIMD2(min(a,d),max(a,d)),default:0] += 1
+            }
+        }
+        var boundary = Set<Int>()
+        for (e,n) in edges where n == 1 { boundary.insert(e.x); boundary.insert(e.y) }
+        guard boundary.count >= 2 else { throw ModelingError.invalid("Closed surface. Mark a seam loop or a longer cut before unwrapping.") }
+        var locked = Set(ids.filter { fixed.contains($0) }.map { index[vertex[$0]]! })
+        var x = [ComplexUV](repeating:.zero,count:count)
+        for i in locked { x[i] = ComplexUV(coordinates[roots[i]]) }
+        let rim = boundary.sorted()
+        func far(_ k: Int) -> Int {
+            let p = position(roots[k])
+            return rim.max { simd_distance_squared(position(roots[$0]),p) < simd_distance_squared(position(roots[$1]),p) }!
+        }
+        if locked.count < 2 {
+            let a = locked.first ?? far(rim[0]), b = far(a)
+            let span = Double(simd_distance(position(roots[a]),position(roots[b])))
+            guard span > 0 else { throw bad }
+            x[b] = x[a] + ComplexUV(span,0)
+            locked = [a,b]
+        }
+        let free = roots.indices.filter { !locked.contains($0) }
+        let zero = [ComplexUV](repeating:.zero,count:count)
+        var r = zero, direction = zero, rho: Double = 0
+        for term in terms { term.accumulate(x,into:&r) }
+        for i in free {
+            r[i] = -r[i]
+            direction[i] = r[i]/diag[i]
+            rho += simd_dot(r[i],direction[i])
+        }
+        let tolerance = max(1e-25,rho*1e-16)
+        for _ in 0..<min(800,2*count+8) {
+            if rho <= tolerance { break }
+            var work = zero
+            for term in terms { term.accumulate(direction,into:&work) }
+            var denom: Double = 0
+            for i in free { denom += simd_dot(direction[i],work[i]) }
+            guard denom > 0 else { throw bad }
+            let alpha = rho/denom
+            var next: Double = 0
+            for i in free {
+                x[i] += direction[i]*alpha
+                r[i] -= work[i]*alpha
+                next += simd_length_squared(r[i])/diag[i]
+            }
+            for i in free { direction[i] = r[i]/diag[i] + direction[i]*(next/rho) }
+            rho = next
+        }
+        var area: Double = 0
+        for row in terms {
+            let a = x[row.ids.y]-x[row.ids.x], b = x[row.ids.z]-x[row.ids.x]
+            area += abs(a.x*b.y-a.y*b.x)
+        }
+        guard area.isFinite && area > 1e-18 else { throw bad }
+        for i in ids { values[i] = UVPoint(x[index[vertex[i]]!]) }
+    }
+
+    func unwrapped(pins: Set<Int>) throws -> [UVPoint] {
+        let flat = UVChart(mesh,material:material,topo:topo,respectUV:false)
+        let charts = flat.groups.sorted { $0.key < $1.key }
+        var result = coordinates
+        let grid = Float(max(1,Int(ceil(sqrt(Double(charts.count))))))
+        for (k,entry) in charts.enumerated() {
+            let ids = entry.value
+            try flat.flatten(ids,fixed:pins,into:&result)
+            if !pins.isDisjoint(with:ids) { continue }
+            var low = result[ids[0]], high = low
+            for i in ids { low = simd_min(low,result[i]); high = simd_max(high,result[i]) }
+            let scale = 0.96/(grid*simd_reduce_max(high-low))
+            let origin = (UVPoint(Float(k%Int(grid)),Float(k/Int(grid)))+UVPoint(repeating:0.02))/grid
+            for i in ids { result[i] = origin+(result[i]-low)*scale }
+        }
+        return result
+    }
+}
+
+extension UVEditor {
+    func action(_ operation: () throws -> [UVPoint]) {
+        do { commit(try operation()) }
+        catch ModelingError.invalid(let reason) { doc.errorMessage = reason }
+        catch { doc.errorMessage = "UV edit failed." }
+    }
+}
