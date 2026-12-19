@@ -55,3 +55,22 @@ final class ModifierTests: XCTestCase {
         XCTAssertNotNil(doc.generated)
     }
 }
+
+extension ModifierTests {
+    func testSolidifyAndBevel() throws {
+        var mesh = PrimitiveShape.plane.mesh(size:2,segments:4)
+        mesh.ensureScene("Sheet")
+        var shell = MeshModifier(kind:.solidify)
+        shell.distance = 0.2
+        mesh.objects[0].modifiers = [shell]
+        let thick = try mesh.evaluated()
+        XCTAssertEqual(thick.quads.count,6)
+        XCTAssertEqual(thick.bounds().max.y,0.1,accuracy:0.0001)
+        XCTAssertTrue(EditTopology(thick).sideMap().allSatisfy { $0.count == 2 })
+        mesh.objects[0].modifiers = [shell,MeshModifier(kind:.bevel)]
+        let rounded = try mesh.evaluated()
+        XCTAssertGreaterThan(rounded.indices.count,thick.indices.count)
+        XCTAssertTrue(rounded.validScene())
+        XCTAssertTrue(rounded.validQuads())
+    }
+}

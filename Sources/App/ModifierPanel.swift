@@ -84,12 +84,23 @@ private struct ModifierSettings: View {
 
     var body: some View {
         VStack(spacing: 10) {
+            if item.kind == .mirror || item.kind == .array {
             Picker("Axis",selection:field(\.axis)) {
                 Text("X").tag(0)
                 Text("Y").tag(1)
                 Text("Z").tag(2)
             }.pickerStyle(.segmented)
+            }
             switch item.kind {
+            case .solidify:
+                ModifierNumber(title:"Thickness",value:field(\.distance),range:0.00001...1000)
+                ModifierNumber(title:"Offset (−1 to 1)",value:field(\.profile),range:-1...1)
+                Toggle("Fill rim",isOn:field(\.caps))
+            case .bevel:
+                ModifierNumber(title:"Width",value:field(\.distance),range:0.00001...1000)
+                ModifierNumber(title:"Angle limit (°)",value:field(\.angle),range:0...180)
+                Stepper("Segments  \(item.segments)",value:field(\.segments),in:1...12)
+                if item.segments > 1 { ModifierNumber(title:"Profile",value:field(\.profile),range:0.05...0.8) }
             case .mirror:
                 ModifierNumber(title:"Plane offset",value:field(\.distance),range:-1000...1000)
                 Toggle("Clip at plane",isOn:field(\.clip))

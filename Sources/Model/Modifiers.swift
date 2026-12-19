@@ -4,6 +4,7 @@ import Metal
 
 struct MeshModifier: Codable, Identifiable, Equatable {
     enum Kind: String, Codable, CaseIterable {
+        case solidify = "Solidify", bevel = "Bevel"
         case mirror = "Mirror"
         case array = "Array"
     }
@@ -16,6 +17,7 @@ struct MeshModifier: Codable, Identifiable, Equatable {
     var angle: Float = 360
     var radial = false
     var weld = true
+    var caps = true
     var clip = true
     var threshold: Float = 0.0001
     var flipSide = false
@@ -25,6 +27,8 @@ struct MeshModifier: Codable, Identifiable, Equatable {
 
     init(kind: Kind) {
         self.kind = kind
+        if kind == .solidify { distance = 0.05; profile = 0 }
+        if kind == .bevel { distance = 0.02; angle = 30 }
         if kind == .mirror { distance = 0 }
     }
 
@@ -33,6 +37,8 @@ struct MeshModifier: Codable, Identifiable, Equatable {
               angle.isFinite, profile.isFinite else { throw ModelingError.invalid("Invalid modifier parameters.") }
         let direction = item.rotation.act(TransformGizmo.axes[axis])
         switch kind {
+        case .solidify: return try input.solidified(self)
+        case .bevel: return try input.beveled(self)
         case .mirror:
             return try input.mirrored(axis: direction, settings: self)
         case .array:
