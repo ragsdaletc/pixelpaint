@@ -1,7 +1,7 @@
 import simd
 
 extension EditTopology {
-    func merge(_ mesh: MeshData, selected: Set<Int>, slot: Int) throws -> MeshResult {
+    func merge(_ mesh: MeshData, selected: Set<Int>, slot: Int, destination: Int? = nil) throws -> MeshResult {
         let bad = ModelingError.invalid("Select connected vertices on a single object.")
         guard selected.count >= 2, let first = selected.min() else { throw bad }
         var reached: Set<Int> = [first]
@@ -15,7 +15,8 @@ extension EditTopology {
             for n in adj[v] ?? [] where reached.insert(n).inserted { queue.append(n) }
         }
         guard reached == selected else { throw bad }
-        let center = selected.sorted().reduce(SIMD3<Float>.zero) { $0+mesh.vertices[$1].position } / Float(selected.count)
+        let mean = selected.sorted().reduce(SIMD3<Float>.zero) { $0+mesh.vertices[$1].position } / Float(selected.count)
+        let center = destination.map { mesh.vertices[$0].position } ?? mean
         var builder = MeshBuilder(mesh,slot:slot)
         for f in faceID.indices where faceID[f] == f {
             let path = boundary(f)

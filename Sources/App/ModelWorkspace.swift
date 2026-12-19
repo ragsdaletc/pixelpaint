@@ -164,6 +164,12 @@ struct ModelWorkspace: View {
                     originPanel = true
                 }.popover(isPresented: $originPanel) { OriginPanel(edit: edit) }
                 surface(.extrude, "cube", face || edge)
+                tool("Delete", "trash", edit.mode != .object && count > 0) {
+                    edit.performMesh { try edit.deleteComponents() }
+                }
+                tool("Fill", "square.fill", edge && count >= 3) {
+                    edit.performMesh { try edit.fillLoop() }
+                }
                 surface(.merge, "arrow.triangle.merge", edit.mode == .vertex && count > 1)
                 surface(.bevel, "square.dashed", edge)
                 tool("Loop", "oval", edge && count == 1) { expandEdges(false) }
@@ -233,6 +239,15 @@ struct ModelWorkspace: View {
                         Text("Individual").tag(true)
                     }.pickerStyle(.segmented).onChange(of: edit.individual) { _, _ in edit.refreshSurface() }
                 }
+                if edit.surfaceTool == .merge {
+                    Picker("Merge", selection: $edit.mergeTarget) {
+                        ForEach(MergeTarget.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }.onChange(of: edit.mergeTarget) { _,_ in edit.refreshSurface() }
+                    if edit.mergeTarget == .distance {
+                        NumberField(value: $edit.mergeDistance, range: 0...10000, clamp: true, integer: false)
+                            .onChange(of: edit.mergeDistance) { _,_ in edit.refreshSurface() }
+                    }
+                }
                 if edit.surfaceTool == .bevel {
                     Stepper("Segments  \(edit.segments)", value: $edit.segments, in: 1...12)
                         .onChange(of: edit.segments) { _, _ in edit.refreshSurface() }
@@ -292,7 +307,7 @@ struct ModelWorkspace: View {
             }
             if edit.surfaceTool?.immediate == true {
                 if edit.issue == nil {
-                    Text(edit.surfaceTool == .merge ? "Merge at the selection center" : "Inspect the preview before applying.")
+                    Text("Inspect the preview before applying.")
                         .font(.callout)
                 }
             } else {

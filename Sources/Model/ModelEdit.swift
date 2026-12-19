@@ -213,7 +213,7 @@ final class ModelEdit: ObservableObject {
             let r: MeshResult
             switch tool {
             case .merge:
-                r = try topology.merge(doc.mesh, selected: selection, slot: doc.materials.count)
+                r = try mergeSelection()
             case .bridge:
                 r = try topology.bridge(doc.mesh, selected: selection, slot: doc.materials.count)
             case .dissolve:
@@ -281,7 +281,15 @@ final class ModelEdit: ObservableObject {
     @Published var isolated: UUID?
     @Published var expandedObjects = false
     @Published var mode = MeshMode.object
-    @Published var selection = Set<Int>()
+    @Published var mergeTarget = MergeTarget.center
+    @Published var mergeDistance: Float = 0.001
+    private(set) var selectionOrder = [Int]()
+    @Published var selection = Set<Int>() {
+        didSet {
+            selectionOrder.removeAll { !selection.contains($0) }
+            selectionOrder += selection.subtracting(oldValue).sorted()
+        }
+    }
     @Published var action: MeshAction?
     @Published private(set) var axes: Set<Int> = [0,1,2]
     private(set) var pivot = SIMD3<Float>.zero
