@@ -12,6 +12,7 @@ final class UVEditor: ObservableObject {
     @Published var mode = UVSelection.face { didSet { select([]) } }
     @Published private(set) var selected = Set<Int>()
     @Published var additive = false
+    @Published var transformTool = UVTransform.select
     @Published var fit = 0
     @Published var uv: [UVPoint]
     private(set) var affected = Set<Int>()

@@ -5,6 +5,7 @@ struct UVWorkspace: View {
     @ObservedObject var doc: PaintDocument
     let ribbon: ToolbarView
     @StateObject var edit: UVEditor
+    @State private var precision = false
     @State private var split: CGFloat = 0.46
     @GestureState private var drag: CGFloat = 0
 
@@ -43,6 +44,15 @@ struct UVWorkspace: View {
             Divider()
             ScrollView(.horizontal, showsIndicators:false) {
                 HStack(spacing:18) {
+                    Menu {
+                        ForEach(UVTransform.allCases,id: \.self) { tool in
+                            Button(tool.rawValue,systemImage:tool.icon) { edit.transformTool = tool }
+                        }
+                    } label: { Label(edit.transformTool.rawValue,systemImage:edit.transformTool.icon) }
+                    if edit.transformTool != .select {
+                        Button("Precision") { precision = true }.disabled(edit.affected.isEmpty)
+                            .popover(isPresented:$precision) { UVPrecision(edit:edit) }
+                    }
                     Button("Fit") { edit.fit += 1 }
                     Button("All") { edit.select(Set(edit.chart.corners.map(edit.key)).subtracting([-1])) }
                     Button("Clear") { edit.select([]) }
@@ -97,7 +107,9 @@ final class UVSheetView: UIView {
         move.maximumNumberOfTouches = 2
         let pinch = UIPinchGestureRecognizer(target:self,action:#selector(scaleSheet(_:)))
         pinch.allowedTouchTypes = finger
-        move.require(toFail:pinch)
+        let pencil = UIPanGestureRecognizer(target:self,action:#selector(adjust(_:)))
+        pencil.allowedTouchTypes = [NSNumber(value:UITouch.TouchType.pencil.rawValue)]
+        addGestureRecognizer(pencil)
         addGestureRecognizer(pinch)
         addGestureRecognizer(move)
         let tap = UITapGestureRecognizer(target:self,action:#selector(selectAt(_:)))
@@ -117,6 +129,19 @@ final class UVSheetView: UIView {
         setNeedsDisplay()
     }
     @objc private func historyTap(_ g: UITapGestureRecognizer) { edit.history(g.numberOfTouchesRequired == 3) }
+    @objc private func adjust(_ g: UIPanGestureRecognizer) {
+        guard edit.transformTool != .select, !edit.affected.isEmpty else { return }
+        let delta = g.translation(in:self)
+        switch edit.transformTool {
+        case .move: edit.transform(by:UVPoint(Float(delta.x/size),Float(delta.y/size)))
+        case .rotate: edit.transform(by:UVPoint(Float(delta.x-delta.y)*0.5,0))
+        case .scale: edit.transform(by:UVPoint(repeating:expf(Float(delta.x-delta.y)/180)))
+        case .select: break
+        }
+        if g.state == .ended { edit.commit(edit.uv) }
+        if g.state == .cancelled || g.state == .failed { edit.uv = edit.chart.coordinates }
+        setNeedsDisplay()
+    }
     @objc private func scrollSheet(_ g: UIPanGestureRecognizer) {
         let d = g.translation(in:self)
         pan.x += d.x
