@@ -372,6 +372,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         let typeIndex = Float(overrideType)
         var frame = FrameUniforms(viewProj: viewProjection(), cameraPos: SIMD4(eye, 1),
                                   lightDir: SIMD4(light, 0), params: SIMD4<Float>(typeIndex, 0, 0, 0))
+        if editor?.display == .orientation { frame.params.y = 3 }
         if editor?.display == .solid { frame.params.y = 1 }
         if editor?.display == .xray { frame.params.y = 2; frame.params.z = editor?.xrayOpacity ?? 0.35 }
         enc.setRenderPipelineState(pipeline)

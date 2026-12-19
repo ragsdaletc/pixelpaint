@@ -58,6 +58,7 @@ fragment float4 mesh_fragment(MeshOut in [[stage_in]],
                               texture2d<float> heightTex [[texture(7)]],
                               constant FrameUniforms& frame [[buffer(1)]],
                               constant MaterialUniforms& mat [[buffer(2)]]) {
+    if (frame.params.y > 2.5) { return front ? float4(0.18,0.42,1,1) : float4(1,0.18,0.12,1); }
     if (frame.params.y > 0.5) {
         float diffuse = abs(dot(normalize(in.normal), normalize(float3(0.4, 0.75, 0.6))));
         float3 clay = float3(0.70, 0.75, 0.80) * (0.42 + 0.58 * diffuse);

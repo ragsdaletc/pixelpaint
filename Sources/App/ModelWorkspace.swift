@@ -165,6 +165,18 @@ struct ModelWorkspace: View {
                 tool("Origin", "scope", edit.mode == .object && count == 1 && edit.selection.allSatisfy { !doc.mesh.objects[$0].group }) {
                     originPanel = true
                 }.popover(isPresented: $originPanel) { OriginPanel(edit: edit) }
+                Menu {
+                    ForEach(NormalEdit.allCases, id: \.self) { op in
+                        Button(op.rawValue) {
+                            edit.performMesh { try edit.shade(op) }
+                        }.disabled((op == .sharp || op == .soften) != edge)
+                    }
+                } label: {
+                    VStack {
+                        Image(systemName: "circle.lefthalf.filled")
+                        Text("Normals").font(.caption)
+                    }.frame(width: 72, height: 46)
+                }.disabled(edit.busy || count == 0 || edit.mode == .vertex)
                 tool("Join", "square.stack.3d.up", edit.mode == .object && count > 1) {
                     edit.performMesh { try edit.joinObjects() }
                 }

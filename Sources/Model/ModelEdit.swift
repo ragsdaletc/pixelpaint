@@ -317,7 +317,7 @@ final class ModelEdit: ObservableObject {
     @Published var selectionOp = SelectionOp.replace
     @Published var brushRadius: CGFloat = 32
     enum Display: String, CaseIterable {
-        case material = "Material preview", solid = "Solid", wire = "Wireframe", xray = "X-ray"
+        case orientation = "Face orientation", material = "Material preview", solid = "Solid", wire = "Wireframe", xray = "X-ray"
     }
     @Published var orthographic = false
     @Published var showGrid = false
