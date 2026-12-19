@@ -63,29 +63,40 @@ struct EditTopology {
         }
     }
 
-    func transform(_ source: MeshData, targets: Set<Int>, action: MeshAction, axis: Int, value: Float) -> MeshData {
+    func transform(_ source: MeshData, targets: Set<Int>, action: MeshAction, axes: Set<Int>, value: Float,
+                   viewAxis: SIMD3<Float> = SIMD3(0,0,1), translation: SIMD3<Float>? = nil) -> MeshData {
         guard !targets.isEmpty, value.isFinite, value != (action == .scale ? 1 : 0) else { return source }
         var center = SIMD3<Float>.zero
         for i in targets.sorted() { center += source.vertices[i].position }
         center /= Float(targets.count)
         // Present Blender Z-up coordinates over the existing Y-up renderer.
-        let direction: SIMD3<Float> = [SIMD3(1,0,0), SIMD3(0,0,-1), SIMD3(0,1,0)][axis]
-        let rotation = simd_quatf(angle: value * .pi / 180, axis: direction)
+        let directions: [SIMD3<Float>] = [SIMD3(1,0,0), SIMD3(0,0,-1), SIMD3(0,1,0)]
+        guard !axes.isEmpty else { return source }
+        let direction = directions.indices.filter { axes.contains($0) }.reduce(SIMD3<Float>.zero) { $0 + directions[$1] }
+        let mask = direction * direction
+        // Two enabled axes describe a plane. Spin about its normal to preserve depth.
+        let spin: SIMD3<Float>
+        if axes.count == 3 { spin = viewAxis }
+        else if let normal = directions.indices.first(where: { !axes.contains($0) }), axes.count == 2 {
+            spin = directions[normal]
+        } else { spin = direction }
+        let rotation = simd_quatf(angle: value * .pi / 180, axis: spin)
+        let delta = (translation ?? direction * value) * mask
         var result = source
         let whole = targets.count == Set(corner).count
         var affected = Set<Int>()
         for i in corner.indices where targets.contains(corner[i]) {
             let p = source.vertices[i].position
             switch action {
-            case .move: result.vertices[i].position = p + direction * value
+            case .move: result.vertices[i].position = p + delta
             case .rotate: result.vertices[i].position = center + rotation.act(p - center)
-            case .scale: result.vertices[i].position = p + direction * (simd_dot(p-center, direction) * (value-1))
+            case .scale: result.vertices[i].position = p + mask * (p-center) * (value-1)
             }
             if whole {
                 let n = source.vertices[i].normal
                 if action == .rotate { result.vertices[i].normal = rotation.act(n) }
                 if action == .scale && simd_length_squared(n) > 0 {
-                    result.vertices[i].normal = simd_normalize(n + direction * (simd_dot(n,direction) * (1/value-1)))
+                    result.vertices[i].normal = simd_normalize(n + mask * n * (1/value-1))
                 }
             }
         }
@@ -110,7 +121,40 @@ final class ModelEdit: ObservableObject {
     @Published var selection = Set<Int>()
     @Published var wheel: CGPoint?
     @Published var action: MeshAction?
-    @Published var axis = 0
+    @Published private(set) var axes: Set<Int> = [0,1,2]
+    var cameraAxis = SIMD3<Float>(0,0,1)
+    private var viewAxis = SIMD3<Float>(0,0,1)
+    private(set) var movement = SIMD3<Float>.zero
+    private var dragDirection: SIMD3<Float>?
+
+    func toggleAxis(_ axis: Int) {
+        guard (0...2).contains(axis) else { return }
+        if axes.contains(axis) {
+            guard axes.count > 1 else { return }
+            axes.remove(axis)
+        } else { axes.insert(axis) }
+        if action == .move, dragDirection != nil {
+            if axes.count == 1, let axis = axes.first {
+                dragDirection = nil
+                update([movement.x, -movement.z, movement.y][axis], snap: false)
+            } else {
+                move(to: movement, snap: false)
+            }
+        } else { update(value, snap: false) }
+    }
+
+    func move(to offset: SIMD3<Float>, snap: Bool = true) {
+        guard action == .move else { return }
+        var d = offset
+        for i in 0..<3 {
+            if !axes.contains([0,2,1][i]) { d[i] = 0 }
+            else if snap && step > 0 { d[i] = (d[i] / step).rounded() * step }
+        }
+        let length = simd_length(d)
+        guard length.isFinite, length <= 1_000_000 else { return }
+        dragDirection = length > 0 ? d / length : nil
+        update(length, snap: false)
+    }
     @Published var value: Float = 0
     @Published var step: Float = 0
     @Published var units: Float = 1
@@ -146,6 +190,10 @@ final class ModelEdit: ObservableObject {
         guard !selection.isEmpty, action == nil else { return }
         targets = topology.targets(mode, selection)
         wheel = nil
+        axes = [0,1,2]
+        movement = .zero
+        dragDirection = nil
+        viewAxis = cameraAxis
         action = op
         value = neutral
         step = 0
@@ -156,8 +204,12 @@ final class ModelEdit: ObservableObject {
         let v = snap && step > 0 ? (input / step).rounded() * step : input
         guard v.isFinite, abs(v) <= 1_000_000 else { return }
         value = action == .scale ? max(0.001,v) : v
+        if action == .move {
+            let defaultDirection = SIMD3<Float>(axes.contains(0) ? 1 : 0, axes.contains(2) ? 1 : 0, axes.contains(1) ? -1 : 0)
+            movement = (dragDirection ?? defaultDirection) * value
+        }
         if value == neutral { preview = nil; buffer = nil; return }
-        let mesh = topology.transform(doc.mesh, targets: targets, action: action, axis: axis, value: value)
+        let mesh = topology.transform(doc.mesh, targets: targets, action: action, axes: axes, value: value, viewAxis: viewAxis, translation: movement)
         preview = mesh
         buffer = GPU.shared.device.makeBuffer(bytes: mesh.vertices, length: mesh.vertices.count * MemoryLayout<Vertex>.stride, options: .storageModeShared)
     }

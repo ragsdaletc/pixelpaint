@@ -16,8 +16,8 @@ struct ModelWorkspace: View {
     @StateObject private var edit: ModelEdit
     @State private var offset = CGSize.zero
     @GestureState private var dragging = CGSize.zero
-    @State private var entry = ""
-    @FocusState private var typing: Bool
+    @State private var entry = KeypadEntry(value: 0, integer: false)
+    @State private var keypad = false
 
     init(doc: PaintDocument) {
         self.doc = doc
@@ -67,7 +67,7 @@ struct ModelWorkspace: View {
         }
         .interactiveDismissDisabled()
         .preferredColorScheme(.dark)
-        .onChange(of: edit.value) { _, _ in if !typing { syncEntry() } }
+
     }
 
     private var wheel: some View {
@@ -76,7 +76,7 @@ struct ModelWorkspace: View {
             ForEach(Array(MeshAction.allCases.enumerated()), id: \.offset) { i, op in
                 Button(op.rawValue) {
                     edit.start(op)
-                    syncEntry()
+
                 }
                 .buttonStyle(.borderedProminent).controlSize(.large)
                 .offset(x: i == 0 ? 0 : i == 1 ? -64 : 64, y: i == 0 ? -66 : 42)
@@ -84,14 +84,6 @@ struct ModelWorkspace: View {
             Button("Close", systemImage: "xmark.circle.fill") { edit.wheel = nil }
                 .labelStyle(.iconOnly).font(.title)
         }.frame(width: 220,height: 188)
-    }
-
-    private func syncEntry() { entry = String(edit.value * edit.factor) }
-    private var number: Float? {
-        guard let x = Float(entry.replacingOccurrences(of: ",", with: ".")),
-              x.isFinite, abs(x / edit.factor) <= 1_000_000,
-              edit.action != .scale || x >= 0.001 else { return nil }
-        return x / edit.factor
     }
 
     private func controls(_ op: MeshAction) -> some View {
@@ -107,22 +99,45 @@ struct ModelWorkspace: View {
                         offset.width += v.translation.width
                         offset.height += v.translation.height
                     })
-            Picker("Axis", selection: Binding(get: { edit.axis }, set: { axis in
-                edit.axis = axis
-                edit.update(edit.value, snap: false)
-            })) {
-                Text("X").tag(0)
-                Text("Y").tag(1)
-                Text("Z").tag(2)
-            }.pickerStyle(.segmented)
-            HStack {
-                TextField("Value", text: $entry)
-                    .keyboardType(.numbersAndPunctuation).focused($typing)
-                    .textFieldStyle(.roundedBorder)
-                    .onChange(of: entry) { _, _ in
-                        if typing, let number { edit.update(number, snap: false) }
+            HStack(spacing: 6) {
+                ForEach(0..<3, id: \.self) { axis in
+                    let enabled = edit.axes.contains(axis)
+                    Button {
+                        edit.toggleAxis(axis)
+                    } label: {
+                        Text(["X","Y","Z"][axis]).bold()
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(enabled ? Color.accentColor : Color.secondary.opacity(0.2),
+                                        in: RoundedRectangle(cornerRadius: 9))
                     }
-                    .onSubmit { typing = false }
+                    .buttonStyle(.plain)
+                    .accessibilityValue(enabled ? "On" : "Off")
+                    .accessibilityAddTraits(enabled ? .isSelected : [])
+                }
+            }
+            HStack {
+                // A button has no text input responder for iPadOS Scribble to target.
+                Button {
+                    entry = KeypadEntry(value: edit.value * edit.factor, integer: false, precise: true)
+                    keypad = true
+                } label: {
+                    Text(edit.value * edit.factor, format: .number.precision(.fractionLength(0...7)))
+                        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(Color.secondary.opacity(0.18), in: RoundedRectangle(cornerRadius: 9))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Enter transform value")
+                .popover(isPresented: $keypad) {
+                    NumberKeypad(entry: $entry, integer: false) {
+                        if !entry.fresh, let x = entry.result(range: nil, clamp: false) {
+                            let value = x / edit.factor
+                            if op != .scale || value >= 0.001 { edit.update(value, snap: false) }
+                        }
+                        keypad = false
+                    }
+                    .presentationCompactAdaptation(.popover)
+                }
                 if op == .move {
                     Picker("Unit", selection: $edit.units) {
                         Text("m").tag(Float(1))
@@ -130,11 +145,11 @@ struct ModelWorkspace: View {
                         Text("mm").tag(Float(1000))
                         Text("in").tag(Float(39.37008))
                         Text("ft").tag(Float(3.28084))
-                    }.labelsHidden().onChange(of: edit.units) { _, _ in typing = false; syncEntry() }
+                    }.labelsHidden()
                 } else { Text(op == .rotate ? "°" : "×") }
             }
             Slider(value: Binding(get: { min(edit.range.upperBound,max(edit.range.lowerBound,edit.value)) },
-                                  set: { typing = false; edit.update($0); syncEntry() }), in: edit.range)
+                                  set: { edit.update($0) }), in: edit.range)
             HStack {
                 Text("Snap")
                 Spacer()
@@ -146,13 +161,9 @@ struct ModelWorkspace: View {
                 }.labelsHidden()
             }
             HStack {
-                Button("Cancel") { typing = false; edit.finish(false) }
+                Button("Cancel") { edit.finish(false) }
                 Spacer()
-                Button("Apply") {
-                    typing = false
-                    if let number { edit.update(number, snap: false) }
-                    edit.finish(true)
-                }.buttonStyle(.borderedProminent).disabled(number == nil)
+                Button("Apply") { edit.finish(true) }.buttonStyle(.borderedProminent)
             }
         }.padding().frame(width: 266).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
     }

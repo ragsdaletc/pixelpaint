@@ -149,8 +149,8 @@ struct KeypadEntry: Equatable {
     private(set) var fresh = true
     let integer: Bool
 
-    init(value: Float, integer: Bool) {
-        self.text = NumberField.display(value, integer: integer)
+    init(value: Float, integer: Bool, precise: Bool = false) {
+        self.text = precise ? value.formatted(.number.locale(Locale(identifier: "en_US_POSIX")).grouping(.never).precision(.fractionLength(0...8))) : NumberField.display(value, integer: integer)
         self.integer = integer
     }
 
