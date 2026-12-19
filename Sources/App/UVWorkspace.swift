@@ -72,6 +72,15 @@ struct UVWorkspace: View {
             Button("Clear seam") { edit.commit(seams:edit.chart.markedEdges.subtracting(edit.selected)) }.disabled(edit.selected.isEmpty)
             Button("Select seams") { edit.select(edit.chart.markedEdges) }
         }
+        Menu("Edit UVs") {
+            Button("Pin selection") { edit.commit(pins:edit.chart.pinned.union(edit.affected)) }
+            Button("Unpin selection") { edit.commit(pins:edit.chart.pinned.subtracting(edit.affected)) }
+            if edit.mode == .edge { Button("Stitch edge") { edit.stitch() } }
+            if edit.mode == .edge || edit.mode == .face { Button("Split") { edit.splitUV() } }
+            Button("Align U") { edit.align(0) }
+            Button("Align V") { edit.align(1) }
+            Button("Straighten") { edit.align(nil) }
+        }.disabled(edit.selected.isEmpty)
         Button("Unwrap") { edit.action { try edit.chart.unwrapped(pins:edit.chart.pinned) } }
         Text(doc.activeMaterialObject.name).foregroundStyle(.secondary)
     }
@@ -214,6 +223,12 @@ final class UVSheetView: UIView {
                 (edit.selected.contains(i) ? UIColor.systemOrange : .white).setFill()
                 UIBezierPath(ovalIn:CGRect(origin:point(i),size:.zero).insetBy(dx:-4,dy:-4)).fill()
             }
+        }
+        UIColor.systemCyan.setStroke()
+        for i in edit.chart.pinned where edit.chart.vertex[i] == i {
+            let ring = UIBezierPath(ovalIn:CGRect(origin:point(i),size:.zero).insetBy(dx:-6,dy:-6))
+            ring.lineWidth = 2
+            ring.stroke()
         }
     }
 }
