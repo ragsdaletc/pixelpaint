@@ -864,6 +864,12 @@ extension ViewportView {
 
     @objc private func modelDrag(_ g: UIPanGestureRecognizer) {
         guard let e = editor, e.action != nil, e.surfaceTool?.immediate != true else { return }
+        defer {
+            if g.state == .ended || g.state == .cancelled || g.state == .failed {
+                e.endAdjustment(cancelled: g.state != .ended)
+                handleDrag = nil
+            }
+        }
         let d = g.translation(in: self)
         if g.state == .began {
             let p = g.location(in: self)

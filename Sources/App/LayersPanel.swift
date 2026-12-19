@@ -520,8 +520,7 @@ private struct LayerRow: View {
         Group {
             if node.isGroup {
                 Button("Ungroup", systemImage: "folder.badge.minus") { doc.ungroup(node.id) }
-            } else {
-                Button("Put in a group", systemImage: "folder") { doc.groupLayer(node.id) }
+
             }
             ForEach(LayerRowMenu.maskItems(hasMask: node.mask != nil, isGroup: node.isGroup), id: \.self) { title in
                 Button(title) {

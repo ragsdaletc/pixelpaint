@@ -452,6 +452,15 @@ final class ModelEdit: ObservableObject {
         buffer = GPU.shared.device.makeBuffer(bytes: mesh.vertices, length: mesh.vertices.count * MemoryLayout<Vertex>.stride, options: .storageModeShared)
     }
 
+    func endAdjustment(cancelled: Bool = false) {
+        guard surfaceTool == nil, let op = action else { return }
+        let snap = step, constraint = axes
+        finish(!cancelled)
+        start(op)
+        axes = constraint
+        step = snap
+    }
+
     func finish(_ apply: Bool) {
         if surfaceTool != nil { endSurface(apply); return }
         if apply, let preview {

@@ -243,7 +243,7 @@ struct ModelWorkspace: View {
                     NumberKeypad(entry: $entry, integer: false) {
                         if !entry.fresh, let x = entry.result(range: nil, clamp: false) {
                             let value = x / edit.factor
-                            if op != .scale || value >= 0.001 { edit.update(value, snap: false) }
+                            if op != .scale || value >= 0.001 { edit.update(value, snap: false); edit.endAdjustment() }
                         }
                         keypad = false
                     }
@@ -260,7 +260,9 @@ struct ModelWorkspace: View {
                 } else { Text(op == .rotate ? "°" : "×") }
             }
             Slider(value: Binding(get: { min(edit.range.upperBound,max(edit.range.lowerBound,edit.value)) },
-                                  set: { edit.update($0) }), in: edit.range)
+                                  set: { edit.update($0) }), in: edit.range, onEditingChanged: { active in
+                if !active { edit.endAdjustment() }
+            })
             HStack {
                 Text("Snap")
                 Spacer()
@@ -272,11 +274,13 @@ struct ModelWorkspace: View {
                 }.labelsHidden()
             }
             }
+            if edit.surfaceTool != nil {
             HStack {
                 Button(edit.busy ? "Cancel" : "Close") { if !edit.busy { edit.armed = false }; edit.finish(false) }
                 Spacer()
                 Button("Apply") { edit.finish(true) }.buttonStyle(.borderedProminent)
                     .disabled(!edit.busy || (edit.surfaceTool != nil && edit.surfaceResult == nil))
+            }
             }
         }.padding().frame(width: 266).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
     }

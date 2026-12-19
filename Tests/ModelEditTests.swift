@@ -19,6 +19,23 @@ final class ModelEditTests: XCTestCase {
         }
     }
 
+    func testAdjustmentCreatesOneUndoAndKeepsGizmo() {
+        let doc = PaintDocument()
+        let edit = ModelEdit(doc)
+        edit.select(0)
+        edit.start(.move)
+        edit.step = 0.25
+        edit.update(0.5)
+        edit.update(1)
+        edit.endAdjustment()
+        XCTAssertEqual(edit.action, .move)
+        XCTAssertEqual(edit.step, 0.25)
+        XCTAssertFalse(edit.busy)
+        XCTAssertTrue(doc.canUndo)
+        doc.performUndo()
+        XCTAssertFalse(doc.canUndo)
+    }
+
     func testGizmoSwitchPreservesPreview() {
         let doc = PaintDocument()
         let edit = ModelEdit(doc)
