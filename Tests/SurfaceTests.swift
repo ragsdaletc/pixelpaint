@@ -104,3 +104,27 @@ extension SurfaceTests {
         XCTAssertEqual(doc.mesh.quads.count,6)
     }
 }
+
+extension SurfaceTests {
+    func testBevelClosedCubeAndSingleEdge() throws {
+        let mesh = PaintDocument().mesh
+        let t = EditTopology(mesh)
+        for selected: Set<Int> in [[0],Set(t.edges.indices)] {
+            for steps in [1,3] {
+                let result = try t.bevel(mesh,selected:selected,width:0.1,segments:steps,profile:0.42,slot:1)
+                XCTAssertTrue(result.mesh.validScene())
+                XCTAssertEqual(result.mode,.face)
+                XCTAssertTrue(EditTopology(result.mesh).sideMap().allSatisfy { $0.count == 2 })
+                XCTAssertGreaterThanOrEqual(result.selection.count,steps*selected.count)
+            }
+        }
+    }
+
+    func testBevelRejectsCollapseAndBoundary() {
+        let mesh = PaintDocument().mesh
+        XCTAssertThrowsError(try EditTopology(mesh).bevel(mesh,selected:[0],width:2,segments:1,profile:0.42,slot:1))
+        var plane = PrimitiveShape.plane.mesh(size:1,segments:4)
+        plane.ensureScene("Plane")
+        XCTAssertThrowsError(try EditTopology(plane).bevel(plane,selected:[0],width:0.1,segments:1,profile:0.42,slot:1))
+    }
+}
