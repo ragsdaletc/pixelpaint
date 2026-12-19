@@ -19,6 +19,23 @@ final class ModelEditTests: XCTestCase {
         }
     }
 
+    func testGizmoSwitchPreservesPreview() {
+        let doc = PaintDocument()
+        let edit = ModelEdit(doc)
+        edit.select(0)
+        edit.chooseTransform(.move)
+        edit.chooseTransform(.rotate)
+        XCTAssertEqual(edit.action, .rotate)
+        edit.update(30)
+        edit.chooseTransform(.scale)
+        XCTAssertEqual(edit.action, .rotate)
+        XCTAssertNotNil(edit.preview)
+        edit.finish(false)
+        edit.chooseTransform(.scale)
+        XCTAssertEqual(edit.value, 1)
+        XCTAssertFalse(doc.canUndo)
+    }
+
     func testPreviewCancelAndOneUndo() throws {
         let doc = PaintDocument()
         let original = doc.mesh.vertices.map { $0.position }

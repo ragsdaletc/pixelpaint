@@ -263,7 +263,6 @@ final class ModelEdit: ObservableObject {
     @Published var expandedObjects = false
     @Published var mode = MeshMode.object
     @Published var selection = Set<Int>()
-    @Published var wheel: CGPoint?
     @Published var action: MeshAction?
     @Published private(set) var axes: Set<Int> = [0,1,2]
     private(set) var pivot = SIMD3<Float>.zero
@@ -342,9 +341,15 @@ final class ModelEdit: ObservableObject {
 
     func select(_ id: Int?) {
         guard action == nil else { return }
-        wheel = nil
         guard let id else { selection.removeAll(); return }
         if !selection.insert(id).inserted { selection.remove(id) }
+    }
+
+    // Keep an adjusted preview until the user explicitly applies or cancels it.
+    func chooseTransform(_ op: MeshAction) {
+        guard surfaceTool == nil, preview == nil, action != op else { return }
+        if action != nil { finish(false) }
+        start(op)
     }
 
     func start(_ op: MeshAction) {
@@ -359,7 +364,6 @@ final class ModelEdit: ObservableObject {
         pivot = .zero
         for i in targets.sorted() { pivot += doc.mesh.vertices[i].position }
         pivot /= Float(targets.count)
-        wheel = nil
         axes = [0,1,2]
         movement = .zero
         dragDirection = nil
@@ -410,7 +414,6 @@ extension ModelEdit {
 
     func rebuildScene() {
         topology = EditTopology(doc.mesh)
-        wheel = nil
         selection = []
         isolated = nil
         let b = doc.mesh.bounds()

@@ -406,7 +406,10 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             seenFrameRequest = doc.frameRequest
             frameModel()
         }
-        if let editor { refreshGizmo(editor) }
+        if let editor {
+            editor.cameraAxis = -basis.forward
+            refreshGizmo(editor)
+        }
         guard let pass = currentRenderPassDescriptor,
               let drawable = currentDrawable,
               let commands = GPU.shared.queue.makeCommandBuffer() else { return }
@@ -842,13 +845,10 @@ extension ViewportView {
         overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         addSubview(overlay)
         gizmo = overlay
-        let hold = UILongPressGestureRecognizer(target: self, action: #selector(modelHold(_:)))
-        hold.minimumPressDuration = 0.4
         let tap = UITapGestureRecognizer(target: self, action: #selector(modelTap(_:)))
-        tap.require(toFail: hold)
         let drag = UIPanGestureRecognizer(target: self, action: #selector(modelDrag(_:)))
         drag.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
-        for recognizer in [hold, tap, drag] as [UIGestureRecognizer] { addGestureRecognizer(recognizer) }
+        for recognizer in [tap, drag] as [UIGestureRecognizer] { addGestureRecognizer(recognizer) }
     }
 
     private func refreshGizmo(_ e: ModelEdit) {
@@ -888,17 +888,8 @@ extension ViewportView {
         e.update(initialDrag + change * e.range.upperBound)
     }
 
-    @objc private func modelHold(_ g: UILongPressGestureRecognizer) {
-        guard let e = editor, e.action == nil, g.state == .began else { return }
-        let p = g.location(in: self)
-        if e.selection.isEmpty { selectElement(p, e) }
-        e.cameraAxis = -basis.forward
-        if !e.selection.isEmpty { e.wheel = p }
-    }
-
     @objc private func modelTap(_ g: UITapGestureRecognizer) {
         guard let e = editor, e.action == nil else { return }
-        if e.wheel != nil { e.wheel = nil; return }
         selectElement(g.location(in: self), e)
     }
 
