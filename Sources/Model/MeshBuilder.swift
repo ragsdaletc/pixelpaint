@@ -14,7 +14,14 @@ enum ModelingError: Error {
 
 /// Assemble edits in object order. Preserve original material slots and UV corners,
 /// compact orphan vertices, then append generated surfaces in a separate UV atlas.
+struct MeshPatch {
+    let ids: [UInt32]
+    let slot: Int
+    var edge: Int? = nil
+}
+
 struct MeshBuilder {
+    var insertions: [Int:[MeshPatch]] = [:]
     typealias P = SIMD3<Float>
     let source: MeshData
     var vertices: [Vertex]
@@ -74,6 +81,28 @@ struct MeshBuilder {
                 }
                 if out.indices.count > start {
                     out.submeshes.append(Submesh(indexStart: start,indexCount: out.indices.count-start,materialIndex: sub.materialIndex))
+                }
+            }
+            for patch in insertions[object] ?? [] {
+                let start = out.indices.count
+                let ids = patch.ids.map { old -> UInt32 in
+                    if local[old] == nil {
+                        local[old] = UInt32(out.vertices.count)
+                        out.vertices.append(vertices[Int(old)])
+                    }
+                    return local[old]!
+                }
+                out.indices += [ids[0],ids[1],ids[2]]
+                if ids.count == 4 {
+                    out.indices += [ids[0],ids[2],ids[3]]
+                    out.quads.append(SIMD2(start/3,start/3+1))
+                }
+                if let k = patch.edge { rims.append(start+k) }
+                if out.indices.count-start > 0, start > t0, out.submeshes.last?.materialIndex == patch.slot {
+                    let last = out.submeshes.count-1
+                    out.submeshes[last].indexCount += out.indices.count-start
+                } else {
+                    out.submeshes.append(Submesh(indexStart: start,indexCount: out.indices.count-start,materialIndex: patch.slot))
                 }
             }
             let start = out.indices.count

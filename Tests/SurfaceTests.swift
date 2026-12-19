@@ -75,3 +75,32 @@ extension SurfaceTests {
         }
     }
 }
+
+extension SurfaceTests {
+    func testCubeRingAndLoopCuts() throws {
+        let m = PaintDocument().mesh
+        let t = EditTopology(m)
+        XCTAssertEqual(t.ring(0).count,4)
+        let result = try t.cut(m,seed:0,count:2,slide:0.25,slot:1)
+        XCTAssertEqual(result.mesh.quads.count,14)
+        XCTAssertEqual(result.selection.count,8)
+        XCTAssertTrue(result.mesh.validQuads())
+        let next = EditTopology(result.mesh)
+        XCTAssertEqual(next.loop(try XCTUnwrap(result.selection.first)).count,4)
+        XCTAssertEqual(next.edges.count,28)
+    }
+
+    func testCenterCutPreviewCommit() throws {
+        let doc = PaintDocument()
+        let edit = ModelEdit(doc)
+        edit.mode = .edge
+        edit.select(0)
+        edit.beginSurface(.cut)
+        XCTAssertEqual(edit.preview?.quads.count,10)
+        edit.finish(true)
+        XCTAssertEqual(doc.materials.count,1)
+        XCTAssertEqual(edit.selection.count,4)
+        doc.performUndo()
+        XCTAssertEqual(doc.mesh.quads.count,6)
+    }
+}

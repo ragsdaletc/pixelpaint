@@ -154,6 +154,7 @@ final class ModelEdit: ObservableObject {
     private(set) var surfaceResult: MeshResult?
     private(set) var wallMaterial: PaintMaterial?
     @Published var surfaceTool: SurfaceTool?
+    @Published var cutCount = 1
     @Published var individual = false
     @Published var surfaceAxis = -1
     @Published var issue: String?
@@ -162,10 +163,12 @@ final class ModelEdit: ObservableObject {
         guard action == nil, !selection.isEmpty, mode == .edge || mode == .face else { return }
         start(.move)
         surfaceTool = tool
+        cutCount = 1
         surfaceAxis = -1
         individual = false
         issue = nil
         let current = doc.activeMaterialObject
+        if tool == .cut { refreshSurface(); return }
         wallMaterial = PaintMaterial(name: "Sides", width: current.width, height: current.height)
     }
 
@@ -181,10 +184,13 @@ final class ModelEdit: ObservableObject {
 
     private func previewSurface(_ tool: SurfaceTool) {
         clearSurface()
-        guard value != 0 else { return }
+        guard value != 0 || tool == .cut else { return }
         do {
             let r: MeshResult
             switch tool {
+            case .cut:
+                guard let seed = selection.first else { return }
+                r = try topology.cut(doc.mesh, seed: seed, count: cutCount, slide: value, slot: doc.materials.count)
             case .inset:
                 r = try topology.inset(doc.mesh, selected: selection, width: value, individual: individual, slot: doc.materials.count)
             case .extrude:
@@ -301,9 +307,10 @@ final class ModelEdit: ObservableObject {
     private(set) var buffer: MTLBuffer?
     private var targets = Set<Int>()
     var neutral: Float { action == .scale ? 1 : 0 }
-    var factor: Float { action == .move ? units : 1 }
+    var factor: Float { surfaceTool == .cut ? 100 : action == .move ? units : 1 }
     var span: Float = 1
     var range: ClosedRange<Float> {
+        if surfaceTool == .cut { return -0.95...0.95 }
         switch action {
         case .rotate: return -180...180
         case .scale: return 0.01...4
@@ -352,6 +359,7 @@ final class ModelEdit: ObservableObject {
         let v = snap && step > 0 ? (input / step).rounded() * step : input
         guard v.isFinite, abs(v) <= 1_000_000 else { return }
         value = action == .scale ? max(0.001,v) : v
+        if surfaceTool == .cut { value = min(0.95,max(-0.95,v)) }
         if let surfaceTool { previewSurface(surfaceTool); return }
         if action == .move {
             let defaultDirection = SIMD3<Float>(axes.contains(0) ? 1 : 0, axes.contains(2) ? 1 : 0, axes.contains(1) ? -1 : 0)

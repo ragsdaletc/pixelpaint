@@ -91,10 +91,15 @@ struct ModelWorkspace: View {
                 .buttonStyle(.borderedProminent).controlSize(.large)
                 .offset(x: i == 0 ? 0 : i == 1 ? -76 : 76, y: i == 0 ? -72 : surface ? -14 : 42)
             }
+            if edit.mode == .edge && edit.selection.count == 1 {
+                Button("Loop") { expandEdges(false) }.buttonStyle(.borderedProminent).offset(x:-85,y:46)
+                Button("Ring") { expandEdges(true) }.buttonStyle(.borderedProminent).offset(x:85,y:46)
+                Button("Loop cut") { edit.beginSurface(.cut) }.buttonStyle(.borderedProminent).offset(y:100)
+            }
             if surface {
                 Button("Extrude") { edit.beginSurface(.extrude) }
                     .buttonStyle(.borderedProminent).controlSize(.large)
-                    .offset(x: edit.mode == .face ? -84 : 0, y: 48)
+                    .offset(x: edit.mode == .face ? -84 : 0, y: edit.mode == .face ? 48 : 42)
             }
             if edit.mode == .face {
                 Button("Inset") { edit.beginSurface(.inset) }
@@ -109,6 +114,12 @@ struct ModelWorkspace: View {
             Button("Close", systemImage: "xmark.circle.fill") { edit.wheel = nil }
                 .labelStyle(.iconOnly).font(.title)
         }.frame(width: 220,height: 188)
+    }
+
+    private func expandEdges(_ ring: Bool) {
+        guard let edge = edit.selection.first else { return }
+        edit.selection = ring ? edit.topology.ring(edge) : edit.topology.loop(edge)
+        edit.wheel = nil
     }
 
     private func controls(_ op: MeshAction) -> some View {
@@ -130,6 +141,10 @@ struct ModelWorkspace: View {
                         Text("Region").tag(false)
                         Text("Individual").tag(true)
                     }.pickerStyle(.segmented).onChange(of: edit.individual) { _, _ in edit.refreshSurface() }
+                }
+                if edit.surfaceTool == .cut {
+                    Stepper("Cuts  \(edit.cutCount)", value: $edit.cutCount, in: 1...16)
+                        .onChange(of: edit.cutCount) { _, _ in edit.refreshSurface() }
                 }
                 if edit.surfaceTool == .extrude {
                 Picker("Direction", selection: $edit.surfaceAxis) {
@@ -181,7 +196,7 @@ struct ModelWorkspace: View {
                     }
                     .presentationCompactAdaptation(.popover)
                 }
-                if op == .move {
+                if edit.surfaceTool == .cut { Text("Slide %") } else if op == .move {
                     Picker("Unit", selection: $edit.units) {
                         Text("m").tag(Float(1))
                         Text("cm").tag(Float(100))
@@ -213,6 +228,7 @@ struct ModelWorkspace: View {
     }
 
     private func increments(_ op: MeshAction) -> [Float] {
+        if edit.surfaceTool == .cut { return [0.01,0.05,0.1,0.25] }
         switch op {
         case .move: return [0.001,0.01,0.1,1]
         case .rotate: return [1,5,15,45,90]
