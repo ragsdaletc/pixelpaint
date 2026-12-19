@@ -352,7 +352,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     private func encodeMesh(_ enc: MTLRenderCommandEncoder, pipeline: MTLRenderPipelineState,
                             override: MTLTexture? = nil) {
-        guard let vb = doc.vertexBuffer, let ib = doc.indexBuffer else { return }
+        let mesh = editor?.preview ?? doc.mesh
+        guard let vb = editor?.buffer ?? doc.vertexBuffer, let ib = editor?.surfaceIndices ?? doc.indexBuffer else { return }
         let light = doc.lightDirection
         let typeIndex = Float(overrideType)
         var frame = FrameUniforms(viewProj: viewProjection(), cameraPos: SIMD4(eye, 1),
@@ -368,9 +369,9 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         enc.setVertexBuffer(vb, offset: 0, index: 0)
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
         enc.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
-        for sub in doc.mesh.submeshes where sub.indexCount > 0 && sub.materialIndex < doc.materials.count
+        for sub in mesh.submeshes where sub.indexCount > 0
             && !doc.hiddenMaterials.contains(sub.materialIndex) {
-            let owner = editor == nil ? 0 : (doc.mesh.owner(sub) ?? 0)
+            let owner = editor == nil ? 0 : (mesh.owner(sub) ?? 0)
             if let editor, !editor.visible(owner) { continue }
             if let override, sub.materialIndex == overrideMaterial {
                 enc.setRenderPipelineState(overridePipeline)
@@ -380,7 +381,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
                 enc.setRenderPipelineState(pipeline)
                 continue
             }
-            let m = doc.materials[sub.materialIndex]
+            guard let m = doc.materials.indices.contains(sub.materialIndex) ? doc.materials[sub.materialIndex] : editor?.wallMaterial else { continue }
             var mu = MaterialUniforms(material: m, index: sub.materialIndex, viewMode: doc.viewMode)
             mu.view.z = Float(owner)
             enc.setFragmentBytes(&mu, length: MemoryLayout<MaterialUniforms>.stride, index: 2)
@@ -851,7 +852,7 @@ extension ViewportView {
     }
 
     private func refreshGizmo(_ e: ModelEdit) {
-        guard let action = e.action, let p = screenPoint(e.gizmoCenter, viewProjection()) else {
+        guard e.surfaceTool == nil, let action = e.action, let p = screenPoint(e.gizmoCenter, viewProjection()) else {
             gizmo?.layoutData = nil
             return
         }
@@ -867,7 +868,7 @@ extension ViewportView {
         if g.state == .began {
             let p = g.location(in: self)
             let start = SIMD2<Float>(Float(p.x-d.x),Float(p.y-d.y))
-            handleDrag = gizmo?.layoutData?.hit(start)
+            handleDrag = e.surfaceTool == nil ? gizmo?.layoutData?.hit(start) : nil
             if let handleDrag { e.constrainToHandle(handleDrag.axis) }
             initialDrag = e.value
             initialMovement = e.movement
@@ -877,7 +878,7 @@ extension ViewportView {
             e.update(initialDrag + handleDrag.change(delta))
             return
         }
-        if e.action == .move && e.axes.count > 1 {
+        if e.surfaceTool == nil && e.action == .move && e.axes.count > 1 {
             let units = 2 * distance * tan(fovY * 0.5) / Float(max(1,bounds.height))
             let offset = basis.right * Float(d.x) - basis.up * Float(d.y)
             e.move(to: initialMovement + offset * units)
@@ -939,7 +940,7 @@ extension ViewportView {
         let selected = e.mode == .object ? e.selectedObjects : []
         for (index,sub) in mesh.submeshes.enumerated() where !doc.hiddenMaterials.contains(sub.materialIndex) {
             guard let owner = mesh.owner(sub), e.visible(owner) else { continue }
-            let range = e.topology.wireRanges[index]
+            let range = e.displayTopology.wireRanges[index]
             guard !range.isEmpty, let ib = e.wireIndexBuffer(), let vb = e.buffer ?? doc.vertexBuffer else { continue }
             var tint = selected.contains(owner) ? gold : SIMD4<Float>(0.12,0.16,0.2,0.68)
             enc.setFragmentBytes(&tint, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
@@ -953,12 +954,13 @@ extension ViewportView {
         frame.params.x = 0
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
         var positions: [SIMD4<Float>] = []
-        for i in e.selection {
+        let topology = e.displayTopology
+        for i in e.surfaceResult?.selection ?? e.selection {
             let ids: [Int]
             switch e.mode {
             case .vertex: ids = [i]
-            case .edge: ids = [e.topology.edges[i].x, e.topology.edges[i].y]
-            case .face: ids = e.topology.faceVertices(i)
+            case .edge: ids = [topology.edges[i].x, topology.edges[i].y]
+            case .face: ids = topology.faceVertices(i)
             case .object: continue
             }
             for id in ids { positions.append(SIMD4(mesh.vertices[id].position, 1)) }

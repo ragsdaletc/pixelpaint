@@ -56,7 +56,7 @@ struct ModelWorkspace: View {
                     if let action = edit.action {
                         controls(action)
                             .position(x: max(140,min(geo.size.width-140,geo.size.width-158+offset.width+dragging.width)),
-                                      y: max(148,min(geo.size.height-148,geo.size.height/2+offset.height+dragging.height)))
+                                      y: max(192,min(geo.size.height-192,geo.size.height/2+offset.height+dragging.height)))
                     }
                 }
             }
@@ -79,6 +79,7 @@ struct ModelWorkspace: View {
     }
 
     private var wheel: some View {
+        let surface = edit.mode == .face || edit.mode == .edge
         let extra = edit.canSplit || edit.joinPair != nil
         return ZStack {
             Circle().fill(.ultraThinMaterial).frame(width: 180,height: 180)
@@ -88,12 +89,17 @@ struct ModelWorkspace: View {
 
                 }
                 .buttonStyle(.borderedProminent).controlSize(.large)
-                .offset(x: i == 0 ? 0 : i == 1 ? -76 : 76, y: i == 0 ? -72 : extra ? 0 : 42)
+                .offset(x: i == 0 ? 0 : i == 1 ? -76 : 76, y: i == 0 ? -72 : surface ? -14 : 42)
+            }
+            if surface {
+                Button("Extrude") { edit.beginSurface(.extrude) }
+                    .buttonStyle(.borderedProminent).controlSize(.large)
+                    .offset(x: extra ? -62 : 0, y: 62)
             }
             if extra {
                 Button(edit.canSplit ? "Triangulate" : "Join quad") { edit.changeFaces() }
                     .buttonStyle(.borderedProminent).controlSize(.large)
-                    .offset(y: 72)
+                    .offset(x: 62, y: 62)
             }
             Button("Close", systemImage: "xmark.circle.fill") { edit.wheel = nil }
                 .labelStyle(.iconOnly).font(.title)
@@ -103,7 +109,7 @@ struct ModelWorkspace: View {
     private func controls(_ op: MeshAction) -> some View {
         VStack(spacing: 12) {
             HStack {
-                Text(op.rawValue).bold()
+                Text(edit.surfaceTool?.rawValue ?? op.rawValue).bold()
                 Spacer()
                 Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
             }.contentShape(Rectangle())
@@ -113,6 +119,21 @@ struct ModelWorkspace: View {
                         offset.width += v.translation.width
                         offset.height += v.translation.height
                     })
+            if edit.surfaceTool != nil {
+                if edit.mode == .face {
+                    Picker("Faces", selection: $edit.individual) {
+                        Text("Region").tag(false)
+                        Text("Individual").tag(true)
+                    }.pickerStyle(.segmented).onChange(of: edit.individual) { _, _ in edit.refreshSurface() }
+                }
+                Picker("Direction", selection: $edit.surfaceAxis) {
+                    Text("Normal").tag(-1)
+                    Text("X").tag(0)
+                    Text("Y").tag(1)
+                    Text("Z").tag(2)
+                }.pickerStyle(.segmented).onChange(of: edit.surfaceAxis) { _, _ in edit.refreshSurface() }
+                if let issue = edit.issue { Text(issue).font(.caption).foregroundStyle(.orange) }
+            } else {
             HStack(spacing: 6) {
                 ForEach(0..<3, id: \.self) { axis in
                     let enabled = edit.axes.contains(axis)
@@ -128,6 +149,7 @@ struct ModelWorkspace: View {
                     .accessibilityValue(enabled ? "On" : "Off")
                     .accessibilityAddTraits(enabled ? .isSelected : [])
                 }
+            }
             }
             HStack {
                 // A button has no text input responder for iPadOS Scribble to target.
@@ -178,6 +200,7 @@ struct ModelWorkspace: View {
                 Button("Cancel") { edit.finish(false) }
                 Spacer()
                 Button("Apply") { edit.finish(true) }.buttonStyle(.borderedProminent)
+                    .disabled(edit.surfaceTool != nil && edit.surfaceResult == nil)
             }
         }.padding().frame(width: 266).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
     }
