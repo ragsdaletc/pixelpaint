@@ -246,6 +246,7 @@ final class PaintDocument: ObservableObject {
 
     func load(mesh incoming: MeshData, name: String, width: Int, height: Int, materials prebuilt: [PaintMaterial]? = nil) {
         var mesh = incoming
+        mesh.ensureScene(name)
         mesh.computeTangents()
         self.mesh = mesh
         var mats: [PaintMaterial]
@@ -1288,5 +1289,28 @@ extension PaintDocument {
         }
         geometryRevision += 1
         requestRedraw()
+    }
+}
+
+extension PaintDocument {
+    func installScene(_ state: SceneState) {
+        nodes.reset()
+        mesh = state.mesh
+        materials = state.materials
+        activeMaterial = state.active
+        hiddenMaterials = state.hidden
+        for m in materials { m.wireframe = nil }
+        indexBuffer = mesh.indices.isEmpty ? nil : GPU.shared.device.makeBuffer(
+            bytes: mesh.indices, length: mesh.indices.count * MemoryLayout<UInt32>.stride, options: .storageModeShared)
+        replaceGeometry(state.mesh.vertices)
+    }
+
+    func changeScene(_ change: (inout SceneState) -> Void) {
+        var next = SceneState(self)
+        change(&next)
+        guard next.mesh.validScene() else { return }
+        undo.pushScene(SceneState(self))
+        installScene(next)
+        refreshUndoState()
     }
 }

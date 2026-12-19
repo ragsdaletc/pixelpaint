@@ -104,6 +104,7 @@ enum ProjectFile {
         var vertexCount: Int
         var vertexBlob: Int   // 8 floats per vertex: position, normal, uv
         var indexBlob: Int
+        var objects: [SceneItem]?
         var submeshes: [SubmeshRec]
         var materialNames: [String]
         var hasUVs: Bool
@@ -177,7 +178,7 @@ enum ProjectFile {
                                 pressureMode: doc.pressureMode.rawValue, activeMaterial: preset == nil ? doc.activeMaterial : 0,
                                 viewMode: doc.viewMode.rawValue, dynamics: preset == nil ? doc.dynamics : nil)
         let manifest = Manifest(modelName: preset?.name ?? doc.modelName, vertexCount: mesh.vertices.count, vertexBlob: vb,
-                                indexBlob: ib,
+                                indexBlob: ib, objects: mesh.objects.isEmpty ? nil : mesh.objects,
                                 submeshes: mesh.submeshes.map { SubmeshRec(start: $0.indexStart, count: $0.indexCount, material: $0.materialIndex) },
                                 materialNames: mesh.materialNames, hasUVs: mesh.hasUVs, materials: mats,
                                 settings: settings, blobs: [],
@@ -285,6 +286,10 @@ enum ProjectFile {
         mesh.submeshes = manifest.submeshes.map { Submesh(indexStart: $0.start, indexCount: $0.count, materialIndex: $0.material) }
         guard mesh.submeshes.allSatisfy({ $0.indexStart >= 0 && $0.indexCount >= 0 && $0.indexStart <= indices.count - $0.indexCount }) else {
             throw LoadError.damaged("submeshes")
+        }
+        if let items = manifest.objects {
+            mesh.objects = items
+            guard mesh.validScene() else { throw LoadError.damaged("object hierarchy") }
         }
         mesh.materialNames = manifest.materialNames
         mesh.hasUVs = manifest.hasUVs

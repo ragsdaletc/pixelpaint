@@ -162,7 +162,7 @@ fragment PickOut pick_fragment(MeshOut in [[stage_in]],
                                constant MaterialUniforms& mat [[buffer(2)]]) {
     PickOut o;
     o.a = float4(in.uv, mat.params.w, 1.0);
-    o.b = float4(in.worldPos, 1.0);
+    o.b = float4(in.worldPos, 1.0 + mat.view.z);
     return o;
 }
 

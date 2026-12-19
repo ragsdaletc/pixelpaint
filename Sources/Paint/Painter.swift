@@ -1,6 +1,7 @@
 import simd
 
 struct PickHit {
+    var objectIndex: Int = 0
     var material: Int
     var uv: SIMD2<Float>
     var position: SIMD3<Float>
