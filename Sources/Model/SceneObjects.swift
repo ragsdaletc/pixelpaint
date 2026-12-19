@@ -8,6 +8,7 @@ struct SceneItem: Codable, Identifiable, Equatable {
     var hidden = false
     var vertices: Range<Int>
     var indices: Range<Int>
+    var transform: ObjectTransform?
     var origin: SIMD3<Float>?
     var orientation: SIMD4<Float>?
     var rotation: simd_quatf {
@@ -128,6 +129,7 @@ struct SceneState {
         let offset = SIMD3<Float>(max(0.01,(b.max.x-b.min.x)*0.2),0,0)
         for j in ids {
             var item = source.objects[j]
+            item.transform = nil
             item.id = fresh[item.id]!
             if let parent = item.parent { item.parent = fresh[parent] ?? parent }
             if j == i { item.name += " copy"; item.hidden = false }

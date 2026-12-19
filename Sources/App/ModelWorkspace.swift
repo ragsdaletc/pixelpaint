@@ -165,6 +165,12 @@ struct ModelWorkspace: View {
                 tool("Origin", "scope", edit.mode == .object && count == 1 && edit.selection.allSatisfy { !doc.mesh.objects[$0].group }) {
                     originPanel = true
                 }.popover(isPresented: $originPanel) { OriginPanel(edit: edit) }
+                tool("Join", "square.stack.3d.up", edit.mode == .object && count > 1) {
+                    edit.performMesh { try edit.joinObjects() }
+                }
+                tool("Separate", "square.on.square", face) {
+                    edit.performMesh { try edit.separateFaces() }
+                }
                 surface(.extrude, "cube", face || edge)
                 tool("Delete", "trash", edit.mode != .object && count > 0) {
                     edit.performMesh { try edit.deleteComponents() }

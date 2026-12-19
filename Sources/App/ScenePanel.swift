@@ -34,6 +34,12 @@ struct ScenePanel: View {
                 Button("Close", systemImage: "xmark") { edit.expandedObjects = false }
                     .labelStyle(.iconOnly).frame(width: 36,height: 40)
             }
+            if edit.mode == .object && !edit.selection.isEmpty {
+                Menu("Object transforms") {
+                    Button("Apply transforms") { edit.performMesh { try edit.objectTransforms(reset: false) } }
+                    Button("Reset transforms") { edit.performMesh { try edit.objectTransforms(reset: true) } }
+                }
+            }
             if edit.isolated != nil {
                 Button("Exit isolation") { edit.isolated = nil; edit.select(nil) }
             }

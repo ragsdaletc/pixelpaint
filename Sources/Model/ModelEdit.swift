@@ -125,7 +125,20 @@ struct EditTopology {
                 result.objects[i].orientation = q.normalized.vector
             }
         }
+        func vector(_ v: SIMD3<Float>) -> SIMD3<Float> {
+            switch action {
+            case .move: return v
+            case .rotate: return rotation.act(v)
+            case .scale: return v + masked(v)*(value-1)
+            }
+        }
         for i in rotateObjects {
+            let previous = source.objects[i].transform
+            let linear = previous?.linear ?? matrix_identity_float3x3
+            let matrix = simd_float3x3(columns: (vector(linear.columns.0),vector(linear.columns.1),vector(linear.columns.2)))
+            let translation = previous?.offset ?? .zero
+            let offset = action == .move ? translation + delta : center + vector(translation-center)
+            result.objects[i].transform = ObjectTransform(matrix,offset)
             guard let p = source.objects[i].origin else { continue }
             switch action {
             case .move: result.objects[i].origin = p + delta
