@@ -167,7 +167,7 @@ private struct CurvePad: View {
                 var p = SIMD2<Float>(Float((g.location.x-center.x)/half),Float((center.y-g.location.y)/half))
                 p.x = max(axis ? 0 : -1,min(1,p.x))
                 p.y = max(-1,min(1,p.y))
-                if snap { p = (p*10).rounded()/10 }
+                if snap { p = (p*10).rounded(.toNearestOrAwayFromZero)/10 }
                 if active == nil {
                     begin()
                     if let i = path.points.indices.last(where: { simd_distance(path.points[$0],p)*Float(half)<16 }) {
