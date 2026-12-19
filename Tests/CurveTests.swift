@@ -18,3 +18,20 @@ final class CurveTests: XCTestCase {
         XCTAssertEqual(values.count,25)
     }
 }
+
+extension CurveTests {
+    func testSweep() throws {
+        let mesh = try CurveSurface(path:line).mesh()
+        XCTAssertEqual(mesh.quads.count,32)
+        XCTAssertTrue(mesh.validScene() && mesh.validQuads())
+        XCTAssertEqual(mesh.vertices[0].position,mesh.vertices[16].position)
+        XCTAssertTrue(mesh.vertices.allSatisfy { simd_length($0.normal).isFinite })
+        let doc = PaintDocument()
+        let e = ModelEdit(doc)
+        e.addCurve(mesh)
+        let saved = try ProjectFile.decode(doc.projectData())
+        XCTAssertEqual(saved.mesh.objects.last?.curveSource,line)
+        doc.performUndo()
+        XCTAssertEqual(doc.mesh.objects.count,1)
+    }
+}
