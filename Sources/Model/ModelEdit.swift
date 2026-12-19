@@ -185,6 +185,8 @@ final class ModelEdit: ObservableObject {
         do {
             let r: MeshResult
             switch tool {
+            case .inset:
+                r = try topology.inset(doc.mesh, selected: selection, width: value, individual: individual, slot: doc.materials.count)
             case .extrude:
                 r = try topology.extrude(doc.mesh, mode: mode, selected: selection, distance: value,
                                          axis: surfaceAxis < 0 ? nil : surfaceAxis, individual: individual, slot: doc.materials.count)

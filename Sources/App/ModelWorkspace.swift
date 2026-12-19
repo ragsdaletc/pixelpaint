@@ -50,8 +50,8 @@ struct ModelWorkspace: View {
                             .padding(10).frame(maxWidth: .infinity, alignment: .trailing)
                     }
                     if let p = edit.wheel {
-                        wheel.position(x: max(142,min(geo.size.width-142,p.x)),
-                                       y: max(118,min(geo.size.height-118,p.y)))
+                        wheel.position(x: max(162,min(geo.size.width-162,p.x)),
+                                       y: max(135,min(geo.size.height-135,p.y)))
                     }
                     if let action = edit.action {
                         controls(action)
@@ -94,12 +94,17 @@ struct ModelWorkspace: View {
             if surface {
                 Button("Extrude") { edit.beginSurface(.extrude) }
                     .buttonStyle(.borderedProminent).controlSize(.large)
-                    .offset(x: extra ? -62 : 0, y: 62)
+                    .offset(x: edit.mode == .face ? -84 : 0, y: 48)
+            }
+            if edit.mode == .face {
+                Button("Inset") { edit.beginSurface(.inset) }
+                    .buttonStyle(.borderedProminent).controlSize(.large)
+                    .offset(x: 84, y: 48)
             }
             if extra {
                 Button(edit.canSplit ? "Triangulate" : "Join quad") { edit.changeFaces() }
                     .buttonStyle(.borderedProminent).controlSize(.large)
-                    .offset(x: 62, y: 62)
+                    .offset(y: 103)
             }
             Button("Close", systemImage: "xmark.circle.fill") { edit.wheel = nil }
                 .labelStyle(.iconOnly).font(.title)
@@ -126,12 +131,14 @@ struct ModelWorkspace: View {
                         Text("Individual").tag(true)
                     }.pickerStyle(.segmented).onChange(of: edit.individual) { _, _ in edit.refreshSurface() }
                 }
+                if edit.surfaceTool == .extrude {
                 Picker("Direction", selection: $edit.surfaceAxis) {
                     Text("Normal").tag(-1)
                     Text("X").tag(0)
                     Text("Y").tag(1)
                     Text("Z").tag(2)
                 }.pickerStyle(.segmented).onChange(of: edit.surfaceAxis) { _, _ in edit.refreshSurface() }
+                }
                 if let issue = edit.issue { Text(issue).font(.caption).foregroundStyle(.orange) }
             } else {
             HStack(spacing: 6) {

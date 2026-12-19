@@ -1,6 +1,6 @@
 import simd
 
-enum SurfaceTool: String { case extrude = "Extrude" }
+enum SurfaceTool: String { case extrude = "Extrude", inset = "Inset" }
 
 extension EditTopology {
     func extrude(_ mesh: MeshData, mode: MeshMode, selected: Set<Int>, distance: Float,
