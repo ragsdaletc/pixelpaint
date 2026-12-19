@@ -162,7 +162,7 @@ final class ModelEdit: ObservableObject {
     @Published var issue: String?
 
     func beginSurface(_ tool: SurfaceTool) {
-        guard action == nil, !selection.isEmpty, mode == .edge || mode == .face else { return }
+        guard action == nil, !selection.isEmpty, mode == .edge || mode == .face || (mode == .vertex && tool == .merge) else { return }
         start(.move)
         surfaceTool = tool
         cutCount = 1
@@ -172,8 +172,9 @@ final class ModelEdit: ObservableObject {
         individual = false
         issue = nil
         let current = doc.activeMaterialObject
-        if tool == .cut { refreshSurface(); return }
+        if tool == .cut || tool == .merge || tool == .dissolve { refreshSurface(); return }
         wallMaterial = PaintMaterial(name: "Sides", width: current.width, height: current.height)
+        if tool == .bridge { refreshSurface() }
     }
 
     private func clearSurface() {
@@ -188,10 +189,16 @@ final class ModelEdit: ObservableObject {
 
     private func previewSurface(_ tool: SurfaceTool) {
         clearSurface()
-        guard value != 0 || tool == .cut else { return }
+        guard value != 0 || tool == .cut || tool.immediate else { return }
         do {
             let r: MeshResult
             switch tool {
+            case .merge:
+                r = try topology.merge(doc.mesh, selected: selection, slot: doc.materials.count)
+            case .bridge:
+                r = try topology.bridge(doc.mesh, selected: selection, slot: doc.materials.count)
+            case .dissolve:
+                r = try topology.dissolve(doc.mesh, selected: selection, slot: doc.materials.count)
             case .bevel:
                 r = try topology.bevel(doc.mesh, selected: selection, width: value, segments: segments,
                                        profile: profile, slot: doc.materials.count)

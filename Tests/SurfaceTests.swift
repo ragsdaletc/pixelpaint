@@ -128,3 +128,40 @@ extension SurfaceTests {
         XCTAssertThrowsError(try EditTopology(plane).bevel(plane,selected:[0],width:0.1,segments:1,profile:0.42,slot:1))
     }
 }
+
+extension SurfaceTests {
+    func testMergeTwoCubeCorners() throws {
+        let m = PaintDocument().mesh
+        let t = EditTopology(m)
+        let edge = t.edges[0]
+        let r = try t.merge(m,selected:[edge.x,edge.y],slot:1)
+        XCTAssertEqual(r.mode,.vertex)
+        XCTAssertEqual(r.selection.count,1)
+        XCTAssertEqual(Set(EditTopology(r.mesh).corner).count,7)
+        XCTAssertEqual(r.mesh.quads.count,4)
+    }
+
+    func testDissolveLoopRestoresCube() throws {
+        let m = PaintDocument().mesh
+        let cut = try EditTopology(m).cut(m,seed:0,count:1,slide:0,slot:1)
+        let r = try EditTopology(cut.mesh).dissolve(cut.mesh,selected:cut.selection,slot:1)
+        XCTAssertEqual(r.mesh.quads.count,6)
+        XCTAssertEqual(EditTopology(r.mesh).edges.count,12)
+    }
+
+    func testBridgeSeparateBoundaryEdges() throws {
+        var m = PrimitiveShape.plane.mesh(size:1,segments:4)
+        m.ensureScene("Test")
+        let part = m
+        m.appendItem(part.objects[0],from:part,offset:SIMD3(0,0,-2))
+        m.objects = []
+        m.ensureScene("Two patches")
+        let t = EditTopology(m)
+        let a = t.sides[4], b = t.sides[6]
+        let r = try t.bridge(m,selected:[a,b],slot:1)
+        XCTAssertEqual(r.mesh.quads.count,3)
+        XCTAssertEqual(r.selection.count,1)
+        XCTAssertTrue(r.mesh.validScene())
+        XCTAssertThrowsError(try t.bridge(m,selected:[a],slot:1))
+    }
+}
