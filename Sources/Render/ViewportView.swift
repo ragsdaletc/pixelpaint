@@ -60,6 +60,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private var pickDepth: MTLTexture?
     var editor: ModelEdit?
     private var geometryRevision = -1
+    private var initialMovement = SIMD3<Float>.zero
     private var initialDrag: Float = 0
     private var pickValid = false
     private var pickHidden: Set<Int> = []
@@ -833,8 +834,17 @@ extension ViewportView {
 
     @objc private func modelDrag(_ g: UIPanGestureRecognizer) {
         guard let e = editor, e.action != nil else { return }
-        if g.state == .began { initialDrag = e.value }
+        if g.state == .began {
+            initialDrag = e.value
+            initialMovement = e.movement
+        }
         let d = g.translation(in: self)
+        if e.action == .move && e.axes.count > 1 {
+            let units = 2 * distance * tan(fovY * 0.5) / Float(max(1,bounds.height))
+            let offset = basis.right * Float(d.x) - basis.up * Float(d.y)
+            e.move(to: initialMovement + offset * units)
+            return
+        }
         let change = Float(d.x - d.y) / 400
         e.update(initialDrag + change * e.range.upperBound)
     }
@@ -843,6 +853,7 @@ extension ViewportView {
         guard let e = editor, e.action == nil, g.state == .began else { return }
         let p = g.location(in: self)
         if e.selection.isEmpty { selectElement(p, e) }
+        e.cameraAxis = -basis.forward
         if !e.selection.isEmpty { e.wheel = p }
     }
 
