@@ -69,7 +69,17 @@ struct ModelWorkspace: View {
                 }
             }
             HStack {
-                Text(doc.modelName).lineLimit(1).foregroundStyle(.secondary)
+                if edit.regionTool != .tap {
+                    Picker("Selection operation", selection: $edit.selectionOp) {
+                        ForEach(SelectionOp.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }.pickerStyle(.segmented).frame(width: 260)
+                    if edit.regionTool == .brush {
+                        Slider(value: $edit.brushRadius, in: 5...100).frame(width: 130)
+                            .accessibilityLabel("Selection radius")
+                    }
+                } else {
+                    Text(doc.modelName).lineLimit(1).foregroundStyle(.secondary)
+                }
                 Spacer()
 
                 Text(edit.action != nil ? (edit.surfaceTool?.immediate == true ? "Preview" : "Pencil drag to adjust") : edit.selection.isEmpty ? "Tap to select" : "\(edit.selection.count) selected")
@@ -97,8 +107,23 @@ struct ModelWorkspace: View {
         let face = edit.mode == .face && count > 0
         return ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 4) {
+                Menu {
+                    ForEach(RegionTool.allCases, id: \.self) { shape in
+                        Button(shape.rawValue) {
+                            edit.releaseIdle()
+                            edit.armed = false
+                            edit.regionTool = shape
+                        }
+                    }
+                } label: {
+                    VStack {
+                        Image(systemName: "selection.pin.in.out")
+                        Text(edit.regionTool.rawValue).font(.caption)
+                    }.frame(width: 72, height: 46)
+                }.disabled(edit.busy).accessibilityLabel("Selection tool")
                 tool("Gizmo", "move.3d", true, active: edit.armed) {
                     edit.expandedObjects = false
+                    edit.regionTool = .tap
                     edit.armed.toggle()
                 }
                 surface(.extrude, "cube", face || edge)
@@ -122,6 +147,7 @@ struct ModelWorkspace: View {
     private func surface(_ operation: SurfaceTool, _ icon: String, _ enabled: Bool) -> some View {
         tool(operation.rawValue, icon, enabled, active: edit.surfaceTool == operation) {
             edit.armed = false
+            edit.regionTool = .tap
             edit.beginSurface(operation)
         }
     }

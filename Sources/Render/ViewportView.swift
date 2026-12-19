@@ -61,6 +61,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     var editor: ModelEdit?
     private var geometryRevision = -1
     private var gizmo: GizmoOverlay?
+    private var region: RegionStroke?
+    private let outline = CAShapeLayer()
     private var handleDrag: TransformGizmo.Drag?
     private var initialMovement = SIMD3<Float>.zero
     private var initialDrag: Float = 0
@@ -845,6 +847,11 @@ extension ViewportView {
         overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         addSubview(overlay)
         gizmo = overlay
+        outline.fillColor = UIColor.systemOrange.withAlphaComponent(0.18).cgColor
+        outline.strokeColor = UIColor.systemOrange.cgColor
+        outline.lineWidth = 2
+        outline.actions = ["path": NSNull()]
+        overlay.layer.addSublayer(outline)
         let tap = UITapGestureRecognizer(target: self, action: #selector(modelTap(_:)))
         let drag = UIPanGestureRecognizer(target: self, action: #selector(modelDrag(_:)))
         drag.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
@@ -863,7 +870,24 @@ extension ViewportView {
     }
 
     @objc private func modelDrag(_ g: UIPanGestureRecognizer) {
-        guard let e = editor, e.action != nil, e.surfaceTool?.immediate != true else { return }
+        guard let e = editor else { return }
+        if e.regionTool != .tap && e.action == nil {
+            let point = g.location(in: self)
+            if g.state == .began {
+                let d = g.translation(in: self)
+                region = RegionStroke(tool: e.regionTool, radius: e.brushRadius,
+                                      points: [CGPoint(x: point.x-d.x, y: point.y-d.y)])
+            }
+            region?.points.append(point)
+            outline.path = region?.path
+            if g.state == .ended, let path = outline.path { applyRegion(path, e) }
+            if g.state == .ended || g.state == .cancelled || g.state == .failed {
+                outline.path = nil
+                region = nil
+            }
+            return
+        }
+        guard e.action != nil, e.surfaceTool?.immediate != true else { return }
         defer {
             if g.state == .ended || g.state == .cancelled || g.state == .failed {
                 e.endAdjustment(cancelled: g.state != .ended)
@@ -904,6 +928,19 @@ extension ViewportView {
         e.update(initialDrag + change * e.range.upperBound)
     }
 
+    private func applyRegion(_ path: CGPath, _ e: ModelEdit) {
+        let vp = viewProjection(), box = path.boundingBoxOfPath
+        let axis = basis.forward
+        let tolerance = distance * 3 / Float(max(1,bounds.height))
+        let hits = e.regionHits { position in
+            guard let p = screenPoint(position,vp), bounds.contains(p), box.contains(p), path.contains(p) else { return false }
+            if e.through { return true }
+            guard let surface = pick(at: p) else { return true }
+            return simd_dot(position-surface.position,axis) <= tolerance
+        }
+        e.selection = e.selectionOp.combine(e.selection,hits)
+    }
+
     @objc private func modelTap(_ g: UITapGestureRecognizer) {
         guard let e = editor, e.surfaceTool == nil else { return }
         let p = g.location(in: self)
@@ -913,7 +950,11 @@ extension ViewportView {
         }
         guard !e.busy else { return }
         e.releaseIdle()
-        selectElement(p, e)
+        if e.regionTool == .brush {
+            applyRegion(RegionStroke(tool: .brush, radius: e.brushRadius, points: [p]).path, e)
+        } else {
+            selectElement(p, e)
+        }
     }
 
     private func selectElement(_ p: CGPoint, _ e: ModelEdit) {
