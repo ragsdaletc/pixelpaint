@@ -95,7 +95,8 @@ struct EditTopology {
     }
 
     func transform(_ source: MeshData, targets: Set<Int>, action: MeshAction, axes: Set<Int>, value: Float,
-                   viewAxis: SIMD3<Float> = SIMD3(0,0,1), translation: SIMD3<Float>? = nil) -> MeshData {
+                   viewAxis: SIMD3<Float> = SIMD3(0,0,1), translation: SIMD3<Float>? = nil,
+                   frame: simd_quatf = simd_quatf(real: 1, imag: .zero), rotateObjects: Set<Int> = []) -> MeshData {
         guard !targets.isEmpty, value.isFinite, value != (action == .scale ? 1 : 0) else { return source }
         var center = SIMD3<Float>.zero
         for i in targets.sorted() { center += source.vertices[i].position }
@@ -105,15 +106,24 @@ struct EditTopology {
         guard !axes.isEmpty else { return source }
         let direction = directions.indices.filter { axes.contains($0) }.reduce(SIMD3<Float>.zero) { $0 + directions[$1] }
         let mask = direction * direction
+        func masked(_ v: SIMD3<Float>) -> SIMD3<Float> {
+            frame.act(frame.inverse.act(v) * mask)
+        }
         // Two enabled axes describe a plane. Spin about its normal to preserve depth.
         let spin: SIMD3<Float>
         if axes.count == 3 { spin = viewAxis }
         else if let normal = directions.indices.first(where: { !axes.contains($0) }), axes.count == 2 {
-            spin = directions[normal]
-        } else { spin = direction }
+            spin = frame.act(directions[normal])
+        } else { spin = frame.act(direction) }
         let rotation = simd_quatf(angle: value * .pi / 180, axis: spin)
-        let delta = (translation ?? direction * value) * mask
+        let delta = masked(translation ?? frame.act(direction * value))
         var result = source
+        if action == .rotate {
+            for i in rotateObjects {
+                let q = rotation * source.objects[i].rotation
+                result.objects[i].orientation = q.normalized.vector
+            }
+        }
         let whole = targets.count == Set(corner).count
         var affected = Set<Int>()
         for i in corner.indices where targets.contains(corner[i]) {
@@ -121,13 +131,13 @@ struct EditTopology {
             switch action {
             case .move: result.vertices[i].position = p + delta
             case .rotate: result.vertices[i].position = center + rotation.act(p - center)
-            case .scale: result.vertices[i].position = p + mask * (p-center) * (value-1)
+            case .scale: result.vertices[i].position = p + masked(p-center) * (value-1)
             }
             if whole {
                 let n = source.vertices[i].normal
                 if action == .rotate { result.vertices[i].normal = rotation.act(n) }
                 if action == .scale && simd_length_squared(n) > 0 {
-                    result.vertices[i].normal = simd_normalize(n + mask * n * (1/value-1))
+                    result.vertices[i].normal = simd_normalize(n + masked(n) * (1/value-1))
                 }
             }
         }
@@ -266,6 +276,35 @@ final class ModelEdit: ObservableObject {
     @Published var action: MeshAction?
     @Published private(set) var axes: Set<Int> = [0,1,2]
     private(set) var pivot = SIMD3<Float>.zero
+    @Published var armed = false
+    @Published var local = false
+    private var staged: MeshData?
+    private var owner: Int?
+    var busy: Bool { surfaceTool != nil || preview != nil }
+    var frame: simd_quatf {
+        if local, let owner, (staged ?? doc.mesh).objects.indices.contains(owner) {
+            return (staged ?? doc.mesh).objects[owner].rotation
+        }
+        return simd_quatf(real: 1, imag: .zero)
+    }
+
+    func releaseIdle() {
+        if !busy && action != nil { finish(false) }
+    }
+
+    func retarget() {
+        guard armed, !busy, !expandedObjects else { return }
+        let op = action ?? .move
+        releaseIdle()
+        start(op)
+    }
+
+    func switchSpace() {
+        guard let action, surfaceTool == nil else { return }
+        stage(action, axes)
+        local.toggle()
+    }
+
     var gizmoCenter: SIMD3<Float> { pivot + movement }
 
     /// Selecting a handle sets the same constraint shown by the precision panel.
@@ -303,14 +342,14 @@ final class ModelEdit: ObservableObject {
 
     func move(to offset: SIMD3<Float>, snap: Bool = true) {
         guard action == .move else { return }
-        var d = offset
+        var d = frame.inverse.act(offset)
         for i in 0..<3 {
             if !axes.contains([0,2,1][i]) { d[i] = 0 }
             else if snap && step > 0 { d[i] = (d[i] / step).rounded() * step }
         }
         let length = simd_length(d)
         guard length.isFinite, length <= 1_000_000 else { return }
-        dragDirection = length > 0 ? d / length : nil
+        dragDirection = length > 0 ? frame.act(d / length) : nil
         update(length, snap: false)
     }
     @Published var value: Float = 0
@@ -345,11 +384,28 @@ final class ModelEdit: ObservableObject {
         if !selection.insert(id).inserted { selection.remove(id) }
     }
 
-    // Keep an adjusted preview until the user explicitly applies or cancels it.
+    // Freeze the previous adjustment in memory, leaving the document and undo stack untouched.
+    private func stage(_ op: MeshAction, _ constraint: Set<Int>) {
+        staged = preview
+        pivot += movement
+        movement = .zero
+        dragDirection = nil
+        viewAxis = cameraAxis
+        if action != op { step = 0 }
+        action = op
+        axes = constraint
+        value = neutral
+    }
+
     func chooseTransform(_ op: MeshAction) {
-        guard surfaceTool == nil, preview == nil, action != op else { return }
-        if action != nil { finish(false) }
-        start(op)
+        guard surfaceTool == nil, action != op else { return }
+        if action == nil { start(op) }
+        else { stage(op, [0,1,2]) }
+    }
+
+    func useHandle(_ op: MeshAction, _ constraint: Set<Int>) {
+        guard action != nil, surfaceTool == nil else { return }
+        stage(op, constraint)
     }
 
     func start(_ op: MeshAction) {
@@ -361,6 +417,9 @@ final class ModelEdit: ObservableObject {
             }
         } else { targets = topology.targets(mode, selection) }
         guard !targets.isEmpty else { return }
+        if let first = targets.min() {
+            owner = doc.mesh.objects.firstIndex { $0.vertices.contains(first) }
+        }
         pivot = .zero
         for i in targets.sorted() { pivot += doc.mesh.vertices[i].position }
         pivot /= Float(targets.count)
@@ -383,17 +442,26 @@ final class ModelEdit: ObservableObject {
         if let surfaceTool { previewSurface(surfaceTool); return }
         if action == .move {
             let defaultDirection = SIMD3<Float>(axes.contains(0) ? 1 : 0, axes.contains(2) ? 1 : 0, axes.contains(1) ? -1 : 0)
-            movement = (dragDirection ?? defaultDirection) * value
+            movement = (dragDirection ?? frame.act(defaultDirection)) * value
         }
-        if value == neutral { preview = nil; buffer = nil; return }
-        let mesh = topology.transform(doc.mesh, targets: targets, action: action, axes: axes, value: value, viewAxis: viewAxis, translation: movement)
+        if value == neutral && staged == nil { preview = nil; buffer = nil; return }
+        let mesh = topology.transform(staged ?? doc.mesh, targets: targets, action: action, axes: axes,
+                                      value: value, viewAxis: viewAxis, translation: movement,
+                                      frame: frame, rotateObjects: mode == .object ? selectedObjects : [])
         preview = mesh
         buffer = GPU.shared.device.makeBuffer(bytes: mesh.vertices, length: mesh.vertices.count * MemoryLayout<Vertex>.stride, options: .storageModeShared)
     }
 
     func finish(_ apply: Bool) {
         if surfaceTool != nil { endSurface(apply); return }
-        if apply, let preview { doc.commitGeometry(preview.vertices) }
+        if apply, let preview {
+            if preview.objects != doc.mesh.objects {
+                doc.changeScene { $0.mesh = preview }
+            } else {
+                doc.commitGeometry(preview.vertices)
+            }
+        }
+        staged = nil
         preview = nil
         buffer = nil
         action = nil

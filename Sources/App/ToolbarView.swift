@@ -5,7 +5,7 @@ struct ToolbarView: View {
     @ObservedObject var doc: PaintDocument
     @Binding var importMode: ImportMode?
     var onSaveProject: () -> Void
-    @State private var modeling = false
+    @Binding var modeling: Bool
     @State private var showWireStyle = false
     @State private var showExport = false
     @State private var showTextureSetup = false
@@ -20,13 +20,34 @@ struct ToolbarView: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 6) {
             fileMenu
-                .fullScreenCover(isPresented: $modeling) { ModelWorkspace(doc: doc) }
             materialMenu
-
+            HStack(spacing: 0) {
+                workspace("Model", true)
+                workspace("Paint", false)
+            }.background(Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
             Divider().frame(height: 28)
+            if !modeling {
+                ScrollView(.horizontal, showsIndicators: false) { paintControls }
+                    .scrollBounceBehavior(.basedOnSize)
+            }
+        }.padding(.horizontal, 8).frame(height: 56)
+    }
 
+    private func workspace(_ name: String, _ model: Bool) -> some View {
+        Button { modeling = model } label: {
+            Text(name).font(.callout.weight(.medium)).frame(width: 66, height: 44)
+                .background(modeling == model ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 9))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(modeling == model ? .isSelected : [])
+        .disabled(model && !modeling && (doc.mesh.indices.isEmpty || doc.strokeInProgress || doc.editingNodeLayer != nil))
+    }
+
+    private var paintControls: some View {
+        HStack(spacing: 5) {
             HStack(spacing: 6) {
                 Circle().fill(doc.displayedBrushColor)
                     .frame(width: 12, height: 12)
@@ -53,7 +74,7 @@ struct ToolbarView: View {
                 doc.pressureMode = doc.pressureMode.next
             } label: {
                 Label(doc.pressureMode.label, systemImage: "hand.draw")
-                    .font(.callout)
+                    .font(.callout).frame(minHeight: 44).contentShape(Rectangle())
             }
             .fixedSize()
             .accessibilityLabel("Pressure: \(doc.pressureMode.label)")
@@ -82,6 +103,7 @@ struct ToolbarView: View {
                     }
                 }
             }
+            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             .foregroundStyle(doc.restrictToPalette ? Color.accentColor : Color.primary)
             .accessibilityLabel("Palettes")
             .popover(isPresented: $showPalette) {
@@ -95,7 +117,7 @@ struct ToolbarView: View {
             } label: {
                 Image(systemName: "checkerboard.rectangle")
                     .foregroundStyle(doc.dither != .off ? Color.accentColor : Color.primary)
-                    .padding(6)
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     .background(doc.dither != .off ? Color.accentColor.opacity(0.2) : Color.clear,
                                 in: RoundedRectangle(cornerRadius: 6))
             }
@@ -116,7 +138,7 @@ struct ToolbarView: View {
                     Label("UV", systemImage: "squareshape.split.2x2").tag(ViewLayout.uv)
                 }
             } label: {
-                Image(systemName: layoutIcon)
+                Image(systemName: layoutIcon).frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .accessibilityLabel("Layout")
 
@@ -126,8 +148,7 @@ struct ToolbarView: View {
                 doc.showLayers.toggle()
             }
         }
-        .padding(.horizontal)
-        .padding(.vertical, 8)
+
     }
 
     private var layoutIcon: String {
@@ -157,7 +178,7 @@ struct ToolbarView: View {
             } label: {
                 Label("Fill", systemImage: "paintbucket")
                     .labelStyle(.iconOnly)
-                    .padding(6)
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     .background(Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
             }
             .accessibilityLabel("Fill options")
@@ -174,8 +195,6 @@ struct ToolbarView: View {
     private var fileMenu: some View {
         Menu {
             Section {
-                Button("Model workspace", systemImage: "cube.transparent") { modeling = true }
-                    .disabled(doc.mesh.indices.isEmpty || doc.strokeInProgress || doc.editingNodeLayer != nil)
                 Button("Import model…", systemImage: "cube") { importMode = .model }
                 Picker(selection: $doc.importTextureSize) {
                     ForEach(Self.textureSizes, id: \.self) { s in
@@ -201,7 +220,7 @@ struct ToolbarView: View {
                 }
             }
         } label: {
-            Image(systemName: "doc")
+            Text("File").frame(width: 48, height: 44).contentShape(Rectangle())
         }
         .accessibilityLabel("File")
         .sheet(isPresented: $showExport) {
@@ -237,9 +256,7 @@ struct ToolbarView: View {
                 Button("Texture setup…", systemImage: "square.resize") { showTextureSetup = true }
             }
         } label: {
-            Label(doc.materials.isEmpty ? "-" : doc.activeMaterialObject.name, systemImage: "square.stack.3d.up")
-                .lineLimit(1)
-                .frame(minWidth: 40, maxWidth: 150, alignment: .leading)
+            Text("Material").frame(width: 78, height: 44).contentShape(Rectangle())
         }
         .sheet(isPresented: $showTextureSetup) {
             TextureSetupSheet(doc: doc)
@@ -258,7 +275,7 @@ struct ToolbarView: View {
             }
             Button("Customize radial menu…", systemImage: "circle.circle") { showRadialEditor = true }
         } label: {
-            Image(systemName: "eye")
+            Image(systemName: "eye").frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .accessibilityLabel("View: \(doc.viewMode.label)")
         .popover(isPresented: $showWireStyle) {
@@ -288,7 +305,8 @@ struct ToggleIcon: View {
         Button(action: action) {
             Image(systemName: systemImage)
                 .frame(width: 22, height: 22)
-                .padding(5)
+                .padding(11)
+                .contentShape(Rectangle())
                 .foregroundStyle(on ? Color.white : Color.primary)
                 .background(on ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 7))
         }
@@ -309,7 +327,7 @@ struct ToggleText: View {
         Button(action: action) {
             Text(text)
                 .font(.callout.weight(.semibold))
-                .frame(width: 28, height: 28)
+                .frame(width: 44, height: 44)
                 .foregroundStyle(on ? Color.white : Color.primary)
                 .background(on ? Color.accentColor : Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 7))
         }

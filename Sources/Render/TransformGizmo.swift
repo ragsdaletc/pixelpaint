@@ -1,101 +1,124 @@
 import UIKit
 import simd
 
-/// Screen-space paths shared by drawing and Pencil picking. World axes are Z-up.
+/// Each path is shared by the renderer and Pencil picker.
 struct TransformGizmo {
     typealias V = SIMD2<Float>
     static let axes: [SIMD3<Float>] = [SIMD3(1,0,0), SIMD3(0,0,-1), SIMD3(0,1,0)]
+    enum Kind { case arrow, box, arc, plane, hub, rim }
     struct Handle {
+        let kind: Kind
         let axis: Int
         let path: [V]
-    }
-    struct Drag {
-        let axis: Int
-        let direction: V
-        let sensitivity: Float
-        func change(_ delta: V) -> Float { simd_dot(delta, direction) * sensitivity }
-    }
-    let center: V
-    let operation: MeshAction
-    let units: Float
-    var handles: [Handle] = []
-
-    init(center: V, operation: MeshAction, enabled: Set<Int>, right: SIMD3<Float>, up: SIMD3<Float>, units: Float) {
-        self.center = center
-        self.operation = operation
-        self.units = units
-        let projected = Self.axes.map { V(simd_dot(right,$0), -simd_dot(up,$0)) }
-        for i in 0..<3 {
-            if operation == .rotate {
-                // A plane lock rotates around the perpendicular axis.
-                guard enabled.count == 2 ? !enabled.contains(i) : enabled.contains(i) else { continue }
-                let u = projected[(i+1)%3], v = projected[(i+2)%3]
-                var points: [V] = []
-                for k in 0...96 {
-                    let a = Float(k) * .pi / 48
-                    let radial = u * cos(a) + v * sin(a)
-                    points.append(center + radial * 82)
-                }
-                handles.append(Handle(axis: i, path: points))
-            } else if enabled.contains(i) {
-                let length = simd_length(projected[i])
-                guard length > 0.12 else { continue }
-                let unit = projected[i] / length
-                handles.append(Handle(axis: i, path: [center + unit * 17, center + unit * (64 + length * 40)]))
+        var operation: MeshAction {
+            switch kind {
+            case .arrow, .plane: return .move
+            case .arc, .rim: return .rotate
+            case .box, .hub: return .scale
+            }
+        }
+        var constraint: Set<Int> {
+            switch kind {
+            case .rim, .hub: return [0,1,2]
+            case .plane: return Set([0,1,2]).subtracting([axis])
+            default: return [axis]
             }
         }
     }
+    struct Drag {
+        let handle: Handle
+        let direction: V
+        let sensitivity: Float
+        var axis: Int { handle.axis }
+        func change(_ delta: V) -> Float { simd_dot(delta, direction) * sensitivity }
+    }
+    let center: V
+    let units: Float
+    var handles: [Handle] = []
+
+    init(center: V, right: SIMD3<Float>, up: SIMD3<Float>, units: Float,
+         frame: simd_quatf = simd_quatf(real: 1, imag: .zero)) {
+        self.center = center
+        self.units = units
+        let projected = Self.axes.map { axis -> V in
+            let a = frame.act(axis)
+            return V(simd_dot(right,a), -simd_dot(up,a))
+        }
+        for i in 0...3 {
+            let rim = i == 3
+            let u = rim ? V(1,0) : projected[(i+1)%3]
+            let v = rim ? V(0,-1) : projected[(i+2)%3]
+            let radius: Float = rim ? 132 : 81
+            var points: [V] = []
+            for k in 0...96 {
+                let a = Float(k) * .pi / 48
+                points.append(center + (u * cos(a) + v * sin(a)) * radius)
+            }
+            handles.append(Handle(kind: rim ? .rim : .arc, axis: i, path: points))
+            guard !rim else { continue }
+            if abs(u.x*v.y - u.y*v.x) > 0.2 {
+                let p = center + (u+v)*29
+                handles.append(Handle(kind: .plane, axis: i, path: [p]))
+            }
+            let length = simd_length(projected[i])
+            guard length > 0.12 else { continue }
+            let dir = projected[i]/length
+            handles.append(Handle(kind: .arrow, axis: i, path: [center+dir*15,center+dir*108]))
+            handles.append(Handle(kind: .box, axis: i, path: [center+dir*54]))
+        }
+        handles.append(Handle(kind: .hub, axis: 3, path: [center]))
+    }
 
     func hit(_ p: V) -> Drag? {
-        guard simd_distance(p,center) > 15 else { return nil }
-        var best: Float = 17
+        var best: Float = 12
         var result: Drag?
-        for handle in handles {
-            for (a,b) in zip(handle.path,handle.path.dropFirst()) {
-                let line = b-a
-                let length = simd_length(line)
+        for h in handles {
+            if h.path.count == 1 {
+                let d = simd_distance(h.path[0],p)
+                guard d < 16, d-16 < best else { continue }
+                best = d-16
+                let dir = h.kind == .box ? simd_normalize(h.path[0]-center) : V(0,-1)
+                result = Drag(handle: h, direction: dir, sensitivity: 0.01)
+                continue
+            }
+            for (a,b) in zip(h.path,h.path.dropFirst()) {
+                let length = simd_distance(a,b)
                 guard length > 0.05 else { continue }
-                let dir = line/length
+                let dir = (b-a)/length
                 let along = min(length,max(0,simd_dot(p-a,dir)))
-                let d = simd_distance(p, a + dir * along)
+                let d = simd_distance(p,a+dir*along)
                 guard d < best else { continue }
                 best = d
-                let factor: Float
-                switch operation {
-                case .move: factor = units
-                case .scale: factor = 1 / 100
-                case .rotate: factor = 3.75 / max(2,length)
-                }
-                result = Drag(axis: handle.axis, direction: dir, sensitivity: factor)
+                let factor = h.kind == .arrow ? units : 3.75 / max(2,length)
+                result = Drag(handle: h, direction: dir, sensitivity: factor)
             }
         }
         return result
     }
 }
 
-/// Passive overlay so finger navigation and Pencil input stay with the Metal view.
 final class GizmoOverlay: UIView {
     var layoutData: TransformGizmo? { didSet { setNeedsDisplay() } }
     override func draw(_ rect: CGRect) {
         guard let g = layoutData, let ctx = UIGraphicsGetCurrentContext() else { return }
         func point(_ v: TransformGizmo.V) -> CGPoint { CGPoint(x: CGFloat(v.x), y: CGFloat(v.y)) }
-        let colors: [UIColor] = [.systemRed, .systemGreen, .systemBlue]
+        let colors: [UIColor] = [.systemRed, .systemGreen, .systemBlue, .white]
         ctx.setShadow(offset: CGSize(width: 0, height: 1), blur: 3, color: UIColor.black.cgColor)
-        for h in g.handles {
+        for h in g.handles.sorted(by: { $0.path.count > $1.path.count }) {
             let color = colors[h.axis]
-            let line = UIBezierPath()
-            line.move(to: point(h.path[0]))
-            for v in h.path.dropFirst() { line.addLine(to: point(v)) }
-            line.lineWidth = 3
-            line.lineCapStyle = .round
             color.setStroke()
-            line.stroke()
             color.setFill()
             let end = h.path.last!
-            let dir = simd_normalize(end-g.center)
-            var label = end + dir * 20
-            switch g.operation {
-            case .move:
+            let box = CGRect(origin: point(end - SIMD2<Float>(repeating: 9)), size: CGSize(width: 18,height: 18))
+            let path = UIBezierPath()
+            path.move(to: point(h.path[0]))
+            for v in h.path.dropFirst() { path.addLine(to: point(v)) }
+            path.lineWidth = h.kind == .rim ? 2 : 3
+            path.lineCapStyle = .round
+            path.stroke()
+            switch h.kind {
+            case .arrow:
+                let dir = simd_normalize(end-g.center)
                 let side = SIMD2<Float>(-dir.y,dir.x)*8
                 let arrow = UIBezierPath()
                 arrow.move(to: point(end + dir * 6))
@@ -103,19 +126,24 @@ final class GizmoOverlay: UIView {
                 arrow.addLine(to: point(end - dir * 12 - side))
                 arrow.close()
                 arrow.fill()
-            case .scale:
-                UIBezierPath(roundedRect: CGRect(origin: point(end - SIMD2<Float>(repeating: 8)),size: CGSize(width: 16,height: 16)),cornerRadius: 3).fill()
-            case .rotate:
-                label = h.path[12 + h.axis * 8]
+                let name = ["X","Y","Z"][h.axis] as NSString
+                name.draw(at: point(end + dir*14 - SIMD2<Float>(5,8)), withAttributes: [
+                    .font: UIFont.boldSystemFont(ofSize: 12), .foregroundColor: UIColor.white
+                ])
+            case .box: UIBezierPath(roundedRect: box, cornerRadius: 3).fill()
+            case .hub: UIBezierPath(ovalIn: box.insetBy(dx: -3, dy: -3)).fill()
+            case .plane:
+                let diamond = UIBezierPath()
+                for (index, offset) in [SIMD2<Float>(0,-11), SIMD2(11,0), SIMD2(0,11), SIMD2(-11,0)].enumerated() {
+                    if index == 0 { diamond.move(to: point(end + offset)) }
+                    else { diamond.addLine(to: point(end + offset)) }
+                }
+                diamond.close()
+                color.withAlphaComponent(0.65).setFill()
+                diamond.fill()
+                diamond.stroke()
+            case .rim, .arc: break
             }
-            let name = ["X","Y","Z"][h.axis] as NSString
-            name.draw(at: point(label - SIMD2<Float>(5,9)), withAttributes: [
-                .font: UIFont.boldSystemFont(ofSize: 14), .foregroundColor: UIColor.white
-            ])
         }
-        UIColor.white.setStroke()
-        let hub = UIBezierPath(ovalIn: CGRect(origin: point(g.center - SIMD2<Float>(repeating: 10)),size: CGSize(width: 20,height: 20)))
-        hub.lineWidth = 3
-        hub.stroke()
     }
 }

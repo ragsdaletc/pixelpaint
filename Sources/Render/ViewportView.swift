@@ -852,14 +852,14 @@ extension ViewportView {
     }
 
     private func refreshGizmo(_ e: ModelEdit) {
-        guard e.surfaceTool == nil, let action = e.action, let p = screenPoint(e.gizmoCenter, viewProjection()) else {
+        guard e.surfaceTool == nil, e.action != nil, let p = screenPoint(e.gizmoCenter, viewProjection()) else {
             gizmo?.layoutData = nil
             return
         }
         let depth = simd_dot(e.gizmoCenter - eye, basis.forward)
         let units = 2 * depth * tan(fovY * 0.5) / Float(max(1,bounds.height))
-        gizmo?.layoutData = TransformGizmo(center: SIMD2(Float(p.x),Float(p.y)), operation: action,
-                                            enabled: e.axes, right: basis.right, up: basis.up, units: units)
+        gizmo?.layoutData = TransformGizmo(center: SIMD2(Float(p.x),Float(p.y)), right: basis.right,
+                                            up: basis.up, units: units, frame: e.frame)
     }
 
     @objc private func modelDrag(_ g: UIPanGestureRecognizer) {
@@ -869,13 +869,23 @@ extension ViewportView {
             let p = g.location(in: self)
             let start = SIMD2<Float>(Float(p.x-d.x),Float(p.y-d.y))
             handleDrag = e.surfaceTool == nil ? gizmo?.layoutData?.hit(start) : nil
-            if let handleDrag { e.constrainToHandle(handleDrag.axis) }
+            if let h = handleDrag?.handle { e.useHandle(h.operation, h.constraint) }
             initialDrag = e.value
             initialMovement = e.movement
         }
         if let handleDrag {
             let delta = SIMD2<Float>(Float(d.x), Float(d.y))
-            e.update(initialDrag + handleDrag.change(delta))
+            if handleDrag.handle.kind == .plane {
+                let normal = e.frame.act(TransformGizmo.axes[handleDrag.axis])
+                let ray = basis.forward
+                let dot = simd_dot(ray, normal)
+                guard abs(dot) > 0.01 else { return }
+                let offset = basis.right * delta.x - basis.up * delta.y
+                let planar = offset - ray * (simd_dot(offset, normal) / dot)
+                e.move(to: planar * (gizmo?.layoutData?.units ?? 0))
+            } else {
+                e.update(initialDrag + handleDrag.change(delta))
+            }
             return
         }
         if e.surfaceTool == nil && e.action == .move && e.axes.count > 1 {
@@ -889,8 +899,15 @@ extension ViewportView {
     }
 
     @objc private func modelTap(_ g: UITapGestureRecognizer) {
-        guard let e = editor, e.action == nil else { return }
-        selectElement(g.location(in: self), e)
+        guard let e = editor, e.surfaceTool == nil else { return }
+        let p = g.location(in: self)
+        if e.action != nil, let h = gizmo?.layoutData?.hit(SIMD2(Float(p.x),Float(p.y)))?.handle {
+            e.useHandle(h.operation, h.constraint)
+            return
+        }
+        guard !e.busy else { return }
+        e.releaseIdle()
+        selectElement(p, e)
     }
 
     private func selectElement(_ p: CGPoint, _ e: ModelEdit) {

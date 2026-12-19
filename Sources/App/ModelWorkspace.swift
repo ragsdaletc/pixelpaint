@@ -11,7 +11,7 @@ private struct ModelViewport: UIViewRepresentable {
 }
 
 struct ModelWorkspace: View {
-    @Environment(\.dismiss) private var dismiss
+    let ribbon: ToolbarView
     @ObservedObject var doc: PaintDocument
     @StateObject private var edit: ModelEdit
     @State private var offset = CGSize.zero
@@ -20,46 +20,48 @@ struct ModelWorkspace: View {
     @State private var creating = false
     @State private var keypad = false
 
-    init(doc: PaintDocument) {
+    init(doc: PaintDocument, ribbon: ToolbarView) {
+        self.ribbon = ribbon
         self.doc = doc
         _edit = StateObject(wrappedValue: ModelEdit(doc))
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 18) {
-                Button("Paint", systemImage: "chevron.left") { dismiss() }
-                Text("Model").bold()
-                Spacer()
+            HStack(spacing: 2) {
+                ribbon.fixedSize(horizontal: true, vertical: false)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
                 Picker("Selection", selection: Binding(get: { edit.mode }, set: { mode in
+                    edit.releaseIdle()
                     edit.select(nil)
                     edit.mode = mode
                 })) {
                     ForEach(MeshMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }.pickerStyle(.segmented).frame(maxWidth: 380)
+                }.pickerStyle(.segmented).frame(width: 300)
                 Spacer()
-                Button("Add", systemImage: "plus") { creating = true }
+                headerButton("Add", "plus") { creating = true }
                     .popover(isPresented: $creating) { PrimitivePanel(edit: edit) }
-                Button("Objects", systemImage: "square.stack.3d.up") { edit.expandedObjects.toggle() }
-                Button("Undo", systemImage: "arrow.uturn.backward") { doc.performUndo(); edit.rebuildScene() }
+                headerButton("Objects", "square.stack.3d.up") { edit.expandedObjects.toggle() }
+                headerButton("Undo", "arrow.uturn.backward") { doc.performUndo(); edit.rebuildScene() }
                     .disabled(!doc.canUndo)
-                Button("Redo", systemImage: "arrow.uturn.forward") { doc.performRedo(); edit.rebuildScene() }
+                headerButton("Redo", "arrow.uturn.forward") { doc.performRedo(); edit.rebuildScene() }
                     .disabled(!doc.canRedo)
-            }
-            .labelStyle(.iconOnly)
-            .disabled(edit.action != nil)
-            .padding()
+                    }
+                }.scrollBounceBehavior(.basedOnSize)
+            }.disabled(edit.busy)
+            Divider()
             GeometryReader { geo in
                 ZStack {
                     ModelViewport(edit: edit)
-                    if edit.expandedObjects && edit.action == nil {
+                    if edit.expandedObjects && !edit.busy {
                         ScenePanel(edit: edit, doc: doc)
                             .padding(10).frame(maxWidth: .infinity, alignment: .trailing)
                     }
                     toolRail
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         .padding(10)
-                    if let action = edit.action {
+                    if let action = edit.action, !edit.expandedObjects || edit.busy {
                         controls(action)
                             .position(x: max(140,min(geo.size.width-140,geo.size.width-158+offset.width+dragging.width)),
                                       y: max(192,min(geo.size.height-192,geo.size.height/2+offset.height+dragging.height)))
@@ -72,44 +74,44 @@ struct ModelWorkspace: View {
 
                 Text(edit.action != nil ? (edit.surfaceTool?.immediate == true ? "Preview" : "Pencil drag to adjust") : edit.selection.isEmpty ? "Tap to select" : "\(edit.selection.count) selected")
                     .font(.callout)
-                Button("Clear") { edit.select(nil) }.disabled(edit.selection.isEmpty)
-            }.padding().disabled(edit.action != nil)
+                Button("Clear") { edit.releaseIdle(); edit.select(nil) }.disabled(edit.selection.isEmpty)
+            }.padding().disabled(edit.busy)
         }
-        .interactiveDismissDisabled()
+        .onChange(of: edit.selection) { _, _ in edit.retarget() }
+        .onChange(of: edit.armed && edit.action == nil && !edit.expandedObjects) { _, ready in
+            if ready { edit.retarget() }
+        }
         .preferredColorScheme(.dark)
 
     }
 
+    private func headerButton(_ name: String, _ icon: String, run: @escaping () -> Void) -> some View {
+        Button { edit.releaseIdle(); run() } label: {
+            Image(systemName: icon).frame(width: 44, height: 44).contentShape(Rectangle())
+        }.accessibilityLabel(Text(name))
+    }
+
     private var toolRail: some View {
         let count = edit.selection.count
+        let edge = edit.mode == .edge && count > 0
+        let face = edit.mode == .face && count > 0
         return ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 4) {
-                tool("Gizmo", "move.3d", active: edit.action != nil && edit.surfaceTool == nil) {
-                    edit.chooseTransform(.move)
+                tool("Gizmo", "move.3d", true, active: edit.armed) {
+                    edit.expandedObjects = false
+                    edit.armed.toggle()
                 }
-                if edit.mode == .face || edit.mode == .edge {
-                    surface(.extrude, "cube")
-                }
-                if edit.mode == .vertex && count > 1 {
-                    surface(.merge, "arrow.triangle.merge")
-                }
-                if edit.mode == .edge {
-                    surface(.bevel, "square.dashed")
-                    if count == 1 {
-                        tool("Loop", "oval") { expandEdges(false) }
-                        tool("Ring", "circle.circle") { expandEdges(true) }
-                        surface(.cut, "scissors")
-                    }
-                    surface(.dissolve, "eraser")
-                    if count > 1 { surface(.bridge, "rectangle.split.3x1") }
-                }
-                if edit.mode == .face {
-                    surface(.inset, "square.inset.filled")
-                    if edit.canSplit || edit.joinPair != nil {
-                        tool(edit.canSplit ? "Triangulate" : "Join quad",
-                             edit.canSplit ? "triangle" : "square") { edit.changeFaces() }
-                    }
-                }
+                surface(.extrude, "cube", face || edge)
+                surface(.merge, "arrow.triangle.merge", edit.mode == .vertex && count > 1)
+                surface(.bevel, "square.dashed", edge)
+                tool("Loop", "oval", edge && count == 1) { expandEdges(false) }
+                tool("Ring", "circle.circle", edge && count == 1) { expandEdges(true) }
+                surface(.cut, "scissors", edge && count == 1)
+                surface(.dissolve, "eraser", edge)
+                surface(.bridge, "rectangle.split.3x1", edge && count > 1)
+                surface(.inset, "square.inset.filled", face)
+                tool("Triangulate", "triangle", edit.canSplit) { edit.changeFaces() }
+                tool("Join quad", "square", edit.joinPair != nil) { edit.changeFaces() }
             }.padding(5)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
         }
@@ -117,28 +119,30 @@ struct ModelWorkspace: View {
         .scrollBounceBehavior(.basedOnSize)
     }
 
-    private func surface(_ operation: SurfaceTool, _ icon: String) -> some View {
-        tool(operation.rawValue, icon, active: edit.surfaceTool == operation) {
+    private func surface(_ operation: SurfaceTool, _ icon: String, _ enabled: Bool) -> some View {
+        tool(operation.rawValue, icon, enabled, active: edit.surfaceTool == operation) {
+            edit.armed = false
             edit.beginSurface(operation)
         }
     }
 
-    private func tool(_ title: String, _ icon: String, active: Bool = false,
+    private func tool(_ title: String, _ icon: String, _ enabled: Bool, active: Bool = false,
                       run: @escaping () -> Void) -> some View {
-        Button(action: run) {
+        let available = enabled && !edit.busy
+        Button { edit.releaseIdle(); run() } label: {
             VStack(spacing: 4) {
                 Image(systemName: icon).font(.title3)
                 Text(title).font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
             }
-            .frame(width: 72, height: 52)
+            .frame(width: 72, height: 46)
             .foregroundStyle(active ? Color.black : Color.white)
             .background(active ? Color.orange : Color.clear, in: RoundedRectangle(cornerRadius: 11))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(active ? .isSelected : [])
-        .disabled(edit.selection.isEmpty || edit.action != nil)
-        .opacity(edit.selection.isEmpty || (edit.action != nil && !active) ? 0.5 : 1)
+        .disabled(!available)
+        .opacity(available || active ? 1 : 0.32)
     }
 
     private func expandEdges(_ ring: Bool) {
@@ -191,9 +195,14 @@ struct ModelWorkspace: View {
                 }
                 if let issue = edit.issue { Text(issue).font(.caption).foregroundStyle(.orange) }
             } else {
+            HStack {
             Picker("Transform", selection: Binding(get: { op }, set: { edit.chooseTransform($0) })) {
                 ForEach(MeshAction.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.pickerStyle(.segmented).disabled(edit.preview != nil)
+            }.pickerStyle(.segmented)
+            Button { edit.switchSpace() } label: {
+                Image(systemName: edit.local ? "cube" : "globe").frame(width: 44, height: 44)
+            }.accessibilityLabel(edit.local ? "Local axes" : "World axes")
+            }
             HStack(spacing: 6) {
                 ForEach(0..<3, id: \.self) { axis in
                     let enabled = edit.axes.contains(axis)
@@ -264,10 +273,10 @@ struct ModelWorkspace: View {
             }
             }
             HStack {
-                Button("Cancel") { edit.finish(false) }
+                Button(edit.busy ? "Cancel" : "Close") { if !edit.busy { edit.armed = false }; edit.finish(false) }
                 Spacer()
                 Button("Apply") { edit.finish(true) }.buttonStyle(.borderedProminent)
-                    .disabled(edit.surfaceTool != nil && edit.surfaceResult == nil)
+                    .disabled(!edit.busy || (edit.surfaceTool != nil && edit.surfaceResult == nil))
             }
         }.padding().frame(width: 266).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
     }

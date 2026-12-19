@@ -34,11 +34,16 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var importMode: ImportMode?
     @State private var projectDoc: ProjectDocument?
+    @State private var modeling = false
     @State private var savingProject = false
 
     var body: some View {
         VStack(spacing: 0) {
-            ToolbarView(doc: doc, importMode: $importMode, onSaveProject: saveProject)
+            let ribbon = ToolbarView(doc: doc, importMode: $importMode, onSaveProject: saveProject, modeling: $modeling)
+            if modeling {
+                ModelWorkspace(doc: doc, ribbon: ribbon)
+            } else {
+            ribbon
             Divider()
             HStack(spacing: 0) {
                 CanvasArea(doc: doc)
@@ -48,9 +53,10 @@ struct ContentView: View {
                         .frame(width: 300)
                 }
             }
+            }
         }
         .background(EndEditingOnTap())
-        .background(KeyboardShortcuts(doc: doc))
+        .background { if !modeling { KeyboardShortcuts(doc: doc) } }
         .fileImporter(isPresented: Binding(get: { importMode != nil }, set: { if !$0 { importMode = nil } }),
                       allowedContentTypes: importMode?.types ?? [.item],
                       allowsMultipleSelection: importMode == .model) { result in
@@ -61,8 +67,10 @@ struct ContentView: View {
                 guard let first = urls.first else { return }
                 switch mode {
                 case .model, .none:
+                    modeling = false
                     doc.importFiles(urls)
                 case .project:
+                    modeling = false
                     doc.openProject(url: first)
                 case .imageLayer(let ch):
                     let scoped = first.startAccessingSecurityScopedResource()

@@ -28,7 +28,7 @@ final class ModelEditTests: XCTestCase {
         XCTAssertEqual(edit.action, .rotate)
         edit.update(30)
         edit.chooseTransform(.scale)
-        XCTAssertEqual(edit.action, .rotate)
+        XCTAssertEqual(edit.action, .scale)
         XCTAssertNotNil(edit.preview)
         edit.finish(false)
         edit.chooseTransform(.scale)

@@ -8,6 +8,11 @@ struct SceneItem: Codable, Identifiable, Equatable {
     var hidden = false
     var vertices: Range<Int>
     var indices: Range<Int>
+    var orientation: SIMD4<Float>?
+    var rotation: simd_quatf {
+        if let q = orientation, simd_length_squared(q) > 0.00001 { return simd_quatf(vector: simd_normalize(q)) }
+        return simd_quatf(real: 1, imag: .zero)
+    }
     var group: Bool { indices.isEmpty }
 }
 
