@@ -39,8 +39,23 @@ struct MeshModifier: Codable, Identifiable, Equatable {
             guard (1...128).contains(count) else { throw ModelingError.invalid("Invalid array count.") }
             try input.checkGrowth(count)
             var result = input
-            for n in 1..<count {
-                result.appendItem(item, from: input, offset: direction * (Float(n)*distance))
+            if radial {
+                let center = input.modifierOrigin
+                let offset = item.rotation.act(TransformGizmo.axes[(axis+1)%3])*distance
+                let divisor = abs(angle) == 360 ? count : count-1
+                for n in 0..<count {
+                    if n > 0 { result.appendItem(item,from:input) }
+                    let spin = simd_quatf(angle: angle * (.pi/180) * Float(n)/Float(max(1,divisor)), axis:direction)
+                    let start = n*input.vertices.count
+                    for (i,v) in input.vertices.enumerated() {
+                        result.vertices[start+i].position = center + spin.act(v.position-center+offset)
+                        result.vertices[start+i].normal = spin.act(v.normal)
+                    }
+                }
+            } else {
+                for n in 1..<count {
+                    result.appendItem(item, from: input, offset: direction * (Float(n)*distance))
+                }
             }
             result.collapseCopies()
             return result
@@ -84,6 +99,8 @@ extension MeshData {
             part.appendItem(item,from:self)
             part.objects[0].parent = nil
             part.objects[0].modifiers = nil
+            let center = part.modifierOrigin
+            part.objects[0].origin = center
             let limit = applying.map { $0.through+1 } ?? stack.count
             for modifier in stack.prefix(limit) where modifier.enabled {
                 part = try modifier.generate(part, exporting: exporting)

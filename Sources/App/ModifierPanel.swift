@@ -97,8 +97,13 @@ private struct ModifierSettings: View {
                 Toggle("Weld center",isOn:field(\.weld))
                 if item.weld { ModifierNumber(title:"Tolerance",value:field(\.threshold),range:0...1) }
             case .array:
+                Picker("Pattern",selection:field(\.radial)) {
+                    Text("Linear").tag(false)
+                    Text("Radial").tag(true)
+                }.pickerStyle(.segmented)
                 Stepper("Count  \(item.count)",value:field(\.count),in:2...128)
-                ModifierNumber(title:"Spacing",value:field(\.distance),range:-1000...1000)
+                ModifierNumber(title:item.radial ? "Radius" : "Spacing",value:field(\.distance),range:-1000...1000)
+                if item.radial { ModifierNumber(title:"Arc (°)",value:field(\.angle),range:-360...360) }
             }
         }
     }
