@@ -2,7 +2,7 @@ import Foundation
 import simd
 
 enum UVInspection: String, CaseIterable {
-    case layout = "Layout", checker = "Checker", stretch = "Stretch", overlap = "Overlap"
+    case layout = "Layout", texture = "Base color", checker = "Checker", stretch = "Stretch", overlap = "Overlap"
 }
 
 private struct UVTriangle {

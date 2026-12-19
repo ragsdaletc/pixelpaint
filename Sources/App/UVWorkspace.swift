@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreImage
 import simd
 
 struct UVWorkspace: View {
@@ -73,6 +74,10 @@ struct UVWorkspace: View {
                 }.padding(.horizontal).frame(minHeight:52)
             }
         }
+        .allowsHitTesting(!edit.processing)
+        .overlay {
+            if edit.processing { ProgressView("Updating UVs…").padding().background(.regularMaterial,in:RoundedRectangle(cornerRadius:16)) }
+        }
         .preferredColorScheme(.dark)
         .onChange(of:doc.activeMaterial) { _,m in if m != edit.chart.material { edit.reload() } }
         .onChange(of:doc.meshRevision) { _,_ in edit.reload() }
@@ -93,7 +98,7 @@ struct UVWorkspace: View {
             Button("Align V") { edit.align(1) }
             Button("Straighten") { edit.align(nil) }
         }.disabled(edit.selected.isEmpty)
-        Button("Unwrap") { edit.action { try edit.chart.unwrapped(pins:edit.chart.pinned,margin:edit.paddingUV) } }
+        Button("Unwrap") { edit.layout(unwrap:true) }
         Button("Pack") { packing = true }.popover(isPresented:$packing) {
             VStack(spacing:16) {
                 Stepper("Margin  \(edit.margin) px",value:$edit.margin,in:0...128)
@@ -101,7 +106,7 @@ struct UVWorkspace: View {
                 Text("Pinned islands stay in place.").font(.caption)
                 Button("Pack islands") {
                     packing = false
-                    edit.action { try edit.chart.packed(edit.uv,margin:edit.paddingUV,normalize:edit.equalDensity,fixed:edit.chart.pinned) }
+                    edit.layout(unwrap:false)
                 }.buttonStyle(.borderedProminent)
             }.padding().frame(width:290)
         }
@@ -127,6 +132,27 @@ final class UVSheetView: UIView {
     private var pan = CGPoint.zero
     private var zoom: CGFloat = 1
     private var fit = 0
+    private var baseColor: UIImage?
+    private var snapshotID = -1
+    private var snapshotRevision = -1
+    private lazy var ci = CIContext(mtlDevice: GPU.shared.device, options:[.workingColorSpace:NSNull()])
+
+    private func texturePreview() {
+        let doc = edit.doc
+        guard edit.inspection == .texture else { baseColor = nil; return }
+        if baseColor != nil && snapshotID == doc.activeMaterial && snapshotRevision == doc.geometryRevision { return }
+        baseColor = nil
+        snapshotID = doc.activeMaterial
+        snapshotRevision = doc.geometryRevision
+        guard let commands = GPU.shared.queue.makeCommandBuffer() else { return }
+        doc.prepareFrame(commands,evaluateNodes:false)
+        commands.commit()
+        commands.waitUntilCompleted()
+        guard let texture = doc.activeMaterialObject.existingComposite(.baseColor),
+              let source = CIImage(mtlTexture:texture,options:[.colorSpace:NSNull()]) else { return }
+        let flipped = source.oriented(.downMirrored)
+        if let image = ci.createCGImage(flipped,from:flipped.extent) { baseColor = UIImage(cgImage:image) }
+    }
     private var size: CGFloat { max(1,min(bounds.width,bounds.height)*0.92*zoom) }
     private var origin: CGPoint { CGPoint(x:bounds.midX+pan.x-size/2,y:bounds.midY+pan.y-size/2) }
     private func point(_ i: Int) -> CGPoint {
@@ -164,6 +190,7 @@ final class UVSheetView: UIView {
     }
     required init?(coder: NSCoder) { fatalError() }
     func refresh() {
+        texturePreview()
         if fit != edit.fit { fit = edit.fit; zoom = 1; pan = .zero }
         setNeedsDisplay()
     }
@@ -228,6 +255,12 @@ final class UVSheetView: UIView {
         UIColor(white:0.18,alpha:1).setFill()
         UIRectFill(sheet)
         switch edit.inspection {
+        case .texture:
+            let f = edit.doc.activeMaterialObject.fillValue(.baseColor)
+            UIColor(red:CGFloat(f.x),green:CGFloat(f.y),blue:CGFloat(f.z),alpha:1).setFill()
+            UIRectFill(sheet)
+            UIGraphicsGetCurrentContext()?.interpolationQuality = .none
+            baseColor?.draw(in:sheet)
         case .checker:
             let cell = size/16
             UIColor(white:0.57,alpha:1).setFill()

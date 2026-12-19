@@ -45,6 +45,8 @@ extension UVEditorTests {
     func testPinAndTransform() throws {
         let doc = PaintDocument()
         let e = UVEditor(doc)
+        // The sample cube is a single connected cross until its edges are cut.
+        e.commit(seams:Set(e.chart.topo.edges.indices))
         e.mode = .island
         e.tap(0)
         let original = e.uv

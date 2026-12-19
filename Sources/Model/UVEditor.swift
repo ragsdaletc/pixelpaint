@@ -20,6 +20,7 @@ final class UVEditor: ObservableObject {
     @Published var inspection = UVInspection.layout {
         didSet { model.objectWillChange.send() }
     }
+    @Published var processing = false
     @Published var fit = 0
     @Published var uv: [UVPoint]
     private(set) var affected = Set<Int>()

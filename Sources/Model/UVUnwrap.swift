@@ -62,7 +62,8 @@ extension UVChart {
             let a = locked.first ?? far(rim[0]), b = far(a)
             let span = Double(simd_distance(position(roots[a]),position(roots[b])))
             guard span > 0 else { throw bad }
-            x[b] = x[a] + ComplexUV(span,0)
+            let prior = ComplexUV(coordinates[roots[b]]-coordinates[roots[a]])
+            x[b] = x[a] + (locked.count == 1 && simd_length_squared(prior) > 1e-14 ? prior : ComplexUV(span,0))
             locked = [a,b]
         }
         let free = roots.indices.filter { !locked.contains($0) }
@@ -113,6 +114,25 @@ extension UVChart {
 }
 
 extension UVEditor {
+    func layout(unwrap: Bool) {
+        guard !processing else { return }
+        let source = chart, gap = paddingUV, normalize = equalDensity
+        let revision = doc.geometryRevision
+        processing = true
+        DispatchQueue.global(qos:.userInitiated).async {
+            let result = Result { () throws -> [UVPoint] in
+                if unwrap { return try source.unwrapped(pins:source.pinned,margin:gap) }
+                return try source.packed(source.coordinates,margin:gap,normalize:normalize,fixed:source.pinned)
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.processing = false
+                guard self.doc.geometryRevision == revision, self.doc.activeMaterial == source.material else { return }
+                self.action { try result.get() }
+            }
+        }
+    }
+
     func action(_ operation: () throws -> [UVPoint]) {
         do { commit(try operation()) }
         catch ModelingError.invalid(let reason) { doc.errorMessage = reason }
