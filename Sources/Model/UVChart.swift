@@ -32,7 +32,7 @@ struct UVChart {
     let island: [Int]
     let coordinates: [UVPoint]
 
-    init(_ mesh: MeshData, material: Int, topo: EditTopology, seams: Set<Int> = [], respectUV: Bool = true) {
+    init(_ mesh: MeshData, material: Int, topo: EditTopology, seams: Set<Int>? = nil, respectUV: Bool = true) {
         self.mesh = mesh
         self.material = material
         self.topo = topo
@@ -57,7 +57,16 @@ struct UVChart {
             nodes.join(d.y,EditTopology.next(d.x))
             charts.join(pair.x,pair.y)
         }
-        for (edge,list) in uses.enumerated() where list.count == 2 && !seams.contains(edge) {
+        var cuts = seams ?? []
+        if seams == nil {
+            for item in mesh.objects {
+                guard let marks = item.uvMarks, marks.count == item.indices.count else { continue }
+                for i in marks.cuts where (0..<marks.count).contains(i) {
+                    cuts.insert(topo.sides[item.indices.lowerBound+i])
+                }
+            }
+        }
+        for (edge,list) in uses.enumerated() where list.count == 2 && !cuts.contains(edge) {
             let a = list[0], b = list[1], c = EditTopology.next(a), d = EditTopology.next(b)
             guard topo.points[a] == topo.points[d], topo.points[b] == topo.points[c] else { continue }
             if respectUV && (simd_distance_squared(uv[a],uv[d]) > 1e-12 || simd_distance_squared(uv[b],uv[c]) > 1e-12) { continue }

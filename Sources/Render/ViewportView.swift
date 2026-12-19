@@ -1142,6 +1142,18 @@ extension ViewportView {
         guard e.mode != .object else { return }
         frame.params.x = 0
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+        if let uv = e.uvEditor {
+            var lines = [SIMD4<Float>]()
+            for id in uv.chart.markedEdges where e.topology.edges.indices.contains(id) {
+                let edge = e.topology.edges[id]
+                lines.append(SIMD4(mesh.vertices[edge.x].position,1))
+                lines.append(SIMD4(mesh.vertices[edge.y].position,1))
+            }
+            if !lines.isEmpty {
+                let buf = GPU.shared.device.makeBuffer(bytes:lines,length:lines.count*16,options:.storageModeShared)
+                draw(.line,buf,lines.count,SIMD4(1,0.1,0.18,1))
+            }
+        }
         var positions: [SIMD4<Float>] = []
         let topology = e.displayTopology
         let mode = e.surfaceResult?.mode ?? e.mode

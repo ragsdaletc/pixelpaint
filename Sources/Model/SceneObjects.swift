@@ -8,6 +8,7 @@ struct SceneItem: Codable, Identifiable, Equatable {
     var hidden = false
     var vertices: Range<Int>
     var indices: Range<Int>
+    var uvMarks: UVMarks?
     var modifiers: [MeshModifier]?
     var transform: ObjectTransform?
     var origin: SIMD3<Float>?

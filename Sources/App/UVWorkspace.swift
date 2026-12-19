@@ -57,6 +57,11 @@ struct UVWorkspace: View {
     }
 
     @ViewBuilder var editingTools: some View {
+        if edit.mode == .edge {
+            Button("Mark seam") { edit.commit(seams:edit.chart.markedEdges.union(edit.selected)) }.disabled(edit.selected.isEmpty)
+            Button("Clear seam") { edit.commit(seams:edit.chart.markedEdges.subtracting(edit.selected)) }.disabled(edit.selected.isEmpty)
+            Button("Select seams") { edit.select(edit.chart.markedEdges) }
+        }
         Text(doc.activeMaterialObject.name).foregroundStyle(.secondary)
     }
 }
@@ -163,14 +168,18 @@ final class UVSheetView: UIView {
             UIColor.systemOrange.withAlphaComponent(0.38).setFill()
             for t in edit.chart.triangles where edit.selected.contains(edit.key(t*3)) { triangle(t).fill() }
         }
-        let plain = UIBezierPath(), active = UIBezierPath()
+        let plain = UIBezierPath(), active = UIBezierPath(), seam = UIBezierPath()
+        let cuts = edit.chart.markedEdges
         for i in edit.chart.corners where edit.chart.topo.sides[i] >= 0 {
-            let path = edit.mode == .edge && edit.selected.contains(edit.key(i)) ? active : plain
+            let path = edit.mode == .edge && edit.selected.contains(edit.key(i)) ? active : (cuts.contains(edit.chart.topo.sides[i]) ? seam : plain)
             path.move(to:point(i))
             path.addLine(to:point(EditTopology.next(i)))
         }
         UIColor.lightGray.setStroke()
         plain.stroke()
+        UIColor.systemRed.setStroke()
+        seam.lineWidth = 2
+        seam.stroke()
         UIColor.systemOrange.setStroke()
         active.lineWidth = 3
         active.stroke()
