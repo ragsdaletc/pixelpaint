@@ -35,3 +35,13 @@ extension CurveTests {
         XCTAssertEqual(doc.mesh.objects.count,1)
     }
 }
+
+extension CurveTests {
+    func testLathe() throws {
+        let profile = CurvePath(points:[[0,-1],[0.5,0],[0,1]],smooth:false)
+        let part = try CurveSurface(path:profile,lathe:true).mesh()
+        XCTAssertEqual(part.indices.count,96)
+        XCTAssertTrue(part.validScene())
+        XCTAssertThrowsError(try CurveSurface(path:line,lathe:true).mesh())
+    }
+}

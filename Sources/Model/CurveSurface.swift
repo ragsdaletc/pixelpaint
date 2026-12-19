@@ -13,7 +13,17 @@ struct CurveSurface {
     var degrees: Float = 360
 
     func mesh() throws -> MeshData {
-        let rows = try path.samples()
+        var rows = try path.samples()
+        if lathe {
+            if rows.first!.y > rows.last!.y { rows.reverse() }
+            for i in rows.indices {
+                if rows[i].x < 0 || (rows[i].x < 0.0001 && (path.closed || (i != 0 && i != rows.count-1))) {
+                    throw ModelingError.invalid("Keep the profile right of the axis. Only its ends can touch the axis.")
+                }
+                if rows[i].x < 0.0001 { rows[i].x = 0 }
+            }
+            guard rows.contains(where: { $0.x > 0 }) else { throw ModelingError.invalid("Increase the lathe radius.") }
+        }
         guard (3...96).contains(sides), radius > 0, radius <= 2, (1...360).contains(degrees) else {
             throw ModelingError.invalid("Check curve dimensions.")
         }
@@ -66,6 +76,8 @@ struct CurveSurface {
                 out.vertices.append(Vertex(position:pos,normal:normal,uv:uv))
                 if i>0 && j>0 {
                     let a = UInt32((i-1)*width+j-1), b = a+UInt32(width)
+                    if lathe && rows[i-1].x == 0 { out.indices += [a,b+1,b]; continue }
+                    if lathe && p.x == 0 { out.indices += [a,a+1,b+1]; continue }
                     let f = out.indices.count/3
                     out.indices += [a,a+1,b+1,a,b+1,b]
                     out.quads.append(SIMD2(f,f+1))
@@ -75,6 +87,7 @@ struct CurveSurface {
         if closeEnds {
             for end in 0...1 {
                 let i = end*last
+                if lathe && rows[i].x == 0 { continue }
                 let direction = simd_normalize(rows[i]-rows[end == 0 ? 1 : last-1])
                 let n = path.world(lathe ? P(0,end == 0 ? -1 : 1) : direction)
                 let center = path.world(lathe ? P(0,rows[i].y) : rows[i])

@@ -4,6 +4,7 @@ struct ScenePanel: View {
     @ObservedObject var edit: ModelEdit
     @ObservedObject var doc: PaintDocument
     @State private var showingStack = false
+    @State private var drawing = false
     @State private var creating = false
     @State private var collapsed: Set<UUID> = []
     @State private var rename: UUID?
@@ -50,9 +51,16 @@ struct ScenePanel: View {
             if showingStack, let i = selectedMesh {
                 ModifierPanel(edit: edit, doc: doc, index: i).id(items[i].id)
             } else {
+                HStack {
                 Button("Add primitive", systemImage: "plus") { creating = true }
                     .frame(minHeight: 44)
                     .popover(isPresented: $creating) { PrimitivePanel(edit: edit) }
+                Button("Curve",systemImage:"scribble") { drawing = true }
+                    .frame(minHeight:44)
+                    .sheet(isPresented:$drawing) {
+                        CurveStudio(sources:items) { edit.addCurve($0) }
+                    }
+                }
                 if edit.mode == .object && !edit.selection.isEmpty {
                     Menu("Object transforms") {
                         Button("Apply transforms") { edit.performMesh { try edit.objectTransforms(reset: false) } }
