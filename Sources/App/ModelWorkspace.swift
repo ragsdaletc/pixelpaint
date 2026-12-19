@@ -143,9 +143,14 @@ struct ModelWorkspace: View {
                             edit.regionTool = shape
                         }
                     }
+                    Divider()
+                    ForEach(SelectionCommand.allCases, id: \.self) { command in
+                        Button(command.rawValue) { edit.selectUsing(command) }
+                            .disabled(!command.available(edit.mode, empty: edit.selection.isEmpty))
+                    }
                 } label: {
                     VStack {
-                        Image(systemName: "selection.pin.in.out")
+                        Image(systemName: "rectangle.dashed")
                         Text(edit.regionTool.rawValue).font(.caption)
                     }.frame(width: 72, height: 46)
                 }.disabled(edit.busy).accessibilityLabel("Selection tool")
