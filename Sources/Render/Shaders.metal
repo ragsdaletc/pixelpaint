@@ -58,6 +58,11 @@ fragment float4 mesh_fragment(MeshOut in [[stage_in]],
                               texture2d<float> heightTex [[texture(7)]],
                               constant FrameUniforms& frame [[buffer(1)]],
                               constant MaterialUniforms& mat [[buffer(2)]]) {
+    if (frame.params.y > 0.5) {
+        float diffuse = abs(dot(normalize(in.normal), normalize(float3(0.4, 0.75, 0.6))));
+        float3 clay = float3(0.70, 0.75, 0.80) * (0.42 + 0.58 * diffuse);
+        return float4(clay, frame.params.y > 1.5 ? frame.params.z : 1.0);
+    }
     int mode = int(mat.view.x + 0.5);
     float3 baseS = channelValue(baseTex, in.uv, mat.baseFill).rgb;
     float rough = channelValue(roughTex, in.uv, float4(mat.scalars.x)).r;

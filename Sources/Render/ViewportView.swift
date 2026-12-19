@@ -39,6 +39,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     var overrideType: Int32 = 0
     private let overridePipeline: MTLRenderPipelineState
     private let mainPipeline: MTLRenderPipelineState
+    private let xrayPipeline: MTLRenderPipelineState
     private let pickPipeline: MTLRenderPipelineState
     private let depthState: MTLDepthStencilState
     private let wirePipeline: MTLRenderPipelineState
@@ -92,6 +93,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
                                         colorFormats: [.bgra8Unorm], depth: .depth32Float)
         overridePipeline = gpu.makePipeline(vertex: "mesh_vertex", fragment: "mesh_override_fragment",
                                             colorFormats: [.bgra8Unorm], depth: .depth32Float)
+        xrayPipeline = gpu.makePipeline(vertex: "mesh_vertex", fragment: "mesh_fragment",
+                                        colorFormats: [.bgra8Unorm], depth: .depth32Float, blending: true)
         pickPipeline = gpu.makePipeline(vertex: "mesh_vertex", fragment: "pick_fragment",
                                         colorFormats: [.rgba32Float, .rgba32Float], depth: .depth32Float)
         let dd = MTLDepthStencilDescriptor()
@@ -360,8 +363,10 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         let typeIndex = Float(overrideType)
         var frame = FrameUniforms(viewProj: viewProjection(), cameraPos: SIMD4(eye, 1),
                                   lightDir: SIMD4(light, 0), params: SIMD4<Float>(typeIndex, 0, 0, 0))
+        if editor?.display == .solid { frame.params.y = 1 }
+        if editor?.display == .xray { frame.params.y = 2; frame.params.z = editor?.xrayOpacity ?? 0.35 }
         enc.setRenderPipelineState(pipeline)
-        enc.setDepthStencilState(depthState)
+        enc.setDepthStencilState(pipeline === xrayPipeline ? overlayDepth : depthState)
         enc.setCullMode(.none)
         // Imported meshes (glTF, OBJ, FBX via ufbx right-handed) wind front faces
         // counter-clockwise; Metal's default is clockwise, which made the shader treat every
@@ -384,7 +389,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
                 continue
             }
             guard let m = doc.materials.indices.contains(sub.materialIndex) ? doc.materials[sub.materialIndex] : editor?.wallMaterial else { continue }
-            var mu = MaterialUniforms(material: m, index: sub.materialIndex, viewMode: doc.viewMode)
+            var mu = MaterialUniforms(material: m, index: sub.materialIndex, viewMode: editor == nil ? doc.viewMode : .lit)
             mu.view.z = Float(owner)
             enc.setFragmentBytes(&mu, length: MemoryLayout<MaterialUniforms>.stride, index: 2)
             let comp = Compositor.shared
@@ -421,7 +426,10 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             return
         }
         updateOverride()
-        encodeMesh(enc, pipeline: mainPipeline, override: overrideTexture)
+        if editor?.display != .wire {
+            encodeMesh(enc, pipeline: editor?.display == .xray ? xrayPipeline : mainPipeline,
+                       override: editor == nil ? overrideTexture : nil)
+        }
         if !isPreview && !doc.hoverPreview.isEmpty { encodeHover(enc) }
         if let editor { encodeEdit(enc, editor) }
         else if doc.show3DWire { encodeWireframe(enc) }
@@ -928,17 +936,48 @@ extension ViewportView {
         e.update(initialDrag + change * e.range.upperBound)
     }
 
-    private func applyRegion(_ path: CGPath, _ e: ModelEdit) {
+    private func applyRegion(_ path: CGPath, _ e: ModelEdit, toggle: Bool = false) {
         let vp = viewProjection(), box = path.boundingBoxOfPath
         let axis = basis.forward
         let tolerance = distance * 3 / Float(max(1,bounds.height))
-        let hits = e.regionHits { position in
+        func matches(_ position: SIMD3<Float>) -> Bool {
             guard let p = screenPoint(position,vp), bounds.contains(p), box.contains(p), path.contains(p) else { return false }
             if e.through { return true }
             guard let surface = pick(at: p) else { return true }
             return simd_dot(position-surface.position,axis) <= tolerance
         }
-        e.selection = e.selectionOp.combine(e.selection,hits)
+        // Include strokes inside large faces and along long edges even when their centers are outside.
+        var probes = [CGPoint(x: box.midX,y: box.midY)]
+        if let stroke = region, stroke.tool != .box {
+            probes += stride(from: 0, to: stroke.points.count, by: max(1,stroke.points.count/64)).map { stroke.points[$0] }
+        }
+        let hits = e.regionHits(interior: { a,b,c in
+            guard let u = screenPoint(a,vp), let v = screenPoint(b,vp), let w = screenPoint(c,vp) else { return false }
+            let triangle = UIBezierPath()
+            triangle.move(to: u)
+            triangle.addLine(to: v)
+            triangle.addLine(to: w)
+            triangle.close()
+            guard box.intersects(triangle.bounds) else { return false }
+            for p in probes where triangle.contains(p) && path.contains(p) {
+                if e.through { return true }
+                if let hit = pick(at: p) {
+                    let n = simd_cross(b-a,c-a)
+                    if abs(simd_dot(n,hit.position-a)) <= tolerance * simd_length(n) { return true }
+                }
+            }
+            return false
+        }, edgeHit: { a,b in
+            guard let u = screenPoint(a,vp), let v = screenPoint(b,vp) else { return false }
+            let x = v.x-u.x, y = v.y-u.y
+            let count = min(512, max(2,Int(min(512,hypot(x,y)/5))))
+            for i in 1..<count where matches(a+(b-a)*(Float(i)/Float(count))) { return true }
+            return false
+        }, matches)
+        if toggle {
+            if hits.isEmpty { selectElement(CGPoint(x: box.midX, y: box.midY),e) }
+            else { e.selection.formSymmetricDifference(hits) }
+        } else { e.selection = e.selectionOp.combine(e.selection,hits) }
     }
 
     @objc private func modelTap(_ g: UITapGestureRecognizer) {
@@ -952,6 +991,9 @@ extension ViewportView {
         e.releaseIdle()
         if e.regionTool == .brush {
             applyRegion(RegionStroke(tool: .brush, radius: e.brushRadius, points: [p]).path, e)
+        } else if e.through {
+            let path = UIBezierPath(ovalIn: CGRect(origin: p, size: .zero).insetBy(dx: -12, dy: -12))
+            applyRegion(path.cgPath, e, toggle: true)
         } else {
             selectElement(p, e)
         }
@@ -981,7 +1023,7 @@ extension ViewportView {
     private func encodeEdit(_ enc: MTLRenderCommandEncoder, _ e: ModelEdit) {
         var frame = FrameUniforms(viewProj: viewProjection(), cameraPos: SIMD4(eye,1), lightDir: .zero, params: .zero)
         enc.setRenderPipelineState(wirePipeline)
-        enc.setDepthStencilState(wireDepth)
+        enc.setDepthStencilState(e.through ? overlayDepth : wireDepth)
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
         let mesh = e.preview ?? doc.mesh
         func draw(_ type: MTLPrimitiveType, _ buffer: MTLBuffer?, _ count: Int, _ color: SIMD4<Float>) {
@@ -997,7 +1039,7 @@ extension ViewportView {
             guard let owner = mesh.owner(sub), e.visible(owner) else { continue }
             let range = e.displayTopology.wireRanges[index]
             guard !range.isEmpty, let ib = e.wireIndexBuffer(), let vb = e.buffer ?? doc.vertexBuffer else { continue }
-            var tint = selected.contains(owner) ? gold : SIMD4<Float>(0.12,0.16,0.2,0.68)
+            var tint = selected.contains(owner) ? gold : (e.through ? SIMD4<Float>(0.65,0.74,0.85,0.55) : SIMD4<Float>(0.12,0.16,0.2,0.68))
             enc.setFragmentBytes(&tint, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
             enc.setVertexBuffer(vb, offset: 0, index: 0)
             frame.params.x = 1

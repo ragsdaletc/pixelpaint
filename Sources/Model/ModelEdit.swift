@@ -279,7 +279,12 @@ final class ModelEdit: ObservableObject {
     @Published var regionTool = RegionTool.tap
     @Published var selectionOp = SelectionOp.replace
     @Published var brushRadius: CGFloat = 32
-    var through: Bool { false }
+    enum Display: String, CaseIterable {
+        case material = "Material preview", solid = "Solid", wire = "Wireframe", xray = "X-ray"
+    }
+    @Published var display = Display.material
+    @Published var xrayOpacity: Float = 0.35
+    var through: Bool { display == .wire || display == .xray }
     @Published var armed = false
     @Published var local = false
     private var staged: MeshData?

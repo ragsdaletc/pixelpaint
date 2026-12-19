@@ -17,6 +17,7 @@ struct ModelWorkspace: View {
     @State private var offset = CGSize.zero
     @GestureState private var dragging = CGSize.zero
     @State private var entry = KeypadEntry(value: 0, integer: false)
+    @State private var showDisplay = false
     @State private var creating = false
     @State private var keypad = false
 
@@ -40,6 +41,10 @@ struct ModelWorkspace: View {
                     ForEach(MeshMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }.pickerStyle(.segmented).frame(width: 300)
                 Spacer()
+                Button { showDisplay = true } label: {
+                    Image(systemName: "eye").frame(width: 44, height: 44).contentShape(Rectangle())
+                }.accessibilityLabel("Viewport display")
+                    .popover(isPresented: $showDisplay) { displayOptions }
                 headerButton("Add", "plus") { creating = true }
                     .popover(isPresented: $creating) { PrimitivePanel(edit: edit) }
                 headerButton("Objects", "square.stack.3d.up") { edit.expandedObjects.toggle() }
@@ -99,6 +104,26 @@ struct ModelWorkspace: View {
         Button { edit.releaseIdle(); run() } label: {
             Image(systemName: icon).frame(width: 44, height: 44).contentShape(Rectangle())
         }.accessibilityLabel(Text(name))
+    }
+
+    private var displayOptions: some View {
+        VStack(spacing: 12) {
+            ForEach(ModelEdit.Display.allCases, id: \.self) { mode in
+                Button {
+                    edit.display = mode
+                } label: {
+                    HStack {
+                        Text(mode.rawValue)
+                        Spacer()
+                        if mode == edit.display { Image(systemName: "checkmark") }
+                    }.frame(height: 40).contentShape(Rectangle())
+                }
+            }
+            if edit.display == .xray {
+                Slider(value: $edit.xrayOpacity, in: 0.05...0.95).accessibilityLabel("X-ray opacity")
+            }
+            if edit.through { Text("Select through geometry").font(.caption) }
+        }.padding().frame(width: 250)
     }
 
     private var toolRail: some View {

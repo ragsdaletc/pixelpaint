@@ -49,7 +49,9 @@ extension ModelEdit {
     }
 
     // Sample actual mesh positions so visibility uses the same camera and depth as tapping.
-    func regionHits(_ matches: (SIMD3<Float>) -> Bool) -> Set<Int> {
+    func regionHits(interior: (SIMD3<Float>,SIMD3<Float>,SIMD3<Float>) -> Bool,
+                    edgeHit: (SIMD3<Float>,SIMD3<Float>) -> Bool,
+                    _ matches: (SIMD3<Float>) -> Bool) -> Set<Int> {
         let vertices = doc.mesh.vertices
         let topo = topology
         var result = Set<Int>(), seen = Set<Int>()
@@ -61,7 +63,7 @@ extension ModelEdit {
                 let a = vertices[topo.points[start]].position
                 let b = vertices[topo.points[start+1]].position
                 let c = vertices[topo.points[start+2]].position
-                if matches((a+b+c)/3) || matches(a) || matches(b) || matches(c) { result.insert(id) }
+                if matches((a+b+c)/3) || interior(a,b,c) { result.insert(id) }
                 return
             }
             for i in start..<(start+3) {
@@ -72,7 +74,7 @@ extension ModelEdit {
                 } else {
                     let edge = topo.edges[id]
                     let a = vertices[edge.x].position, b = vertices[edge.y].position
-                    if matches((a+b)/2) || matches(a*0.75+b*0.25) || matches(b*0.75+a*0.25) { result.insert(id) }
+                    if matches((a+b)/2) || edgeHit(a,b) { result.insert(id) }
                 }
             }
         }
