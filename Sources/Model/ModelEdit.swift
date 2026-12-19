@@ -515,9 +515,9 @@ extension ModelEdit {
         mode = .object
     }
 
-    func addPrimitive(_ shape: PrimitiveShape, size: Float, segments: Int) {
+    func addPrimitive(_ shape: PrimitiveShape, size: Float, segments: Int, options: ShapeOptions = ShapeOptions()) {
         guard action == nil, size.isFinite, size > 0 else { return }
-        sceneChange { $0.add(shape, size: size, segments: segments) }
+        sceneChange { $0.add(shape, size: size, segments: segments, options: options) }
         selection = [doc.mesh.objects.count-1]
         doc.requestFrame()
     }

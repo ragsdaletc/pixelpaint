@@ -1,25 +1,34 @@
 import Foundation
 import simd
 
+struct ShapeOptions {
+    var height: Float?
+    var rings: Int?
+    var tube: Float = 0.28
+    var caps = true
+    var divisions = 1
+}
+
 enum PrimitiveShape: String, CaseIterable, Identifiable {
     case cube = "Cube", plane = "Plane", cylinder = "Cylinder", cone = "Cone", sphere = "Sphere", torus = "Torus"
     var id: String { rawValue }
     var round: Bool { self != .cube && self != .plane }
 
-    func mesh(size: Float, segments: Int) -> MeshData {
+    func mesh(size: Float, segments: Int, options: ShapeOptions = ShapeOptions()) -> MeshData {
         if self == .cube {
             var cube = MeshData.sampleCube()
-            for i in cube.vertices.indices { cube.vertices[i].position *= size }
+            for i in cube.vertices.indices { cube.vertices[i].position *= SIMD3(size, options.height ?? size, size) }
             return cube
         }
         typealias V = SIMD3<Float>
         var vertices: [Vertex] = [], indices: [UInt32] = []
         var quads: [Int] = []
-        let n = round ? min(128,max(3,segments)) : 1
-        let rows = self == .sphere ? max(3,n/2) : self == .torus ? max(3,n/3) : 1
-        let capped = self == .cone || self == .cylinder
+        let n = round ? min(128,max(3,segments)) : (self == .plane ? options.divisions : 1)
+        let rows = self == .sphere || self == .torus ? (options.rings ?? max(3,n/(self == .sphere ? 2 : 3))) : (self == .plane ? n : 1)
+        let capped = options.caps && (self == .cone || self == .cylinder)
         func add(_ p: V, _ normal: V, _ u: Float, _ v: Float) {
-            vertices.append(Vertex(position: p * (size/2), normal: normal, uv: SIMD2(u,v)))
+            let scale = V(size,options.height ?? size,size)
+            vertices.append(Vertex(position: p * scale / 2, normal: simd_normalize(normal / scale), uv: SIMD2(u,v)))
         }
         func radial(_ i: Int) -> V {
             let a = 2 * Float.pi * Float(i % n) / Float(n)
@@ -39,7 +48,7 @@ enum PrimitiveShape: String, CaseIterable, Identifiable {
                 case .torus:
                     let a: Float = j == rows ? 0 : 2 * .pi * v
                     let normal = r * cos(a) + up * sin(a)
-                    add(r * 0.72 + normal * 0.28,normal,u,1-v)
+                    add(r * (1-options.tube) + normal * options.tube,normal,u,1-v)
                 default:
                     let cone = self == .cone
                     let p = r * (cone ? 1-v : 1) + up * (2*v-1)

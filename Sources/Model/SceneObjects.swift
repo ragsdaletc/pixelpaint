@@ -108,8 +108,8 @@ struct SceneState {
         return slot
     }
 
-    mutating func add(_ shape: PrimitiveShape, size: Float, segments: Int) {
-        var part = shape.mesh(size: size, segments: segments)
+    mutating func add(_ shape: PrimitiveShape, size: Float, segments: Int, options: ShapeOptions = ShapeOptions()) {
+        var part = shape.mesh(size: size, segments: segments, options: options)
         part.computeTangents()
         part.ensureScene(shape.rawValue)
         let slot = newMaterial(shape.rawValue)
