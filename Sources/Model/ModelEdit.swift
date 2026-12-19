@@ -122,6 +122,21 @@ final class ModelEdit: ObservableObject {
     @Published var wheel: CGPoint?
     @Published var action: MeshAction?
     @Published private(set) var axes: Set<Int> = [0,1,2]
+    private(set) var pivot = SIMD3<Float>.zero
+    var gizmoCenter: SIMD3<Float> { pivot + movement }
+
+    /// Selecting a handle sets the same constraint shown by the precision panel.
+    func constrainToHandle(_ axis: Int) {
+        guard let action, (0...2).contains(axis) else { return }
+        if action == .rotate && axes.count == 2 && !axes.contains(axis) { return }
+        guard axes.contains(axis), axes.count > 1 else { return }
+        axes = [axis]
+        if action == .move {
+            dragDirection = nil
+            update([movement.x, -movement.z, movement.y][axis], snap: false)
+        } else { update(value, snap: false) }
+    }
+
     var cameraAxis = SIMD3<Float>(0,0,1)
     private var viewAxis = SIMD3<Float>(0,0,1)
     private(set) var movement = SIMD3<Float>.zero
@@ -189,6 +204,10 @@ final class ModelEdit: ObservableObject {
     func start(_ op: MeshAction) {
         guard !selection.isEmpty, action == nil else { return }
         targets = topology.targets(mode, selection)
+        guard !targets.isEmpty else { return }
+        pivot = .zero
+        for i in targets.sorted() { pivot += doc.mesh.vertices[i].position }
+        pivot /= Float(targets.count)
         wheel = nil
         axes = [0,1,2]
         movement = .zero
