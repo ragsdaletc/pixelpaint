@@ -69,6 +69,10 @@ extension MeshData {
             if let material { sub.materialIndex = material }
             submeshes.append(sub)
         }
+        let shift = (t - item.indices.lowerBound)/3
+        for pair in source.quads where item.indices.contains(3*pair.x) {
+            quads.append(SIMD2(pair.x+shift,pair.y+shift))
+        }
         obj.vertices = v..<vertices.count
         obj.indices = t..<indices.count
         objects.append(obj)
@@ -130,6 +134,7 @@ struct SceneState {
         mesh.vertices = []
         mesh.indices = []
         mesh.objects = []
+        mesh.quads = []
         mesh.submeshes = []
         for var item in source.objects where item.id != source.objects[i].id {
             if item.parent == source.objects[i].id { item.parent = source.objects[i].parent }

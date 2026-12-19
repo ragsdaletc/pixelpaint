@@ -53,9 +53,10 @@ int pp_fbx_load(const void *data, size_t size, pp_fbx_result *out) {
     out->normals = (float *)malloc(total * 9 * sizeof(float));
     out->uvs = (float *)malloc(total * 6 * sizeof(float));
     out->materials = (uint32_t *)malloc(total * sizeof(uint32_t));
+    out->quad_start = (uint8_t *)calloc(total, 1);
     out->material_names = (char **)calloc(scene->materials.count + 1, sizeof(char *));
     int *slot_of = (int *)malloc((scene->materials.count + 1) * sizeof(int));
-    if (!out->positions || !out->normals || !out->uvs || !out->materials || !out->material_names || !slot_of) {
+    if (!out->positions || !out->normals || !out->uvs || !out->materials || !out->quad_start || !out->material_names || !slot_of) {
         strncpy(out->error, "Out of memory while reading the FBX file.", sizeof(out->error) - 1);
         free(slot_of);
         ufbx_free_scene(scene);
@@ -146,6 +147,7 @@ int pp_fbx_load(const void *data, size_t size, pp_fbx_result *out) {
                     out->uvs[corner * 2 + 1] = v;
                 }
                 out->materials[t_out] = slot;
+                out->quad_start[t_out] = face.num_indices == 4 && nt == 2 && t == 0;
                 t_out++;
             }
         }
@@ -163,6 +165,7 @@ void pp_fbx_free(pp_fbx_result *r) {
     free(r->normals);
     free(r->uvs);
     free(r->materials);
+    free(r->quad_start);
     if (r->material_names) {
         for (size_t i = 0; i < r->material_count; i++) free(r->material_names[i]);
         free(r->material_names);
@@ -171,6 +174,7 @@ void pp_fbx_free(pp_fbx_result *r) {
     r->normals = NULL;
     r->uvs = NULL;
     r->materials = NULL;
+    r->quad_start = NULL;
     r->material_names = NULL;
     r->material_count = 0;
     r->triangle_count = 0;

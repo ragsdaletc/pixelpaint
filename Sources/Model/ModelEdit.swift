@@ -15,6 +15,10 @@ struct EditTopology {
     let points: [Int]
     let edges: [SIMD2<Int>]
     let sides: [Int]
+    let faceID: [Int]
+    let partners: [Int:Int]
+    let wireIndices: [UInt32]
+    let wireRanges: [Range<Int>]
 
     init(_ mesh: MeshData) {
         let ids = mesh.indices.map { Int($0) }
@@ -46,8 +50,32 @@ struct EditTopology {
         corner = canonical
         let verts = ids.map { canonical[$0] }
         points = verts
+        var faces = Array(0..<(ids.count/3))
+        var mates: [Int:Int] = [:]
+        var interior = Set<Int>()
+        for pair in mesh.quads {
+            guard let diagonal = mesh.diagonal(pair) else { continue }
+            faces[pair.y] = pair.x
+            mates[pair.x] = pair.y
+            interior.insert(diagonal.x)
+            interior.insert(diagonal.y)
+        }
+        faceID = faces
+        partners = mates
+        var lines: [UInt32] = [], ranges: [Range<Int>] = []
+        for sub in mesh.submeshes {
+            let start = lines.count
+            for i in sub.indexStart..<(sub.indexStart+sub.indexCount) where !interior.contains(i) {
+                lines.append(mesh.indices[i])
+                lines.append(mesh.indices[next(i)])
+            }
+            ranges.append(start..<lines.count)
+        }
+        wireIndices = lines
+        wireRanges = ranges
         var unique: [SIMD2<Int>: Int] = [:], list: [SIMD2<Int>] = [], mapping: [Int] = []
         for i in verts.indices {
+            if interior.contains(i) { mapping.append(-1); continue }
             let a = verts[i], b = verts[next(i)]
             let key = SIMD2(min(a,b), max(a,b))
             if unique[key] == nil { unique[key] = list.count; list.append(key) }
@@ -62,7 +90,7 @@ struct EditTopology {
         case .object: return selection.isEmpty ? [] : Set(corner)
         case .vertex: return selection
         case .edge: return Set(selection.flatMap { [edges[$0].x, edges[$0].y] })
-        case .face: return Set(selection.flatMap { Array(points[3*$0..<(3*$0+3)]) })
+        case .face: return Set(selection.flatMap { faceVertices($0) })
         }
     }
 
@@ -119,7 +147,14 @@ struct EditTopology {
 
 final class ModelEdit: ObservableObject {
     let doc: PaintDocument
-    var topology: EditTopology
+    var topology: EditTopology { didSet { wireBuffer = nil } }
+    private var wireBuffer: MTLBuffer?
+    func wireIndexBuffer() -> MTLBuffer? {
+        if wireBuffer == nil && !topology.wireIndices.isEmpty {
+            wireBuffer = GPU.shared.device.makeBuffer(bytes: topology.wireIndices, length: topology.wireIndices.count * 4, options: .storageModeShared)
+        }
+        return wireBuffer
+    }
     @Published var isolated: UUID?
     @Published var expandedObjects = false
     @Published var mode = MeshMode.object

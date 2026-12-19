@@ -9,6 +9,7 @@ typedef struct pp_fbx_result {
     float *normals;       // 9 floats per triangle
     float *uvs;           // 6 floats per triangle
     uint32_t *materials;  // 1 material slot per triangle
+    uint8_t *quad_start;
     size_t triangle_count;
     char **material_names;
     size_t material_count;

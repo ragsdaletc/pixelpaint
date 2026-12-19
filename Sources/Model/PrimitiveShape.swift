@@ -14,6 +14,7 @@ enum PrimitiveShape: String, CaseIterable, Identifiable {
         }
         typealias V = SIMD3<Float>
         var vertices: [Vertex] = [], indices: [UInt32] = []
+        var quads: [Int] = []
         let n = round ? min(128,max(3,segments)) : 1
         let rows = self == .sphere ? max(3,n/2) : self == .torus ? max(3,n/3) : 1
         let capped = self == .cone || self == .cylinder
@@ -46,6 +47,9 @@ enum PrimitiveShape: String, CaseIterable, Identifiable {
                 }
                 if i > 0 && j > 0 {
                     let d = UInt32(vertices.count-1), c = d-1, b = d-UInt32(n+1), a = b-1
+                    if self != .cone && (self != .sphere || (j > 1 && j < rows)) {
+                        quads.append(indices.count/3)
+                    }
                     if self != .sphere || j > 1 { indices += [a,b,d] }
                     if !(j == rows && (self == .cone || self == .sphere)) { indices += [a,d,c] }
                 }
@@ -66,6 +70,6 @@ enum PrimitiveShape: String, CaseIterable, Identifiable {
                 }
             }
         }
-        return MeshData.assemble(vertices: vertices, perMaterial: [indices], names: [rawValue], hasUVs: true)
+        return MeshData.assemble(vertices: vertices, perMaterial: [indices], names: [rawValue], hasUVs: true, quadStarts: [0: quads])
     }
 }

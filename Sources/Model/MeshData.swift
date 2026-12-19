@@ -39,6 +39,7 @@ struct ImportedMaterial {
 }
 
 struct MeshData {
+    var quads: [SIMD2<Int>] = []
     var objects: [SceneItem] = []
     var vertices: [Vertex] = []
     var indices: [UInt32] = []
@@ -60,7 +61,7 @@ struct MeshData {
 
     /// Builds a mesh from per-material triangle index lists, dropping unused materials.
     static func assemble(vertices: [Vertex], perMaterial: [[UInt32]], names: [String], hasUVs: Bool,
-                         imported: [ImportedMaterial] = []) -> MeshData {
+                         imported: [ImportedMaterial] = [], quadStarts: [Int: [Int]] = [:]) -> MeshData {
         var mesh = MeshData()
         mesh.vertices = vertices
         mesh.hasUVs = hasUVs
@@ -71,7 +72,12 @@ struct MeshData {
             mesh.imported.append(i < imported.count ? imported[i] : ImportedMaterial())
             mesh.materialNames.append(i < names.count ? names[i] : "Material \(i)")
             mesh.submeshes.append(Submesh(indexStart: mesh.indices.count, indexCount: tris.count, materialIndex: slot))
+            let base = mesh.indices.count / 3
             mesh.indices.append(contentsOf: tris)
+            for local in quadStarts[i] ?? [] {
+                let pair = SIMD2(base + local, base + local + 1)
+                if mesh.diagonal(pair) != nil { mesh.quads.append(pair) }
+            }
         }
         return mesh
     }
@@ -161,6 +167,6 @@ struct MeshData {
             }
             indices += [base, base + 1, base + 2, base, base + 2, base + 3]
         }
-        return assemble(vertices: vertices, perMaterial: [indices], names: ["Cube"], hasUVs: true)
+        return assemble(vertices: vertices, perMaterial: [indices], names: ["Cube"], hasUVs: true, quadStarts: [0: [0,2,4,6,8,10]])
     }
 }

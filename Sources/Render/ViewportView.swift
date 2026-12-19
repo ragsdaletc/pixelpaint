@@ -905,19 +905,19 @@ extension ViewportView {
         guard let hit = pick(at: p) else { e.select(nil); return }
         if e.mode == .object { e.select(hit.objectIndex); return }
         guard let t = TriangleFill.triangle(in: doc.mesh, material: hit.material, uv: hit.uv, position: hit.position, object: hit.objectIndex) else { return }
-        if e.mode == .face { e.select(t); return }
+        if e.mode == .face { e.select(e.topology.faceID[t]); return }
         let vp = viewProjection()
         var best: Int?
         var distance: CGFloat = 30
-        for i in 0..<3 {
-            let a = e.topology.points[t*3+i], b = e.topology.points[t*3+(i+1)%3]
+        for i in e.topology.boundary(t) {
+            let a = e.topology.points[i], b = e.topology.points[i % 3 == 2 ? i-2 : i+1]
             guard let u = screenPoint(doc.mesh.vertices[a].position, vp),
                   let v = screenPoint(doc.mesh.vertices[b].position, vp) else { continue }
             let dx = v.x-u.x, dy = v.y-u.y
             let projection = ((p.x-u.x)*dx + (p.y-u.y)*dy) / max(0.001, dx*dx+dy*dy)
             let f: CGFloat = e.mode == .edge ? min(1,max(0,projection)) : 0
             let d = hypot(p.x-u.x-dx*f,p.y-u.y-dy*f)
-            if d < distance { distance = d; best = e.mode == .edge ? e.topology.sides[t*3+i] : a }
+            if d < distance { distance = d; best = e.mode == .edge ? e.topology.sides[i] : a }
         }
         if let best { e.select(best) }
     }
@@ -937,18 +937,17 @@ extension ViewportView {
         }
         let gold = SIMD4<Float>(1,0.62,0.08,1)
         let selected = e.mode == .object ? e.selectedObjects : []
-        for sub in mesh.submeshes where !doc.hiddenMaterials.contains(sub.materialIndex) {
+        for (index,sub) in mesh.submeshes.enumerated() where !doc.hiddenMaterials.contains(sub.materialIndex) {
             guard let owner = mesh.owner(sub), e.visible(owner) else { continue }
-            guard let ib = doc.indexBuffer, let vb = e.buffer ?? doc.vertexBuffer else { continue }
+            let range = e.topology.wireRanges[index]
+            guard !range.isEmpty, let ib = e.wireIndexBuffer(), let vb = e.buffer ?? doc.vertexBuffer else { continue }
             var tint = selected.contains(owner) ? gold : SIMD4<Float>(0.12,0.16,0.2,0.68)
             enc.setFragmentBytes(&tint, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
             enc.setVertexBuffer(vb, offset: 0, index: 0)
             frame.params.x = 1
             enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
-            enc.setTriangleFillMode(.lines)
-            enc.drawIndexedPrimitives(type: .triangle, indexCount: sub.indexCount, indexType: .uint32,
-                                      indexBuffer: ib, indexBufferOffset: sub.indexStart * 4)
-            enc.setTriangleFillMode(.fill)
+            enc.drawIndexedPrimitives(type: .line, indexCount: range.count, indexType: .uint32,
+                                      indexBuffer: ib, indexBufferOffset: range.lowerBound * 4)
         }
         guard e.mode != .object else { return }
         frame.params.x = 0
@@ -959,7 +958,7 @@ extension ViewportView {
             switch e.mode {
             case .vertex: ids = [i]
             case .edge: ids = [e.topology.edges[i].x, e.topology.edges[i].y]
-            case .face: ids = Array(e.topology.points[i*3..<(i*3+3)])
+            case .face: ids = e.topology.faceVertices(i)
             case .object: continue
             }
             for id in ids { positions.append(SIMD4(mesh.vertices[id].position, 1)) }

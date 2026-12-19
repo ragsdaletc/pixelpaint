@@ -45,10 +45,14 @@ enum FBXLoader {
 
         var vertices: [Vertex] = []
         var lookup: [CornerKey: UInt32] = [:]
+        var quads: [Int: [Int]] = [:]
         var perMaterial = [[UInt32]](repeating: [], count: max(1, names.count))
 
         for t in 0..<triCount {
             let slot = min(Int(mats[t]), perMaterial.count - 1)
+            if let starts = result.quad_start, starts[t] != 0 {
+                quads[slot, default: []].append(perMaterial[slot].count/3)
+            }
             for c in 0..<3 {
                 let k = t * 3 + c
                 let p = SIMD3<Float>(pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2])
@@ -69,6 +73,6 @@ enum FBXLoader {
         }
 
         return MeshData.assemble(vertices: vertices, perMaterial: perMaterial, names: names,
-                                 hasUVs: result.has_uvs != 0)
+                                 hasUVs: result.has_uvs != 0, quadStarts: quads)
     }
 }
