@@ -334,14 +334,15 @@ fragment float4 height_to_normal_fragment(FSOut in [[stage_in]],
 // MARK: - 3D wireframe and stencil overlay
 
 // Model edges, nudged toward the camera so they sit on top of the surface.
-vertex LineOut wire3d_vertex(uint vid [[vertex_id]],
+struct ModelLineOut { float4 position [[position]]; float size [[point_size]]; };
+vertex ModelLineOut wire3d_vertex(uint vid [[vertex_id]],
                              const device float4* points [[buffer(0)]],
                              constant FrameUniforms& frame [[buffer(1)]]) {
-    float3 p = points[vid].xyz;
+    float3 p = points[vid * (frame.params.x > 0.5 ? 4 : 1)].xyz;
     float3 toEye = frame.cameraPos.xyz - p;
     float dist = length(toEye);
     p += toEye / max(dist, 1e-6) * dist * 0.002;
-    LineOut o;
+    ModelLineOut o; o.size = 14.0;
     o.position = frame.viewProj * float4(p, 1.0);
     return o;
 }

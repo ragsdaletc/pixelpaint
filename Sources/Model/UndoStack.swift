@@ -19,6 +19,7 @@ struct LayerSnapshot {
 }
 
 enum UndoRecord {
+    case geometry([Vertex])
     case pixels([TileKey: TileData])
     case structure(LayerSnapshot)
     // Sources stay immutable until a structural edit. Regenerate only the affected maps.
@@ -57,6 +58,7 @@ final class UndoStack {
                 case .pixels(let tiles):
                     for tile in tiles.values { bytes += tile.bytes.count; count(tile.image) }
                 case .structure(let snap): visit(snap.layers)
+                case .geometry(let vertices): bytes += vertices.count * MemoryLayout<Vertex>.stride
                 case .mapping: break
                 }
                 if bytes > byteBudget {
@@ -111,6 +113,8 @@ final class UndoStack {
         append(.mapping(material, layer.id, channel, value))
     }
 
+    func pushGeometry(_ vertices: [Vertex]) { append(.geometry(vertices)) }
+
     private func append(_ record: UndoRecord) {
         undoRecords.append(record)
         if undoRecords.count > Self.maxSteps { undoRecords.removeFirst() }
@@ -145,6 +149,10 @@ final class UndoStack {
     private func apply(_ record: UndoRecord, _ doc: PaintDocument) -> UndoRecord {
         let materials = doc.materials
         switch record {
+        case .geometry(let vertices):
+            let old = doc.mesh.vertices
+            doc.replaceGeometry(vertices)
+            return .geometry(old)
         case .mapping(let index, let id, let channel, let value):
             guard materials.indices.contains(index), var layer = materials[index].layers.find(id) else { return record }
             let old: TextureMapping?

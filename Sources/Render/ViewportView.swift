@@ -58,6 +58,9 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private var pickUV: MTLTexture?
     private var pickPos: MTLTexture?
     private var pickDepth: MTLTexture?
+    var editor: ModelEdit?
+    private var geometryRevision = -1
+    private var initialDrag: Float = 0
     private var pickValid = false
     private var pickHidden: Set<Int> = []
 
@@ -328,7 +331,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     /// Outlines the texels the hovering Pencil would paint, on top of the lit model.
     private func encodeHover(_ enc: MTLRenderCommandEncoder) {
-        guard let vb = doc.vertexBuffer, let ib = doc.indexBuffer else { return }
+        guard let vb = editor?.buffer ?? doc.vertexBuffer, let ib = doc.indexBuffer else { return }
         var frame = FrameUniforms(viewProj: viewProjection(), cameraPos: SIMD4(eye, 1),
                                   lightDir: .zero, params: .zero)
         enc.setRenderPipelineState(hoverPipeline)
@@ -406,7 +409,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         updateOverride()
         encodeMesh(enc, pipeline: mainPipeline, override: overrideTexture)
         if !isPreview && !doc.hoverPreview.isEmpty { encodeHover(enc) }
-        if doc.show3DWire { encodeWireframe(enc) }
+        if let editor { encodeEdit(enc, editor) }
+        else if doc.show3DWire { encodeWireframe(enc) }
         if !isPreview, doc.stencilVisible, let s = doc.stencil, let tex = s.texture { encodeStencil(enc, s, tex) }
         enc.endEncoding()
         commands.present(drawable)
@@ -530,6 +534,10 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     }
 
     private func ensurePickBuffers() {
+        if geometryRevision != doc.geometryRevision {
+            geometryRevision = doc.geometryRevision
+            pickValid = false
+        }
         if pickHidden != doc.hiddenMaterials {
             pickHidden = doc.hiddenMaterials
             pickValid = false
@@ -808,5 +816,107 @@ extension ViewportView: UIPencilInteractionDelegate {
             if let pose = squeeze.hoverPose { hover = view.overlayPoint(pose.location) }
         }
         doc.openRadial(at: RadialLayout.squeezePoint(hover: hover, ownerFrame: owner, lastPencil: doc.lastPencilPoint))
+    }
+}
+
+extension ViewportView {
+    func configureEditor(_ model: ModelEdit) {
+        editor = model
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(modelHold(_:)))
+        hold.minimumPressDuration = 0.4
+        let tap = UITapGestureRecognizer(target: self, action: #selector(modelTap(_:)))
+        tap.require(toFail: hold)
+        let drag = UIPanGestureRecognizer(target: self, action: #selector(modelDrag(_:)))
+        drag.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
+        for recognizer in [hold, tap, drag] as [UIGestureRecognizer] { addGestureRecognizer(recognizer) }
+    }
+
+    @objc private func modelDrag(_ g: UIPanGestureRecognizer) {
+        guard let e = editor, e.action != nil else { return }
+        if g.state == .began { initialDrag = e.value }
+        let d = g.translation(in: self)
+        let change = Float(d.x - d.y) / 400
+        e.update(initialDrag + change * e.range.upperBound)
+    }
+
+    @objc private func modelHold(_ g: UILongPressGestureRecognizer) {
+        guard let e = editor, e.action == nil, g.state == .began else { return }
+        let p = g.location(in: self)
+        if e.selection.isEmpty { selectElement(p, e) }
+        if !e.selection.isEmpty { e.wheel = p }
+    }
+
+    @objc private func modelTap(_ g: UITapGestureRecognizer) {
+        guard let e = editor, e.action == nil else { return }
+        if e.wheel != nil { e.wheel = nil; return }
+        selectElement(g.location(in: self), e)
+    }
+
+    private func selectElement(_ p: CGPoint, _ e: ModelEdit) {
+        guard let hit = pick(at: p) else { e.select(nil); return }
+        if e.mode == .object { e.select(0); return }
+        guard let t = TriangleFill.triangle(in: doc.mesh, material: hit.material, uv: hit.uv, position: hit.position) else { return }
+        if e.mode == .face { e.select(t); return }
+        let vp = viewProjection()
+        var best: Int?
+        var distance: CGFloat = 30
+        for i in 0..<3 {
+            let a = e.topology.points[t*3+i], b = e.topology.points[t*3+(i+1)%3]
+            guard let u = screenPoint(doc.mesh.vertices[a].position, vp),
+                  let v = screenPoint(doc.mesh.vertices[b].position, vp) else { continue }
+            let dx = v.x-u.x, dy = v.y-u.y
+            let projection = ((p.x-u.x)*dx + (p.y-u.y)*dy) / max(0.001, dx*dx+dy*dy)
+            let f: CGFloat = e.mode == .edge ? min(1,max(0,projection)) : 0
+            let d = hypot(p.x-u.x-dx*f,p.y-u.y-dy*f)
+            if d < distance { distance = d; best = e.mode == .edge ? e.topology.sides[t*3+i] : a }
+        }
+        if let best { e.select(best) }
+    }
+
+    private func encodeEdit(_ enc: MTLRenderCommandEncoder, _ e: ModelEdit) {
+        var frame = FrameUniforms(viewProj: viewProjection(), cameraPos: SIMD4(eye,1), lightDir: .zero, params: .zero)
+        enc.setRenderPipelineState(wirePipeline)
+        enc.setDepthStencilState(wireDepth)
+        enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+        let mesh = e.preview ?? doc.mesh
+        func draw(_ type: MTLPrimitiveType, _ buffer: MTLBuffer?, _ count: Int, _ color: SIMD4<Float>) {
+            guard let buffer, count > 0 else { return }
+            var tint = color
+            enc.setFragmentBytes(&tint, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
+            enc.setVertexBuffer(buffer, offset: 0, index: 0)
+            enc.drawPrimitives(type: type, vertexStart: 0, vertexCount: count)
+        }
+        let gold = SIMD4<Float>(1,0.62,0.08,1)
+        for sub in mesh.submeshes where !doc.hiddenMaterials.contains(sub.materialIndex) {
+            guard let ib = doc.indexBuffer, let vb = e.buffer ?? doc.vertexBuffer else { continue }
+            var tint = e.mode == .object && !e.selection.isEmpty ? gold : SIMD4<Float>(0.12,0.16,0.2,0.68)
+            enc.setFragmentBytes(&tint, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
+            enc.setVertexBuffer(vb, offset: 0, index: 0)
+            frame.params.x = 1
+            enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+            enc.setTriangleFillMode(.lines)
+            enc.drawIndexedPrimitives(type: .triangle, indexCount: sub.indexCount, indexType: .uint32,
+                                      indexBuffer: ib, indexBufferOffset: sub.indexStart * 4)
+            enc.setTriangleFillMode(.fill)
+        }
+        guard e.mode != .object else { return }
+        frame.params.x = 0
+        enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+        var positions: [SIMD4<Float>] = []
+        for i in e.selection {
+            let ids: [Int]
+            switch e.mode {
+            case .vertex: ids = [i]
+            case .edge: ids = [e.topology.edges[i].x, e.topology.edges[i].y]
+            case .face: ids = Array(e.topology.points[i*3..<(i*3+3)])
+            case .object: continue
+            }
+            for id in ids { positions.append(SIMD4(mesh.vertices[id].position, 1)) }
+        }
+        guard !positions.isEmpty else { return }
+        let buf = GPU.shared.device.makeBuffer(bytes: positions, length: positions.count * 16, options: .storageModeShared)
+        if e.mode == .face { draw(.triangle, buf, positions.count, SIMD4(1,0.55,0.06,0.65)) }
+        if e.mode == .edge { draw(.line, buf, positions.count, gold) }
+        draw(.point, buf, positions.count, gold)
     }
 }
