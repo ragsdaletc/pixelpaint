@@ -33,19 +33,19 @@ struct ModelWorkspace: View {
                 ribbon.fixedSize(horizontal: true, vertical: false)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {
-                Picker("Selection", selection: Binding(get: { edit.mode }, set: { mode in
-                    edit.releaseIdle()
-                    edit.select(nil)
-                    edit.knife = false
-                    edit.mode = mode
-                })) {
-                    ForEach(MeshMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }.pickerStyle(.segmented).frame(width: 300)
-                Spacer()
-                Button { showDisplay = true } label: {
-                    Image(systemName: "eye").frame(width: 44, height: 44).contentShape(Rectangle())
-                }.accessibilityLabel("Viewport display")
-                    .popover(isPresented: $showDisplay) { displayOptions }
+                        Picker("Selection", selection: Binding(get: { edit.mode }, set: { mode in
+                            edit.releaseIdle()
+                            edit.select(nil)
+                            edit.knife = false
+                            edit.mode = mode
+                        })) {
+                            ForEach(MeshMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }.pickerStyle(.segmented).frame(width: 300)
+                        Spacer()
+                        Button { showDisplay = true } label: {
+                            Image(systemName: "eye").frame(width: 44, height: 44).contentShape(Rectangle())
+                        }.accessibilityLabel("Viewport display")
+                            .popover(isPresented: $showDisplay) { displayOptions }
                     }
                 }.scrollBounceBehavior(.basedOnSize)
                 headerButton("Objects", "square.stack.3d.up") { edit.expandedObjects.toggle() }

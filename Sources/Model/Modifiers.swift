@@ -4,6 +4,7 @@ import Metal
 
 struct MeshModifier: Codable, Identifiable, Equatable {
     enum Kind: String, Codable, CaseIterable {
+        case subdivision = "Subdivision surface"
         case solidify = "Solidify", bevel = "Bevel"
         case mirror = "Mirror"
         case array = "Array"
@@ -37,6 +38,12 @@ struct MeshModifier: Codable, Identifiable, Equatable {
               angle.isFinite, profile.isFinite else { throw ModelingError.invalid("Invalid modifier parameters.") }
         let direction = item.rotation.act(TransformGizmo.axes[axis])
         switch kind {
+        case .subdivision:
+            let levels = exporting ? exportLevel : segments
+            guard (0...4).contains(levels) else { throw ModelingError.invalid("Invalid subdivision level.") }
+            var result = input
+            for _ in 0..<levels { result = try result.subdividedSurface() }
+            return result
         case .solidify: return try input.solidified(self)
         case .bevel: return try input.beveled(self)
         case .mirror:

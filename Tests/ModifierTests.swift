@@ -74,3 +74,50 @@ extension ModifierTests {
         XCTAssertTrue(rounded.validQuads())
     }
 }
+
+extension ModifierTests {
+    func testSubdivisionLevelsAndBoundaries() throws {
+        var mesh = MeshData.sampleCube()
+        mesh.ensureScene("Cube")
+        mesh.objects[0].modifiers = [MeshModifier(kind:.subdivision)]
+        let preview = try mesh.evaluated()
+        let exported = try mesh.evaluated(exporting:true)
+        XCTAssertEqual(preview.quads.count,24)
+        XCTAssertEqual(exported.quads.count,96)
+        XCTAssertTrue(EditTopology(preview).sideMap().allSatisfy { $0.count == 2 })
+        XCTAssertEqual(preview.vertices[0].position.x,-5.0/18.0,accuracy:0.001)
+        XCTAssertTrue(exported.vertices.allSatisfy { abs(simd_length($0.normal)-1)<0.001 })
+        var plane = PrimitiveShape.plane.mesh(size:2,segments:4)
+        plane.ensureScene("Sheet")
+        plane.objects[0].modifiers = mesh.objects[0].modifiers
+        let smooth = try plane.evaluated()
+        XCTAssertEqual(smooth.bounds().max.x,1,accuracy:0.001)
+        XCTAssertEqual(smooth.quads.count,4)
+        XCTAssertEqual(smooth.vertices[0].position.x,-0.75,accuracy:0.001)
+    }
+}
+
+extension ModifierTests {
+    func testSavedStackPreservesOtherObjectsAndCage() throws {
+        let doc = PaintDocument()
+        let edit = ModelEdit(doc)
+        edit.addPrimitive(.plane,size:2,segments:4)
+        let count = doc.mesh.indices.count
+        let original = doc.mesh.objects[0]
+        edit.changeModifiers(1) { $0.append(MeshModifier(kind:.solidify)) }
+        let saved = try ProjectFile.decode(doc.projectData())
+        XCTAssertEqual(saved.mesh.indices.count,count)
+        XCTAssertEqual(saved.mesh.objects[0],original)
+        XCTAssertEqual(saved.mesh.objects[1].modifiers?.first?.kind,.solidify)
+        let result = try saved.mesh.evaluated()
+        XCTAssertEqual(result.indices.count,doc.paintMesh.indices.count)
+        XCTAssertEqual(result.objects.count,2)
+        XCTAssertEqual(result.submeshes.last?.materialIndex,1)
+        edit.changeModifiers(1,apply:0) { _ in }
+        XCTAssertEqual(doc.mesh.indices.count,result.indices.count)
+        XCTAssertNil(doc.mesh.objects[1].modifiers)
+        doc.performUndo()
+        XCTAssertEqual(doc.mesh.indices.count,count)
+        XCTAssertTrue(doc.mesh.hasModifiers)
+    }
+}

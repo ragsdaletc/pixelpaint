@@ -11,6 +11,12 @@ struct ScenePanel: View {
     @State private var deleting: UUID?
 
     private var items: [SceneItem] { doc.mesh.objects }
+    private var selectedMesh: Int? {
+        guard edit.mode == .object, edit.selection.count == 1, let i = edit.selection.first,
+              items.indices.contains(i), !items[i].group else { return nil }
+        return i
+    }
+
     private var order: [Int] {
         var result: [Int] = []
         func children(_ parent: UUID?) {
@@ -36,36 +42,35 @@ struct ScenePanel: View {
                 Button("Close", systemImage: "xmark") { edit.expandedObjects = false }
                     .labelStyle(.iconOnly).frame(width: 36,height: 40)
             }
-            if edit.mode == .object, edit.selection.count == 1, let i = edit.selection.first,
-               items.indices.contains(i), !items[i].group {
+            if let i = selectedMesh {
                 Button(showingStack ? "Back to objects" : "Modifiers (\(items[i].modifiers?.count ?? 0))") {
                     showingStack.toggle()
                 }.frame(minHeight: 44)
-                if showingStack { ModifierPanel(edit: edit, doc: doc, index: i).id(items[i].id) }
             }
-            if !showingStack || edit.mode != .object || edit.selection.count != 1 ||
-                !edit.selection.contains(where: { items.indices.contains($0) && !items[$0].group }) {
-            Button("Add primitive", systemImage: "plus") { creating = true }
-                .frame(minHeight: 44)
-                .popover(isPresented: $creating) { PrimitivePanel(edit: edit) }
-            if edit.mode == .object && !edit.selection.isEmpty {
-                Menu("Object transforms") {
-                    Button("Apply transforms") { edit.performMesh { try edit.objectTransforms(reset: false) } }
-                    Button("Reset transforms") { edit.performMesh { try edit.objectTransforms(reset: true) } }
-                }
-            }
-            if edit.isolated != nil {
-                Button("Exit isolation") { edit.isolated = nil; edit.select(nil) }
-            }
-            ScrollView {
-                LazyVStack(spacing: 2) {
-                    ForEach(order, id: \.self) { i in
-                        if items.indices.contains(i) { row(i) }
+            if showingStack, let i = selectedMesh {
+                ModifierPanel(edit: edit, doc: doc, index: i).id(items[i].id)
+            } else {
+                Button("Add primitive", systemImage: "plus") { creating = true }
+                    .frame(minHeight: 44)
+                    .popover(isPresented: $creating) { PrimitivePanel(edit: edit) }
+                if edit.mode == .object && !edit.selection.isEmpty {
+                    Menu("Object transforms") {
+                        Button("Apply transforms") { edit.performMesh { try edit.objectTransforms(reset: false) } }
+                        Button("Reset transforms") { edit.performMesh { try edit.objectTransforms(reset: true) } }
                     }
                 }
-            }
-            Text("Visibility applies in Model. Duplicates share paint until you assign a new material.")
-                .font(.caption).foregroundStyle(.secondary)
+                if edit.isolated != nil {
+                    Button("Exit isolation") { edit.isolated = nil; edit.select(nil) }
+                }
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(order, id: \.self) { i in
+                            if items.indices.contains(i) { row(i) }
+                        }
+                    }
+                }
+                Text("Visibility applies in Model. Duplicates share paint until you assign a new material.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .padding(12).frame(width: 320).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))

@@ -66,7 +66,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private var draggingDial = false
     private var evaluated: GeneratedMesh? {
         if let editor {
-            guard editor.mode == .object, editor.preview == nil else { return nil }
+            guard editor.mode == .object else { return nil }
+            if editor.preview != nil { return editor.generatedPreview }
         }
         return doc.generated
     }

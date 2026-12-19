@@ -1,4 +1,5 @@
 import SwiftUI
+import simd
 
 struct ModifierPanel: View {
     @ObservedObject var edit: ModelEdit
@@ -13,7 +14,20 @@ struct ModifierPanel: View {
             Menu("Add modifier", systemImage: "plus") {
                 ForEach(MeshModifier.Kind.allCases, id: \.self) { kind in
                     Button(kind.rawValue) {
-                        let item = MeshModifier(kind: kind)
+                        var item = MeshModifier(kind: kind)
+                        let mesh = doc.mesh
+                        let range = mesh.objects[index].vertices
+                        if let first = range.first {
+                            var lo = mesh.vertices[first].position, hi = lo
+                            for v in mesh.vertices[range] {
+                                lo = simd_min(lo,v.position)
+                                hi = simd_max(hi,v.position)
+                            }
+                            let size = max(0.0001,simd_reduce_max(hi-lo))
+                            if kind == .array { item.distance *= size }
+                            if kind == .solidify || kind == .bevel { item.distance *= size }
+                            if kind == .mirror { item.threshold *= size }
+                        }
                         edit.changeModifiers(index) { $0.append(item) }
                         expanded = item.id
                     }
@@ -92,6 +106,9 @@ private struct ModifierSettings: View {
             }.pickerStyle(.segmented)
             }
             switch item.kind {
+            case .subdivision:
+                Stepper("Viewport  \(item.segments)",value:field(\.segments),in:0...4)
+                Stepper("GLB export  \(item.exportLevel)",value:field(\.exportLevel),in:0...4)
             case .solidify:
                 ModifierNumber(title:"Thickness",value:field(\.distance),range:0.00001...1000)
                 ModifierNumber(title:"Offset (−1 to 1)",value:field(\.profile),range:-1...1)

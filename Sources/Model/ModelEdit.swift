@@ -403,7 +403,15 @@ final class ModelEdit: ObservableObject {
     @Published var value: Float = 0
     @Published var step: Float = 0
     @Published var units: Float = 1
-    private(set) var preview: MeshData?
+    private(set) var generatedPreview: GeneratedMesh?
+    private(set) var preview: MeshData? {
+        didSet {
+            generatedPreview = nil
+            if mode == .object, let preview, preview.hasModifiers {
+                generatedPreview = try? GeneratedMesh(preview.evaluated())
+            }
+        }
+    }
     private(set) var buffer: MTLBuffer?
     private var targets = Set<Int>()
     var neutral: Float { action == .scale ? 1 : 0 }
