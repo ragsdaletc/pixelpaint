@@ -105,6 +105,10 @@ struct SceneState {
     }
 
     mutating func newMaterial(_ name: String) -> Int {
+        if mesh.indices.isEmpty && materials.count == 1 {
+            active = 0
+            return 0
+        }
         let source = materials[active]
         let slot = materials.count
         while mesh.materialNames.count < slot { mesh.materialNames.append(materials[mesh.materialNames.count].name) }
@@ -121,7 +125,7 @@ struct SceneState {
         part.ensureScene(shape.rawValue)
         let slot = newMaterial(shape.rawValue)
         let bounds = mesh.bounds()
-        let offset = SIMD3<Float>(bounds.max.x + size * 0.65, 0, 0)
+        let offset = mesh.indices.isEmpty ? .zero : SIMD3<Float>(bounds.max.x + size * 0.65, 0, 0)
         mesh.appendItem(part.objects[0], from: part, offset: offset, material: slot)
     }
 

@@ -432,6 +432,7 @@ final class ModelEdit: ObservableObject {
     init(_ doc: PaintDocument) {
         self.doc = doc
         topology = EditTopology(doc.mesh)
+        if doc.mesh.indices.isEmpty { showGrid = true; expandedObjects = true }
         let b = doc.mesh.bounds()
         span = max(0.001, simd_length(b.max-b.min) / 2)
     }

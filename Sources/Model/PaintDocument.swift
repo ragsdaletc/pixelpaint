@@ -251,6 +251,19 @@ final class PaintDocument: ObservableObject {
         materials[min(max(activeMaterial, 0), materials.count - 1)]
     }
 
+    func newModelProject() {
+        var empty = MeshData()
+        empty.materialNames = ["Default"]
+        stencil = nil
+        mirrorX = false
+        mirrorY = false
+        mirrorZ = false
+        show3DWire = false
+        tool = .brush
+        viewMode = .lit
+        load(mesh:empty,name:"Untitled",width:importTextureSize,height:importTextureSize)
+    }
+
     // MARK: Loading
 
     func load(mesh incoming: MeshData, name: String, width: Int, height: Int, materials prebuilt: [PaintMaterial]? = nil) {

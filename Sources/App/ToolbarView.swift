@@ -8,6 +8,7 @@ struct ToolbarView: View {
     @Binding var importMode: ImportMode?
     var onSaveProject: () -> Void
     @Binding var modeling: WorkspaceMode
+    @State private var confirmNew = false
     @State private var showWireStyle = false
     @State private var showExport = false
     @State private var showTextureSetup = false
@@ -46,7 +47,7 @@ struct ToolbarView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(modeling == model ? .isSelected : [])
-        .disabled(model != .paint && (doc.mesh.indices.isEmpty || doc.strokeInProgress || doc.editingNodeLayer != nil))
+        .disabled((model != .model && doc.mesh.indices.isEmpty) || (model != .paint && (doc.strokeInProgress || doc.editingNodeLayer != nil)))
     }
 
     private var paintControls: some View {
@@ -198,6 +199,8 @@ struct ToolbarView: View {
     private var fileMenu: some View {
         Menu {
             Section {
+                Button("New project…",systemImage:"doc.badge.plus") { confirmNew = true }
+                    .disabled(doc.strokeInProgress || doc.isLoading)
                 Button("Import model…", systemImage: "cube") { importMode = .model }
                 Picker(selection: $doc.importTextureSize) {
                     ForEach(Self.textureSizes, id: \.self) { s in
@@ -226,6 +229,15 @@ struct ToolbarView: View {
             Text("File").frame(width: 48, height: 44).contentShape(Rectangle())
         }
         .accessibilityLabel("File")
+        .alert("Start an empty project?",isPresented:$confirmNew) {
+            Button("Cancel",role:.cancel) {}
+            Button("New project",role:.destructive) {
+                modeling = .model
+                doc.newModelProject()
+            }
+        } message: {
+            Text("This replaces the current session and its autosave. Save a project file first to keep your work.")
+        }
         .sheet(isPresented: $showExport) {
             ExportSheet(doc: doc)
         }

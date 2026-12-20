@@ -43,7 +43,7 @@ struct ContentView: View {
             if modeling == .uv {
                 UVWorkspace(doc: doc, ribbon: ribbon)
             } else if modeling == .model {
-                ModelWorkspace(doc: doc, ribbon: ribbon)
+                ModelWorkspace(doc: doc, ribbon: ribbon).id(doc.meshRevision)
             } else {
             ribbon
             Divider()
@@ -56,6 +56,9 @@ struct ContentView: View {
                 }
             }
             }
+        }
+        .onChange(of:doc.mesh.indices.isEmpty,initial:true) { _,empty in
+            if empty { modeling = .model }
         }
         .background(EndEditingOnTap())
         .background { if modeling == .paint { KeyboardShortcuts(doc: doc) } }
