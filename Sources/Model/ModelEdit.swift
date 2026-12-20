@@ -305,6 +305,7 @@ final class ModelEdit: ObservableObject {
         return wireBuffer
     }
     @Published var isolated: UUID?
+    @Published var creation: Creation?
     @Published var expandedObjects = false
     @Published var mode = MeshMode.object
     @Published var mergeTarget = MergeTarget.center
@@ -601,7 +602,6 @@ extension ModelEdit {
         let slot: Int
         var revision: Int
     }
-    @Published var creation: Creation?
 
     func rebuildScene() {
         creation = nil
