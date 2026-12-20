@@ -9,7 +9,6 @@ struct UVWorkspace: View {
     @State private var packing = false
     @State private var precision = false
     @State private var split: CGFloat = 0.46
-    @GestureState private var drag: CGFloat = 0
 
     init(doc: PaintDocument, ribbon: ToolbarView) {
         self.doc = doc
@@ -30,52 +29,15 @@ struct UVWorkspace: View {
                 }.accessibilityLabel("Toggle multiple selection")
             }
             Divider()
-            HStack(spacing:0) {
-            ScrollView(.vertical, showsIndicators:false) {
-                VStack(spacing:4) {
-                    Menu {
-                        ForEach(UVTransform.allCases,id: \.self) { tool in
-                            Button(tool.rawValue,systemImage:tool.icon) { edit.transformTool = tool }
-                        }
-                    } label: { VStack { Image(systemName:edit.transformTool.icon); Text(edit.transformTool.rawValue) }.frame(width:96,height:52) }
-                    if edit.transformTool != .select {
-                        Button("Precision") { precision = true }.disabled(edit.affected.isEmpty)
-                            .popover(isPresented:$precision) { UVPrecision(edit:edit) }
-                    }
-                    Menu(edit.inspection.rawValue) {
-                        Picker("Display",selection:$edit.inspection) {
-                            ForEach(UVInspection.allCases,id: \.self) { Text($0.rawValue).tag($0) }
-                        }
-                        if edit.inspection == .overlap {
-                            Button("Select overlaps") {
-                                edit.mode = .face
-                                edit.select(Set(edit.chart.overlaps(edit.uv).map { edit.chart.topo.faceID[$0] }))
-                            }
-                        }
-                    }
-                    Button("Fit") { edit.fit += 1 }
-                    Button("All") { edit.select(Set(edit.chart.corners.map(edit.key)).subtracting([-1])) }
-                    Button("Clear") { edit.select([]) }
-                    Text("\(edit.selected.count) selected").foregroundStyle(.secondary)
-                    editingTools
-                }.frame(width:104).font(.callout)
-                 .buttonStyle(UVRailButton())
-                 .padding(.vertical,8)
-            }.frame(width:108)
-            Divider()
             GeometryReader { geo in
                 let width = max(1,geo.size.width-20)
-                let left = min(width*0.8,max(width*0.2,width*split+drag))
+                let left = width * split
                 HStack(spacing:0) {
                     UVSheet(doc:doc,edit:edit).frame(width:left).clipped()
-                    Image(systemName:"line.3.vertical").font(.caption).frame(width:20)
-                        .frame(maxHeight:.infinity).contentShape(Rectangle())
-                        .gesture(DragGesture(coordinateSpace:.global)
-                            .updating($drag) { v,s,_ in s = v.translation.width }
-                            .onEnded { v in split = min(0.8,max(0.2,split+v.translation.width/width)) })
+                    WorkspaceDivider(fraction:$split,width:width)
                     ModelViewport(edit:edit.model).frame(width:width-left).clipped()
                 }
-            }
+                toolRail.padding(10)
             }
         }
         .allowsHitTesting(!edit.processing)
@@ -88,13 +50,62 @@ struct UVWorkspace: View {
         .onChange(of:doc.meshRevision) { _,_ in edit.reload() }
     }
 
+    private func label(_ title:String,_ icon:String) -> some View {
+        VStack(spacing:4) {
+            Image(systemName:icon).font(.title3)
+            Text(title).font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
+        }.frame(width:72,height:46).contentShape(Rectangle())
+    }
+
+    private var toolRail: some View {
+            ScrollView(.vertical, showsIndicators:false) {
+                VStack(spacing:4) {
+                    Menu {
+                        ForEach(UVTransform.allCases,id: \.self) { tool in
+                            Button(tool.rawValue,systemImage:tool.icon) { edit.transformTool = tool }
+                        }
+                    } label: { label(edit.transformTool.rawValue,edit.transformTool.icon) }
+                    if edit.transformTool != .select {
+                        Button { precision = true } label: { label("Precision","slider.horizontal.3") }.disabled(edit.affected.isEmpty)
+                            .popover(isPresented:$precision) { UVPrecision(edit:edit) }
+                    }
+                    Menu {
+                        Picker("Display",selection:$edit.inspection) {
+                            ForEach(UVInspection.allCases,id: \.self) { Text($0.rawValue).tag($0) }
+                        }
+                        if edit.inspection == .overlap {
+                            Button("Select overlaps") {
+                                edit.mode = .face
+                                edit.select(Set(edit.chart.overlaps(edit.uv).map { edit.chart.topo.faceID[$0] }))
+                            }
+                        }
+                    } label: { label(edit.inspection.rawValue,"eye") }
+                    Menu {
+                        if edit.mode != .edge {
+                            Button("Switch to Edge mode") { edit.mode = .edge; edit.transformTool = .select }
+                        } else {
+                            Button("Mark seam") { edit.commit(seams:edit.chart.markedEdges.union(edit.selected)) }.disabled(edit.selected.isEmpty)
+                            Button("Clear seam") { edit.commit(seams:edit.chart.markedEdges.subtracting(edit.selected)) }.disabled(edit.selected.isEmpty)
+                        }
+                        Button("Select seams") {
+                            if edit.mode != .edge { edit.mode = .edge }
+                            edit.select(edit.chart.markedEdges)
+                        }
+                    } label: { label("Seams","scissors") }
+                    editingTools
+                    Button { edit.fit += 1 } label: { label("Fit","viewfinder") }
+                    Button { edit.select(Set(edit.chart.corners.map(edit.key)).subtracting([-1])) } label: { label("All","square.dashed") }
+                    Button { edit.select([]) } label: { label("Clear","xmark") }
+                    Text("\(edit.selected.count) selected").font(.caption2).foregroundStyle(.secondary)
+                    Text(doc.activeMaterialObject.name).font(.caption2).lineLimit(1).foregroundStyle(.secondary)
+                }.frame(width:72).padding(5)
+                 .background(.regularMaterial,in:RoundedRectangle(cornerRadius:16))
+            }.frame(width:82).scrollBounceBehavior(.basedOnSize)
+             .buttonStyle(.plain)
+    }
+
     @ViewBuilder var editingTools: some View {
-        if edit.mode == .edge {
-            Button("Mark seam") { edit.commit(seams:edit.chart.markedEdges.union(edit.selected)) }.disabled(edit.selected.isEmpty)
-            Button("Clear seam") { edit.commit(seams:edit.chart.markedEdges.subtracting(edit.selected)) }.disabled(edit.selected.isEmpty)
-            Button("Select seams") { edit.select(edit.chart.markedEdges) }
-        }
-        Menu("Edit UVs") {
+        Menu {
             Button("Pin selection") { edit.commit(pins:edit.chart.pinned.union(edit.affected)) }
             Button("Unpin selection") { edit.commit(pins:edit.chart.pinned.subtracting(edit.affected)) }
             if edit.mode == .edge { Button("Stitch edge") { edit.stitch() } }
@@ -102,9 +113,10 @@ struct UVWorkspace: View {
             Button("Align U") { edit.align(0) }
             Button("Align V") { edit.align(1) }
             Button("Straighten") { edit.align(nil) }
-        }.disabled(edit.selected.isEmpty)
-        Button("Unwrap") { edit.layout(unwrap:true) }
-        Button("Pack") { packing = true }.popover(isPresented:$packing) {
+        } label: { label("Edit UVs","pencil") }
+        .disabled(edit.selected.isEmpty)
+        Button { edit.layout(unwrap:true) } label: { label("Unwrap","map") }
+        Button { packing = true } label: { label("Pack","square.grid.2x2") }.popover(isPresented:$packing) {
             VStack(spacing:16) {
                 Stepper("Margin  \(edit.margin) px",value:$edit.margin,in:0...128)
                 Toggle("Equalize texel density",isOn:$edit.equalDensity)
@@ -115,22 +127,13 @@ struct UVWorkspace: View {
                 }.buttonStyle(.borderedProminent)
             }.padding().frame(width:290)
         }
-        Menu("Project") {
+        Menu {
             Section(edit.mode == .face && !edit.selected.isEmpty ? "Selected faces" : "Active material") {
                 ForEach(UVProjection.allCases,id: \.self) { method in
                     Button(method.rawValue) { edit.project(method) }
                 }
             }
-        }
-        Text(doc.activeMaterialObject.name).foregroundStyle(.secondary)
-    }
-}
-
-private struct UVRailButton: ButtonStyle {
-    func makeBody(configuration:Configuration) -> some View {
-        configuration.label.frame(maxWidth:.infinity,minHeight:44)
-            .background(Color.accentColor.opacity(configuration.isPressed ? 0.25 : 0),in:RoundedRectangle(cornerRadius:8))
-            .contentShape(Rectangle())
+        } label: { label("Project","cube") }
     }
 }
 
@@ -171,8 +174,8 @@ final class UVSheetView: UIView {
         let flipped = source.oriented(.downMirrored)
         if let image = ci.createCGImage(flipped,from:flipped.extent) { baseColor = UIImage(cgImage:image) }
     }
-    private var size: CGFloat { max(1,min(bounds.width,bounds.height)*0.92*zoom) }
-    private var origin: CGPoint { CGPoint(x:bounds.midX+pan.x-size/2,y:bounds.midY+pan.y-size/2) }
+    private var size: CGFloat { max(1,min(max(1,bounds.width-102),bounds.height)*0.92*zoom) }
+    private var origin: CGPoint { CGPoint(x:bounds.midX+51+pan.x-size/2,y:bounds.midY+pan.y-size/2) }
     private func point(_ i: Int) -> CGPoint {
         let v = edit.uv[i]
         return CGPoint(x:origin.x+CGFloat(v.x)*size,y:origin.y+CGFloat(v.y)*size)
@@ -236,7 +239,7 @@ final class UVSheetView: UIView {
     @objc private func scaleSheet(_ g: UIPinchGestureRecognizer) {
         let p = g.location(in:self), old = zoom
         zoom = min(64,max(0.1,zoom*g.scale))
-        pan.x += (p.x-bounds.midX-pan.x)*(1-zoom/old)
+        pan.x += (p.x-bounds.midX-51-pan.x)*(1-zoom/old)
         pan.y += (p.y-bounds.midY-pan.y)*(1-zoom/old)
         g.scale = 1
         setNeedsDisplay()

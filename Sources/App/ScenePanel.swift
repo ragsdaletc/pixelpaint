@@ -4,7 +4,6 @@ struct ScenePanel: View {
     @ObservedObject var edit: ModelEdit
     @ObservedObject var doc: PaintDocument
     @State private var showingStack = false
-    @State private var creating: PrimitiveShape?
     @State private var collapsed: Set<UUID> = []
     @State private var rename: UUID?
     @State private var title = ""
@@ -37,7 +36,7 @@ struct ScenePanel: View {
                 Menu {
                     Section("Mesh") {
                         ForEach(PrimitiveShape.allCases) { shape in
-                            Button(shape.rawValue) { creating = shape }
+                            Button(shape.rawValue) { edit.addPrimitive(shape, size: 1, segments: 24, options: ShapeOptions(rings: 12)) }
                         }
                     }
                     Section("Curve") {
@@ -52,7 +51,6 @@ struct ScenePanel: View {
                 } label: {
                     Image(systemName:"plus").frame(width:44,height:44).contentShape(Rectangle())
                 }.accessibilityLabel("Add to scene")
-                 .popover(item:$creating) { shape in PrimitivePanel(edit:edit,shape:shape) }
                 Button("Close", systemImage: "xmark") { edit.expandedObjects = false }
                     .labelStyle(.iconOnly).frame(width: 36,height: 40)
             }
@@ -187,66 +185,53 @@ struct ScenePanel: View {
 
 struct PrimitivePanel: View {
     @ObservedObject var edit: ModelEdit
-    @Environment(\.dismiss) private var dismiss
     let shape: PrimitiveShape
-    @State private var size: Float = 1
-    @State private var segments = 24
-    @State private var height: Float = 1
-    @State private var rings = 12
-    @State private var tube: Float = 0.28
-    @State private var caps = true
-    @State private var divisions = 1
+    let id: UUID
+    private struct Settings: Equatable {
+        var size: Float = 1
+        var segments = 24
+        var height: Float = 1
+        var rings = 12
+        var tube: Float = 0.28
+        var caps = true
+        var divisions = 1
+    }
+    @State private var settings = Settings()
     private var depth: Bool { shape == .cube || shape == .cylinder || shape == .cone }
-    private var options: ShapeOptions {
-        ShapeOptions(height: depth ? height : nil, rings: rings, tube: tube, caps: caps, divisions: divisions)
-    }
-    private var preview: some View {
-        let mesh = shape.mesh(size: size, segments: segments, options: options)
-        return Canvas { context, bounds in
-            let scale = Float(bounds.height) * 0.6 / max(size,options.height ?? size)
-            let points = mesh.vertices.map { v -> CGPoint in
-                let p = v.position * scale
-                return CGPoint(x: bounds.width/2 + CGFloat(0.8*p.x-0.6*p.z),
-                               y: bounds.height/2 + CGFloat(0.3*p.x+0.4*p.z-0.86*p.y))
-            }
-            var path = Path()
-            for i in stride(from: 0, to: mesh.indices.count, by: 3) {
-                path.move(to: points[Int(mesh.indices[i])])
-                path.addLine(to: points[Int(mesh.indices[i+1])])
-                path.addLine(to: points[Int(mesh.indices[i+2])])
-                path.closeSubpath()
-            }
-            context.stroke(path, with: .color(.orange), lineWidth: 0.55)
-        }.frame(height: 140)
-    }
     var body: some View {
-        VStack(spacing: 16) {
-            Text(shape.rawValue).font(.headline)
+        VStack(spacing: 6) {
+            HStack {
+                Text(shape.rawValue).font(.headline)
+                Spacer()
+                Button { edit.creation = nil } label: {
+                    Image(systemName:"xmark").frame(width:44,height:44)
+                }.accessibilityLabel("Close object settings")
+            }
             HStack {
                 Text(shape.round ? "Diameter (m)" : "Size (m)")
                 Spacer()
-                NumberField(value: $size, range: 0.001...10000, clamp: true, integer: false)
+                NumberField(value: $settings.size, range: 0.001...10000, clamp: true, integer: false)
                     .frame(width: 125)
             }
-            preview
             if depth {
                 HStack {
                     Text("Height (m)")
                     Spacer()
-                    NumberField(value: $height, range: 0.001...10000, clamp: true, integer: false).frame(width: 125)
+                    NumberField(value: $settings.height, range: 0.001...10000, clamp: true, integer: false).frame(width: 125)
                 }
             }
-            if shape == .plane { Stepper("Divisions  \(divisions)", value: $divisions, in: 1...64) }
-            if shape == .sphere || shape == .torus { Stepper("Rings  \(rings)", value: $rings, in: 3...64) }
-            if shape == .torus { HStack { Text("Tube"); Slider(value: $tube, in: 0.02...0.48) } }
-            if shape == .cone || shape == .cylinder { Toggle("Caps", isOn: $caps) }
-            if shape.round { Stepper("Segments  \(segments)", value: $segments, in: 3...128) }
-            Text(edit.doc.mesh.indices.isEmpty ? "Creates the first object at the origin." : "Adds a separate object beside the model with a new paint material.")
-                .font(.caption).foregroundStyle(.secondary)
-            Button("Add \(shape.rawValue)") {
-                edit.addPrimitive(shape, size: size, segments: segments, options: options)
-                dismiss()
-            }.buttonStyle(.borderedProminent)
-        }.padding().frame(width: 300)
+            if shape == .plane { Stepper("Divisions  \(settings.divisions)", value: $settings.divisions, in: 1...64) }
+            if shape == .sphere || shape == .torus { Stepper("Rings  \(settings.rings)", value: $settings.rings, in: 3...64) }
+            if shape == .torus { HStack { Text("Tube"); Slider(value: $settings.tube, in: 0.02...0.48) } }
+            if shape == .cone || shape == .cylinder { Toggle("Caps", isOn: $settings.caps) }
+            if shape.round { Stepper("Segments  \(settings.segments)", value: $settings.segments, in: 3...128) }
+        }
+        .padding(.horizontal,16).padding(.bottom,12).frame(width:320)
+        .background(.regularMaterial,in:RoundedRectangle(cornerRadius:16))
+        .onChange(of:settings) { _, value in
+            let options = ShapeOptions(height: depth ? value.height : nil, rings: value.rings,
+                                       tube: value.tube, caps: value.caps, divisions: value.divisions)
+            edit.adjustPrimitive(id:id, size:value.size, segments:value.segments, options:options)
+        }
     }
 }

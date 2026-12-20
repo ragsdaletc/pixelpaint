@@ -312,6 +312,7 @@ final class ModelEdit: ObservableObject {
     private(set) var selectionOrder = [Int]()
     @Published var selection = Set<Int>() {
         didSet {
+            if selection != oldValue { creation = nil }
             selectionOrder.removeAll { !selection.contains($0) }
             selectionOrder += selection.subtracting(oldValue).sorted()
         }
@@ -496,6 +497,7 @@ final class ModelEdit: ObservableObject {
     }
 
     func start(_ op: MeshAction) {
+        creation = nil
         guard !selection.isEmpty, action == nil else { return }
         if mode == .object {
             targets.removeAll()
@@ -592,7 +594,17 @@ extension ModelEdit {
         return !path.contains { mesh.objects[$0].hidden }
     }
 
+    struct Creation {
+        let shape: PrimitiveShape
+        let id: UUID
+        let base: MeshData
+        let slot: Int
+        var revision: Int
+    }
+    @Published var creation: Creation?
+
     func rebuildScene() {
+        creation = nil
         topology = EditTopology(doc.mesh)
         selection = []
         isolated = nil
@@ -609,8 +621,34 @@ extension ModelEdit {
 
     func addPrimitive(_ shape: PrimitiveShape, size: Float, segments: Int, options: ShapeOptions = ShapeOptions()) {
         guard action == nil, size.isFinite, size > 0 else { return }
+        var base = doc.mesh
+        armed = false
+        knife = false
+        regionTool = .tap
         sceneChange { $0.add(shape, size: size, segments: segments, options: options) }
+        guard doc.mesh.objects.count == base.objects.count + 1, let item = doc.mesh.objects.last else { return }
         selection = [doc.mesh.objects.count-1]
+        expandedObjects = false
+        base.materialNames = doc.mesh.materialNames
+        creation = Creation(shape: shape, id: item.id, base: base, slot: doc.activeMaterial, revision: doc.geometryRevision)
         doc.requestFrame()
+    }
+
+    // Rebuild from the pre-add mesh, keeping the original undo entry, object ID and paint slot.
+    func adjustPrimitive(id: UUID, size: Float, segments: Int, options: ShapeOptions) {
+        guard var current = creation, current.id == id, current.revision == doc.geometryRevision,
+              doc.mesh.objects.last?.id == id, doc.activeMaterial == current.slot,
+              action == nil, mode == .object, size.isFinite, size > 0 else { return }
+        var next = SceneState(doc)
+        next.mesh = current.base
+        next.appendPrimitive(current.shape, size: size, segments: segments, options: options, slot: current.slot)
+        next.mesh.objects[next.mesh.objects.count - 1].id = id
+        guard next.mesh.validScene(), next.mesh.validQuads() else { return }
+        doc.installScene(next)
+        topology = EditTopology(doc.mesh)
+        let b = doc.mesh.bounds()
+        span = max(0.001, simd_length(b.max-b.min) / 2)
+        current.revision = doc.geometryRevision
+        creation = current
     }
 }

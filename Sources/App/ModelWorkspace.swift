@@ -50,7 +50,7 @@ struct ModelWorkspace: View {
                         }.pickerStyle(.segmented).frame(width: 300)
                     }
                 }.scrollBounceBehavior(.basedOnSize)
-                headerButton("Objects", "square.stack.3d.up") { edit.expandedObjects.toggle() }
+                headerButton("Objects", "square.stack.3d.up") { edit.creation = nil; edit.expandedObjects.toggle() }
                     .padding(.trailing,8)
                 }
             }.disabled(edit.busy)
@@ -69,6 +69,11 @@ struct ModelWorkspace: View {
                     toolRail
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         .padding(10)
+                    }
+                    if let creation = edit.creation, edit.drawing == nil {
+                        PrimitivePanel(edit:edit,shape:creation.shape,id:creation.id)
+                            .id(creation.id).padding(10)
+                            .frame(maxHeight:.infinity,alignment:.bottom)
                     }
                     if let action = edit.action, !edit.expandedObjects || edit.busy {
                         controls(action)

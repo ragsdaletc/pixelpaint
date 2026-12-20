@@ -149,15 +149,48 @@ extension ContentView {
     }
 }
 
+struct WorkspaceDivider: View {
+    @Binding var fraction: CGFloat
+    let width: CGFloat
+    @GestureState private var dragging = false
+    @State private var start: CGFloat?
+
+    static func clamp(_ value: CGFloat) -> CGFloat { min(0.8,max(0.2,value)) }
+
+    var body: some View {
+        Image(systemName:"line.3.vertical").font(.caption)
+            .frame(width:20).frame(maxHeight:.infinity)
+            .background(Color.secondary.opacity(0.12)).contentShape(Rectangle())
+            .gesture(DragGesture(coordinateSpace:.global)
+                .onChanged { value in
+                    if start == nil { start = fraction }
+                    fraction = Self.clamp((start ?? fraction) + value.translation.width / width)
+                }
+                .updating($dragging) { _,active,_ in active = true }
+                .onEnded { _ in start = nil })
+            .onChange(of:dragging) { _,active in if !active { start = nil } }
+            .accessibilityLabel("Resize views")
+            .accessibilityValue("\(Int(fraction * 100)) percent left")
+            .accessibilityAdjustableAction { direction in
+                fraction = Self.clamp(fraction + (direction == .increment ? 0.05 : -0.05))
+            }
+    }
+}
+
 /// Keeps both canvases alive (so camera and zoom survive layout changes) and
 /// collapses the hidden one to zero width.
 struct CanvasArea: View {
     @ObservedObject var doc: PaintDocument
 
+    @State private var split: CGFloat = 0.5
+
     var body: some View {
-        HStack(spacing: 1) {
-            ViewportRepresentable(doc: doc)
-                .frame(maxWidth: doc.layout == .uv ? 0 : .infinity)
+        GeometryReader { geo in
+            let width = max(1, geo.size.width - (doc.layout == .split ? 20 : 0))
+            let left = doc.layout == .split ? width * split : (doc.layout == .uv ? 0 : width)
+            HStack(spacing: 0) {
+                ViewportRepresentable(doc: doc)
+                .frame(width:left)
                 .overlay(alignment: .topTrailing) {
                     if doc.layout != .uv {
                         SunGizmoView(doc: doc)
@@ -177,7 +210,12 @@ struct CanvasArea: View {
                             .padding()
                     }
                 }
-            UVPane(doc: doc)
+                .clipped()
+                if doc.layout == .split {
+                    WorkspaceDivider(fraction:$split,width:width)
+                }
+                UVRepresentable(doc:doc).frame(width:width-left).clipped()
+            }
         }
         .background(Color.black)
         .overlay(alignment: .bottomTrailing) {
@@ -248,16 +286,6 @@ private struct KeyboardShortcuts: View {
         .opacity(0)
         .frame(width: 0, height: 0)
         .accessibilityHidden(true)
-    }
-}
-
-/// The UV canvas, collapsed when the layout shows only the model.
-private struct UVPane: View {
-    @ObservedObject var doc: PaintDocument
-
-    var body: some View {
-        UVRepresentable(doc: doc)
-            .frame(maxWidth: doc.layout == .model ? 0 : .infinity)
     }
 }
 

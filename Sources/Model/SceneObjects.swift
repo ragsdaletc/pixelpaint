@@ -122,10 +122,14 @@ struct SceneState {
     }
 
     mutating func add(_ shape: PrimitiveShape, size: Float, segments: Int, options: ShapeOptions = ShapeOptions()) {
+        let slot = newMaterial(shape.rawValue)
+        appendPrimitive(shape, size: size, segments: segments, options: options, slot: slot)
+    }
+
+    mutating func appendPrimitive(_ shape: PrimitiveShape, size: Float, segments: Int, options: ShapeOptions, slot: Int) {
         var part = shape.mesh(size: size, segments: segments, options: options)
         part.computeTangents()
         part.ensureScene(shape.rawValue)
-        let slot = newMaterial(shape.rawValue)
         let bounds = mesh.bounds()
         let offset = mesh.indices.isEmpty ? .zero : SIMD3<Float>(bounds.max.x + size * 0.65, 0, 0)
         mesh.appendItem(part.objects[0], from: part, offset: offset, material: slot)

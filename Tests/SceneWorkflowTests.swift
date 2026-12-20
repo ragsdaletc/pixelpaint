@@ -82,3 +82,29 @@ extension SceneWorkflowTests {
         XCTAssertFalse(doc.canUndo)
     }
 }
+
+extension SceneWorkflowTests {
+    func testLivePrimitiveIsOneAddition() throws {
+        let doc = PaintDocument()
+        let edit = ModelEdit(doc)
+        let original = doc.mesh.objects
+        edit.addPrimitive(.plane,size:1,segments:24)
+        let id = try XCTUnwrap(edit.creation?.id)
+        let material = doc.activeMaterialObject
+        for n in [2,4] {
+            edit.adjustPrimitive(id:id,size:2,segments:24,options:ShapeOptions(divisions:n))
+            XCTAssertEqual(doc.mesh.objects.last?.id,id)
+            XCTAssertEqual(doc.mesh.objects.last?.indices.count,6*n*n)
+            XCTAssertEqual(doc.mesh.objects.count,original.count+1)
+            XCTAssertTrue(doc.activeMaterialObject === material)
+            XCTAssertTrue(doc.mesh.validScene())
+            XCTAssertTrue(doc.mesh.validQuads())
+        }
+        doc.performUndo()
+        XCTAssertEqual(doc.mesh.objects,original)
+        doc.performRedo()
+        XCTAssertEqual(doc.mesh.objects.last?.indices.count,96)
+        edit.adjustPrimitive(id:id,size:1,segments:24,options:ShapeOptions())
+        XCTAssertEqual(doc.mesh.objects.last?.indices.count,96)
+    }
+}
