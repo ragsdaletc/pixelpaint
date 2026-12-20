@@ -31,7 +31,7 @@ extension UVEditor {
                 result[i] = center + UVPoint(v.x*cos(a)-v.y*sin(a),v.x*sin(a)+v.y*cos(a))
             }
         }
-        uv = result
+        preview(result)
     }
 }
 
@@ -41,6 +41,7 @@ struct UVPrecision: View {
     @State private var x: Float = 0
     @State private var y: Float = 0
     @State private var uniform = true
+    private var amount: UVPoint { UVPoint(x,edit.transformTool == .scale && uniform ? x : y) }
     var body: some View {
         VStack(spacing:14) {
             Text(edit.transformTool.rawValue).bold()
@@ -56,11 +57,13 @@ struct UVPrecision: View {
                 }
             }
             Button("Transform") {
-                edit.transform(by:UVPoint(x,edit.transformTool == .scale && uniform ? x : y))
+                edit.transform(by:amount)
                 edit.commit(edit.uv)
                 dismiss()
             }.buttonStyle(.borderedProminent)
         }.padding().frame(width:240)
+            .onChange(of:amount) { _,v in edit.transform(by:v) }
+            .onDisappear { if edit.liveCorners != nil { edit.cancelPreview() } }
             .onAppear { if edit.transformTool == .scale { x = 1; y = 1 } }
     }
 }

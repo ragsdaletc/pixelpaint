@@ -85,7 +85,7 @@ extension UVEditor {
             doc.changeScene { $0.mesh = mesh }
             reload()
             select(Set(chosen.map(key)).subtracting([-1]))
-        } catch ModelingError.invalid(let reason) { uv = chart.coordinates; doc.errorMessage = reason }
-        catch { uv = chart.coordinates; doc.errorMessage = "Unable to update UVs." }
+        } catch ModelingError.invalid(let reason) { cancelPreview(); doc.errorMessage = reason }
+        catch { cancelPreview(); doc.errorMessage = "Unable to update UVs." }
     }
 }

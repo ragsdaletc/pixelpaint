@@ -30,27 +30,14 @@ struct UVWorkspace: View {
                 }.accessibilityLabel("Toggle multiple selection")
             }
             Divider()
-            GeometryReader { geo in
-                let width = max(1,geo.size.width-20)
-                let left = min(width*0.8,max(width*0.2,width*split+drag))
-                HStack(spacing:0) {
-                    ModelViewport(edit:edit.model).frame(width:left)
-                    Image(systemName:"line.3.vertical").font(.caption).frame(width:20)
-                        .frame(maxHeight:.infinity).contentShape(Rectangle())
-                        .gesture(DragGesture(coordinateSpace:.global)
-                            .updating($drag) { v,s,_ in s = v.translation.width }
-                            .onEnded { v in split = min(0.8,max(0.2,split+v.translation.width/width)) })
-                    UVSheet(edit:edit).frame(width:width-left).clipped()
-                }
-            }
-            Divider()
-            ScrollView(.horizontal, showsIndicators:false) {
-                HStack(spacing:18) {
+            HStack(spacing:0) {
+            ScrollView(.vertical, showsIndicators:false) {
+                VStack(spacing:4) {
                     Menu {
                         ForEach(UVTransform.allCases,id: \.self) { tool in
                             Button(tool.rawValue,systemImage:tool.icon) { edit.transformTool = tool }
                         }
-                    } label: { Label(edit.transformTool.rawValue,systemImage:edit.transformTool.icon) }
+                    } label: { VStack { Image(systemName:edit.transformTool.icon); Text(edit.transformTool.rawValue) }.frame(width:96,height:52) }
                     if edit.transformTool != .select {
                         Button("Precision") { precision = true }.disabled(edit.affected.isEmpty)
                             .popover(isPresented:$precision) { UVPrecision(edit:edit) }
@@ -71,7 +58,24 @@ struct UVWorkspace: View {
                     Button("Clear") { edit.select([]) }
                     Text("\(edit.selected.count) selected").foregroundStyle(.secondary)
                     editingTools
-                }.padding(.horizontal).frame(minHeight:52)
+                }.frame(width:104).font(.callout)
+                 .buttonStyle(UVRailButton())
+                 .padding(.vertical,8)
+            }.frame(width:108)
+            Divider()
+            GeometryReader { geo in
+                let width = max(1,geo.size.width-20)
+                let left = min(width*0.8,max(width*0.2,width*split+drag))
+                HStack(spacing:0) {
+                    UVSheet(edit:edit).frame(width:left).clipped()
+                    Image(systemName:"line.3.vertical").font(.caption).frame(width:20)
+                        .frame(maxHeight:.infinity).contentShape(Rectangle())
+                        .gesture(DragGesture(coordinateSpace:.global)
+                            .updating($drag) { v,s,_ in s = v.translation.width }
+                            .onEnded { v in split = min(0.8,max(0.2,split+v.translation.width/width)) })
+                    ModelViewport(edit:edit.model).frame(width:width-left).clipped()
+                }
+            }
             }
         }
         .allowsHitTesting(!edit.processing)
@@ -118,6 +122,14 @@ struct UVWorkspace: View {
             }
         }
         Text(doc.activeMaterialObject.name).foregroundStyle(.secondary)
+    }
+}
+
+private struct UVRailButton: ButtonStyle {
+    func makeBody(configuration:Configuration) -> some View {
+        configuration.label.frame(maxWidth:.infinity,minHeight:44)
+            .background(Color.accentColor.opacity(configuration.isPressed ? 0.25 : 0),in:RoundedRectangle(cornerRadius:8))
+            .contentShape(Rectangle())
     }
 }
 
@@ -205,7 +217,7 @@ final class UVSheetView: UIView {
         case .select: break
         }
         if g.state == .ended { edit.commit(edit.uv) }
-        if g.state == .cancelled || g.state == .failed { edit.uv = edit.chart.coordinates }
+        if g.state == .cancelled || g.state == .failed { edit.cancelPreview() }
         setNeedsDisplay()
     }
     @objc private func scrollSheet(_ g: UIPanGestureRecognizer) {

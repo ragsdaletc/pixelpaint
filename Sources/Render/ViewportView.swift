@@ -407,7 +407,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         // visible face as a back face, flip its normal, and light the model from the
         // opposite side of the light.
         enc.setFrontFacing(.counterClockwise)
-        enc.setVertexBuffer(vb, offset: 0, index: 0)
+        let live = editor?.uvEditor?.liveCorners
+        enc.setVertexBuffer(live ?? vb, offset: 0, index: 0)
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
         enc.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
         for sub in mesh.submeshes where sub.indexCount > 0
@@ -435,6 +436,10 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             enc.setFragmentTexture(m.existingComposite(.emissive) ?? comp.transparent, index: 5)
             enc.setFragmentTexture(m.existingComposite(.ao) ?? comp.transparent, index: 6)
             enc.setFragmentTexture(m.existingComposite(.height) ?? comp.transparent, index: 7)
+            if live != nil {
+                enc.drawPrimitives(type:.triangle,vertexStart:sub.indexStart,vertexCount:sub.indexCount)
+                continue
+            }
             enc.drawIndexedPrimitives(type: .triangle, indexCount: sub.indexCount, indexType: .uint32,
                                       indexBuffer: ib, indexBufferOffset: sub.indexStart * 4)
         }

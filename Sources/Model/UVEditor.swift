@@ -1,5 +1,6 @@
 import SwiftUI
 import simd
+import Metal
 
 enum UVSelection: String, CaseIterable {
     case vertex = "Vertex", edge = "Edge", face = "Face", island = "Island"
@@ -36,7 +37,32 @@ final class UVEditor: ObservableObject {
         m.uvEditor = self
     }
 
+    // Per-corner preview keeps both sides of a split independent without rebuilding
+    // topology or invalidating the document's paint maps on every Pencil sample.
+    private(set) var liveCorners: MTLBuffer?
+    func preview(_ values: [UVPoint]) {
+        let mesh = chart.mesh
+        guard values.count == mesh.indices.count, !values.isEmpty,
+              let buffer = GPU.shared.device.makeBuffer(length:values.count*MemoryLayout<Vertex>.stride,options:.storageModeShared) else { return }
+        let dst = buffer.contents().bindMemory(to:Vertex.self,capacity:values.count)
+        for i in values.indices {
+            var v = mesh.vertices[Int(mesh.indices[i])]
+            v.uv = values[i]
+            dst[i] = v
+        }
+        liveCorners = buffer
+        uv = values
+        model.objectWillChange.send()
+    }
+
+    func cancelPreview() {
+        liveCorners = nil
+        uv = chart.coordinates
+        model.objectWillChange.send()
+    }
+
     func reload() {
+        liveCorners = nil
         model.rebuildScene()
         chart = UVChart(doc.mesh,material:doc.activeMaterial,topo:model.topology)
         uv = chart.coordinates

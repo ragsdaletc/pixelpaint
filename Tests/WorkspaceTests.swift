@@ -36,3 +36,20 @@ extension WorkspaceTests {
         }
     }
 }
+
+extension WorkspaceTests {
+    func testUVLivePreview() throws {
+        let doc = PaintDocument()
+        let e = UVEditor(doc)
+        e.tap(0)
+        let old = e.uv
+        e.transformTool = .move
+        e.transform(by:[0.25,0])
+        let live = try XCTUnwrap(e.liveCorners)
+        XCTAssertEqual(live.contents().assumingMemoryBound(to:Vertex.self)[0].uv.x,old[0].x+0.25)
+        XCTAssertFalse(doc.canUndo)
+        e.cancelPreview()
+        XCTAssertNil(e.liveCorners)
+        XCTAssertEqual(e.uv,old)
+    }
+}
