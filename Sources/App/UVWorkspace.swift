@@ -67,7 +67,7 @@ struct UVWorkspace: View {
                 let width = max(1,geo.size.width-20)
                 let left = min(width*0.8,max(width*0.2,width*split+drag))
                 HStack(spacing:0) {
-                    UVSheet(edit:edit,doc:doc).frame(width:left).clipped()
+                    UVSheet(doc:doc,edit:edit).frame(width:left).clipped()
                     Image(systemName:"line.3.vertical").font(.caption).frame(width:20)
                         .frame(maxHeight:.infinity).contentShape(Rectangle())
                         .gesture(DragGesture(coordinateSpace:.global)
