@@ -4,12 +4,16 @@ import Metal
 
 struct MeshModifier: Codable, Identifiable, Equatable {
     enum Kind: String, Codable, CaseIterable {
+        case boolean = "Boolean"
         case subdivision = "Subdivision surface"
         case solidify = "Solidify", bevel = "Bevel"
         case mirror = "Mirror"
         case array = "Array"
     }
     var kind: Kind
+    var operandID: UUID?
+    var operation: SolidOperation?
+    var hideTool: Bool?
     var id = UUID()
     var enabled = true
     var axis = 0
@@ -36,11 +40,12 @@ struct MeshModifier: Codable, Identifiable, Equatable {
         if kind == .mirror { distance = 0 }
     }
 
-    func generate(_ input: MeshData, exporting: Bool) throws -> MeshData {
+    func generate(_ input: MeshData, exporting: Bool, operand: MeshData? = nil) throws -> MeshData {
         guard let item = input.objects.first, (0...2).contains(axis), distance.isFinite,
               angle.isFinite, profile.isFinite else { throw ModelingError.invalid("Invalid modifier parameters.") }
         let direction = item.rotation.act(TransformGizmo.axes[axis])
         switch kind {
+        case .boolean: return try input.solidEdit(self,operand:operand)
         case .subdivision:
             let levels = exporting ? exportLevel : segments
             guard (0...4).contains(levels) else { throw ModelingError.invalid("Invalid subdivision level.") }
@@ -122,7 +127,24 @@ extension MeshData {
         out.materialNames = materialNames
         out.hasUVs = hasUVs
         out.imported = imported
+        // Empty placeholders keep viewport picking aligned with base object indices.
+        // Applying a modifier always keeps the original tool mesh.
+        let suppressed = Set(objects.flatMap { obj in
+            (obj.modifiers ?? []).compactMap { m -> UUID? in
+                guard m.kind == .boolean, m.enabled, m.hideTool != false, m.operandID != obj.id else { return nil }
+                return m.operandID
+            }
+        })
         for (i,item) in objects.enumerated() {
+            if applying == nil && suppressed.contains(item.id) {
+                var placeholder = item
+                let v = out.vertices.count, t = out.indices.count
+                placeholder.vertices = v..<v
+                placeholder.indices = t..<t
+                placeholder.modifiers = nil
+                out.objects.append(placeholder)
+                continue
+            }
             let stack = item.modifiers ?? []
             if stack.isEmpty || item.group || (applying != nil && applying?.index != i) {
                 out.appendItem(item,from:self)
@@ -138,7 +160,18 @@ extension MeshData {
             part.objects[0].origin = center
             let limit = applying.map { $0.through+1 } ?? stack.count
             for modifier in stack.prefix(limit) where modifier.enabled {
-                part = try modifier.generate(part, exporting: exporting)
+                var tool: MeshData?
+                if modifier.kind == .boolean {
+                    guard let id = modifier.operandID, id != item.id,
+                          let other = objects.first(where: { $0.id == id && !$0.group }) else { continue }
+                    var source = MeshData()
+                    source.materialNames = materialNames
+                    source.appendItem(other,from:self)
+                    source.objects[0].parent = nil
+                    source.objects[0].modifiers = nil
+                    tool = source
+                }
+                part = try modifier.generate(part, exporting: exporting, operand:tool)
                 try part.checkGrowth(1)
                 guard part.validScene(), part.validQuads() else { throw ModelingError.invalid("Modifier generated an invalid mesh.") }
             }
@@ -148,6 +181,7 @@ extension MeshData {
             out.appendItem(generated,from:part)
             if out.indices.count > indices.count + 1_500_000 { throw ModelingError.invalid("Reduce the total modifier count.") }
         }
+        guard !out.indices.isEmpty else { throw ModelingError.invalid("Keep at least one object visible. Check Boolean tools.") }
         out.computeTangents()
         return out
     }
@@ -185,6 +219,11 @@ extension ModelEdit {
         do {
             if let apply {
                 guard stack.indices.contains(apply) else { return }
+                for m in stack.prefix(apply+1) where m.enabled && m.kind == .boolean {
+                    guard mesh.objects.contains(where: { $0.id == m.operandID && !$0.group && $0.id != mesh.objects[index].id }) else {
+                        throw ModelingError.invalid("Choose a Boolean tool before applying.")
+                    }
+                }
                 mesh = try mesh.evaluated(applying: (index,apply))
             }
             _ = try mesh.evaluated()

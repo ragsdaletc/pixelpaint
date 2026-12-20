@@ -73,7 +73,7 @@ struct ModifierPanel: View {
                     } label: { Image(systemName:"ellipsis").frame(width:40,height:44) }
                 }
                 if expanded == item.id {
-                    ModifierSettings(item: item, sources:doc.mesh.objects) { changed in
+                    ModifierSettings(item: item, sources:doc.mesh.objects.filter { !$0.group && $0.id != doc.mesh.objects[index].id }) { changed in
                         edit.changeModifiers(index) { list in
                             if let k = list.firstIndex(where: { $0.id == changed.id }) { list[k] = changed }
                         }
@@ -120,6 +120,16 @@ private struct ModifierSettings: View {
             }.pickerStyle(.segmented)
             }
             switch item.kind {
+            case .boolean:
+                Picker("Operation",selection:Binding(get:{ item.operation ?? .difference },set:{ field(\.operation).wrappedValue = $0 })) {
+                    ForEach(SolidOperation.allCases,id:\.self) { op in Text(op.title).tag(op) }
+                }
+                Picker("Tool",selection:field(\.operandID)) {
+                    Text("Choose mesh").tag(nil as UUID?)
+                    ForEach(sources) { obj in Text(obj.name).tag(Optional(obj.id)) }
+                }
+                Toggle("Hide tool in result",isOn:Binding(get:{ item.hideTool ?? true },set:{ field(\.hideTool).wrappedValue = $0 }))
+                Text("Uses the tool’s base mesh. Applying keeps the tool as a separate object.").font(.caption)
             case .subdivision:
                 Stepper("Viewport  \(item.segments)",value:field(\.segments),in:0...4)
                 Stepper("GLB export  \(item.exportLevel)",value:field(\.exportLevel),in:0...4)

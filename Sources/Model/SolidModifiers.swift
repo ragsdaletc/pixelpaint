@@ -1,0 +1,84 @@
+import Foundation
+import simd
+
+enum SolidOperation: Int32, Codable, CaseIterable {
+    case difference, union, intersection
+    var title: String {
+        switch self {
+        case .difference: return "Difference"
+        case .union: return "Union"
+        case .intersection: return "Intersection"
+        }
+    }
+}
+
+extension MeshData {
+    // Preserve material boundaries even when the importer shared vertices across slots.
+    private func withGeometry<T>(_ body: (PPGeometry) throws -> T) throws -> T {
+        try checkGrowth(1)
+        var floats = [Float](), ids = [UInt32]()
+        for sub in submeshes {
+            var map = [UInt32:UInt32]()
+            for i in sub.indexStart..<(sub.indexStart+sub.indexCount) {
+                let key = indices[i]
+                if let id = map[key] { ids.append(id); continue }
+                let id = UInt32(floats.count/9)
+                map[key] = id
+                ids.append(id)
+                let v = vertices[Int(key)], p = v.position, n = v.normal
+                floats += [p.x,p.y,p.z,n.x,n.y,n.z,v.uv.x,v.uv.y,Float(sub.materialIndex)]
+            }
+        }
+        guard !ids.isEmpty, floats.allSatisfy({ $0.isFinite }) else {
+            throw ModelingError.invalid("Check the mesh for empty or invalid geometry.")
+        }
+        return try floats.withUnsafeMutableBufferPointer { v in
+            try ids.withUnsafeMutableBufferPointer { i in
+                try body(PPGeometry(vertices:v.baseAddress,indices:i.baseAddress,
+                                    vertexCount:Int32(v.count/9),indexCount:Int32(i.count)))
+            }
+        }
+    }
+
+    func solidEdit(_ modifier: MeshModifier, operand: MeshData?) throws -> MeshData {
+        var output = PPGeometry()
+        defer { pp_release_geometry(output) }
+        let status = try withGeometry { input -> Int32 in
+            guard let operand else { throw ModelingError.invalid("Choose another mesh as the Boolean tool.") }
+            let operation = modifier.operation ?? .difference
+            return try operand.withGeometry { pp_boolean(input,$0,operation.rawValue,&output) }
+        }
+        switch status {
+        case 0: break
+        case 2: throw ModelingError.invalid("The result would be empty. Check the operation and object positions.")
+        case 3: throw ModelingError.invalid("Result exceeds the preview budget. Reduce detail first.")
+        default: throw ModelingError.invalid("Use closed meshes with outward-facing normals. Check for holes and non-manifold edges.")
+        }
+        var result = self
+        result.vertices = []
+        result.indices = []
+        result.submeshes = []
+        result.quads = []
+        var slots = [Int]()
+        for i in 0..<Int(output.vertexCount) {
+            let p = output.vertices.advanced(by:i*9)
+            let n = SIMD3<Float>(p[3],p[4],p[5])
+            let normal = simd_length_squared(n) > 1e-12 ? simd_normalize(n) : SIMD3<Float>(0,1,0)
+            result.vertices.append(Vertex(position:SIMD3(p[0],p[1],p[2]),normal:normal,uv:SIMD2(p[6],p[7])))
+            slots.append(Int(p[8].rounded()))
+        }
+        var batches = [Int:[UInt32]]()
+        for i in stride(from:0,to:Int(output.indexCount),by:3) {
+            let slot = slots[Int(output.indices[i])]
+            batches[slot,default:[]] += [output.indices[i],output.indices[i+1],output.indices[i+2]]
+        }
+        for slot in batches.keys.sorted() {
+            let ids = batches[slot]!
+            result.submeshes.append(Submesh(indexStart:result.indices.count,indexCount:ids.count,materialIndex:slot))
+            result.indices += ids
+        }
+        result.objects[0].uvMarks = nil
+        result.collapseCopies()
+        return result
+    }
+}
