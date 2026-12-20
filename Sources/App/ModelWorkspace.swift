@@ -203,9 +203,6 @@ struct ModelWorkspace: View {
                     if let i = edit.selectedCurve {
                         tool("Points","point.topleft.down.to.point.bottomright.curvepath",true) { edit.beginCurve(index:i) }
                         tool("To mesh","cube",true) { edit.convertCurve() }
-                    } else {
-                        tool("Curve","scribble",true) { edit.beginCurve() }
-                        tool("Lathe","rotate.3d",true) { edit.beginCurve(lathe:true) }
                     }
                     tool("Origin", "scope", count == 1 && edit.selection.allSatisfy { doc.mesh.objects.indices.contains($0) && !doc.mesh.objects[$0].group }) {
                         originPanel = true

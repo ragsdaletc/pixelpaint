@@ -4,7 +4,7 @@ struct ScenePanel: View {
     @ObservedObject var edit: ModelEdit
     @ObservedObject var doc: PaintDocument
     @State private var showingStack = false
-    @State private var creating = false
+    @State private var creating: PrimitiveShape?
     @State private var collapsed: Set<UUID> = []
     @State private var rename: UUID?
     @State private var title = ""
@@ -34,11 +34,25 @@ struct ScenePanel: View {
             HStack {
                 Text("Objects").font(.headline)
                 Spacer()
-                Button("Group", systemImage: "folder.badge.plus") {
-                    let ids = edit.selection
-                    edit.sceneChange { $0.group(ids) }
-                    edit.selection = [items.count-1]
-                }.disabled(edit.mode != .object || edit.selection.isEmpty)
+                Menu {
+                    Section("Mesh") {
+                        ForEach(PrimitiveShape.allCases) { shape in
+                            Button(shape.rawValue) { creating = shape }
+                        }
+                    }
+                    Section("Curve") {
+                        Button("Draw curve",systemImage:"scribble") { edit.beginCurve() }
+                        Button("Lathe",systemImage:"rotate.3d") { edit.beginCurve(lathe:true) }
+                    }
+                    Button("Group selection",systemImage:"folder.badge.plus") {
+                        let ids = edit.selection
+                        edit.sceneChange { $0.group(ids) }
+                        edit.selection = [items.count-1]
+                    }.disabled(edit.mode != .object || edit.selection.isEmpty)
+                } label: {
+                    Image(systemName:"plus").frame(width:44,height:44).contentShape(Rectangle())
+                }.accessibilityLabel("Add to scene")
+                 .popover(item:$creating) { shape in PrimitivePanel(edit:edit,shape:shape) }
                 Button("Close", systemImage: "xmark") { edit.expandedObjects = false }
                     .labelStyle(.iconOnly).frame(width: 36,height: 40)
             }
@@ -50,15 +64,6 @@ struct ScenePanel: View {
             if showingStack, let i = selectedMesh {
                 ModifierPanel(edit: edit, doc: doc, index: i).id(items[i].id)
             } else {
-                HStack {
-                Button("Add primitive", systemImage: "plus") { creating = true }
-                    .frame(minHeight: 44)
-                    .popover(isPresented: $creating) { PrimitivePanel(edit: edit) }
-                Menu("Curve",systemImage:"scribble") {
-                    Button("Draw curve") { edit.beginCurve() }
-                    Button("Lathe") { edit.beginCurve(lathe:true) }
-                }.frame(minHeight:44)
-                }
                 if let i = edit.selectedCurve {
                     HStack {
                         Button("Edit points") { edit.beginCurve(index:i) }
@@ -96,15 +101,15 @@ struct ScenePanel: View {
                 }
             }
         }
-        .alert("Delete this item?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
+        .alert("Delete this item?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { id in
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) {
-                if let i = items.firstIndex(where: { $0.id == deleting }) {
+                if let i = items.firstIndex(where: { $0.id == id }) {
                     edit.sceneChange { $0.remove(i) }
                     doc.requestFrame()
                 }
             }
-        } message: { Text("Children and paint materials will be kept.") }
+        } message: { _ in Text("Children and paint materials will be kept.") }
     }
 
     private func row(_ i: Int) -> some View {
@@ -177,14 +182,13 @@ struct ScenePanel: View {
             }
         }
         Button("Delete", role: .destructive) { deleting = item.id }
-            .disabled(!item.group && items.filter { !$0.group }.count == 1)
     }
 }
 
 struct PrimitivePanel: View {
     @ObservedObject var edit: ModelEdit
     @Environment(\.dismiss) private var dismiss
-    @State private var shape = PrimitiveShape.cube
+    let shape: PrimitiveShape
     @State private var size: Float = 1
     @State private var segments = 24
     @State private var height: Float = 1
@@ -217,9 +221,7 @@ struct PrimitivePanel: View {
     }
     var body: some View {
         VStack(spacing: 16) {
-            Picker("Shape", selection: $shape) {
-                ForEach(PrimitiveShape.allCases) { item in Text(item.rawValue).tag(item) }
-            }.pickerStyle(.menu)
+            Text(shape.rawValue).font(.headline)
             HStack {
                 Text(shape.round ? "Diameter (m)" : "Size (m)")
                 Spacer()
@@ -239,7 +241,7 @@ struct PrimitivePanel: View {
             if shape == .torus { HStack { Text("Tube"); Slider(value: $tube, in: 0.02...0.48) } }
             if shape == .cone || shape == .cylinder { Toggle("Caps", isOn: $caps) }
             if shape.round { Stepper("Segments  \(segments)", value: $segments, in: 3...128) }
-            Text("Adds a separate object beside the model with a new paint material.")
+            Text(edit.doc.mesh.indices.isEmpty ? "Creates the first object at the origin." : "Adds a separate object beside the model with a new paint material.")
                 .font(.caption).foregroundStyle(.secondary)
             Button("Add \(shape.rawValue)") {
                 edit.addPrimitive(shape, size: size, segments: segments, options: options)

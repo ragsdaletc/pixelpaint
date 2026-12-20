@@ -108,6 +108,7 @@ struct SceneState {
     mutating func newMaterial(_ name: String) -> Int {
         if mesh.indices.isEmpty && materials.count == 1 {
             active = 0
+            hidden.remove(0)
             return 0
         }
         let source = materials[active]
@@ -151,7 +152,7 @@ struct SceneState {
 
     mutating func remove(_ i: Int) {
         let source = mesh
-        if !source.objects[i].group && source.objects.filter({ !$0.group }).count == 1 { return }
+        guard source.objects.indices.contains(i) else { return }
         mesh.vertices = []
         mesh.indices = []
         mesh.objects = []
