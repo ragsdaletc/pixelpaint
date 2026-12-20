@@ -43,17 +43,23 @@ private struct CurvePad: View {
                 var p = SIMD2<Float>(Float((g.location.x-center.x)/half),Float((center.y-g.location.y)/half))
                 p.x = max(axis ? 0 : -1,min(1,p.x))
                 p.y = max(-1,min(1,p.y))
+                let contact = p
                 if snap { p = (p*10).rounded(.toNearestOrAwayFromZero)/10 }
                 if active == nil {
                     begin()
-                    if let i = path.points.indices.last(where: { simd_distance(path.points[$0],p)*Float(half)<16 }) {
+                    if let i = path.points.indices.last(where: { simd_distance(path.points[$0],contact)*Float(half)<13 }) {
                         active = i
                     } else if path.points.count < 128 {
-                        active = path.points.count
-                        path.points.append(p)
+                        if let hit = path.insertion(near:contact,tolerance:12/Float(half)) {
+                            active = hit.index
+                            path.points.insert(hit.point,at:hit.index)
+                        } else {
+                            active = path.points.count
+                            path.points.append(p)
+                        }
                     }
                     selected = active
-                } else if let i = active { path.points[i] = p }
+                } else if let i = active, hypot(g.translation.width,g.translation.height)>3 { path.points[i] = p }
             }.onEnded { _ in active = nil; end() })
         }
     }
@@ -73,7 +79,7 @@ struct ProfileEditor: View {
                 CurvePad(path:$path,selected:$selected,snap:snap,axis:false) {
                     undo.append(path)
                 } end: {}
-                Text("Draw a closed section around the center. Custom profiles have open ends.").font(.caption)
+                Text("Tap a line to insert a point. Custom profiles have open ends.").font(.caption)
                 HStack {
                     Button("Undo") { if let last = undo.popLast() { path = last; selected = nil } }.disabled(undo.isEmpty)
                     Button("Delete") {
@@ -113,6 +119,7 @@ struct CurveTools: View {
     @ObservedObject var edit: ModelEdit
     let draft: CurveDraft
     @State private var profile = false
+    @State private var targetCount: Float = 10
     private var recipe: CurveSurface { draft.recipe }
     private func field<T>(_ key: WritableKeyPath<CurveSurface,T>) -> Binding<T> {
         Binding(get:{ recipe[keyPath:key] },set:{ value in
@@ -168,6 +175,13 @@ struct CurveTools: View {
                     Toggle("Caps",isOn:field(\.caps))
                 }
                 Divider()
+                VStack(spacing:4) {
+                    Text("Evenly spaced points").font(.caption)
+                    NumberField(value:$targetCount,range:(recipe.path.closed ? 3 : 2)...128,clamp:true,integer:true)
+                    Button("Resample") { edit.resampleCurve(Int(targetCount)) }
+                        .disabled(draft.points.count < (recipe.path.closed ? 3 : 2) || (recipe.path.closed && targetCount<3))
+                        .frame(minHeight:40)
+                }.onChange(of:recipe.path.closed) { _,closed in if closed { targetCount = max(3,targetCount) } }
                 Button("Delete point",role:.destructive) {
                     guard let i = edit.control, var d = edit.drawing, d.recipe.path.points.indices.contains(i) else { return }
                     edit.recordCurve()

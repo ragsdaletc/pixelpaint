@@ -9,7 +9,9 @@ struct CurvePath: Codable, Equatable {
     var steps = 6
     var plane = 0
 
-    func samples() throws -> [Point] {
+    func samples() throws -> [Point] { try sampled().points }
+
+    private func sampled() throws -> (points:[Point], segments:[Int]) {
         guard points.count >= (closed ? 3 : 2), points.count <= 128,
               (1...16).contains(steps), (0...2).contains(plane),
               points.allSatisfy({ simd_length_squared($0) <= 1e12 }) else {
@@ -19,12 +21,13 @@ struct CurvePath: Codable, Equatable {
         func p(_ i: Int) -> Point {
             points[closed ? (i+n)%n : min(n-1,max(0,i))]
         }
-        var result = [Point]()
+        var result = [Point](), segments = [Int]()
         for i in 0..<(closed ? n : n-1) {
             let a = p(i), b = p(i+1)
             guard simd_distance(a,b) > 0.0001 else {
                 throw ModelingError.invalid("Separate adjacent control points.")
             }
+            let start = result.count
             result.append(a)
             if smooth {
                 let u = (b-p(i-1))*0.5, v = (p(i+2)-a)*0.5
@@ -39,9 +42,26 @@ struct CurvePath: Codable, Equatable {
                     }
                 }
             }
+            segments.append(contentsOf:repeatElement(i,count:result.count-start))
         }
         result.append(closed ? points[0] : points[n-1])
-        return result
+        return (result,segments)
+    }
+
+    // Match the drawn polyline, including the closing segment and smooth spans.
+    func insertion(near tap:Point, tolerance:Float) -> (index:Int,point:Point)? {
+        guard let line = try? sampled() else { return nil }
+        var best = tolerance
+        var match: (Int,Point)?
+        for (i,segment) in line.segments.enumerated() {
+            let a = line.points[i], v = line.points[i+1]-a
+            let d = simd_length_squared(v)
+            guard d > 1e-12 else { continue }
+            let point = a + v * min(1,max(0,simd_dot(tap-a,v)/d))
+            let gap = simd_distance(point,tap)
+            if gap < best { best = gap; match = (segment+1,point) }
+        }
+        return match
     }
 
     func world(_ p: Point, depth: Float = 0) -> SIMD3<Float> {

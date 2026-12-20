@@ -209,3 +209,51 @@ extension ModelEdit {
         selection = [index]
     }
 }
+
+extension CurveDraft {
+    // Measure the rendered centerline in world space so a nonuniform object
+    // scale cannot change the spacing. Closed paths omit the repeated endpoint.
+    func resampled(_ count: Int) throws -> CurveSurface {
+        guard count >= (recipe.path.closed ? 3 : 2), count <= 128 else {
+            throw ModelingError.invalid("Use up to 128 points and at least three for a closed curve.")
+        }
+        let line: [V]
+        if let points = recipe.spatial {
+            line = try recipe.rings(points).map { world($0.center) }
+        } else {
+            line = try recipe.path.samples().map { world(recipe.path.world($0)) }
+        }
+        var lengths: [Float] = [0]
+        for i in 1..<line.count { lengths.append(lengths.last! + simd_distance(line[i-1],line[i])) }
+        guard let total = lengths.last, total.isFinite, total>0 else {
+            throw ModelingError.invalid("Separate the curve points.")
+        }
+        var result = self
+        result.recipe.path.points = []
+        if recipe.spatial != nil { result.recipe.spatial = [] }
+        var j = 1
+        for k in 0..<count {
+            let distance = total*Float(k)/Float(recipe.path.closed ? count : count-1)
+            while j<line.count-1 && lengths[j]<distance { j += 1 }
+            let t = (distance-lengths[j-1])/max(1e-12,lengths[j]-lengths[j-1])
+            let point = !recipe.path.closed && k == count-1 ? line[j] : line[j-1]+(line[j]-line[j-1])*t
+            result.place(point)
+        }
+        return result.recipe
+    }
+}
+
+extension ModelEdit {
+    func resampleCurve(_ count: Int) {
+        guard let draft = drawing else { return }
+        do {
+            let next = try draft.resampled(count)
+            if draft.arraySlot == nil { _ = try next.mesh() }
+            else { _ = try next.path.spatialLocations(2,controls:next.spatial) }
+            recordCurve()
+            control = nil
+            drawing?.recipe = next
+        } catch ModelingError.invalid(let reason) { doc.errorMessage = reason }
+        catch { doc.errorMessage = "Cannot resample this curve." }
+    }
+}
