@@ -350,6 +350,14 @@ struct ModelWorkspace: View {
         edit.selection = ring ? edit.topology.ring(edge) : edit.topology.loop(edge)
     }
 
+    private func surfaceSetting<T>(_ key: ReferenceWritableKeyPath<ModelEdit,T>, continuous: Bool = false) -> Binding<T> {
+        Binding(get:{ edit[keyPath:key] },set:{ value in
+            edit[keyPath:key] = value
+            edit.refreshSurface()
+            if !continuous { edit.endAdjustment() }
+        })
+    }
+
     private func controls(_ op: MeshAction) -> some View {
         VStack(spacing: 12) {
             HStack {
@@ -365,10 +373,10 @@ struct ModelWorkspace: View {
                     })
             if edit.surfaceTool != nil {
                 if edit.mode == .face {
-                    Picker("Faces", selection: $edit.individual) {
+                    Picker("Faces", selection: surfaceSetting(\.individual)) {
                         Text("Region").tag(false)
                         Text("Individual").tag(true)
-                    }.pickerStyle(.segmented).onChange(of: edit.individual) { _, _ in edit.refreshSurface() }
+                    }.pickerStyle(.segmented)
                 }
                 if edit.surfaceTool == .merge {
                     Picker("Merge", selection: $edit.mergeTarget) {
@@ -380,30 +388,29 @@ struct ModelWorkspace: View {
                     }
                 }
                 if edit.surfaceTool == .bevel {
-                    Stepper("Segments  \(edit.segments)", value: $edit.segments, in: 1...12)
-                        .onChange(of: edit.segments) { _, _ in edit.refreshSurface() }
+                    Stepper("Segments  \(edit.segments)", value: surfaceSetting(\.segments), in: 1...12)
                     if edit.segments > 1 {
                         HStack {
                             Text("Profile")
-                            Slider(value: $edit.profile,in: 0.05...0.8)
-                                .onChange(of: edit.profile) { _, _ in edit.refreshSurface() }
+                            Slider(value: surfaceSetting(\.profile, continuous:true),in: 0.05...0.8,onEditingChanged:{ active in
+                                if !active { edit.endAdjustment() }
+                            })
                         }
                     }
                 }
                 if edit.surfaceTool == .slide {
-                    Button("Next direction") { edit.slideDirection += 1; edit.refreshSurface() }
+                    Button("Next direction") { edit.slideDirection += 1; edit.refreshSurface(); edit.endAdjustment() }
                 }
                 if edit.surfaceTool == .cut {
-                    Stepper("Cuts  \(edit.cutCount)", value: $edit.cutCount, in: 1...16)
-                        .onChange(of: edit.cutCount) { _, _ in edit.refreshSurface() }
+                    Stepper("Cuts  \(edit.cutCount)", value: surfaceSetting(\.cutCount), in: 1...16)
                 }
                 if edit.surfaceTool == .extrude {
-                Picker("Direction", selection: $edit.surfaceAxis) {
+                Picker("Direction", selection: surfaceSetting(\.surfaceAxis)) {
                     Text("Normal").tag(-1)
                     Text("X").tag(0)
                     Text("Y").tag(1)
                     Text("Z").tag(2)
-                }.pickerStyle(.segmented).onChange(of: edit.surfaceAxis) { _, _ in edit.refreshSurface() }
+                }.pickerStyle(.segmented)
                 }
                 if let issue = edit.issue { Text(issue).font(.caption).foregroundStyle(.orange) }
             } else {
@@ -493,13 +500,17 @@ struct ModelWorkspace: View {
                 }.labelsHidden()
             }
             }
-            if edit.surfaceTool != nil {
-            HStack {
-                Button(edit.busy ? "Cancel" : "Close") { if !edit.busy { edit.armed = false }; edit.finish(false) }
-                Spacer()
-                Button("Apply") { edit.finish(true) }.buttonStyle(.borderedProminent)
-                    .disabled(!edit.busy || (edit.surfaceTool != nil && edit.surfaceResult == nil))
-            }
+            if let tool = edit.surfaceTool {
+                if tool.immediate {
+                    HStack {
+                        Button("Cancel") { edit.finish(false) }
+                        Spacer()
+                        Button("Apply") { edit.finish(true) }.buttonStyle(.borderedProminent)
+                            .disabled(edit.surfaceResult == nil)
+                    }
+                } else {
+                    Button("Done") { edit.finish(true) }.frame(minHeight:44)
+                }
             }
         }.padding().frame(width: 266).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
     }

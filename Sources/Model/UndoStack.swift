@@ -19,7 +19,7 @@ struct LayerSnapshot {
 }
 
 enum UndoRecord {
-    case scene(SceneState)
+    case scene(SceneState, ModelEdit.SurfaceStep?)
     case geometry([Vertex])
     case pixels([TileKey: TileData])
     case structure(LayerSnapshot)
@@ -59,7 +59,7 @@ final class UndoStack {
                 case .pixels(let tiles):
                     for tile in tiles.values { bytes += tile.bytes.count; count(tile.image) }
                 case .structure(let snap): visit(snap.layers)
-                case .scene(let state):
+                case .scene(let state, _):
                     bytes += state.mesh.vertices.count * MemoryLayout<Vertex>.stride + state.mesh.indices.count * 4
                     for mat in state.materials { visit(mat.layers) }
                 case .geometry(let vertices): bytes += vertices.count * MemoryLayout<Vertex>.stride
@@ -117,7 +117,14 @@ final class UndoStack {
         append(.mapping(material, layer.id, channel, value))
     }
 
-    func pushScene(_ state: SceneState) { append(.scene(state)) }
+    func pushScene(_ state: SceneState, surface: ModelEdit.SurfaceStep? = nil) {
+        append(.scene(state,surface))
+    }
+
+    func surfaceStep(redo: Bool) -> ModelEdit.SurfaceStep? {
+        guard case .scene(_,let step) = (redo ? redoRecords.last : undoRecords.last) else { return nil }
+        return step
+    }
 
     func pushGeometry(_ vertices: [Vertex]) { append(.geometry(vertices)) }
 
@@ -155,10 +162,10 @@ final class UndoStack {
     private func apply(_ record: UndoRecord, _ doc: PaintDocument) -> UndoRecord {
         let materials = doc.materials
         switch record {
-        case .scene(let state):
+        case .scene(let state,let step):
             let old = SceneState(doc)
             doc.installScene(state)
-            return .scene(old)
+            return .scene(old,step)
         case .geometry(let vertices):
             let old = doc.mesh.vertices
             doc.replaceGeometry(vertices)

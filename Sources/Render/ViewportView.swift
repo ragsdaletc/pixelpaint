@@ -264,6 +264,12 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     private func history(redo: Bool) {
         if let editor, editor.drawing != nil { editor.curveHistory(redo); setNeedsDisplay(); return }
+        if let editor, editor.surfaceTool != nil {
+            editor.surfaceHistory(redo:redo)
+            pickValid = false
+            setNeedsDisplay()
+            return
+        }
         guard !isPreview || editor != nil, editor?.busy != true,
               redo ? doc.canRedo : doc.canUndo else { return }
         if let uv = editor?.uvEditor { uv.history(redo); return }
@@ -923,7 +929,7 @@ extension ViewportView: UIPencilInteractionDelegate {
         // last point recorded by the underlying (now covered) canvas.
         let localPose = hover.flatMap { owner.contains($0) ? $0 : nil }
         doc.ringInput.squeeze(squeeze,location:localPose,fallback:point,
-                              isOpen:doc.radialAt != nil) { doc.openRadial(at:$0) }
+                              isOpen:doc.radialAt != nil,dismiss:doc.closeRadial) { doc.openRadial(at:$0) }
     }
 }
 

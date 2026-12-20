@@ -201,6 +201,97 @@ final class ModelEdit: ObservableObject {
     @Published var surfaceAxis = -1
     @Published var issue: String?
 
+    // Every width/offset is absolute against the selection at tool launch.
+    // History keeps mesh snapshots in the document and only small control values here.
+    struct SurfaceValues: Equatable {
+        var amount: Float
+        var segments: Int
+        var profile: Float
+        var direction: Int
+        var cuts: Int
+        var axis: Int
+        var individual: Bool
+        var applied: Bool
+    }
+    struct SurfaceStep {
+        let session: UUID
+        let before: SurfaceValues
+        let after: SurfaceValues
+    }
+    private var surfaceSession = UUID()
+    private var surfaceBase: SceneState?
+    private var savedSurface: SurfaceValues?
+    private var surfaceValues: SurfaceValues {
+        SurfaceValues(amount:value,segments:segments,profile:profile,direction:slideDirection,
+                      cuts:cutCount,axis:surfaceAxis,individual:individual,applied:surfaceResult != nil)
+    }
+
+    private func restoreSurface(_ state: SurfaceValues) {
+        clearSurface()
+        value = state.amount
+        segments = state.segments
+        profile = state.profile
+        slideDirection = state.direction
+        cutCount = state.cuts
+        surfaceAxis = state.axis
+        individual = state.individual
+        savedSurface = state
+        if state.applied { refreshSurface() }
+    }
+
+    // A completed drag, keypad entry or geometry control change is one document edit.
+    // Keep the session alive so the next change adjusts the same feature.
+    private func checkpointSurface(cancelled: Bool) {
+        guard let tool = surfaceTool, !tool.immediate, let previous = savedSurface,
+              var next = surfaceBase else { return }
+        if cancelled || (surfaceResult == nil && (value != 0 || tool == .cut)) {
+            let message = issue
+            restoreSurface(previous)
+            if !cancelled { issue = message }
+            return
+        }
+        let current = surfaceValues
+        guard current != previous else { return }
+        if !current.applied && !previous.applied {
+            // Options chosen before the first stroke have not changed the mesh.
+            savedSurface = current
+            return
+        }
+        if let result = surfaceResult {
+            next.mesh = result.mesh
+            if let wallMaterial, next.mesh.submeshes.contains(where: { $0.materialIndex == next.materials.count }) {
+                while next.mesh.materialNames.count < next.materials.count {
+                    next.mesh.materialNames.append(next.materials[next.mesh.materialNames.count].name)
+                }
+                next.mesh.materialNames.append(wallMaterial.name)
+                next.materials.append(wallMaterial)
+            }
+        }
+        guard next.mesh.validScene(), next.mesh.validQuads() else {
+            restoreSurface(previous)
+            issue = "Invalid mesh."
+            return
+        }
+        let step = SurfaceStep(session:surfaceSession,before:previous,after:current)
+        doc.undo.pushScene(SceneState(doc),surface:step)
+        doc.installScene(next)
+        doc.refreshUndoState()
+        savedSurface = current
+    }
+
+    func surfaceHistory(redo: Bool) {
+        guard let tool = surfaceTool, !tool.immediate, redo ? doc.canRedo : doc.canUndo else { return }
+        let step = doc.undo.surfaceStep(redo:redo)
+        if redo { doc.performRedo() } else { doc.performUndo() }
+        if let step, step.session == surfaceSession {
+            restoreSurface(redo ? step.after : step.before)
+        } else {
+            // Crossing the start of the tool invalidates its source selection.
+            endSurface(false)
+            rebuildScene()
+        }
+    }
+
     func beginSurface(_ tool: SurfaceTool) {
         guard action == nil, !selection.isEmpty, mode == .edge || mode == .face || (mode == .vertex && (tool == .merge || tool == .slide)) else { return }
         start(.move)
@@ -212,10 +303,13 @@ final class ModelEdit: ObservableObject {
         surfaceAxis = -1
         individual = false
         issue = nil
+        surfaceSession = UUID()
+        surfaceBase = SceneState(doc)
+        savedSurface = surfaceValues
         let current = doc.activeMaterialObject
         if tool == .slide { return }
         if tool == .cut || tool == .merge || tool == .dissolve { refreshSurface(); return }
-        wallMaterial = PaintMaterial(name: "Sides", width: current.width, height: current.height)
+        wallMaterial = PaintMaterial(name: "Sides \(doc.materials.count+1)", width: current.width, height: current.height)
         if tool == .bridge { refreshSurface() }
     }
 
@@ -232,29 +326,30 @@ final class ModelEdit: ObservableObject {
     private func previewSurface(_ tool: SurfaceTool) {
         clearSurface()
         guard value != 0 || tool == .cut || tool.immediate else { return }
+        guard let base = surfaceBase else { return }
         do {
             let r: MeshResult
             switch tool {
             case .slide:
                 guard let id = selection.first else { return }
-                r = try topology.slide(doc.mesh, mode: mode, id: id, direction: slideDirection, amount: value)
+                r = try topology.slide(base.mesh, mode: mode, id: id, direction: slideDirection, amount: value)
             case .merge:
                 r = try mergeSelection()
             case .bridge:
-                r = try topology.bridge(doc.mesh, selected: selection, slot: doc.materials.count)
+                r = try topology.bridge(base.mesh, selected: selection, slot: base.materials.count)
             case .dissolve:
-                r = try topology.dissolve(doc.mesh, selected: selection, slot: doc.materials.count)
+                r = try topology.dissolve(base.mesh, selected: selection, slot: base.materials.count)
             case .bevel:
-                r = try topology.bevel(doc.mesh, selected: selection, width: value, segments: segments,
-                                       profile: profile, slot: doc.materials.count)
+                r = try topology.bevel(base.mesh, selected: selection, width: value, segments: segments,
+                                       profile: profile, slot: base.materials.count)
             case .cut:
                 guard let seed = selection.first else { return }
-                r = try topology.cut(doc.mesh, seed: seed, count: cutCount, slide: value, slot: doc.materials.count)
+                r = try topology.cut(base.mesh, seed: seed, count: cutCount, slide: value, slot: base.materials.count)
             case .inset:
-                r = try topology.inset(doc.mesh, selected: selection, width: value, individual: individual, slot: doc.materials.count)
+                r = try topology.inset(base.mesh, selected: selection, width: value, individual: individual, slot: base.materials.count)
             case .extrude:
-                r = try topology.extrude(doc.mesh, mode: mode, selected: selection, distance: value,
-                                         axis: surfaceAxis < 0 ? nil : surfaceAxis, individual: individual, slot: doc.materials.count)
+                r = try topology.extrude(base.mesh, mode: mode, selected: selection, distance: value,
+                                         axis: surfaceAxis < 0 ? nil : surfaceAxis, individual: individual, slot: base.materials.count)
             }
             let mesh = r.mesh
             let device = GPU.shared.device
@@ -276,7 +371,15 @@ final class ModelEdit: ObservableObject {
     func refreshSurface() { update(value, snap: false) }
 
     private func endSurface(_ apply: Bool) {
-        if apply, let result = surfaceResult {
+        if surfaceTool?.immediate == false {
+            if apply { checkpointSurface(cancelled:false) }
+            if !apply, let savedSurface { restoreSurface(savedSurface) }
+            if let result = surfaceResult, let surfaceTopology {
+                topology = surfaceTopology
+                selection = result.selection
+                mode = result.mode
+            }
+        } else if apply, let result = surfaceResult {
             doc.changeScene { state in
                 state.mesh = result.mesh
                 if state.mesh.submeshes.contains(where: { $0.materialIndex == state.materials.count }) {
@@ -291,6 +394,8 @@ final class ModelEdit: ObservableObject {
         }
         clearSurface()
         wallMaterial = nil
+        surfaceBase = nil
+        savedSurface = nil
         surfaceTool = nil
         action = nil
         targets.removeAll()
@@ -558,7 +663,8 @@ final class ModelEdit: ObservableObject {
     }
 
     func endAdjustment(cancelled: Bool = false) {
-        guard surfaceTool == nil, let op = action else { return }
+        if surfaceTool != nil { checkpointSurface(cancelled:cancelled); return }
+        guard let op = action else { return }
         let snap = step, constraint = axes
         finish(!cancelled)
         start(op)

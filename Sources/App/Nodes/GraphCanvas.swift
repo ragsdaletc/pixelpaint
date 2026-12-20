@@ -83,6 +83,7 @@ struct GraphCanvas: View {
             twoFingerTap: { model.undo() },
             input: model.ringInput,
             wheelOpen: { model.wheel != nil },
+            dismissWheel: { model.dismissWheel() },
             squeeze: { p in model.openWheel(screen:p,graph:model.transform.toGraph(p)) },
             longPress: { p in
                 if let gp = model.longPress(at: p) { onAddNode(gp) }
@@ -401,6 +402,7 @@ struct GraphGestureView: UIViewRepresentable {
         var twoFingerTap: () -> Void
         let input: RingInput
         let wheelOpen: () -> Bool
+        let dismissWheel: () -> Void
         let squeeze: (CGPoint) -> Void
         var longPress: (CGPoint) -> Void
         /// Where a one-touch drag began, and whether it is the Pencil.
@@ -540,7 +542,7 @@ struct GraphGestureView: UIViewRepresentable {
             guard let v = interaction.view, handlers.mayZoom() else { return }
             let fallback = CGPoint(x:v.bounds.midX,y:v.bounds.midY)
             handlers.input.squeeze(squeeze,location:squeeze.hoverPose?.location,fallback:fallback,
-                                   isOpen:handlers.wheelOpen(),open:handlers.squeeze)
+                                   isOpen:handlers.wheelOpen(),dismiss:handlers.dismissWheel,open:handlers.squeeze)
         }
 
         /// A second finger turns a one-finger canvas drag into pan/pinch.

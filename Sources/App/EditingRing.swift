@@ -164,14 +164,14 @@ enum RingSet: String, CaseIterable {
 
     var defaults: [RingAction] {
         switch self {
-        case .object: return [.gizmo,.add,.duplicate,.join,.origin,.isolate,.group,.all]
-        case .vertex: return [.gizmo,.merge,.slide,.grow,.shrink,.linked,.box,.all]
+        case .object: return [.gizmo,.add,.duplicate,.join,.origin,.isolate,.group,.selection]
+        case .vertex: return [.gizmo,.merge,.slide,.grow,.shrink,.linked,.box,.selection]
         case .edge: return [.gizmo,.extrude,.bevel,.loop,.cut,.slide,.sharp,.ring]
-        case .face: return [.gizmo,.extrude,.inset,.knife,.subdivide,.separate,.linked,.all]
-        case .island: return [.move,.rotate,.scale,.pack,.unwrap,.pin,.unpin,.all]
+        case .face: return [.gizmo,.extrude,.inset,.knife,.subdivide,.separate,.linked,.selection]
+        case .island: return [.move,.rotate,.scale,.pack,.unwrap,.pin,.unpin,.selection]
         case .uvVertex: return [.move,.rotate,.scale,.alignU,.alignV,.straighten,.pin,.unpin]
-        case .uvEdge: return [.move,.rotate,.scale,.mark,.unmark,.stitch,.split,.all]
-        case .uvFace: return [.move,.rotate,.scale,.project,.unwrap,.split,.pin,.all]
+        case .uvEdge: return [.move,.rotate,.scale,.mark,.unmark,.stitch,.split,.selection]
+        case .uvFace: return [.move,.rotate,.scale,.project,.unwrap,.split,.pin,.selection]
         }
     }
 

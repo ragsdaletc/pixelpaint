@@ -29,18 +29,26 @@ final class RingInput {
         }
     }
 
+    // Decide once at squeeze-down. Dismissing removes the overlay and resets
+    // tracking before squeeze-up, so an unpaired release must never reopen it.
+    func beginSqueeze(at point: CGPoint, isOpen: Bool, open: (CGPoint) -> Void, dismiss: () -> Void) {
+        reset()
+        if isOpen { dismiss(); return }
+        begin(point,pencil:true)
+        open(point)
+    }
+
+    func endSqueeze(at point: CGPoint?) {
+        if squeezing { send(.finish(point)) }
+    }
+
     @available(iOS 17.5, *)
     func squeeze(_ event: UIPencilInteraction.Squeeze, location: CGPoint?, fallback: CGPoint,
-                 isOpen: Bool, open:(CGPoint)->Void) {
+                 isOpen: Bool, dismiss: () -> Void, open:(CGPoint)->Void) {
         guard UIPencilInteraction.preferredSqueezeAction != .ignore else { return }
         switch event.phase {
-        case .began:
-            let p = location ?? fallback
-            begin(p,pencil:true)
-            if !isOpen { open(p) }
-        case .ended:
-            if squeezing { send(.finish(location)) }
-            else if !isOpen { open(location ?? fallback) }
+        case .began: beginSqueeze(at:location ?? fallback,isOpen:isOpen,open:open,dismiss:dismiss)
+        case .ended: endSqueeze(at:location)
         case .cancelled: send(.cancel)
         default: break
         }

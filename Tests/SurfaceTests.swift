@@ -165,3 +165,112 @@ extension SurfaceTests {
         XCTAssertThrowsError(try t.bridge(m,selected:[a],slot:1))
     }
 }
+
+extension SurfaceTests {
+    func testInsetDragThenPrecisionWithLiveUndoAndRedo() {
+        let doc = PaintDocument()
+        let edit = ModelEdit(doc)
+        edit.mode = .face
+        edit.select(0)
+        edit.beginSurface(.inset)
+        edit.update(0.05)
+        edit.update(0.1)
+        XCTAssertFalse(doc.canUndo)
+        edit.endAdjustment()
+        XCTAssertTrue(doc.canUndo)
+        XCTAssertEqual(doc.mesh.vertices[0].position.x,-0.4,accuracy:0.0001)
+        let sides = doc.materials.last
+        edit.step = 0.25
+        edit.update(0.2,snap:false)
+        edit.endAdjustment()
+        XCTAssertEqual(doc.mesh.vertices[0].position.x,-0.3,accuracy:0.0001)
+        XCTAssertEqual(doc.mesh.quads.count,10)
+        XCTAssertTrue(sides === doc.materials.last)
+        edit.surfaceHistory(redo:false)
+        XCTAssertEqual(edit.surfaceTool,.inset)
+        XCTAssertEqual(edit.value,0.1)
+        XCTAssertEqual(edit.step,0.25)
+        XCTAssertEqual(doc.mesh.vertices[0].position.x,-0.4,accuracy:0.0001)
+        edit.surfaceHistory(redo:false)
+        XCTAssertFalse(doc.canUndo)
+        XCTAssertEqual(doc.mesh.quads.count,6)
+        XCTAssertNil(edit.preview)
+        edit.surfaceHistory(redo:true)
+        edit.surfaceHistory(redo:true)
+        XCTAssertEqual(edit.value,0.2)
+        XCTAssertFalse(doc.canRedo)
+        edit.finish(true)
+        doc.performUndo()
+        XCTAssertEqual(doc.mesh.vertices[0].position.x,-0.4,accuracy:0.0001)
+        doc.performUndo()
+        XCTAssertFalse(doc.canUndo)
+    }
+
+    func testNoUndoForCancelledRepeatedOrInvalidSurfaceValues() {
+        let doc = PaintDocument()
+        let edit = ModelEdit(doc)
+        edit.mode = .face
+        edit.select(0)
+        edit.beginSurface(.inset)
+        edit.update(0.1)
+        edit.endAdjustment()
+        edit.update(0.2)
+        edit.endAdjustment(cancelled:true)
+        XCTAssertEqual(edit.value,0.1)
+        edit.update(0.1)
+        edit.endAdjustment()
+        edit.update(0.6)
+        edit.endAdjustment()
+        XCTAssertEqual(edit.value,0.1)
+        XCTAssertNotNil(edit.issue)
+        edit.surfaceHistory(redo:false)
+        XCTAssertFalse(doc.canUndo)
+        edit.update(0.2)
+        edit.endAdjustment()
+        XCTAssertFalse(doc.canRedo)
+        edit.update(0)
+        edit.endAdjustment()
+        XCTAssertEqual(doc.mesh.quads.count,6)
+        edit.surfaceHistory(redo:false)
+        XCTAssertEqual(edit.value,0.2)
+    }
+
+    func testCutCountUndoKeepsSourceAndTool() {
+        let doc = PaintDocument()
+        let edit = ModelEdit(doc)
+        edit.mode = .edge
+        edit.select(0)
+        edit.beginSurface(.cut)
+        edit.endAdjustment()
+        edit.cutCount = 2
+        edit.refreshSurface()
+        edit.endAdjustment()
+        XCTAssertEqual(doc.mesh.quads.count,14)
+        edit.surfaceHistory(redo:false)
+        XCTAssertEqual(edit.cutCount,1)
+        XCTAssertEqual(doc.mesh.quads.count,10)
+        edit.surfaceHistory(redo:false)
+        edit.finish(true)
+        XCTAssertEqual(doc.mesh.quads.count,6)
+        XCTAssertFalse(doc.canUndo)
+    }
+
+    func testTransformSettingsDoNotConsumeHistoryOrClearRedo() {
+        let doc = PaintDocument()
+        let edit = ModelEdit(doc)
+        edit.select(0)
+        edit.start(.move)
+        edit.update(0.2)
+        edit.endAdjustment()
+        edit.step = 0.5
+        edit.toggleAxis(1)
+        edit.switchSpace()
+        doc.performUndo()
+        XCTAssertFalse(doc.canUndo)
+        edit.step = 0.1
+        edit.toggleAxis(2)
+        edit.switchSpace()
+        XCTAssertTrue(doc.canRedo)
+        XCTAssertFalse(doc.canUndo)
+    }
+}

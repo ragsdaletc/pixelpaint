@@ -65,3 +65,44 @@ extension CompactRingTests {
         token.cancel()
     }
 }
+
+extension CompactRingTests {
+    func testSecondSqueezeOnlyDismisses() {
+        let input = RingInput()
+        var open = false, opens = 0, closes = 0, releases = 0
+        let token = input.events.sink { event in
+            if case .finish = event { releases += 1 }
+        }
+        func begin() {
+            input.beginSqueeze(at:.zero,isOpen:open,open:{ _ in
+                opens += 1
+                open = true
+            },dismiss:{
+                closes += 1
+                open = false
+                input.reset()
+            })
+        }
+        begin()
+        input.endSqueeze(at:.zero)
+        XCTAssertTrue(open)
+        begin()
+        input.endSqueeze(at:CGPoint(x:102,y:0))
+        XCTAssertFalse(open)
+        XCTAssertEqual(opens,1)
+        XCTAssertEqual(closes,1)
+        XCTAssertEqual(releases,1)
+        token.cancel()
+    }
+
+    func testSelectionShortcutReplacesOnlyDefaultSelectAll() {
+        for page in RingSet.allCases {
+            XCTAssertFalse(page.defaults.contains(.all))
+            XCTAssertTrue(page.children(.selection).contains(.all))
+            if page == .edge || page == .uvVertex { continue }
+            XCTAssertEqual(page.defaults.last,.selection)
+            let custom = page.replacing(page.defaults,at:7,with:.all)
+            XCTAssertEqual(page.decode(custom).last,.all)
+        }
+    }
+}
