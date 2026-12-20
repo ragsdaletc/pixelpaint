@@ -12,20 +12,37 @@ enum SolidOperation: Int32, Codable, CaseIterable {
     }
 }
 
+// Subdivision emits per-face corners. Reconnect only identical attributes
+// within the same material before classifying open borders for reduction.
+private struct ReductionCorner: Hashable {
+    let p, n: SIMD3<Float>
+    let uv: SIMD2<Float>
+}
+
 extension MeshData {
     // Preserve material boundaries even when the importer shared vertices across slots.
-    private func withGeometry<T>(_ body: (PPGeometry) throws -> T) throws -> T {
+    private func withGeometry<T>(weld: Bool = false, _ body: (PPGeometry) throws -> T) throws -> T {
         try checkGrowth(1)
         var floats = [Float](), ids = [UInt32]()
         for sub in submeshes {
             var map = [UInt32:UInt32]()
+            var shared = [ReductionCorner:UInt32]()
             for i in sub.indexStart..<(sub.indexStart+sub.indexCount) {
                 let key = indices[i]
                 if let id = map[key] { ids.append(id); continue }
+                let v = vertices[Int(key)], p = v.position, n = v.normal
                 let id = UInt32(floats.count/9)
+                if weld {
+                    let corner = ReductionCorner(p:p,n:n,uv:v.uv)
+                    if let match = shared[corner] {
+                        map[key] = match
+                        ids.append(match)
+                        continue
+                    }
+                    shared[corner] = id
+                }
                 map[key] = id
                 ids.append(id)
-                let v = vertices[Int(key)], p = v.position, n = v.normal
                 floats += [p.x,p.y,p.z,n.x,n.y,n.z,v.uv.x,v.uv.y,Float(sub.materialIndex)]
             }
         }
@@ -43,7 +60,7 @@ extension MeshData {
     func solidEdit(_ modifier: MeshModifier, operand: MeshData?) throws -> MeshData {
         var output = PPGeometry()
         defer { pp_release_geometry(output) }
-        let status = try withGeometry { input -> Int32 in
+        let status = try withGeometry(weld:modifier.kind == .decimate) { input -> Int32 in
             if modifier.kind == .remesh {
                 let resolution = modifier.resolution ?? 24, passes = modifier.smoothingPasses ?? 1
                 guard (8...64).contains(resolution), (0...4).contains(passes) else {
