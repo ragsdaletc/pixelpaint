@@ -372,7 +372,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        true
+        // Keep pinch and pan simultaneous, but a recognized hold owns the menu drag.
+        !(gestureRecognizer is UILongPressGestureRecognizer || other is UILongPressGestureRecognizer)
     }
 
     // MARK: Rendering
@@ -918,7 +919,10 @@ extension ViewportView: UIPencilInteractionDelegate {
             if let pose = squeeze.hoverPose { hover = view.overlayPoint(pose.location) }
         }
         let point = RadialLayout.squeezePoint(hover:hover,ownerFrame:owner,lastPencil:doc.lastPencilPoint)
-        doc.ringInput.squeeze(squeeze,location:hover == nil ? nil : point,fallback:point,
+        // Over the other pane, the overlay's own hover is newer than the
+        // last point recorded by the underlying (now covered) canvas.
+        let localPose = hover.flatMap { owner.contains($0) ? $0 : nil }
+        doc.ringInput.squeeze(squeeze,location:localPose,fallback:point,
                               isOpen:doc.radialAt != nil) { doc.openRadial(at:$0) }
     }
 }

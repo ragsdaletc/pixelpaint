@@ -171,7 +171,7 @@ struct RadialMenuOverlay: View {
                 let layout = RadialLayout(center: local, count: items.count,
                                           bounds: CGRect(origin: .zero, size: geo.size))
                 let buttons = items.map { action in
-                    RingButton(title:action.label,icon:action.icon,active:action.isOn(doc)) {
+                    RingButton(title:action.label,icon:action.icon,active:action.isOn(doc),dimmed:action.isDimmed(doc)) {
                         action.perform(doc)
                         if !action.opensPanel { doc.closeRadial() }
                     }

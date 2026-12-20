@@ -52,6 +52,7 @@ struct RingButton {
     let icon: String
     var active = false
     var enabled = true
+    var dimmed = false
     var submenu = false
     let run: () -> Void
 }
@@ -73,6 +74,13 @@ struct CompactRing: View {
         RadialLayout(center:layout.center,count:modes.count,bounds:.zero,radius:54,slot:44)
     }
     private var caption: String { highlight ?? center.title }
+
+    // Avoid carrying the previous ring's tool name into a new selection mode.
+    private func invoke(_ item: RingButton) {
+        highlight = nil
+        hover = nil
+        item.run()
+    }
 
     private func target(_ point: CGPoint) -> RingButton? {
         let p = RadialLayout.localCenter(windowPoint:point,overlayFrameInWindow:CGRect(origin:offset,size:.zero))
@@ -103,7 +111,7 @@ struct CompactRing: View {
 
     private func button(_ item: RingButton, at point: CGPoint) -> some View {
         let lit = highlight == item.title || item.active
-        return Button(action:item.run) {
+        return Button(action:{ invoke(item) }) {
             Image(systemName:item.icon)
                 .font(.system(size:20,weight:.medium))
                 .foregroundStyle(lit ? Color.black : Color.white)
@@ -116,7 +124,7 @@ struct CompactRing: View {
                     }
                 }.contentShape(Circle())
         }
-        .buttonStyle(.plain).disabled(!item.enabled).opacity(item.enabled ? 1 : 0.32)
+        .buttonStyle(.plain).disabled(!item.enabled).opacity(item.enabled && !item.dimmed ? 1 : 0.32)
         .accessibilityLabel(item.title).accessibilityAddTraits(item.active ? .isSelected : [])
         .position(point)
     }
@@ -132,7 +140,7 @@ struct CompactRing: View {
             }
             ForEach(items.indices,id:\.self) { i in button(items[i],at:layout.slotCenters[i]) }
             ForEach(modes.indices,id:\.self) { i in button(modes[i],at:inner.slotCenters[i]) }
-            Button(action:center.run) {
+            Button(action:{ invoke(center) }) {
                 VStack(spacing:3) {
                     if highlight == nil {
                         if let color = centerColor {

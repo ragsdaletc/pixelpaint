@@ -217,7 +217,8 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        true
+        // Keep pinch and pan simultaneous, but a recognized hold owns the menu drag.
+        !(gestureRecognizer is UILongPressGestureRecognizer || other is UILongPressGestureRecognizer)
     }
 
     // MARK: Rendering

@@ -1,3 +1,5 @@
+import UIKit
+import Combine
 import XCTest
 @testable import PixelPaint
 
@@ -39,5 +41,27 @@ final class CompactRingTests: XCTestCase {
         XCTAssertEqual(Array(result.prefix(2)),[.math,.adjust])
         XCTAssertEqual(result.count,5)
         XCTAssertEqual(Set(result),Set(WheelSlice.allCases))
+    }
+}
+
+extension CompactRingTests {
+    func testHoldForwardsOneReleaseAndResetsOnCancel() {
+        let input = RingInput()
+        var releases = 0, cancels = 0, opens = 0
+        let token = input.events.sink { event in
+            switch event {
+            case .finish: releases += 1
+            case .cancel: cancels += 1
+            case .move: break
+            }
+        }
+        for phase in [UIGestureRecognizer.State.began,.changed,.ended,.ended,.began,.cancelled,.ended] {
+            input.hold(phase,point:.zero) { opens += 1 }
+        }
+        XCTAssertEqual(opens,2)
+        XCTAssertEqual(releases,1)
+        XCTAssertEqual(cancels,1)
+        XCTAssertNil(input.start)
+        token.cancel()
     }
 }
