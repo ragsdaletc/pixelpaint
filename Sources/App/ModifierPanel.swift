@@ -73,7 +73,7 @@ struct ModifierPanel: View {
                     } label: { Image(systemName:"ellipsis").frame(width:40,height:44) }
                 }
                 if expanded == item.id {
-                    ModifierSettings(item: item, sources:doc.mesh.objects.filter { !$0.group && $0.id != doc.mesh.objects[index].id }) { changed in
+                    ModifierSettings(item: item, editPath:{ edit.beginArrayPath(index,item) }, sources:doc.mesh.objects.filter { !$0.group && $0.id != doc.mesh.objects[index].id }) { changed in
                         edit.changeModifiers(index) { list in
                             if let k = list.firstIndex(where: { $0.id == changed.id }) { list[k] = changed }
                         }
@@ -86,8 +86,8 @@ struct ModifierPanel: View {
 
 private struct ModifierSettings: View {
     let item: MeshModifier
+    let editPath: () -> Void
     let sources: [SceneItem]
-    @State private var drawPath = false
     let commit: (MeshModifier) -> Void
 
     private var pattern: Binding<Int> {
@@ -163,11 +163,22 @@ private struct ModifierSettings: View {
                     Text("Path").tag(2)
                 }.pickerStyle(.segmented)
                 Stepper("Count  \(item.count)",value:field(\.count),in:2...128)
-                if item.usePath == true, let path = item.arrayPath {
-                    Button("Edit path") { drawPath = true }
-                        .sheet(isPresented:$drawPath) {
-                            ArrayPathEditor(path:path,sources:sources) { field(\.arrayPath).wrappedValue = $0 }
+                if item.usePath == true, item.arrayPath != nil {
+                    Button("Edit path in Model",action:editPath).frame(minHeight:44)
+                    if sources.contains(where:{ $0.curveRecipe != nil }) {
+                        Menu("Use curve") {
+                            ForEach(sources) { source in
+                                if let curve = source.curveRecipe {
+                                    Button(source.name) {
+                                        var changed = item
+                                        changed.arrayPath = curve.path
+                                        changed.arrayControls = curve.spatial
+                                        commit(changed)
+                                    }
+                                }
+                            }
                         }
+                    }
                     Toggle("Align axis to path",isOn:Binding(get:{ item.alignPath == true },set:{ field(\.alignPath).wrappedValue = $0 }))
                     ModifierNumber(title:"Path scale",value:field(\.distance),range:0.001...1000)
                 } else {

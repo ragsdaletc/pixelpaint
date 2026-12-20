@@ -106,11 +106,22 @@ struct TransformGizmo {
 
 final class GizmoOverlay: UIView {
     var curvePoints: [CGPoint?] = []
+    var latheAxis: (CGPoint,CGPoint)?
     var selectedPoint: Int?
     var closed = false
     var layoutData: TransformGizmo? { didSet { setNeedsDisplay() } }
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        if let (a,b) = latheAxis {
+            ctx.saveGState()
+            ctx.setStrokeColor(UIColor.systemOrange.cgColor)
+            ctx.setLineWidth(2)
+            ctx.setLineDash(phase:0,lengths:[6,5])
+            ctx.move(to:a)
+            ctx.addLine(to:b)
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
         if !curvePoints.isEmpty {
             let path = UIBezierPath()
             for (i,p) in curvePoints.enumerated() {

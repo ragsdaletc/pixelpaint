@@ -61,3 +61,29 @@ extension CurveSurface {
         return result
     }
 }
+
+extension CurvePath {
+    func spatialLocations(_ count: Int, controls: [SIMD3<Float>]?) throws -> [(SIMD3<Float>,SIMD3<Float>)] {
+        guard let controls else {
+            return try locations(count).map { (world($0.0),world($0.1)) }
+        }
+        let centers = try CurveSurface(path:self).rings(controls).map { $0.center }
+        var lengths: [Float] = [0]
+        for i in 1..<centers.count {
+            let length = simd_distance(centers[i],centers[i-1])
+            guard length > 1e-7 else { throw ModelingError.invalid("Separate adjacent path points.") }
+            lengths.append(lengths.last!+length)
+        }
+        var j = 1
+        var result = [(SIMD3<Float>,SIMD3<Float>)]()
+        for k in 0..<count {
+            let s = lengths.last!*Float(k)/Float(max(1,closed ? count : count-1))
+            while j<centers.count-1 && lengths[j]<s { j += 1 }
+            let v = centers[j]-centers[j-1]
+            let f = (s-lengths[j-1])/(lengths[j]-lengths[j-1])
+            let p = f >= 1 ? centers[j] : centers[j-1]+v*f
+            result.append((p,simd_normalize(v)))
+        }
+        return result
+    }
+}

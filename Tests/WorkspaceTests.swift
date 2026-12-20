@@ -90,3 +90,21 @@ extension WorkspaceTests {
         XCTAssertTrue(doc.mesh.validScene())
     }
 }
+
+extension WorkspaceTests {
+    func testSpatialArrayPath() throws {
+        let doc = PaintDocument()
+        let e = ModelEdit(doc)
+        var m = MeshModifier(kind:.array)
+        m.arrayPath = CurvePath(points:[[0,0],[1,0]],smooth:false)
+        m.usePath = true
+        e.changeModifiers(0) { $0.append(m) }
+        e.beginArrayPath(0,m)
+        e.drawing?.place([0,0,3],at:1)
+        e.endCurve(save:true)
+        XCTAssertEqual(doc.mesh.objects.count,1)
+        XCTAssertEqual(doc.paintMesh.bounds().max.z,3.5,accuracy:0.001)
+        doc.performUndo()
+        XCTAssertNil(doc.mesh.objects[0].modifiers?[0].arrayControls)
+    }
+}

@@ -6,6 +6,7 @@ struct CurveDraft {
     var recipe: CurveSurface
     let index: Int?
     let transform: ObjectTransform
+    var arraySlot: Int?
     var points: [V] {
         let local = recipe.spatial ?? recipe.path.points.map { recipe.path.world($0) }
         return local.map { world($0) }
@@ -23,13 +24,14 @@ struct CurveDraft {
 
     mutating func place(_ world: V, at i: Int? = nil) {
         var p = projected(world)
+        let localPoint = local(world)
         if recipe.lathe { p.x = abs(p.x) }
         if let i, recipe.path.points.indices.contains(i) {
             recipe.path.points[i] = p
-            recipe.spatial?[i] = local(world)
+            recipe.spatial?[i] = localPoint
         } else if recipe.path.points.count < 128 {
             recipe.path.points.append(p)
-            recipe.spatial?.append(local(world))
+            recipe.spatial?.append(localPoint)
         }
     }
 
@@ -97,6 +99,31 @@ extension ModelEdit {
         drawing = CurveDraft(recipe:recipe,index:index,transform:item?.transform ?? ObjectTransform(matrix_identity_float3x3,.zero))
     }
 
+    func beginArrayPath(_ index: Int, _ modifier: MeshModifier) {
+        let obj = doc.mesh.objects[index]
+        guard let path = modifier.arrayPath, let k = obj.modifiers?.firstIndex(where:{ $0.id == modifier.id }),
+              !busy, let first = obj.vertices.first else { return }
+        var lo = doc.mesh.vertices[first].position, hi = lo
+        for v in doc.mesh.vertices[obj.vertices] {
+            lo = simd_min(lo,v.position)
+            hi = simd_max(hi,v.position)
+        }
+        let center = obj.origin ?? (lo+hi)/2
+        let controls = modifier.arrayControls ?? path.points.map { path.world($0) }
+        guard let start = controls.first else { return }
+        let linear = simd_float3x3(obj.rotation)*max(modifier.distance,0.001)
+        let transform = ObjectTransform(linear,center-linear*start)
+        let recipe = CurveSurface(path:path,spatial:controls)
+        releaseIdle()
+        expandedObjects = false
+        selection = []
+        armed = false
+        control = nil
+        curveUndo = []
+        curveRedo = []
+        drawing = CurveDraft(recipe:recipe,index:index,transform:transform,arraySlot:k)
+    }
+
     private func slot(_ draft: CurveDraft) -> Int {
         if let index = draft.index, let sub = doc.mesh.submeshes.first(where:{ doc.mesh.objects[index].indices.contains($0.indexStart) }) {
             return sub.materialIndex
@@ -109,6 +136,14 @@ extension ModelEdit {
         curveIssue = nil
         guard let d = drawing else { return }
         do {
+            if let k = d.arraySlot, let i = d.index {
+                var scene = doc.mesh
+                _ = try d.recipe.path.spatialLocations(2,controls:d.recipe.spatial)
+                scene.objects[i].modifiers?[k].arrayPath = d.recipe.path
+                scene.objects[i].modifiers?[k].arrayControls = d.recipe.spatial
+                curvePreview = try GeneratedMesh(scene.evaluated())
+                return
+            }
             let scene = try d.scene(doc.mesh,material:slot(d))
             curvePreview = try GeneratedMesh(scene)
         } catch ModelingError.invalid(let reason) { curveIssue = reason }
@@ -140,6 +175,12 @@ extension ModelEdit {
         guard let d = drawing else { return }
         if save {
             guard let preview = curvePreview else { return }
+            if let k = d.arraySlot, let i = d.index {
+                changeModifiers(i) { list in
+                    list[k].arrayPath = d.recipe.path
+                    list[k].arrayControls = d.recipe.spatial
+                }
+            } else {
             sceneChange { state in
                 var mesh = preview.mesh
                 if d.index == nil {
@@ -150,6 +191,7 @@ extension ModelEdit {
                 state.mesh = mesh
             }
             selection = [d.index ?? doc.mesh.objects.count-1]
+            }
         } else if let i = d.index { selection = [i] }
         drawing = nil
         control = nil

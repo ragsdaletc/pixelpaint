@@ -59,10 +59,9 @@ private struct CurvePad: View {
     }
 }
 
-struct ArrayPathEditor: View {
+struct ProfileEditor: View {
     @State var path: CurvePath
     let sources: [SceneItem]
-    var isProfile = false
     var save: (CurvePath) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var snap = false
@@ -71,17 +70,10 @@ struct ArrayPathEditor: View {
     var body: some View {
         NavigationStack {
             VStack {
-                if !isProfile {
-                Picker("Plane",selection:$path.plane) {
-                    Text("XY").tag(0)
-                    Text("XZ").tag(1)
-                    Text("YZ").tag(2)
-                }.pickerStyle(.segmented)
-                }
                 CurvePad(path:$path,selected:$selected,snap:snap,axis:false) {
                     undo.append(path)
                 } end: {}
-                Text(isProfile ? "Draw a closed section around the center. Custom profiles have open ends." : "The first point anchors the array at the object origin.").font(.caption)
+                Text("Draw a closed section around the center. Custom profiles have open ends.").font(.caption)
                 HStack {
                     Button("Undo") { if let last = undo.popLast() { path = last; selected = nil } }.disabled(undo.isEmpty)
                     Button("Delete") {
@@ -96,17 +88,17 @@ struct ArrayPathEditor: View {
                     Menu("Load curve") {
                         ForEach(sources) { item in
                             if let source = item.curveSource {
-                                Button(item.name) { undo.append(path); path = source; if isProfile { path.closed = true }; selected = nil }
+                                Button(item.name) { undo.append(path); path = source; path.closed = true; selected = nil }
                             }
                         }
                     }.disabled(!sources.contains { $0.curveSource != nil })
                 }.frame(minHeight:44)
                 HStack {
                     Toggle("Smooth",isOn:$path.smooth)
-                    if !isProfile { Toggle("Closed",isOn:$path.closed) }
+
                     Toggle("Snap",isOn:$snap)
                 }
-            }.padding().navigationTitle(isProfile ? "Bevel profile" : "Array path").navigationBarTitleDisplayMode(.inline)
+            }.padding().navigationTitle("Bevel profile").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement:.confirmationAction) {
@@ -132,7 +124,17 @@ struct CurveTools: View {
     var body: some View {
         ScrollView {
             VStack(spacing:12) {
-                if recipe.lathe {
+                if draft.arraySlot != nil {
+                    Text("Array path").font(.headline)
+                    Button("Redraw") {
+                        edit.recordCurve()
+                        var next = draft
+                        next.recipe.path.points = []
+                        next.recipe.spatial = []
+                        edit.control = nil
+                        edit.drawing = next
+                    }
+                } else if recipe.lathe {
                     Picker("Plane",selection:field(\.path.plane)) {
                         Text("XZ").tag(0)
                         Text("XY").tag(1)
@@ -150,7 +152,7 @@ struct CurveTools: View {
                     Button(recipe.profile == nil ? "Draw profile" : "Edit profile") { profile = true }
                         .frame(minHeight:40)
                         .sheet(isPresented:$profile) {
-                            ArrayPathEditor(path:recipe.profile ?? CurvePath(smooth:false,closed:true),sources:edit.doc.mesh.objects,isProfile:true) { path in
+                            ProfileEditor(path:recipe.profile ?? CurvePath(smooth:false,closed:true),sources:edit.doc.mesh.objects) { path in
                                 field(\.profile).wrappedValue = path
                             }
                         }
@@ -160,9 +162,9 @@ struct CurveTools: View {
                 }
                 Toggle("Smooth",isOn:field(\.path.smooth))
                 if recipe.path.smooth { Stepper("Steps  \(recipe.path.steps)",value:field(\.path.steps),in:1...16) }
-                if recipe.profile == nil { Stepper("Sides  \(recipe.sides)",value:field(\.sides),in:3...96) }
+                if draft.arraySlot == nil && recipe.profile == nil { Stepper("Sides  \(recipe.sides)",value:field(\.sides),in:3...96) }
                 Toggle("Closed",isOn:field(\.path.closed))
-                if !recipe.path.closed && recipe.profile == nil && (!recipe.lathe || recipe.degrees == 360) {
+                if draft.arraySlot == nil && !recipe.path.closed && recipe.profile == nil && (!recipe.lathe || recipe.degrees == 360) {
                     Toggle("Caps",isOn:field(\.caps))
                 }
                 Divider()

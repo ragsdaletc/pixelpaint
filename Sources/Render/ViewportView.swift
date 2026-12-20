@@ -923,8 +923,15 @@ extension ViewportView {
 
     private func refreshGizmo(_ e: ModelEdit) {
         gizmo?.curvePoints = []
+        gizmo?.latheAxis = nil
         if let draft = e.drawing {
             let vp = viewProjection()
+            if draft.recipe.lathe {
+                let axis = draft.recipe.path.world([0,distance*0.7])
+                if let a = screenPoint(draft.world(-axis),vp), let b = screenPoint(draft.world(axis),vp) {
+                    gizmo?.latheAxis = (a,b)
+                }
+            }
             gizmo?.curvePoints = draft.points.map { screenPoint($0,vp) }
             gizmo?.selectedPoint = e.control
             gizmo?.closed = draft.recipe.path.closed

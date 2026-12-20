@@ -28,6 +28,7 @@ struct MeshModifier: Codable, Identifiable, Equatable {
     var angle: Float = 360
     var radial = false
     var arrayPath: CurvePath?
+    var arrayControls: [SIMD3<Float>]?
     var alignPath: Bool?
     var usePath: Bool?
     var weld = true
@@ -68,12 +69,12 @@ struct MeshModifier: Codable, Identifiable, Equatable {
             var result = input
             if usePath == true, let path = arrayPath {
                 let center = input.modifierOrigin
-                let frames = try path.locations(count)
+                let frames = try path.spatialLocations(count,controls:arrayControls)
                 let first = frames[0].0
                 for (n,frame) in frames.enumerated() {
                     if n > 0 { result.appendItem(item,from:input) }
-                    let offset = item.rotation.act(path.world(frame.0-first))*distance
-                    let tangent = item.rotation.act(path.world(frame.1))
+                    let offset = item.rotation.act(frame.0-first)*distance
+                    let tangent = item.rotation.act(frame.1)
                     let spin = simd_quatf(from:direction,to:tangent)
                     let start = n*input.vertices.count
                     for (i,v) in input.vertices.enumerated() {
