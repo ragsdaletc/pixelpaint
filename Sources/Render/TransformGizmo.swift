@@ -49,20 +49,25 @@ struct TransformGizmo {
             let u = rim ? V(1,0) : projected[(i+1)%3]
             let v = rim ? V(0,-1) : projected[(i+2)%3]
             let radius: Float = rim ? 132 : 81
+            // Edge-on rings collapse onto the axes and intercept arrow drags.
+            let facing = abs(u.x*v.y - u.y*v.x)
+            if rim || facing > 0.26 {
             var points: [V] = []
             for k in 0...96 {
                 let a = Float(k) * .pi / 48
                 points.append(center + (u * cos(a) + v * sin(a)) * radius)
             }
             handles.append(Handle(kind: rim ? .rim : .arc, axis: i, path: points))
+            }
             guard !rim else { continue }
-            if abs(u.x*v.y - u.y*v.x) > 0.2 {
+            if facing > 0.35 {
                 let p = center + (u+v)*29
                 handles.append(Handle(kind: .plane, axis: i, path: [p]))
             }
             let length = simd_length(projected[i])
-            guard length > 0.12 else { continue }
-            let dir = projected[i]/length
+            // Keep the depth handle in the free quadrant opposite the plane pad.
+            // The near-zero projection otherwise reverses direction across the pole.
+            let dir = length < 0.28 ? -simd_normalize(u+v) : projected[i]/length
             handles.append(Handle(kind: .arrow, axis: i, path: [center+dir*15,center+dir*108]))
             handles.append(Handle(kind: .box, axis: i, path: [center+dir*54]))
         }
@@ -87,9 +92,10 @@ struct TransformGizmo {
                 let dir = (b-a)/length
                 let along = min(length,max(0,simd_dot(p-a,dir)))
                 let d = simd_distance(p,a+dir*along)
-                guard d < best else { continue }
-                best = d
-                let factor = h.kind == .arrow ? units : 3.75 / max(2,length)
+                let score = h.kind == .arrow && along > length-20 ? d-4 : d
+                guard d < 12, score < best else { continue }
+                best = score
+                let factor = h.kind == .arrow ? units : 3.75 / max(4,length)
                 result = Drag(handle: h, direction: dir, sensitivity: factor)
             }
         }

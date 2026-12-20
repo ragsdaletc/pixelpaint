@@ -75,6 +75,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private var pickOrtho = false
     private var knifeStart: CGPoint?
     private var region: RegionStroke?
+    private var brushBefore = Set<Int>()
+    private var brushed = Set<Int>()
     private let outline = CAShapeLayer()
     private var handleDrag: TransformGizmo.Drag?
     private var initialMovement = SIMD3<Float>.zero
@@ -949,15 +951,36 @@ extension ViewportView {
             let point = g.location(in: self)
             if g.state == .began {
                 let d = g.translation(in: self)
+                if e.regionTool == .brush {
+                    brushBefore = e.selection
+                    brushed.removeAll()
+                }
                 region = RegionStroke(tool: e.regionTool, radius: e.brushRadius,
                                       points: [CGPoint(x: point.x-d.x, y: point.y-d.y)])
             }
-            region?.points.append(point)
-            outline.path = region?.path
-            if g.state == .ended, let path = outline.path { applyRegion(path, e) }
+            if e.regionTool == .brush, let last = region?.points.last {
+                outline.fillColor = UIColor.clear.cgColor
+                outline.path = RegionStroke(tool:.brush,radius:e.brushRadius,points:[point]).path
+                if g.state == .cancelled || g.state == .failed {
+                    e.selection = brushBefore
+                } else {
+                    // Test only this segment. Keep the visible outline at the Pencil tip.
+                    let segment = RegionStroke(tool:.brush,radius:e.brushRadius,points:last == point ? [point] : [last,point])
+                    region = segment
+                    applyRegion(segment.path,e,liveBrush:true)
+                }
+                setNeedsDisplay()
+            } else {
+                outline.fillColor = UIColor.systemOrange.withAlphaComponent(0.18).cgColor
+                region?.points.append(point)
+                outline.path = region?.path
+                if g.state == .ended, let path = outline.path { applyRegion(path, e) }
+            }
             if g.state == .ended || g.state == .cancelled || g.state == .failed {
                 outline.path = nil
                 region = nil
+                brushed.removeAll()
+                brushBefore.removeAll()
             }
             return
         }
@@ -1002,7 +1025,7 @@ extension ViewportView {
         e.update(initialDrag + change * e.range.upperBound)
     }
 
-    private func applyRegion(_ path: CGPath, _ e: ModelEdit, toggle: Bool = false) {
+    private func applyRegion(_ path: CGPath, _ e: ModelEdit, toggle: Bool = false, liveBrush: Bool = false) {
         let vp = viewProjection(), box = path.boundingBoxOfPath
         let axis = basis.forward
         let tolerance = distance * 3 / Float(max(1,bounds.height))
@@ -1019,6 +1042,8 @@ extension ViewportView {
         }
         let hits = e.regionHits(interior: { a,b,c in
             guard let u = screenPoint(a,vp), let v = screenPoint(b,vp), let w = screenPoint(c,vp) else { return false }
+            guard max(u.x,v.x,w.x) >= box.minX, min(u.x,v.x,w.x) <= box.maxX,
+                  max(u.y,v.y,w.y) >= box.minY, min(u.y,v.y,w.y) <= box.maxY else { return false }
             let triangle = UIBezierPath()
             triangle.move(to: u)
             triangle.addLine(to: v)
@@ -1036,11 +1061,17 @@ extension ViewportView {
         }, edgeHit: { a,b in
             guard let u = screenPoint(a,vp), let v = screenPoint(b,vp) else { return false }
             let x = v.x-u.x, y = v.y-u.y
+            guard max(u.x,v.x) >= box.minX, min(u.x,v.x) <= box.maxX,
+                  max(u.y,v.y) >= box.minY, min(u.y,v.y) <= box.maxY else { return false }
             let count = min(512, max(2,Int(min(512,hypot(x,y)/5))))
             for i in 1..<count where matches(a+(b-a)*(Float(i)/Float(count))) { return true }
             return false
         }, matches)
-        if toggle {
+        if liveBrush {
+            brushed.formUnion(hits)
+            let next = e.selectionOp.combine(brushBefore,brushed)
+            if next != e.selection { e.selection = next }
+        } else if toggle {
             if hits.isEmpty { selectElement(CGPoint(x: box.midX, y: box.midY),e) }
             else { e.selection.formSymmetricDifference(hits) }
         } else { e.selection = e.selectionOp.combine(e.selection,hits) }
