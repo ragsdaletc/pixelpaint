@@ -27,11 +27,11 @@ extension WorkspaceTests {
         for angle: Float in [-0.02,0,0.02] {
             let g = TransformGizmo(center:.zero,right:[cos(angle),0,sin(angle)],up:[0,1,0],units:1)
             XCTAssertEqual(g.handles.filter { $0.kind == .arc }.count,1)
-            for h in g.handles where h.kind == .arrow || h.kind == .box {
+            for h in g.handles where h.kind == .arrow || h.kind == .scaleDot {
                 let hit = try XCTUnwrap(g.hit(h.path.last!))
                 XCTAssertEqual(hit.axis,h.axis)
                 XCTAssertEqual(hit.handle.kind,h.kind)
-                if h.axis == 1 { XCTAssertLessThan(hit.direction.x,0) }
+                if h.axis == 1 { XCTAssertGreaterThan(hit.direction.x,0) }
             }
         }
     }

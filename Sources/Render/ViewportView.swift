@@ -953,7 +953,7 @@ extension ViewportView {
         let depth = e.orthographic ? distance : simd_dot(e.gizmoCenter - eye, basis.forward)
         let units = 2 * depth * tan(fovY * 0.5) / Float(max(1,bounds.height))
         gizmo?.layoutData = TransformGizmo(center: SIMD2(Float(p.x),Float(p.y)), right: basis.right,
-                                            up: basis.up, units: units, frame: e.frame)
+                                            up: basis.up, units: units, frame: e.frame, scaling: e.action == .scale)
     }
 
     @objc private func modelDrag(_ g: UIPanGestureRecognizer) {
