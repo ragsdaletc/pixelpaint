@@ -220,6 +220,8 @@ final class ModelEdit: ObservableObject {
     }
     private var surfaceSession = UUID()
     private var surfaceBase: SceneState?
+    private var baseVertices: MTLBuffer?
+    private var baseIndices: MTLBuffer?
     private var savedSurface: SurfaceValues?
     private var surfaceValues: SurfaceValues {
         SurfaceValues(amount:value,segments:segments,profile:profile,direction:slideDirection,
@@ -277,6 +279,7 @@ final class ModelEdit: ObservableObject {
         doc.installScene(next)
         doc.refreshUndoState()
         savedSurface = current
+        if !current.applied { clearSurface() }
     }
 
     func surfaceHistory(redo: Bool) {
@@ -305,6 +308,8 @@ final class ModelEdit: ObservableObject {
         issue = nil
         surfaceSession = UUID()
         surfaceBase = SceneState(doc)
+        baseVertices = doc.vertexBuffer
+        baseIndices = doc.indexBuffer
         savedSurface = surfaceValues
         let current = doc.activeMaterialObject
         if tool == .slide { return }
@@ -325,8 +330,17 @@ final class ModelEdit: ObservableObject {
 
     private func previewSurface(_ tool: SurfaceTool) {
         clearSurface()
-        guard value != 0 || tool == .cut || tool.immediate else { return }
         guard let base = surfaceBase else { return }
+        // During a zero or invalid drag the source topology is displayed. The
+        // document may already contain a checkpoint with different submeshes.
+        defer {
+            if surfaceResult == nil, savedSurface?.applied == true {
+                preview = base.mesh
+                buffer = baseVertices
+                surfaceIndices = baseIndices
+            }
+        }
+        guard value != 0 || tool == .cut || tool.immediate else { return }
         do {
             let r: MeshResult
             switch tool {
@@ -395,6 +409,8 @@ final class ModelEdit: ObservableObject {
         clearSurface()
         wallMaterial = nil
         surfaceBase = nil
+        baseVertices = nil
+        baseIndices = nil
         savedSurface = nil
         surfaceTool = nil
         action = nil

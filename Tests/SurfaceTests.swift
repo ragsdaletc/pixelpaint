@@ -274,3 +274,50 @@ extension SurfaceTests {
         XCTAssertFalse(doc.canUndo)
     }
 }
+
+extension SurfaceTests {
+    func testWireRangesDuringZeroDragAfterExtrude() {
+        let doc = PaintDocument()
+        let edit = ModelEdit(doc)
+        edit.mode = .face
+        edit.select(0)
+        edit.beginSurface(.extrude)
+        edit.update(0.2)
+        edit.endAdjustment()
+        edit.update(0)
+        XCTAssertEqual(edit.displayTopology.wireRanges.count,(edit.preview ?? doc.mesh).submeshes.count)
+        XCTAssertEqual(edit.preview?.quads.count,6)
+        edit.endAdjustment(cancelled:true)
+        XCTAssertEqual(edit.value,0.2)
+        XCTAssertEqual(edit.preview?.quads.count,10)
+        edit.update(0.4)
+        edit.endAdjustment()
+        XCTAssertEqual(doc.mesh.quads.count,10)
+        XCTAssertEqual(doc.materials.count,2)
+        edit.surfaceHistory(redo:false)
+        XCTAssertEqual(doc.mesh.vertices[0].position.z,0.7,accuracy:0.0001)
+    }
+
+    func testBevelAndSlideAdjustmentsUseOneStepPerRelease() {
+        for tool in [SurfaceTool.bevel,.slide] {
+            let doc = PaintDocument()
+            let edit = ModelEdit(doc)
+            edit.mode = .edge
+            edit.select(0)
+            edit.beginSurface(tool)
+            edit.update(0.05)
+            edit.update(0.1)
+            edit.endAdjustment()
+            XCTAssertTrue(doc.canUndo)
+            edit.update(0.15)
+            edit.endAdjustment()
+            edit.surfaceHistory(redo:false)
+            XCTAssertEqual(edit.value,0.1)
+            edit.surfaceHistory(redo:false)
+            XCTAssertFalse(doc.canUndo)
+            XCTAssertEqual(edit.value,0)
+            edit.surfaceHistory(redo:true)
+            XCTAssertEqual(edit.value,0.1)
+        }
+    }
+}
