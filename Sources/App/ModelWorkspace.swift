@@ -39,13 +39,7 @@ struct ModelWorkspace: View {
                 } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {
-                        Picker("Selection", selection: Binding(get: { edit.mode }, set: { mode in
-                            if mode == .vertex, let i = edit.selectedCurve { edit.beginCurve(index:i); return }
-                            edit.releaseIdle()
-                            edit.select(nil)
-                            edit.knife = false
-                            edit.mode = mode
-                        })) {
+                        Picker("Selection", selection: Binding(get: { edit.mode }, set: changeMode)) {
                             ForEach(MeshMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }.pickerStyle(.segmented).frame(width: 300)
                     }
@@ -108,12 +102,121 @@ struct ModelWorkspace: View {
                 }
             }.padding().disabled(edit.busy)
         }
+        .overlay {
+            EditingRing(doc:doc,page:ringPage,change:{ page in
+                if let mode = MeshMode(rawValue:page.title) { changeMode(mode) }
+            },enabled:ringEnabled,active:ringActive,perform:ringPerform)
+        }
         .onChange(of: edit.selection) { _, _ in edit.retarget() }
         .onChange(of: edit.armed && edit.action == nil && !edit.expandedObjects) { _, ready in
             if ready { edit.retarget() }
         }
         .preferredColorScheme(.dark)
 
+    }
+
+    private var ringPage: RingSet {
+        switch edit.mode {
+        case .object: return .object
+        case .vertex: return .vertex
+        case .edge: return .edge
+        case .face: return .face
+        }
+    }
+
+    private func changeMode(_ mode: MeshMode) {
+        if mode == .vertex, let i = edit.selectedCurve {
+            doc.closeRadial()
+            edit.beginCurve(index:i)
+            return
+        }
+        edit.releaseIdle()
+        edit.select(nil)
+        edit.knife = false
+        edit.mode = mode
+    }
+
+    private func ringEnabled(_ action: RingAction) -> Bool {
+        let count = edit.selection.count
+        switch action {
+        case .merge,.bridge,.join: return count > 1
+        case .fill: return count >= 3
+        case .origin:
+            guard count == 1, let i = edit.selection.first, doc.mesh.objects.indices.contains(i) else { return false }
+            return !doc.mesh.objects[i].group
+        case .isolate: return edit.isolated != nil || count == 1
+        case .duplicate,.slide,.cut,.loop,.ring: return count == 1
+        case .quad: return edit.joinPair != nil
+        case .triangulate: return edit.canSplit
+        case .extrude,.bevel,.sharp,.soften,.inset,.subdivide,.separate,.group,.dissolve,
+             .clear,.linked,.grow,.shrink: return count > 0
+        default: return true
+        }
+    }
+
+    private func ringActive(_ action: RingAction) -> Bool {
+        switch action {
+        case .gizmo: return edit.armed
+        case .knife: return edit.knife
+        case .isolate: return edit.isolated != nil
+        default: return !edit.armed && !edit.knife && edit.regionTool.rawValue == action.rawValue
+        }
+    }
+
+    private func ringPerform(_ action: RingAction) {
+        guard !edit.busy, edit.drawing == nil, ringEnabled(action) else { return }
+        edit.releaseIdle()
+        edit.creation = nil
+        edit.expandedObjects = false
+        if action != .knife { edit.knife = false }
+        if let shape = PrimitiveShape(rawValue:action.rawValue) {
+            edit.addPrimitive(shape,size:1,segments:24,options:ShapeOptions(rings:12))
+            return
+        }
+        if let region = RegionTool(rawValue:action.rawValue) {
+            edit.armed = false
+            edit.regionTool = region
+            return
+        }
+        if let tool = SurfaceTool(rawValue:action.rawValue) {
+            edit.armed = false
+            edit.regionTool = .tap
+            edit.beginSurface(tool)
+            return
+        }
+        if let command = SelectionCommand(rawValue:action.rawValue) {
+            edit.selectUsing(command)
+            return
+        }
+        switch action {
+        case .gizmo: edit.regionTool = .tap; edit.armed.toggle()
+        case .knife: edit.armed = false; edit.regionTool = .tap; edit.knife.toggle()
+        case .curve,.lathe: edit.beginCurve(lathe:action == .lathe)
+        case .origin: originPanel = true
+        case .duplicate:
+            guard let i = edit.selection.first else { return }
+            let old = doc.mesh.objects.count
+            let index = doc.mesh.branch([i]).sorted().firstIndex(of:i) ?? 0
+            edit.sceneChange { $0.duplicate(i) }
+            if doc.mesh.objects.indices.contains(old+index) { edit.selection = [old+index] }
+            doc.requestFrame()
+        case .group:
+            let ids = edit.selection
+            edit.sceneChange { $0.group(ids) }
+            edit.selection = [doc.mesh.objects.count-1]
+        case .isolate:
+            if edit.isolated != nil { edit.isolated = nil }
+            else if let i = edit.selection.first { edit.isolated = doc.mesh.objects[i].id; edit.select(nil) }
+        case .join: edit.performMesh { try edit.joinObjects() }
+        case .clear: edit.select(nil)
+        case .loop,.ring: expandEdges(action == .ring)
+        case .sharp,.soften: edit.performMesh { try edit.shade(action == .sharp ? .sharp : .soften) }
+        case .subdivide: edit.performMesh { try edit.subdivide() }
+        case .separate: edit.performMesh { try edit.separateFaces() }
+        case .fill: edit.performMesh { try edit.fillLoop() }
+        case .quad,.triangulate: edit.changeFaces()
+        default: break
+        }
     }
 
     private func headerButton(_ name: String, _ icon: String, run: @escaping () -> Void) -> some View {

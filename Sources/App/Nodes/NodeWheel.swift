@@ -1,7 +1,24 @@
 import SwiftUI
 
 /// The five slices of the add-node wheel.
-enum WheelSlice: CaseIterable {
+enum WheelSlice: String, CaseIterable {
+    var icon:String {
+        switch self {
+        case .inputs: return "arrow.right.to.line"
+        case .generators: return "wand.and.stars"
+        case .math: return "plus.forwardslash.minus"
+        case .adjust: return "slider.horizontal.3"
+        case .myNodes: return "square.stack.3d.up"
+        }
+    }
+    static func ordered(_ raw:String) -> [WheelSlice] {
+        var result = [WheelSlice]()
+        for item in raw.split(separator:",").compactMap({ WheelSlice(rawValue:String($0)) }) + allCases {
+            if !result.contains(item) { result.append(item) }
+        }
+        return result
+    }
+
     case inputs, generators, math, adjust, myNodes
 
     var title: String {
@@ -86,6 +103,8 @@ enum NodeWheel {
 
 /// The add-node wheel: five slices around a centre; a slice opens its items.
 struct NodeWheelView: View {
+    @AppStorage("ring.nodes") private var order = ""
+    let input: RingInput
     let state: WheelState
     let size: CGSize
     let hasOutput: Bool
@@ -105,32 +124,16 @@ struct NodeWheelView: View {
         let layout = RadialLayout(center: state.screen, count: WheelSlice.allCases.count,
                                   bounds: CGRect(origin: .zero, size: size))
         ZStack(alignment: .topLeading) {
-            Color.black.opacity(0.001)
-                .contentShape(Rectangle())
-                .onTapGesture { onDismiss() }
-            Circle().fill(.regularMaterial)
-                .frame(width: (layout.radius + layout.slot / 2 + 8) * 2, height: (layout.radius + layout.slot / 2 + 8) * 2)
-                .position(layout.center)
-                .allowsHitTesting(false)
-            ForEach(Array(WheelSlice.allCases.enumerated()), id: \.offset) { i, s in
-                Button { slice = s } label: {
-                    Text(s.title)
-                        .font(.caption.weight(.semibold))
-                        .multilineTextAlignment(.center)
-                        .frame(width: layout.slot + 8, height: layout.slot)
-                        .background(slice == s ? Color.accentColor.opacity(0.35) : Color.secondary.opacity(0.18),
-                                    in: Capsule())
-                        .foregroundStyle(Color.primary)
+            let categories = WheelSlice.ordered(order).map { category in
+                RingButton(title:category.title,icon:category.icon,active:slice == category,submenu:true) {
+                    slice = category
                 }
-                .position(layout.slotCenters[i])
             }
-            Button(action: onSearch) {
-                Image(systemName: "magnifyingglass")
-                    .frame(width: 44, height: 44)
-                    .background(.regularMaterial, in: Circle())
-            }
-            .accessibilityLabel("Search nodes")
-            .position(layout.center)
+            CompactRing(input:input,layout:layout,items:categories,
+                        center:RingButton(title:slice == nil ? "Search" : "Back",
+                                          icon:slice == nil ? "magnifyingglass" : "chevron.left") {
+                if slice == nil { onSearch() } else { slice = nil }
+            },dismiss:onDismiss)
             if let s = slice { itemsView(for: s, layout: layout) }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
@@ -153,17 +156,18 @@ struct NodeWheelView: View {
                 .padding(10).background(.regularMaterial, in: Capsule())
                 .position(x: layout.center.x, y: layout.center.y + layout.radius + 60)
         } else if NodeWheel.opensAsList(s, count: items.count) {
-            let onRight = layout.center.x + layout.radius + 190 < size.width
+            let onRight = layout.center.x < size.width/2
+            let height = min(CGFloat(items.count)*48+16,max(120,size.height-24))
+            let x = onRight ? layout.center.x+layout.radius+136 : layout.center.x-layout.radius-136
             ScrollView {
                 VStack(spacing: 4) {
                     ForEach(Array(items.enumerated()), id: \.offset) { _, item in itemButton(item) }
                 }
                 .padding(8)
             }
-            .frame(width: 200, height: min(CGFloat(items.count) * 48 + 16, max(120, size.height - 24)))
+            .frame(width:200,height:height)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-            .position(x: onRight ? layout.center.x + layout.radius + 110 : layout.center.x - layout.radius - 110,
-                      y: min(max(layout.center.y, 60 + 0), size.height - 80))
+            .position(x:min(max(x,106),size.width-106), y:min(max(layout.center.y,height/2+8),size.height-height/2-8))
         } else {
             let ring = RadialLayout(center: layout.center, count: items.count,
                                     bounds: CGRect(origin: .zero, size: size), radius: 170, slot: 52)

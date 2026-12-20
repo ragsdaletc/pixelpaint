@@ -74,3 +74,18 @@ struct FloatingPanelState: Equatable {
     /// Window coordinates.
     var anchor: CGPoint
 }
+
+extension RadialLayout {
+    enum RingHit: Equatable { case outer(Int), mode(Int), none }
+
+    // Drag targets are sectors. A release in the central dead zone keeps the menu open.
+    func ringHit(_ p: CGPoint, dual: Bool) -> RingHit {
+        let x = p.x-center.x, y = p.y-center.y, d = hypot(x,y)
+        guard d > (dual ? 31 : 47), d <= radius + slot/2 + 12 else { return .none }
+        let inner = dual && d < 77
+        let n = inner ? 4 : slotCenters.count
+        guard n > 0 else { return .none }
+        let index = (Int((atan2(x,-y) * CGFloat(n) / (2 * .pi)).rounded()) + n) % n
+        return inner ? .mode(index) : .outer(index)
+    }
+}

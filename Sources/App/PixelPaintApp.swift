@@ -110,7 +110,9 @@ struct ContentView: View {
             Text(doc.errorMessage ?? "")
         }
         .overlay { FloatingPanelOverlay(doc: doc) }
-        .overlay { RadialMenuOverlay(doc: doc) }
+        .overlay { if modeling == .paint { RadialMenuOverlay(doc: doc) } }
+        .onChange(of:modeling) { _,_ in doc.closeRadial() }
+        .onChange(of:doc.editingNodeLayer) { _,_ in doc.closeRadial() }
         .overlay {
             if let id = doc.editingNodeLayer {
                 NodeWorkspace(doc: doc, layerID: id)

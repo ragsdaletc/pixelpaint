@@ -170,44 +170,16 @@ struct RadialMenuOverlay: View {
                 let items = RadialAction.decode(itemsRaw)
                 let layout = RadialLayout(center: local, count: items.count,
                                           bounds: CGRect(origin: .zero, size: geo.size))
-                let ring = (layout.radius + layout.slot / 2 + 8) * 2
-                ZStack {
-                    Color.black.opacity(0.001)
-                        .contentShape(Rectangle())
-                        .onTapGesture { doc.closeRadial() }
-                    Circle()
-                        .fill(.regularMaterial)
-                        .frame(width: ring, height: ring)
-                        .shadow(radius: 8)
-                        .position(layout.center)
-                    ForEach(Array(items.enumerated()), id: \.element) { i, action in
-                        Button {
-                            action.perform(doc)
-                            if !action.opensPanel { doc.closeRadial() }
-                        } label: {
-                            Image(systemName: action.icon)
-                                .font(.system(size: 20))
-                                .frame(width: layout.slot, height: layout.slot)
-                                .background(action.isOn(doc) ? Color.accentColor.opacity(0.35) : Color.secondary.opacity(0.12),
-                                            in: Circle())
-                                .opacity(action.isDimmed(doc) ? 0.35 : 1)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(action.label)
-                        .position(layout.slotCenters[i])
+                let buttons = items.map { action in
+                    RingButton(title:action.label,icon:action.icon,active:action.isOn(doc)) {
+                        action.perform(doc)
+                        if !action.opensPanel { doc.closeRadial() }
                     }
-                    Button {
-                        doc.openPanel(.color, at: at)
-                    } label: {
-                        Circle()
-                            .fill(doc.displayedBrushColor)
-                            .frame(width: RadialLayout.centerRadius * 1.6, height: RadialLayout.centerRadius * 1.6)
-                            .overlay(Circle().stroke(Color.primary.opacity(0.5), lineWidth: 2))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Brush color")
-                    .position(layout.center)
                 }
+                CompactRing(input:doc.ringInput,layout:layout,offset:geo.frame(in:.global).origin,
+                            items:buttons,centerColor:doc.displayedBrushColor,
+                            center:RingButton(title:"Color",icon:"") { doc.openPanel(.color,at:at) },
+                            dismiss:doc.closeRadial)
                 // Grow from the wheel's own center, not the screen's, so it never slides in
                 // from somewhere else.
                 .transition(.scale(scale: 0.85, anchor: Self.anchor(layout.center, in: geo.size)).combined(with: .opacity))

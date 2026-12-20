@@ -81,6 +81,9 @@ struct GraphCanvas: View {
             tap: { model.tap(at: $0) },
             doubleTap: { model.doubleTap(at: $0, size: size) },
             twoFingerTap: { model.undo() },
+            input: model.ringInput,
+            wheelOpen: { model.wheel != nil },
+            squeeze: { p in model.openWheel(screen:p,graph:model.transform.toGraph(p)) },
             longPress: { p in
                 if let gp = model.longPress(at: p) { onAddNode(gp) }
             },
@@ -396,6 +399,9 @@ struct GraphGestureView: UIViewRepresentable {
         var tap: (CGPoint) -> Void
         var doubleTap: (CGPoint) -> Void
         var twoFingerTap: () -> Void
+        let input: RingInput
+        let wheelOpen: () -> Bool
+        let squeeze: (CGPoint) -> Void
         var longPress: (CGPoint) -> Void
         /// Where a one-touch drag began, and whether it is the Pencil.
         var dragBegan: (CGPoint, Bool) -> Void
@@ -435,6 +441,9 @@ struct GraphGestureView: UIViewRepresentable {
         twoTap.require(toFail: pan)
         let long = UILongPressGestureRecognizer(target: c, action: #selector(Coordinator.longPress(_:)))
         long.minimumPressDuration = 0.5
+        let pencil = UIPencilInteraction()
+        pencil.delegate = c
+        v.addInteraction(pencil)
 
         for g in [drag, pan, pinch, tap, doubleTap, twoTap, long] as [UIGestureRecognizer] {
             g.delegate = c
@@ -450,7 +459,7 @@ struct GraphGestureView: UIViewRepresentable {
         context.coordinator.handlers = handlers
     }
 
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate, UIPencilInteractionDelegate {
         var handlers: Handlers
         weak var drag: UIPanGestureRecognizer?
         weak var pan: UIPanGestureRecognizer?
@@ -521,8 +530,17 @@ struct GraphGestureView: UIViewRepresentable {
         }
 
         @objc func longPress(_ g: UILongPressGestureRecognizer) {
-            guard g.state == .began, let v = g.view else { return }
-            handlers.longPress(g.location(in: v))
+            guard let v = g.view else { return }
+            let point = g.location(in:v)
+            handlers.input.hold(g.state,point:point) { handlers.longPress(point) }
+        }
+
+        @available(iOS 17.5, *)
+        func pencilInteraction(_ interaction:UIPencilInteraction,didReceiveSqueeze squeeze:UIPencilInteraction.Squeeze) {
+            guard let v = interaction.view, handlers.mayZoom() else { return }
+            let fallback = CGPoint(x:v.bounds.midX,y:v.bounds.midY)
+            handlers.input.squeeze(squeeze,location:squeeze.hoverPose?.location,fallback:fallback,
+                                   isOpen:handlers.wheelOpen(),open:handlers.squeeze)
         }
 
         /// A second finger turns a one-finger canvas drag into pan/pinch.

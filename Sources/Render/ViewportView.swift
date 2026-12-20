@@ -252,9 +252,11 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     }
 
     @objc private func handleHold(_ g: UILongPressGestureRecognizer) {
-        guard g.state == .began, !strokeActive else { return }
-        doc.openRadial(at: RadialLayout.holdPoint(touchDown: fingerDown, recognized: overlayPoint(g.location(in: self)),
-                                                  slop: g.allowableMovement + 2))
+        guard !strokeActive, doc.editingNodeLayer == nil, editor?.busy != true, editor?.drawing == nil, editor?.uvEditor?.processing != true else { return }
+        let point = overlayPoint(g.location(in:self))
+        doc.ringInput.hold(g.state,point:point) {
+            doc.openRadial(at:RadialLayout.holdPoint(touchDown:fingerDown,recognized:point,slop:g.allowableMovement+2))
+        }
     }
 
     @objc private func handleUndoTap() { history(redo: false) }
@@ -885,6 +887,7 @@ extension ViewportView: UIPencilInteractionDelegate {
     }
 
     private func handleTap() {
+        guard editor == nil, doc.editingNodeLayer == nil else { return }
         switch PencilActions.resolveTap(tapPreference(), current: doc.tool, previous: doc.previousTool) {
         case .setTool(let t): doc.tool = t
         case .openColor: doc.openPanel(.color, at: doc.lastPencilPoint)
@@ -904,11 +907,8 @@ extension ViewportView: UIPencilInteractionDelegate {
 
     @available(iOS 17.5, *)
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
-        guard squeeze.phase == .ended, UIPencilInteraction.preferredSqueezeAction != .ignore else { return }
-        if doc.radialAt != nil {
-            doc.closeRadial()
-            return
-        }
+        guard doc.editingNodeLayer == nil, !strokeActive, editor?.busy != true,
+              editor?.drawing == nil, editor?.uvEditor?.processing != true else { return }
         // This interaction lives on the 3D view even when the Pencil is over the UV view or
         // the 3D view is collapsed, so only trust the hover pose when it is over this view.
         var hover: CGPoint?
@@ -917,13 +917,23 @@ extension ViewportView: UIPencilInteractionDelegate {
             owner = view.overlaySpace.map { view.convert(view.bounds, to: $0) } ?? view.bounds
             if let pose = squeeze.hoverPose { hover = view.overlayPoint(pose.location) }
         }
-        doc.openRadial(at: RadialLayout.squeezePoint(hover: hover, ownerFrame: owner, lastPencil: doc.lastPencilPoint))
+        let point = RadialLayout.squeezePoint(hover:hover,ownerFrame:owner,lastPencil:doc.lastPencilPoint)
+        doc.ringInput.squeeze(squeeze,location:hover == nil ? nil : point,fallback:point,
+                              isOpen:doc.radialAt != nil) { doc.openRadial(at:$0) }
     }
 }
 
 extension ViewportView {
     func configureEditor(_ model: ModelEdit) {
         editor = model
+        let hold = UILongPressGestureRecognizer(target:self,action:#selector(handleHold(_:)))
+        hold.minimumPressDuration = 0.45
+        hold.allowedTouchTypes = [NSNumber(value:UITouch.TouchType.direct.rawValue)]
+        addGestureRecognizer(hold)
+        let pencil = UIPencilInteraction()
+        pencil.delegate = self
+        addInteraction(pencil)
+        addGestureRecognizer(UIHoverGestureRecognizer(target:self,action:#selector(editorHover(_:))))
         let overlay = GizmoOverlay(frame: bounds)
         overlay.backgroundColor = .clear
         overlay.isOpaque = false
@@ -945,6 +955,10 @@ extension ViewportView {
         let drag = UIPanGestureRecognizer(target: self, action: #selector(modelDrag(_:)))
         drag.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
         for recognizer in [tap, drag] as [UIGestureRecognizer] { addGestureRecognizer(recognizer) }
+    }
+
+    @objc private func editorHover(_ g:UIHoverGestureRecognizer) {
+        if g.state == .changed || g.state == .began { doc.lastPencilPoint = overlayPoint(g.location(in:self)) }
     }
 
     private func refreshGizmo(_ e: ModelEdit) {

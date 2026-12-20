@@ -63,6 +63,7 @@ final class NodeWorkspaceModel: ObservableObject {
     /// The pin whose Split / Combine menu is showing.
     @Published var pinMenu: PinMenu?
     /// The add-node wheel, while open.
+    let ringInput = RingInput()
     @Published var wheel: WheelState?
 
     private enum Drag {
@@ -815,7 +816,7 @@ struct NodeWorkspace: View {
                     }
                     if let w = model.wheel {
                         NodeWheelView(
-                            state: w, size: geo.size,
+                            input:model.ringInput,state: w, size: geo.size,
                             // Inside a group there is no Output to add (the group's outputs take its place).
                             hasOutput: model.graph.outputNode != nil || !model.path.isEmpty,
                             blocked: model.blockedKinds, custom: doc.customNodes,
@@ -873,6 +874,7 @@ struct NodeWorkspace: View {
 
     // MARK: Top bar
 
+    @State private var customizing = false
     private var topBar: some View {
         HStack(spacing: 8) {
             Button { doc.closeNodeWorkspace() } label: {
@@ -909,6 +911,7 @@ struct NodeWorkspace: View {
             }
             .toggleStyle(.button)
             Menu {
+                Button("Customize radial menu…") { customizing = true }
                 Button("Find in graph", systemImage: "magnifyingglass") {
                     model.dismissWheel()
                     browser = .find
@@ -932,6 +935,7 @@ struct NodeWorkspace: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 4)
         .background(.bar)
+        .sheet(isPresented:$customizing) { RadialEditor(start:"Nodes") }
     }
 
     /// The layer name and each open group, joined by "›"; tapping one goes back to it.

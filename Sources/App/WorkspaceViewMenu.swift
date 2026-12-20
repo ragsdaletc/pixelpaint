@@ -50,7 +50,7 @@ struct WorkspaceViewMenu: View {
             }.frame(width:298).padding(16).preferredColorScheme(.dark)
                 .presentationCompactAdaptation(.popover)
         }
-        .sheet(isPresented:$radial) { RadialEditor() }
+        .sheet(isPresented:$radial) { RadialEditor(start:workspace == .model ? "Model" : workspace == .uv ? "UV" : "Paint") }
     }
 
     private func link(_ item: Page, _ icon: String, _ detail: String = "") -> some View {

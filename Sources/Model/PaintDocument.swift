@@ -198,6 +198,7 @@ final class PaintDocument: ObservableObject {
     @Published var showLayers = true
 
     // Radial menu and floating panels (window coordinates).
+    let ringInput = RingInput()
     @Published var radialAt: CGPoint?
     @Published var floating: FloatingPanelState?
     /// Pencil barrel roll rotates a square brush (and the stencil while placing it).

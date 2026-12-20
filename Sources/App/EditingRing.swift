@@ -1,0 +1,259 @@
+import SwiftUI
+
+enum RingAction: String, CaseIterable {
+    case gizmo = "Gizmo"
+    case add = "Add"
+    case duplicate = "Duplicate"
+    case join = "Join"
+    case origin = "Origin"
+    case isolate = "Isolate"
+    case group = "Group"
+    case selection = "Selection"
+    case all = "Select all"
+    case clear = "Clear"
+    case grow = "Grow"
+    case shrink = "Shrink"
+    case linked = "Select linked"
+    case invert = "Invert"
+    case box = "Box"
+    case brush = "Brush"
+    case lasso = "Lasso"
+    case tap = "Tap"
+    case merge = "Merge"
+    case slide = "Slide"
+    case extrude = "Extrude"
+    case bevel = "Bevel"
+    case loop = "Loop"
+    case cut = "Loop cut"
+    case sharp = "Mark sharp"
+    case soften = "Smooth edges"
+    case ring = "Ring"
+    case dissolve = "Dissolve"
+    case bridge = "Bridge"
+    case fill = "Fill"
+    case inset = "Inset"
+    case knife = "Knife"
+    case subdivide = "Subdivide"
+    case separate = "Separate"
+    case triangulate = "Triangulate"
+    case quad = "Join quad"
+    case move = "Move"
+    case rotate = "Rotate"
+    case scale = "Scale"
+    case select = "Select"
+    case pack = "Pack"
+    case unwrap = "Unwrap"
+    case pin = "Pin"
+    case unpin = "Unpin"
+    case alignU = "Align U"
+    case alignV = "Align V"
+    case straighten = "Straighten"
+    case mark = "Mark seam"
+    case unmark = "Clear seam"
+    case seams = "Select seams"
+    case stitch = "Stitch"
+    case split = "Split"
+    case project = "Project"
+    case fit = "Fit"
+    case multi = "Multiple"
+    case cube = "Cube"
+    case plane = "Plane"
+    case cylinder = "Cylinder"
+    case cone = "Cone"
+    case sphere = "Sphere"
+    case torus = "Torus"
+    case curve = "Draw curve"
+    case lathe = "Lathe"
+    case view = "From view"
+
+    var icon: String {
+        switch self {
+        case .gizmo: return "move.3d"
+        case .add: return "plus"
+        case .duplicate: return "plus.square.on.square"
+        case .join: return "square.stack.3d.up"
+        case .origin: return "scope"
+        case .isolate: return "viewfinder"
+        case .group: return "folder.badge.plus"
+        case .selection: return "rectangle.dashed"
+        case .all: return "square.dashed"
+        case .clear: return "xmark"
+        case .grow: return "plus.magnifyingglass"
+        case .shrink: return "minus.magnifyingglass"
+        case .linked: return "link"
+        case .invert: return "circle.lefthalf.filled"
+        case .box: return "rectangle"
+        case .brush: return "paintbrush"
+        case .lasso: return "lasso"
+        case .tap: return "hand.tap"
+        case .merge: return "arrow.triangle.merge"
+        case .slide: return "arrow.left.and.right"
+        case .extrude: return "cube"
+        case .bevel: return "square.dashed"
+        case .loop: return "oval"
+        case .cut: return "scissors"
+        case .sharp: return "triangle"
+        case .soften: return "water.waves"
+        case .ring: return "circle.circle"
+        case .dissolve: return "eraser"
+        case .bridge: return "rectangle.split.3x1"
+        case .fill: return "square.fill"
+        case .inset: return "square.inset.filled"
+        case .knife: return "pencil.tip"
+        case .subdivide: return "square.grid.2x2"
+        case .separate: return "square.on.square"
+        case .triangulate: return "triangle"
+        case .quad: return "square"
+        case .move: return "arrow.up.and.down.and.arrow.left.and.right"
+        case .rotate: return "rotate.right"
+        case .scale: return "arrow.up.left.and.arrow.down.right"
+        case .select: return "cursorarrow"
+        case .pack: return "square.grid.2x2"
+        case .unwrap: return "map"
+        case .pin: return "pin"
+        case .unpin: return "pin.slash"
+        case .alignU: return "align.horizontal.center"
+        case .alignV: return "align.vertical.center"
+        case .straighten: return "ruler"
+        case .mark: return "scissors"
+        case .unmark: return "scissors.badge.ellipsis"
+        case .seams: return "point.topleft.down.to.point.bottomright.curvepath"
+        case .stitch: return "link"
+        case .split: return "arrow.triangle.branch"
+        case .project: return "cube"
+        case .fit: return "viewfinder"
+        case .multi: return "plus.square"
+        case .cube: return "cube"
+        case .plane: return "square"
+        case .cylinder: return "cylinder"
+        case .cone: return "cone"
+        case .sphere: return "globe"
+        case .torus: return "circle.circle"
+        case .curve: return "scribble"
+        case .lathe: return "rotate.3d"
+        case .view: return "eye"
+        }
+    }
+}
+
+enum RingSet: String, CaseIterable {
+    case object, vertex, edge, face, island, uvVertex, uvEdge, uvFace
+
+    static let model: [Self] = [.object,.vertex,.edge,.face]
+    static let uv: [Self] = [.island,.uvVertex,.uvEdge,.uvFace]
+    var isUV: Bool { Self.uv.contains(self) }
+    var modes: [Self] { isUV ? Self.uv : Self.model }
+    var title: String {
+        switch self {
+        case .object: return "Object"
+        case .island: return "Island"
+        case .vertex,.uvVertex: return "Vertex"
+        case .edge,.uvEdge: return "Edge"
+        case .face,.uvFace: return "Face"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .object: return "cube"
+        case .island: return "square.on.square"
+        case .vertex,.uvVertex: return "smallcircle.filled.circle"
+        case .edge,.uvEdge: return "line.diagonal"
+        case .face,.uvFace: return "square.fill"
+        }
+    }
+
+    var defaults: [RingAction] {
+        switch self {
+        case .object: return [.gizmo,.add,.duplicate,.join,.origin,.isolate,.group,.all]
+        case .vertex: return [.gizmo,.merge,.slide,.grow,.shrink,.linked,.box,.all]
+        case .edge: return [.gizmo,.extrude,.bevel,.loop,.cut,.slide,.sharp,.ring]
+        case .face: return [.gizmo,.extrude,.inset,.knife,.subdivide,.separate,.linked,.all]
+        case .island: return [.move,.rotate,.scale,.pack,.unwrap,.pin,.unpin,.all]
+        case .uvVertex: return [.move,.rotate,.scale,.alignU,.alignV,.straighten,.pin,.unpin]
+        case .uvEdge: return [.move,.rotate,.scale,.mark,.unmark,.stitch,.split,.all]
+        case .uvFace: return [.move,.rotate,.scale,.project,.unwrap,.split,.pin,.all]
+        }
+    }
+
+    func children(_ action: RingAction) -> [RingAction] {
+        switch action {
+        case .selection:
+            if isUV { return [.select,.multi,.all,.clear,.invert,.fit] + (self == .uvEdge ? [.seams] : []) }
+            if self == .object { return [.tap,.box,.brush,.lasso,.all,.clear,.invert] }
+            return [.box,.lasso,.brush,.all,.invert,.grow,.shrink,.linked]
+        case .add: return [.cube,.plane,.cylinder,.cone,.sphere,.torus,.curve,.lathe]
+        case .project: return [.view,.cube,.cylinder,.sphere]
+        default: return []
+        }
+    }
+
+    var choices: [RingAction] {
+        var extras: [RingAction] = [.selection,.all,.clear,.invert]
+        if isUV {
+            extras += [.select,.multi,.fit,.pack,.unwrap,.pin,.unpin,.alignU,.alignV,.straighten,.project]
+            if self == .uvEdge { extras += [.seams] }
+        } else {
+            extras += [.tap,.box,.brush,.lasso]
+            if self != .object { extras += [.grow,.shrink,.linked] }
+            if self == .edge { extras += [.soften,.dissolve,.bridge,.fill,.subdivide] }
+            if self == .face { extras += [.triangulate,.quad] }
+        }
+        return RingAction.allCases.filter { defaults.contains($0) || extras.contains($0) }
+    }
+
+    var key: String { "ring." + rawValue }
+    func decode(_ raw: String) -> [RingAction] {
+        let items = raw.split(separator:",").compactMap { RingAction(rawValue:String($0)) }
+        guard items.count == 8, Set(items).count == 8, items.allSatisfy(choices.contains) else { return defaults }
+        return items
+    }
+    func replacing(_ items:[RingAction], at index:Int, with action:RingAction) -> String {
+        var list = items
+        if let old = list.firstIndex(of:action) { list.swapAt(index,old) }
+        else { list[index] = action }
+        return list.map(\.rawValue).joined(separator:",")
+    }
+}
+
+struct EditingRing: View {
+    @ObservedObject var doc: PaintDocument
+    let page: RingSet
+    let change: (RingSet) -> Void
+    let enabled: (RingAction) -> Bool
+    let active: (RingAction) -> Bool
+    let perform: (RingAction) -> Void
+    @State private var submenu: RingAction?
+
+    private func button(_ action: RingAction) -> RingButton {
+        let nested = !page.children(action).isEmpty
+        return RingButton(title:action.rawValue,icon:action.icon,active:active(action),
+                          enabled:nested || enabled(action),submenu:nested) {
+            if nested { submenu = action }
+            else { doc.closeRadial(); perform(action) }
+        }
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            if let at = doc.radialAt {
+                let frame = geo.frame(in:.global)
+                let actions = submenu.map(page.children) ?? page.decode(UserDefaults.standard.string(forKey:page.key) ?? "")
+                let layout = RadialLayout(center:RadialLayout.localCenter(windowPoint:at,overlayFrameInWindow:frame),
+                                          count:actions.count,bounds:CGRect(origin:.zero,size:geo.size),radius:102,slot:46)
+                let modes = page.modes.map { mode in
+                    RingButton(title:mode.title,icon:mode.icon,active:mode == page) {
+                        submenu = nil
+                        if mode != page { change(mode) }
+                    }
+                }
+                CompactRing(input:doc.ringInput,layout:layout,offset:frame.origin,items:actions.map(button),modes:modes,
+                            center:RingButton(title:submenu == nil ? page.title : "Back",
+                                              icon:submenu == nil ? "rectangle.dashed" : "chevron.left") {
+                    submenu = submenu == nil ? .selection : nil
+                },dismiss:doc.closeRadial)
+            }
+        }
+        .allowsHitTesting(doc.radialAt != nil)
+        .onChange(of:doc.radialAt) { _,p in if p == nil { submenu = nil } }
+    }
+}

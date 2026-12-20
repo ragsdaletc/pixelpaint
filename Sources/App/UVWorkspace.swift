@@ -40,6 +40,13 @@ struct UVWorkspace: View {
                 toolRail.padding(10)
             }
         }
+        .overlay {
+            EditingRing(doc:doc,page:ringPage,change:{ page in
+                if let mode = UVSelection(rawValue:page.title) { edit.mode = mode }
+            },enabled:ringEnabled,active:{ action in
+                action.rawValue == edit.transformTool.rawValue || (action == .multi && edit.additive)
+            },perform:ringPerform)
+        }
         .allowsHitTesting(!edit.processing)
         .overlay {
             if edit.processing { ProgressView("Updating UVs…").padding().background(.regularMaterial,in:RoundedRectangle(cornerRadius:16)) }
@@ -48,6 +55,51 @@ struct UVWorkspace: View {
         .onChange(of:doc.activeMaterial) { _,m in if m != edit.chart.material { edit.reload() } }
         .onChange(of:doc.viewMode) { _,_ in edit.inspection = .texture }
         .onChange(of:doc.meshRevision) { _,_ in edit.reload() }
+    }
+
+    private var ringPage: RingSet {
+        switch edit.mode {
+        case .island: return .island
+        case .vertex: return .uvVertex
+        case .edge: return .uvEdge
+        case .face: return .uvFace
+        }
+    }
+
+    private func ringEnabled(_ action: RingAction) -> Bool {
+        switch action {
+        case .stitch: return edit.selected.count == 1
+        case .clear,.mark,.unmark,.split,.pin,.unpin: return !edit.selected.isEmpty
+        case .alignU,.alignV,.straighten: return edit.affected.count > 1
+        default: return true
+        }
+    }
+
+    private func ringPerform(_ action: RingAction) {
+        guard !edit.processing, ringEnabled(action) else { return }
+        if let tool = UVTransform(rawValue:action.rawValue) { edit.transformTool = tool; return }
+        if let method = UVProjection(rawValue:action.rawValue) { edit.project(method); return }
+        switch action {
+        case .all,.invert:
+            let ids = Set(edit.chart.corners.map(edit.key)).subtracting([-1])
+            edit.select(action == .all ? ids : ids.subtracting(edit.selected))
+        case .clear: edit.select([])
+        case .multi: edit.additive.toggle()
+        case .fit: edit.fit += 1
+        case .pin: edit.commit(pins:edit.chart.pinned.union(edit.affected))
+        case .unpin: edit.commit(pins:edit.chart.pinned.subtracting(edit.affected))
+        case .mark: edit.commit(seams:edit.chart.markedEdges.union(edit.selected))
+        case .unmark: edit.commit(seams:edit.chart.markedEdges.subtracting(edit.selected))
+        case .seams: edit.select(edit.chart.markedEdges)
+        case .stitch: edit.stitch()
+        case .split: edit.splitUV()
+        case .alignU: edit.align(0)
+        case .alignV: edit.align(1)
+        case .straighten: edit.align(nil)
+        case .unwrap: edit.layout(unwrap:true)
+        case .pack: packing = true
+        default: break
+        }
     }
 
     private func label(_ title:String,_ icon:String) -> some View {
@@ -200,6 +252,11 @@ final class UVSheetView: UIView {
         addGestureRecognizer(move)
         let tap = UITapGestureRecognizer(target:self,action:#selector(selectAt(_:)))
         addGestureRecognizer(tap)
+        let hold = UILongPressGestureRecognizer(target:self,action:#selector(sheetHold(_:)))
+        hold.minimumPressDuration = 0.45
+        hold.allowedTouchTypes = finger
+        addGestureRecognizer(hold)
+        addGestureRecognizer(UIHoverGestureRecognizer(target:self,action:#selector(sheetHover(_:))))
         for count in [2,3] {
             let history = UITapGestureRecognizer(target:self,action:#selector(historyTap(_:)))
             history.allowedTouchTypes = finger
@@ -214,6 +271,13 @@ final class UVSheetView: UIView {
         texturePreview()
         if fit != edit.fit { fit = edit.fit; zoom = 1; pan = .zero }
         setNeedsDisplay()
+    }
+    @objc private func sheetHold(_ g:UILongPressGestureRecognizer) {
+        let p = overlayPoint(g.location(in:self))
+        edit.doc.ringInput.hold(g.state,point:p) { edit.doc.openRadial(at:p) }
+    }
+    @objc private func sheetHover(_ g:UIHoverGestureRecognizer) {
+        if g.state == .changed || g.state == .began { edit.doc.lastPencilPoint = overlayPoint(g.location(in:self)) }
     }
     @objc private func historyTap(_ g: UITapGestureRecognizer) { edit.history(g.numberOfTouchesRequired == 3) }
     @objc private func adjust(_ g: UIPanGestureRecognizer) {
