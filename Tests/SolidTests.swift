@@ -53,3 +53,33 @@ extension SolidTests {
         XCTAssertTrue(reduced.vertices.allSatisfy { $0.uv.x.isFinite && $0.uv.y.isFinite })
     }
 }
+
+extension SolidTests {
+    func testRemeshAndHistory() throws {
+        let doc = PaintDocument()
+        let edit = ModelEdit(doc)
+        var m = MeshModifier(kind:.remesh)
+        m.resolution = 12
+        edit.changeModifiers(0) { $0.append(m) }
+        let preview = doc.paintMesh
+        XCTAssertGreaterThan(preview.indices.count,doc.mesh.indices.count)
+        XCTAssertTrue(preview.validScene() && preview.validQuads())
+        XCTAssertTrue(preview.vertices.allSatisfy { $0.uv.x.isFinite && $0.uv.y.isFinite })
+        let saved = try ProjectFile.decode(doc.projectData())
+        XCTAssertEqual(saved.mesh.objects.first?.modifiers,[m])
+        edit.changeModifiers(0,apply:0) { _ in }
+        XCTAssertNil(doc.mesh.objects.first?.modifiers)
+        XCTAssertEqual(doc.mesh.indices.count,preview.indices.count)
+        doc.performUndo()
+        XCTAssertEqual(doc.mesh.objects.first?.modifiers,[m])
+        doc.performUndo()
+        XCTAssertEqual(doc.mesh.indices.count,36)
+    }
+
+    func testOpenRemeshRejected() {
+        var sheet = PrimitiveShape.plane.mesh(size:2,segments:4)
+        sheet.ensureScene("Open")
+        sheet.objects[0].modifiers = [MeshModifier(kind:.remesh)]
+        XCTAssertThrowsError(try sheet.evaluated())
+    }
+}

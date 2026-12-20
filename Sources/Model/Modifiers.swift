@@ -5,6 +5,7 @@ import Metal
 struct MeshModifier: Codable, Identifiable, Equatable {
     enum Kind: String, Codable, CaseIterable {
         case boolean = "Boolean"
+        case remesh = "Remesh"
         case decimate = "Decimate"
         case subdivision = "Subdivision surface"
         case solidify = "Solidify", bevel = "Bevel"
@@ -14,6 +15,8 @@ struct MeshModifier: Codable, Identifiable, Equatable {
     var kind: Kind
     var operandID: UUID?
     var operation: SolidOperation?
+    var resolution: Int?
+    var smoothingPasses: Int?
     var remainingPercent: Float?
     var lockBorder: Bool?
     var hideTool: Bool?
@@ -48,7 +51,7 @@ struct MeshModifier: Codable, Identifiable, Equatable {
               angle.isFinite, profile.isFinite else { throw ModelingError.invalid("Invalid modifier parameters.") }
         let direction = item.rotation.act(TransformGizmo.axes[axis])
         switch kind {
-        case .boolean, .decimate: return try input.solidEdit(self,operand:operand)
+        case .boolean, .decimate, .remesh: return try input.solidEdit(self,operand:operand)
         case .subdivision:
             let levels = exporting ? exportLevel : segments
             guard (0...4).contains(levels) else { throw ModelingError.invalid("Invalid subdivision level.") }

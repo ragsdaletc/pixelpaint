@@ -44,6 +44,13 @@ extension MeshData {
         var output = PPGeometry()
         defer { pp_release_geometry(output) }
         let status = try withGeometry { input -> Int32 in
+            if modifier.kind == .remesh {
+                let resolution = modifier.resolution ?? 24, passes = modifier.smoothingPasses ?? 1
+                guard (8...64).contains(resolution), (0...4).contains(passes) else {
+                    throw ModelingError.invalid("Use 8–64 voxels and 0–4 smoothing passes.")
+                }
+                return pp_remesh(input,Int32(resolution),Int32(passes),&output)
+            }
             if modifier.kind == .decimate {
                 let percent = modifier.remainingPercent ?? 50
                 guard (1...100).contains(percent) else { throw ModelingError.invalid("Use a percentage from 1 to 100.") }
@@ -81,6 +88,12 @@ extension MeshData {
             let ids = batches[slot]!
             result.submeshes.append(Submesh(indexStart:result.indices.count,indexCount:ids.count,materialIndex:slot))
             result.indices += ids
+        }
+        if modifier.kind == .remesh {
+            let unwrapped = AutoUV.generate(result,textureSize:2048)
+            result.vertices = unwrapped.vertices
+            result.indices = unwrapped.indices
+            result.hasUVs = true
         }
         result.objects[0].uvMarks = nil
         result.collapseCopies()

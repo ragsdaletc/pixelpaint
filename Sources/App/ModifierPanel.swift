@@ -120,6 +120,10 @@ private struct ModifierSettings: View {
             }.pickerStyle(.segmented)
             }
             switch item.kind {
+            case .remesh:
+                Stepper("Voxels  \(item.resolution ?? 24)",value:Binding(get:{ item.resolution ?? 24 },set:{ field(\.resolution).wrappedValue = $0 }),in:8...64,step:4)
+                Stepper("Smooth  \(item.smoothingPasses ?? 1)",value:Binding(get:{ item.smoothingPasses ?? 1 },set:{ field(\.smoothingPasses).wrappedValue = $0 }),in:0...4)
+                Text("Closed solids only. Rebuilds UVs and uses the first material. Existing paint may shift.").font(.caption).foregroundStyle(.orange)
             case .decimate:
                 ModifierNumber(title:"Keep (%)",value:Binding(get:{ item.remainingPercent ?? 50 },set:{ field(\.remainingPercent).wrappedValue = $0 }),range:1...100)
                 Toggle("Lock open borders",isOn:Binding(get:{ item.lockBorder ?? true },set:{ field(\.lockBorder).wrappedValue = $0 }))
