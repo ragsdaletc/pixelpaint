@@ -76,7 +76,19 @@ final class PaintDocument: ObservableObject {
     @Published var fillTolerance = 0
     @Published var shapeFilled = false
     @Published var hiddenMaterials: Set<Int> = []
+    // View preferences belong to the session, shared by Model, UV and Paint.
+    @Published var display3D = ModelEdit.Display.material
+    @Published var orthographic = false
+    @Published var xrayOpacity: Float = 0.35
+    @Published var showGrid = false
+    @Published var gridOpacity = 0.32
     @Published var showUVWire = true
+    @Published var uvWireColor = Color.white
+    @Published var uvWireOpacity = 0.4
+    var uvWireRGBA: SIMD4<Float> {
+        let c = uvWireColor.resolve(in:EnvironmentValues())
+        return SIMD4(c.red,c.green,c.blue,Float(uvWireOpacity))
+    }
     @Published var wireColor = Color.white
     @Published var wireOpacity = 0.4
 
@@ -85,7 +97,18 @@ final class PaintDocument: ObservableObject {
         return SIMD4(c.red, c.green, c.blue, Float(wireOpacity))
     }
 
-    @Published var show3DWire = false
+    // Until explicitly changed, show topology in the editors and a clean Paint preview.
+    @Published private var wirePreference: Bool?
+    var show3DWire: Bool {
+        get { wirePreference ?? false }
+        set { wirePreference = newValue }
+    }
+    func modelWire(editing:Bool) -> Bool { wirePreference ?? editing }
+
+    func chooseChannel(_ channel: ViewMode) {
+        display3D = .material
+        viewMode = channel
+    }
 
     // Palettes
     @Published var userPalettes: [Palette] = PaletteStore.load()
@@ -258,7 +281,8 @@ final class PaintDocument: ObservableObject {
         mirrorX = false
         mirrorY = false
         mirrorZ = false
-        show3DWire = false
+        wirePreference = nil
+        display3D = .material
         tool = .brush
         viewMode = .lit
         load(mesh:empty,name:"Untitled",width:importTextureSize,height:importTextureSize)
@@ -269,6 +293,7 @@ final class PaintDocument: ObservableObject {
     func load(mesh incoming: MeshData, name: String, width: Int, height: Int, materials prebuilt: [PaintMaterial]? = nil) {
         var mesh = incoming
         mesh.ensureScene(name)
+        if mesh.indices.isEmpty { showGrid = true }
         mesh.computeTangents()
         self.mesh = mesh
         var mats: [PaintMaterial]

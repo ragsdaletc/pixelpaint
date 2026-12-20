@@ -67,7 +67,7 @@ struct UVWorkspace: View {
                 let width = max(1,geo.size.width-20)
                 let left = min(width*0.8,max(width*0.2,width*split+drag))
                 HStack(spacing:0) {
-                    UVSheet(edit:edit).frame(width:left).clipped()
+                    UVSheet(edit:edit,doc:doc).frame(width:left).clipped()
                     Image(systemName:"line.3.vertical").font(.caption).frame(width:20)
                         .frame(maxHeight:.infinity).contentShape(Rectangle())
                         .gesture(DragGesture(coordinateSpace:.global)
@@ -84,6 +84,7 @@ struct UVWorkspace: View {
         }
         .preferredColorScheme(.dark)
         .onChange(of:doc.activeMaterial) { _,m in if m != edit.chart.material { edit.reload() } }
+        .onChange(of:doc.viewMode) { _,_ in edit.inspection = .texture }
         .onChange(of:doc.meshRevision) { _,_ in edit.reload() }
     }
 
@@ -134,6 +135,7 @@ private struct UVRailButton: ButtonStyle {
 }
 
 private struct UVSheet: UIViewRepresentable {
+    @ObservedObject var doc: PaintDocument
     @ObservedObject var edit: UVEditor
     func makeUIView(context: Context) -> UVSheetView { UVSheetView(edit) }
     func updateUIView(_ view: UVSheetView, context: Context) { view.refresh() }
@@ -145,6 +147,7 @@ final class UVSheetView: UIView {
     private var zoom: CGFloat = 1
     private var fit = 0
     private var baseColor: UIImage?
+    private var snapshotMode: ViewMode?
     private var snapshotID = -1
     private var snapshotRevision = -1
     private lazy var ci = CIContext(mtlDevice: GPU.shared.device, options:[.workingColorSpace:NSNull()])
@@ -152,15 +155,18 @@ final class UVSheetView: UIView {
     private func texturePreview() {
         let doc = edit.doc
         guard edit.inspection == .texture else { baseColor = nil; return }
-        if baseColor != nil && snapshotID == doc.activeMaterial && snapshotRevision == doc.geometryRevision { return }
+        if baseColor != nil && snapshotMode == doc.viewMode && snapshotID == doc.activeMaterial && snapshotRevision == doc.geometryRevision { return }
         baseColor = nil
+        snapshotMode = doc.viewMode
         snapshotID = doc.activeMaterial
         snapshotRevision = doc.geometryRevision
         guard let commands = GPU.shared.queue.makeCommandBuffer() else { return }
         doc.prepareFrame(commands,evaluateNodes:false)
         commands.commit()
         commands.waitUntilCompleted()
-        guard let texture = doc.activeMaterialObject.existingComposite(.baseColor),
+        let m = doc.activeMaterialObject
+        let sourceTexture = doc.viewMode == .normal ? m.normalTexture : m.existingComposite(doc.viewMode.channel)
+        guard let texture = sourceTexture,
               let source = CIImage(mtlTexture:texture,options:[.colorSpace:NSNull()]) else { return }
         let flipped = source.oriented(.downMirrored)
         if let image = ci.createCGImage(flipped,from:flipped.extent) { baseColor = UIImage(cgImage:image) }
@@ -268,7 +274,10 @@ final class UVSheetView: UIView {
         UIRectFill(sheet)
         switch edit.inspection {
         case .texture:
-            let f = edit.doc.activeMaterialObject.fillValue(.baseColor)
+            let channel = edit.doc.viewMode.channel
+            let fill = edit.doc.activeMaterialObject.fillValue(channel)
+            let f: SIMD4<Float> = edit.doc.viewMode == .normal ? [0.5,0.5,1,1] :
+                (channel.isColor ? fill : SIMD4(fill.x,fill.x,fill.x,1))
             UIColor(red:CGFloat(f.x),green:CGFloat(f.y),blue:CGFloat(f.z),alpha:1).setFill()
             UIRectFill(sheet)
             UIGraphicsGetCurrentContext()?.interpolationQuality = .none
@@ -305,8 +314,10 @@ final class UVSheetView: UIView {
             path.move(to:point(i))
             path.addLine(to:point(EditTopology.next(i)))
         }
-        UIColor.lightGray.setStroke()
-        plain.stroke()
+        if edit.doc.showUVWire {
+            UIColor(edit.doc.uvWireColor).withAlphaComponent(CGFloat(edit.doc.uvWireOpacity)).setStroke()
+            plain.stroke()
+        }
         UIColor.systemRed.setStroke()
         seam.lineWidth = 2
         seam.stroke()

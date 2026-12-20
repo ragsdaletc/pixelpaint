@@ -326,10 +326,18 @@ final class ModelEdit: ObservableObject {
     enum Display: String, CaseIterable {
         case orientation = "Face orientation", material = "Material preview", solid = "Solid", wire = "Wireframe", xray = "X-ray"
     }
-    @Published var orthographic = false
-    @Published var showGrid = false
-    @Published var display = Display.material
-    @Published var xrayOpacity: Float = 0.35
+    var orthographic: Bool {
+        get { doc.orthographic }
+        set { doc.orthographic = newValue }
+    }
+    var showGrid: Bool {
+        get { doc.showGrid }
+        set { doc.showGrid = newValue }
+    }
+    var display: Display {
+        get { doc.display3D }
+        set { doc.display3D = newValue }
+    }
     var through: Bool { display == .wire || display == .xray }
     @Published var armed = false
     @Published var local = false
@@ -438,7 +446,7 @@ final class ModelEdit: ObservableObject {
     init(_ doc: PaintDocument) {
         self.doc = doc
         topology = EditTopology(doc.mesh)
-        if doc.mesh.indices.isEmpty { showGrid = true; expandedObjects = true }
+        if doc.mesh.indices.isEmpty { expandedObjects = true }
         let b = doc.mesh.bounds()
         span = max(0.001, simd_length(b.max-b.min) / 2)
     }

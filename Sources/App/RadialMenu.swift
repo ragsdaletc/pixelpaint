@@ -123,7 +123,7 @@ enum RadialAction: String, CaseIterable, Identifiable {
         case .mirrorX: doc.mirrorX.toggle()
         case .dither: doc.dither = doc.dither == .off ? .checker : .off
         case .wireframe: doc.show3DWire.toggle()
-        case .viewCycle: doc.viewMode = doc.viewMode == .lit ? .baseColor : .lit
+        case .viewCycle: doc.chooseChannel(doc.viewMode == .lit ? .baseColor : .lit)
         case .layers: doc.showLayers.toggle()
         case .newLayer: doc.addLayer()
         case .lastColor:

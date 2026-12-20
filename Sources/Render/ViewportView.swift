@@ -292,7 +292,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     private func viewProjection() -> simd_float4x4 {
         let w = Float(max(drawableSize.width, 1)), h = Float(max(drawableSize.height, 1))
-        if editor?.orthographic == true {
+        if doc.orthographic {
             let hWorld = 2 * distance * tan(fovY * 0.5)
             let ortho = parallelProjection(height: hWorld, aspect: w/h, near: distance*0.01, far: distance*100)
             return ortho * lookAt(eye: eye, center: target, up: SIMD3<Float>(0,1,0))
@@ -400,10 +400,10 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         let typeIndex = Float(overrideType)
         var frame = FrameUniforms(viewProj: viewProjection(), cameraPos: SIMD4(eye, 1),
                                   lightDir: SIMD4(light, 0), params: SIMD4<Float>(typeIndex, 0, 0, 0))
-        if editor?.uvEditor?.inspection == .checker { frame.params.y = 4 }
-        if editor?.display == .orientation { frame.params.y = 3 }
-        if editor?.display == .solid { frame.params.y = 1 }
-        if editor?.display == .xray { frame.params.y = 2; frame.params.z = editor?.xrayOpacity ?? 0.35 }
+        if editor?.uvEditor?.inspection == .checker && doc.viewMode == .lit { frame.params.y = 4 }
+        if doc.display3D == .orientation { frame.params.y = 3 }
+        if doc.display3D == .solid { frame.params.y = 1 }
+        if doc.display3D == .xray { frame.params.y = 2; frame.params.z = doc.xrayOpacity }
         enc.setRenderPipelineState(pipeline)
         enc.setDepthStencilState(pipeline === xrayPipeline ? overlayDepth : depthState)
         enc.setCullMode(.none)
@@ -429,7 +429,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
                 continue
             }
             guard let m = doc.materials.indices.contains(sub.materialIndex) ? doc.materials[sub.materialIndex] : editor?.wallMaterial else { continue }
-            var mu = MaterialUniforms(material: m, index: sub.materialIndex, viewMode: editor == nil ? doc.viewMode : .lit)
+            var mu = MaterialUniforms(material: m, index: sub.materialIndex, viewMode: doc.viewMode)
             mu.view.z = Float(owner)
             enc.setFragmentBytes(&mu, length: MemoryLayout<MaterialUniforms>.stride, index: 2)
             let comp = Compositor.shared
@@ -473,13 +473,14 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             return
         }
         updateOverride()
-        if editor?.display != .wire {
-            encodeMesh(enc, pipeline: editor?.display == .xray ? xrayPipeline : mainPipeline,
-                       override: editor == nil ? overrideTexture : nil)
+        if doc.display3D != .wire {
+            encodeMesh(enc, pipeline: doc.display3D == .xray ? xrayPipeline : mainPipeline,
+                       override: editor == nil && doc.display3D == .material ? overrideTexture : nil)
         }
-        if !isPreview && !doc.hoverPreview.isEmpty { encodeHover(enc) }
+        if doc.showGrid { encodeGrid(enc) }
+        if !isPreview && doc.display3D != .wire && !doc.hoverPreview.isEmpty { encodeHover(enc) }
         if let editor { encodeEdit(enc, editor) }
-        else if doc.show3DWire { encodeWireframe(enc) }
+        else if doc.show3DWire || doc.display3D == .wire { encodeWireframe(enc) }
         if !isPreview, doc.stencilVisible, let s = doc.stencil, let tex = s.texture { encodeStencil(enc, s, tex) }
         enc.endEncoding()
         commands.present(drawable)
@@ -502,6 +503,31 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         overrideTexture = inspect.texture
         overrideMaterial = inspect.material
         overrideType = inspect.type.gpuIndex
+    }
+
+    private func encodeGrid(_ enc: MTLRenderCommandEncoder) {
+        guard doc.gridOpacity > 0 else { return }
+        var frame = FrameUniforms(viewProj:viewProjection(),cameraPos:SIMD4(eye,1),lightDir:.zero,params:.zero)
+        var tint = SIMD4<Float>(0.53,0.56,0.6,Float(doc.gridOpacity))
+        let unit = powf(10, floorf(log10(distance/4)))
+        let x = (target.x/unit).rounded()*unit
+        let z = (target.z/unit).rounded()*unit
+        var grid: [SIMD4<Float>] = []
+        for n in -30...30 {
+            let d = Float(n)*unit, width = 30*unit
+            grid.append(SIMD4(x+d,0,z-width,1))
+            grid.append(SIMD4(x+d,0,z+width,1))
+            grid.append(SIMD4(x-width,0,z+d,1))
+            grid.append(SIMD4(x+width,0,z+d,1))
+        }
+        let buffer = GPU.shared.device.makeBuffer(bytes: grid, length: grid.count*16, options: .storageModeShared)
+        guard let buffer else { return }
+        enc.setRenderPipelineState(wirePipeline)
+        enc.setDepthStencilState(wireDepth)
+        enc.setVertexBytes(&frame,length:MemoryLayout<FrameUniforms>.stride,index:1)
+        enc.setFragmentBytes(&tint,length:MemoryLayout<SIMD4<Float>>.stride,index:1)
+        enc.setVertexBuffer(buffer,offset:0,index:0)
+        enc.drawPrimitives(type:.line,vertexStart:0,vertexCount:grid.count)
     }
 
     private func encodeWireframe(_ enc: MTLRenderCommandEncoder) {
@@ -604,7 +630,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     private func ensurePickBuffers() {
         if pickGenerated != (evaluated != nil) { pickGenerated.toggle(); pickValid = false }
-        let ortho = editor?.orthographic == true
+        let ortho = doc.orthographic
         if pickOrtho != ortho { pickOrtho = ortho; pickValid = false }
         if pickIsolation != editor?.isolated {
             pickIsolation = editor?.isolated
@@ -1193,28 +1219,14 @@ extension ViewportView {
             enc.setVertexBuffer(buffer, offset: 0, index: 0)
             enc.drawPrimitives(type: type, vertexStart: 0, vertexCount: count)
         }
-        if e.showGrid {
-            let unit = powf(10, floorf(log10(distance/4)))
-            let x = (target.x/unit).rounded()*unit
-            let z = (target.z/unit).rounded()*unit
-            var grid: [SIMD4<Float>] = []
-            for n in -30...30 {
-                let d = Float(n)*unit, width = 30*unit
-                grid.append(SIMD4(x+d,0,z-width,1))
-                grid.append(SIMD4(x+d,0,z+width,1))
-                grid.append(SIMD4(x-width,0,z+d,1))
-                grid.append(SIMD4(x+width,0,z+d,1))
-            }
-            let buffer = GPU.shared.device.makeBuffer(bytes: grid, length: grid.count*16, options: .storageModeShared)
-            draw(.line, buffer, grid.count, SIMD4(0.53,0.56,0.6,0.32))
-        }
         let gold = SIMD4<Float>(1,0.62,0.08,1)
         let selected = e.mode == .object ? e.selectedObjects : []
         for (index,sub) in mesh.submeshes.enumerated() where !doc.hiddenMaterials.contains(sub.materialIndex) {
             guard let owner = mesh.owner(sub), e.visible(owner) else { continue }
+            guard doc.display3D == .wire || doc.modelWire(editing:true) || selected.contains(owner) else { continue }
             let range = (evaluated?.topology ?? e.displayTopology).wireRanges[index]
             guard !range.isEmpty, let ib = evaluated?.wires ?? e.wireIndexBuffer(), let vb = evaluated?.vertices ?? e.buffer ?? doc.vertexBuffer else { continue }
-            var tint = selected.contains(owner) ? gold : (e.through ? SIMD4<Float>(0.65,0.74,0.85,0.55) : SIMD4<Float>(0.12,0.16,0.2,0.68))
+            var tint = selected.contains(owner) ? gold : doc.wireRGBA
             enc.setFragmentBytes(&tint, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
             enc.setVertexBuffer(vb, offset: 0, index: 0)
             frame.params.x = 1
@@ -1331,7 +1343,7 @@ extension ViewportView {
         let dx = Float(point.x-bounds.midX)*scale
         let dy = Float(bounds.midY-point.y)*scale
         let offset = camera.right*dx+camera.up*dy
-        let parallel = editor?.orthographic == true
+        let parallel = doc.orthographic
         let origin = parallel ? eye+offset*distance : eye
         let ray = parallel ? camera.forward : camera.forward+offset
         let dot = simd_dot(normal,ray)

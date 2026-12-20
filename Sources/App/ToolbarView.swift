@@ -9,11 +9,15 @@ struct ToolbarView: View {
     var onSaveProject: () -> Void
     @Binding var modeling: WorkspaceMode
     @State private var confirmNew = false
-    @State private var showWireStyle = false
+    var drawing = false
+    func duringCurve(_ active: Bool) -> Self {
+        var bar = self
+        bar.drawing = active
+        return bar
+    }
     @State private var showExport = false
     @State private var showTextureSetup = false
     @State private var showPalette = false
-    @State private var showRadialEditor = false
 
     static let textureSizes = [16, 32, 64, 128, 256, 512, 1024, 2048]
 
@@ -24,13 +28,15 @@ struct ToolbarView: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            fileMenu
-            materialMenu
+            fileMenu.disabled(drawing)
+            materialMenu.disabled(drawing)
+            WorkspaceViewMenu(doc:doc,workspace:modeling)
             HStack(spacing: 0) {
                 workspace("Model", .model)
                 workspace("UV", .uv)
                 workspace("Paint", .paint)
             }.background(Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
+            .disabled(drawing)
             Divider().frame(height: 28)
             if modeling == .paint {
                 ScrollView(.horizontal, showsIndicators: false) { paintControls }
@@ -135,32 +141,11 @@ struct ToolbarView: View {
 
             Spacer(minLength: 0)
 
-            Menu {
-                Picker("Layout", selection: $doc.layout) {
-                    Label("Model", systemImage: "cube").tag(ViewLayout.model)
-                    Label("Split", systemImage: "rectangle.split.2x1").tag(ViewLayout.split)
-                    Label("UV", systemImage: "squareshape.split.2x2").tag(ViewLayout.uv)
-                }
-            } label: {
-                Image(systemName: layoutIcon).frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .accessibilityLabel("Layout")
-
-            viewMenu
-
             ToggleIcon(on: doc.showLayers, systemImage: "square.3.stack.3d", label: "Layers") {
                 doc.showLayers.toggle()
             }
         }
 
-    }
-
-    private var layoutIcon: String {
-        switch doc.layout {
-        case .model: return "cube"
-        case .split: return "rectangle.split.2x1"
-        case .uv: return "squareshape.split.2x2"
-        }
     }
 
     /// Options that only matter for the current tool.
@@ -278,35 +263,7 @@ struct ToolbarView: View {
         }
     }
 
-    private var viewMenu: some View {
-        Menu {
-            Picker("View", selection: $doc.viewMode) {
-                ForEach(ViewMode.allCases) { Text($0.label).tag($0) }
-            }
-            Section("Wireframe") {
-                Button("Color and opacity…") { showWireStyle = true }
-                Toggle("On the model", isOn: $doc.show3DWire)
-                Toggle("In the UV view", isOn: $doc.showUVWire)
-            }
-            Button("Customize radial menu…", systemImage: "circle.circle") { showRadialEditor = true }
-        } label: {
-            Image(systemName: "eye").frame(width: 44, height: 44).contentShape(Rectangle())
-        }
-        .accessibilityLabel("View: \(doc.viewMode.label)")
-        .popover(isPresented: $showWireStyle) {
-            VStack(spacing: 16) {
-                ColorPicker("Wireframe color", selection: $doc.wireColor, supportsOpacity: false)
-                HStack {
-                    Text("Opacity")
-                    Spacer()
-                    Text(doc.wireOpacity, format: .percent.precision(.fractionLength(0)))
-                }
-                Slider(value: $doc.wireOpacity, in: 0...1).accessibilityLabel("Wireframe opacity")
-            }
-            .frame(width: 260).padding()
-        }
-        .sheet(isPresented: $showRadialEditor) { RadialEditor() }
-    }
+
 }
 
 /// Icon button that looks pressed while on.

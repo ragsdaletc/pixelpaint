@@ -55,3 +55,30 @@ extension SceneWorkflowTests {
         XCTAssertEqual(result.path.points.count,8)
     }
 }
+
+extension SceneWorkflowTests {
+    func testSharedViewAcrossWorkspaces() {
+        let doc = PaintDocument()
+        let model = ModelEdit(doc)
+        model.display = .wire
+        model.orthographic = true
+        model.showGrid = true
+        doc.gridOpacity = 0.63
+        doc.uvWireOpacity = 0.2
+        doc.wireOpacity = 0.8
+        doc.show3DWire = true
+        let uv = UVEditor(doc)
+        XCTAssertTrue(uv.model.through)
+        XCTAssertTrue(uv.model.orthographic)
+        XCTAssertTrue(uv.model.showGrid)
+        XCTAssertEqual(doc.gridOpacity,0.63)
+        XCTAssertEqual(doc.uvWireRGBA.w,0.2)
+        XCTAssertEqual(doc.wireRGBA.w,0.8)
+        XCTAssertTrue(doc.modelWire(editing:false))
+        doc.chooseChannel(.roughness)
+        XCTAssertEqual(doc.viewMode,.roughness)
+        XCTAssertEqual(model.display,.material)
+        XCTAssertFalse(uv.model.through)
+        XCTAssertFalse(doc.canUndo)
+    }
+}

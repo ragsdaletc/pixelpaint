@@ -281,7 +281,7 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         let wire = doc.wireframe(for: mi)
         if doc.showUVWire, let buffer = wire.buffer, wire.count > 0 {
             enc.setRenderPipelineState(linePipeline)
-            var tint = doc.wireRGBA
+            var tint = doc.uvWireRGBA
             enc.setFragmentBytes(&tint, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
             enc.setVertexBytes(&u, length: MemoryLayout<UVUniforms>.stride, index: 0)
             enc.setVertexBuffer(buffer, offset: 0, index: 1)
