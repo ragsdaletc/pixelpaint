@@ -37,3 +37,19 @@ final class SolidTests: XCTestCase {
         XCTAssertThrowsError(try mesh.evaluated())
     }
 }
+
+extension SolidTests {
+    func testReduction() throws {
+        var mesh = MeshData.sampleCube()
+        mesh.ensureScene("Cube")
+        var smooth = MeshModifier(kind:.subdivision)
+        smooth.segments = 2
+        mesh.objects[0].modifiers = [smooth]
+        let dense = try mesh.evaluated()
+        mesh.objects[0].modifiers = [smooth,MeshModifier(kind:.decimate)]
+        let reduced = try mesh.evaluated()
+        XCTAssertLessThan(reduced.indices.count,dense.indices.count)
+        XCTAssertTrue(reduced.validScene())
+        XCTAssertTrue(reduced.vertices.allSatisfy { $0.uv.x.isFinite && $0.uv.y.isFinite })
+    }
+}

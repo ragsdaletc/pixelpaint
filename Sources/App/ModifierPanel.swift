@@ -120,6 +120,10 @@ private struct ModifierSettings: View {
             }.pickerStyle(.segmented)
             }
             switch item.kind {
+            case .decimate:
+                ModifierNumber(title:"Keep (%)",value:Binding(get:{ item.remainingPercent ?? 50 },set:{ field(\.remainingPercent).wrappedValue = $0 }),range:1...100)
+                Toggle("Lock open borders",isOn:Binding(get:{ item.lockBorder ?? true },set:{ field(\.lockBorder).wrappedValue = $0 }))
+                Text("UV seams and material borders can limit reduction.").font(.caption)
             case .boolean:
                 Picker("Operation",selection:Binding(get:{ item.operation ?? .difference },set:{ field(\.operation).wrappedValue = $0 })) {
                     ForEach(SolidOperation.allCases,id:\.self) { op in Text(op.title).tag(op) }

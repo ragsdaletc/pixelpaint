@@ -9,6 +9,7 @@ typedef struct {
     int32_t vertexCount, indexCount;
 } PPGeometry;
 // Vertex layout: position, normal, UV, material. Buffers are borrowed for each call.
+int32_t pp_decimate(PPGeometry input, float ratio, int32_t lockBorder, PPGeometry *result);
 int32_t pp_boolean(PPGeometry a, PPGeometry b, int32_t operation, PPGeometry *result);
 void pp_release_geometry(PPGeometry result);
 #ifdef __cplusplus

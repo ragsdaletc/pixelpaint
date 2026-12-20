@@ -12,6 +12,7 @@ targets:
       - path: Resources
       - path: Vendor/ufbx/ufbx.c
       - path: Vendor/manifold/src
+      - path: Vendor/meshoptimizer
     scheme:
       testTargets:
         - PixelPaintTests
@@ -28,6 +29,7 @@ targets:
         GCC_PREPROCESSOR_DEFINITIONS: "$(inherited) MANIFOLD_PAR=-1"
         HEADER_SEARCH_PATHS:
           - "$(SRCROOT)/Vendor/manifold/include"
+          - "$(SRCROOT)/Vendor/meshoptimizer"
           - "$(SRCROOT)/Vendor/ufbx"
           - "$(SRCROOT)/Sources/FBX"
         GENERATE_INFOPLIST_FILE: YES

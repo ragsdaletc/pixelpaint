@@ -44,3 +44,39 @@ void pp_release_geometry(PPGeometry result) {
     delete[] result.vertices;
     delete[] result.indices;
 }
+
+#include "meshoptimizer.h"
+int32_t pp_decimate(PPGeometry input, float ratio, int32_t lockBorder, PPGeometry *result) {
+    try {
+        if (!(ratio > 0 && ratio <= 1)) return 1;
+        MeshGL reduced;
+        reduced.numProp = 9;
+        const float weights[] = {0.25f,0.25f,0.25f,1,1};
+        std::vector<uint32_t> remap(input.vertexCount,UINT32_MAX);
+        // A source vertex belongs to one material. Separate batches keep material edges intact.
+        for (int first=0; first<input.indexCount;) {
+            int end = first+3;
+            const float slot = input.vertices[9*input.indices[first]+8];
+            while (end<input.indexCount && input.vertices[9*input.indices[end]+8]==slot) end+=3;
+            const int size = end-first;
+            std::vector<uint32_t> ids(size);
+            const size_t target = 3*std::max(1,int(std::round(size/3*ratio)));
+            const unsigned flags = lockBorder || size<input.indexCount ? meshopt_SimplifyLockBorder : 0;
+            const size_t count = meshopt_simplifyWithAttributes(ids.data(),input.indices+first,size,
+                input.vertices,input.vertexCount,9*sizeof(float),input.vertices+3,9*sizeof(float),
+                weights,5,nullptr,target,1.f,flags,nullptr);
+            if (!count) return 2;
+            for (size_t i=0;i<count;++i) {
+                auto &id = remap[ids[i]];
+                if (id == UINT32_MAX) {
+                    id = reduced.NumVert();
+                    const auto p = input.vertices+9*ids[i];
+                    reduced.vertProperties.insert(reduced.vertProperties.end(),p,p+9);
+                }
+                reduced.triVerts.push_back(id);
+            }
+            first=end;
+        }
+        return output(reduced,result);
+    } catch (...) { return 1; }
+}

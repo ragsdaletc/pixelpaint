@@ -44,6 +44,11 @@ extension MeshData {
         var output = PPGeometry()
         defer { pp_release_geometry(output) }
         let status = try withGeometry { input -> Int32 in
+            if modifier.kind == .decimate {
+                let percent = modifier.remainingPercent ?? 50
+                guard (1...100).contains(percent) else { throw ModelingError.invalid("Use a percentage from 1 to 100.") }
+                return pp_decimate(input,percent/100,modifier.lockBorder == false ? 0 : 1,&output)
+            }
             guard let operand else { throw ModelingError.invalid("Choose another mesh as the Boolean tool.") }
             let operation = modifier.operation ?? .difference
             return try operand.withGeometry { pp_boolean(input,$0,operation.rawValue,&output) }
