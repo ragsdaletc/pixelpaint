@@ -20,13 +20,14 @@ struct UVWorkspace: View {
         VStack(spacing: 0) {
             HStack {
                 ribbon.fixedSize(horizontal: true,vertical:false)
-                Picker("Selection",selection:$edit.mode) {
-                    ForEach(UVSelection.allCases,id: \.self) { Text($0.rawValue).tag($0) }
-                }.pickerStyle(.segmented).frame(maxWidth:360)
-                Spacer()
-                Button { edit.additive.toggle() } label: {
-                    Image(systemName:edit.additive ? "plus.square.fill" : "plus.square").frame(width:44,height:44)
-                }.accessibilityLabel("Toggle multiple selection")
+                ScrollView(.horizontal,showsIndicators:false) {
+                    HStack(spacing:4) {
+                        Picker("Selection",selection:$edit.mode) {
+                            ForEach(UVSelection.allCases,id: \.self) { Text($0.rawValue).tag($0) }
+                        }.pickerStyle(.segmented).frame(width:280)
+                        SelectionHeader(edit:edit.model)
+                    }
+                }.scrollBounceBehavior(.basedOnSize)
             }
             Divider()
             GeometryReader { geo in
@@ -117,7 +118,7 @@ struct UVWorkspace: View {
                             Button(tool.rawValue,systemImage:tool.icon) { edit.transformTool = tool }
                         }
                     } label: { label(edit.transformTool.rawValue,edit.transformTool.icon) }
-                    if edit.transformTool != .select {
+                    if edit.transformTool != .select && edit.transformTool != .brush {
                         Button { precision = true } label: { label("Precision","slider.horizontal.3") }.disabled(edit.affected.isEmpty)
                             .popover(isPresented:$precision) { UVPrecision(edit:edit) }
                     }
@@ -198,6 +199,9 @@ private struct UVSheet: UIViewRepresentable {
 
 final class UVSheetView: UIView {
     let edit: UVEditor
+    private var brushPoint: CGPoint?
+    private var brushBefore = Set<Int>()
+    private var brushed = Set<Int>()
     private var pan = CGPoint.zero
     private var zoom: CGFloat = 1
     private var fit = 0
@@ -281,13 +285,38 @@ final class UVSheetView: UIView {
     }
     @objc private func historyTap(_ g: UITapGestureRecognizer) { edit.history(g.numberOfTouchesRequired == 3) }
     @objc private func adjust(_ g: UIPanGestureRecognizer) {
+        if edit.transformTool == .brush || brushPoint != nil {
+            let p = g.location(in:self)
+            let delta = g.translation(in:self)
+            if g.state == .began {
+                brushBefore = edit.selected
+                brushed = []
+                brushPoint = CGPoint(x:p.x-delta.x,y:p.y-delta.y)
+            }
+            guard let previous = brushPoint else { return }
+            if g.state == .cancelled || g.state == .failed {
+                edit.select(brushBefore)
+            } else {
+                brushed.formUnion(brushHits(from:previous,to:p))
+                let ids = edit.model.selectionOp.combine(brushBefore,brushed)
+                if ids != edit.selected { edit.select(ids) }
+                brushPoint = p
+            }
+            if g.state == .cancelled || g.state == .failed || g.state == .ended {
+                brushPoint = nil
+                brushBefore = []
+                brushed = []
+            }
+            setNeedsDisplay()
+            return
+        }
         guard edit.transformTool != .select, !edit.affected.isEmpty else { return }
         let delta = g.translation(in:self)
         switch edit.transformTool {
         case .move: edit.transform(by:UVPoint(Float(delta.x/size),Float(delta.y/size)))
         case .rotate: edit.transform(by:UVPoint(Float(delta.x-delta.y)*0.5,0))
         case .scale: edit.transform(by:UVPoint(repeating:expf(Float(delta.x-delta.y)/180)))
-        case .select: break
+        case .select,.brush: break
         }
         if g.state == .ended { edit.commit(edit.uv) }
         if g.state == .cancelled || g.state == .failed { edit.cancelPreview() }
@@ -316,8 +345,35 @@ final class UVSheetView: UIView {
         path.close()
         return path
     }
+    private func brushHits(from a:CGPoint,to b:CGPoint) -> Set<Int> {
+        let stroke = SelectionBrush(start:a,end:b,radius:edit.model.brushRadius)
+        var hits = Set<Int>()
+        for t in edit.chart.triangles {
+            let first = 3*t
+            if edit.mode == .face || edit.mode == .island {
+                let id = edit.key(first)
+                if !hits.contains(id), stroke.hitsTriangle(point(first),point(first+1),point(first+2)) {
+                    hits.insert(id)
+                }
+            } else {
+                for i in first..<(first+3) {
+                    let id = edit.key(i)
+                    guard id >= 0, !hits.contains(id) else { continue }
+                    if edit.mode == .vertex ? stroke.contains(point(i)) : stroke.hitsEdge(point(i),point(EditTopology.next(i))) {
+                        hits.insert(id)
+                    }
+                }
+            }
+        }
+        return hits
+    }
+
     @objc private func selectAt(_ g: UITapGestureRecognizer) {
         let p = g.location(in:self)
+        if edit.transformTool == .brush {
+            edit.select(edit.model.selectionOp.combine(edit.selected,brushHits(from:p,to:p)))
+            return
+        }
         if edit.mode == .face || edit.mode == .island {
             edit.tap(edit.chart.triangles.last(where: { triangle($0).contains(p) }).map { $0*3 })
             return
@@ -402,6 +458,13 @@ final class UVSheetView: UIView {
             let ring = UIBezierPath(ovalIn:CGRect(origin:point(i),size:.zero).insetBy(dx:-6,dy:-6))
             ring.lineWidth = 2
             ring.stroke()
+        }
+        if let p = brushPoint {
+            let r = edit.model.brushRadius
+            let circle = UIBezierPath(ovalIn:CGRect(origin:p,size:.zero).insetBy(dx:-r,dy:-r))
+            UIColor.systemOrange.setStroke()
+            circle.lineWidth = 1.5
+            circle.stroke()
         }
     }
 }

@@ -14,8 +14,13 @@ final class UVEditor: ObservableObject {
     @Published var chart: UVChart
     @Published var mode = UVSelection.face { didSet { select([]) } }
     @Published private(set) var selected = Set<Int>()
-    @Published var additive = false
-    @Published var transformTool = UVTransform.select
+    var additive: Bool {
+        get { model.selectionOp == .add }
+        set { model.selectionOp = newValue ? .add : .replace }
+    }
+    @Published var transformTool = UVTransform.select {
+        didSet { model.regionTool = transformTool == .brush ? .brush : .tap }
+    }
     @Published var margin = 2
     @Published var equalDensity = true
     @Published var inspection = UVInspection.layout {
@@ -93,10 +98,10 @@ final class UVEditor: ObservableObject {
     }
 
     func tap(_ corner: Int?) {
-        guard let corner else { select([]); return }
+        guard let corner else { if model.selectionOp == .replace { select([]) }; return }
         let id = key(corner)
         if id < 0 { return }
-        select(additive ? selected.symmetricDifference([id]) : [id])
+        select(model.selectionOp.combine(selected,[id]))
     }
 
     func history(_ redo: Bool) {

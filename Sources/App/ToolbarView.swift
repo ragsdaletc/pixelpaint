@@ -41,6 +41,9 @@ struct ToolbarView: View {
             if modeling == .paint {
                 ScrollView(.horizontal, showsIndicators: false) { paintControls }
                     .scrollBounceBehavior(.basedOnSize)
+                ToggleIcon(on: doc.showLayers, systemImage: "square.3.stack.3d", label: "Layers") {
+                    doc.showLayers.toggle()
+                }
             }
         }.padding(.horizontal, 8).frame(height: 56)
     }
@@ -137,12 +140,6 @@ struct ToolbarView: View {
                 ToggleText(on: doc.mirrorX, text: "X", label: "Mirror X") { doc.mirrorX.toggle() }
                 ToggleText(on: doc.mirrorY, text: "Y", label: "Mirror Y") { doc.mirrorY.toggle() }
                 ToggleText(on: doc.mirrorZ, text: "Z", label: "Mirror Z") { doc.mirrorZ.toggle() }
-            }
-
-            Spacer(minLength: 0)
-
-            ToggleIcon(on: doc.showLayers, systemImage: "square.3.stack.3d", label: "Layers") {
-                doc.showLayers.toggle()
             }
         }
 
@@ -306,5 +303,27 @@ struct ToggleText: View {
         .buttonStyle(.plain)
         .accessibilityLabel(label)
         .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// The second tap restores the workspace's normal selection behavior.
+struct SelectionHeader: View {
+    @ObservedObject var edit: ModelEdit
+
+    var body: some View {
+        HStack(spacing:2) {
+            ToggleIcon(on:edit.selectionOp == .add,systemImage:"plus",label:"Add to selection") {
+                edit.selectionOp = edit.selectionOp == .add ? .replace : .add
+            }
+            ToggleIcon(on:edit.selectionOp == .subtract,systemImage:"minus",label:"Subtract from selection") {
+                edit.selectionOp = edit.selectionOp == .subtract ? .replace : .subtract
+            }
+            if edit.regionTool == .brush {
+                Image(systemName:"paintbrush").accessibilityHidden(true)
+                Slider(value:$edit.brushRadius,in:5...100,step:1)
+                    .frame(width:110).accessibilityLabel("Selection brush radius")
+                Text("\(Int(edit.brushRadius))").font(.callout.monospacedDigit()).frame(width:34)
+            }
+        }
     }
 }

@@ -41,7 +41,8 @@ struct ModelWorkspace: View {
                     HStack(spacing: 4) {
                         Picker("Selection", selection: Binding(get: { edit.mode }, set: changeMode)) {
                             ForEach(MeshMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                        }.pickerStyle(.segmented).frame(width: 300)
+                        }.pickerStyle(.segmented).frame(width: 280)
+                        SelectionHeader(edit:edit)
                     }
                 }.scrollBounceBehavior(.basedOnSize)
                 headerButton("Objects", "square.stack.3d.up") { edit.creation = nil; edit.expandedObjects.toggle() }
@@ -83,17 +84,7 @@ struct ModelWorkspace: View {
                     Spacer()
                     Text("\(draft.points.count) points")
                 } else {
-                if edit.regionTool != .tap {
-                    Picker("Selection operation", selection: $edit.selectionOp) {
-                        ForEach(SelectionOp.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }.pickerStyle(.segmented).frame(width: 260)
-                    if edit.regionTool == .brush {
-                        Slider(value: $edit.brushRadius, in: 5...100).frame(width: 130)
-                            .accessibilityLabel("Selection radius")
-                    }
-                } else {
-                    Text(doc.modelName).lineLimit(1).foregroundStyle(.secondary)
-                }
+                Text(doc.modelName).lineLimit(1).foregroundStyle(.secondary)
                 Spacer()
 
                 Text(edit.knife ? "Drag Pencil across faces · midpoint snap" : edit.action != nil ? (edit.surfaceTool?.immediate == true ? "Preview" : "Pencil drag to adjust") : edit.selection.isEmpty ? "Tap to select" : "\(edit.selection.count) selected")

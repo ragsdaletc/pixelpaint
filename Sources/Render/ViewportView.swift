@@ -1037,7 +1037,7 @@ extension ViewportView {
             if g.state == .began {
                 let d = g.translation(in: self)
                 if e.regionTool == .brush {
-                    brushBefore = e.selection
+                    brushBefore = e.regionSelection
                     brushed.removeAll()
                 }
                 region = RegionStroke(tool: e.regionTool, radius: e.brushRadius,
@@ -1047,7 +1047,7 @@ extension ViewportView {
                 outline.fillColor = UIColor.clear.cgColor
                 outline.path = RegionStroke(tool:.brush,radius:e.brushRadius,points:[point]).path
                 if g.state == .cancelled || g.state == .failed {
-                    e.selection = brushBefore
+                    e.regionSelection = brushBefore
                 } else {
                     // Test only this segment. Keep the visible outline at the Pencil tip.
                     let segment = RegionStroke(tool:.brush,radius:e.brushRadius,points:last == point ? [point] : [last,point])
@@ -1155,11 +1155,12 @@ extension ViewportView {
         if liveBrush {
             brushed.formUnion(hits)
             let next = e.selectionOp.combine(brushBefore,brushed)
-            if next != e.selection { e.selection = next }
+            if next != e.regionSelection { e.regionSelection = next }
         } else if toggle {
             if hits.isEmpty { selectElement(CGPoint(x: box.midX, y: box.midY),e) }
-            else { e.selection.formSymmetricDifference(hits) }
-        } else { e.selection = e.selectionOp.combine(e.selection,hits) }
+            else if e.selectionOp == .replace && e.uvEditor == nil { e.selection.formSymmetricDifference(hits) }
+            else { e.regionSelection = e.selectionOp.combine(e.regionSelection,hits) }
+        } else { e.regionSelection = e.selectionOp.combine(e.regionSelection,hits) }
     }
 
     @objc private func modelTap(_ g: UITapGestureRecognizer) {
@@ -1202,16 +1203,16 @@ extension ViewportView {
     }
 
     private func selectElement(_ p: CGPoint, _ e: ModelEdit) {
-        guard let hit = pick(at: p) else { if let uv = e.uvEditor { uv.tap(nil) } else { e.select(nil) }; return }
+        guard let hit = pick(at: p) else { if let uv = e.uvEditor { uv.tap(nil) } else { e.tapSelection(nil) }; return }
         if let uv = e.uvEditor, hit.material != uv.chart.material { doc.activeMaterial = hit.material; uv.reload() }
-        if e.mode == .object { e.select(hit.objectIndex); return }
+        if e.mode == .object { e.tapSelection(hit.objectIndex); return }
         if doc.mesh.objects.indices.contains(hit.objectIndex), doc.mesh.objects[hit.objectIndex].liveCurve == true, e.uvEditor == nil {
             e.beginCurve(index:hit.objectIndex)
             return
         }
         guard let t = TriangleFill.triangle(in: doc.mesh, material: hit.material, uv: hit.uv, position: hit.position, object: hit.objectIndex) else { return }
         if e.mode == .face {
-            if let uv = e.uvEditor { uv.tap(t*3) } else { e.select(e.topology.faceID[t]) }
+            if let uv = e.uvEditor { uv.tap(t*3) } else { e.tapSelection(e.topology.faceID[t]) }
             return
         }
         let vp = viewProjection()
@@ -1227,7 +1228,7 @@ extension ViewportView {
             let d = hypot(p.x-u.x-dx*f,p.y-u.y-dy*f)
             if d < distance { distance = d; best = e.uvEditor != nil ? i : (e.mode == .edge ? e.topology.sides[i] : a) }
         }
-        if let uv = e.uvEditor { uv.tap(best) } else if let best { e.select(best) }
+        if let uv = e.uvEditor { uv.tap(best) } else if let best { e.tapSelection(best) }
     }
 
     private func encodeEdit(_ enc: MTLRenderCommandEncoder, _ e: ModelEdit) {

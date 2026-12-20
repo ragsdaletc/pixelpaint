@@ -178,7 +178,7 @@ enum RingSet: String, CaseIterable {
     func children(_ action: RingAction) -> [RingAction] {
         switch action {
         case .selection:
-            if isUV { return [.select,.multi,.all,.clear,.invert,.fit] + (self == .uvEdge ? [.seams] : []) }
+            if isUV { return [.select,.brush,.multi,.all,.clear,.invert,.fit] + (self == .uvEdge ? [.seams] : []) }
             if self == .object { return [.tap,.box,.brush,.lasso,.all,.clear,.invert] }
             return [.box,.lasso,.brush,.all,.invert,.grow,.shrink,.linked]
         case .add: return [.cube,.plane,.cylinder,.cone,.sphere,.torus,.curve,.lathe]
@@ -190,7 +190,7 @@ enum RingSet: String, CaseIterable {
     var choices: [RingAction] {
         var extras: [RingAction] = [.selection,.all,.clear,.invert]
         if isUV {
-            extras += [.select,.multi,.fit,.pack,.unwrap,.pin,.unpin,.alignU,.alignV,.straighten,.project]
+            extras += [.select,.brush,.multi,.fit,.pack,.unwrap,.pin,.unpin,.alignU,.alignV,.straighten,.project]
             if self == .uvEdge { extras += [.seams] }
         } else {
             extras += [.tap,.box,.brush,.lasso]

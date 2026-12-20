@@ -63,3 +63,46 @@ extension RegionTests {
         XCTAssertEqual(ids.count, 4)
     }
 }
+
+extension RegionTests {
+    func testBrushSweepsAcrossLongEdgesAndLargeFaces() {
+        let brush = SelectionBrush(start:.zero,end:CGPoint(x:100,y:0),radius:5)
+        XCTAssertTrue(brush.contains(CGPoint(x:60,y:5)))
+        XCTAssertFalse(brush.contains(CGPoint(x:60,y:6)))
+        XCTAssertTrue(brush.hitsEdge(CGPoint(x:50,y:-100),CGPoint(x:50,y:100)))
+        XCTAssertFalse(brush.hitsEdge(CGPoint(x:110,y:0),CGPoint(x:200,y:0)))
+        XCTAssertTrue(brush.hitsTriangle(CGPoint(x:-500,y:-500),CGPoint(x:500,y:-500),CGPoint(x:0,y:500)))
+        XCTAssertFalse(brush.hitsTriangle(CGPoint(x:0,y:12),CGPoint(x:10,y:12),CGPoint(x:0,y:24)))
+    }
+
+    func testUVBrushUsesUVKeysInBothPanes() {
+        let uv = UVEditor(PaintDocument())
+        uv.transformTool = .brush
+        XCTAssertEqual(uv.model.regionTool,.brush)
+        for mode in UVSelection.allCases {
+            uv.mode = mode
+            let hits = uv.model.regionHits(interior:{ _,_,_ in true },edgeHit:{ _,_ in true },{ _ in true })
+            XCTAssertEqual(hits,Set(uv.chart.corners.map(uv.key)).subtracting([-1]))
+            uv.model.regionSelection = hits
+            XCTAssertEqual(uv.selected,hits)
+            XCTAssertFalse(uv.model.selection.isEmpty)
+        }
+        uv.transformTool = .move
+        XCTAssertEqual(uv.model.regionTool,.tap)
+    }
+
+    func testAddAndSubtractAreIdempotent() {
+        let uv = UVEditor(PaintDocument())
+        let model = ModelEdit(uv.doc)
+        uv.model.selectionOp = .add
+        model.selectionOp = .add
+        for _ in 0..<2 { uv.tap(0); model.tapSelection(0) }
+        XCTAssertEqual(uv.selected,[uv.key(0)])
+        XCTAssertEqual(model.selection,[0])
+        uv.model.selectionOp = .subtract
+        model.selectionOp = .subtract
+        for _ in 0..<2 { uv.tap(0); model.tapSelection(0) }
+        XCTAssertTrue(uv.selected.isEmpty)
+        XCTAssertTrue(model.selection.isEmpty)
+    }
+}
