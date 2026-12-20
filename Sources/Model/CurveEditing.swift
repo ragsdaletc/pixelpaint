@@ -1,0 +1,169 @@
+import Foundation
+import simd
+
+struct CurveDraft {
+    typealias V = SIMD3<Float>
+    var recipe: CurveSurface
+    let index: Int?
+    let transform: ObjectTransform
+    var points: [V] {
+        let local = recipe.spatial ?? recipe.path.points.map { recipe.path.world($0) }
+        return local.map { world($0) }
+    }
+    func world(_ p: V) -> V { transform.linear*p + transform.offset }
+    func local(_ p: V) -> V { transform.linear.inverse*(p-transform.offset) }
+    func projected(_ v: V) -> SIMD2<Float> {
+        let p = local(v)
+        switch recipe.path.plane {
+        case 1: return [p.x,-p.z]
+        case 2: return [p.y,p.z]
+        default: return [p.x,p.y]
+        }
+    }
+
+    mutating func place(_ world: V, at i: Int? = nil) {
+        var p = projected(world)
+        if recipe.lathe { p.x = abs(p.x) }
+        if let i, recipe.path.points.indices.contains(i) {
+            recipe.path.points[i] = p
+            recipe.spatial?[i] = local(world)
+        } else if recipe.path.points.count < 128 {
+            recipe.path.points.append(p)
+            recipe.spatial?.append(local(world))
+        }
+    }
+
+    func scene(_ base: MeshData, material: Int) throws -> MeshData {
+        var part = try recipe.mesh()
+        let normalMatrix = transform.linear.inverse.transpose
+        for i in part.vertices.indices {
+            let v = part.vertices[i]
+            part.vertices[i].position = world(v.position)
+            part.vertices[i].normal = simd_normalize(normalMatrix*v.normal)
+        }
+        part.computeTangents()
+        var result = base
+        var item = part.objects[0]
+        if let index {
+            let old = base.objects[index]
+            item.id = old.id
+            item.name = old.name
+            item.transform = old.transform
+            item.parent = old.parent
+            item.orientation = old.orientation
+            item.origin = old.origin
+            item.modifiers = old.modifiers
+        }
+        item.liveCurve = true
+        if let index {
+            result.objects = []
+            result.vertices = []
+            result.indices = []
+            result.submeshes = []
+            result.quads = []
+            for (i,original) in base.objects.enumerated() {
+                if i == index { result.appendItem(item,from:part,material:material) }
+                else { result.appendItem(original,from:base) }
+            }
+        } else {
+            result.appendItem(item,from:part,material:material)
+        }
+        return result
+    }
+}
+
+extension ModelEdit {
+    var selectedCurve: Int? {
+        guard mode == .object, selection.count == 1, let i = selection.first,
+              doc.mesh.objects.indices.contains(i), doc.mesh.objects[i].liveCurve == true else { return nil }
+        return i
+    }
+
+    func beginCurve(lathe: Bool = false, index: Int? = nil) {
+        guard !busy else { return }
+        releaseIdle()
+        let item = index.map { doc.mesh.objects[$0] }
+        let recipe = item?.curveRecipe ?? CurveSurface(path:CurvePath(),lathe:lathe,spatial:lathe ? nil : [])
+        expandedObjects = false
+        armed = false
+        knife = false
+        regionTool = .tap
+        mode = .object
+        isolated = nil
+        selection = []
+        control = nil
+        curveUndo = []
+        curveRedo = []
+        drawing = CurveDraft(recipe:recipe,index:index,transform:item?.transform ?? ObjectTransform(matrix_identity_float3x3,.zero))
+    }
+
+    private func slot(_ draft: CurveDraft) -> Int {
+        if let index = draft.index, let sub = doc.mesh.submeshes.first(where:{ doc.mesh.objects[index].indices.contains($0.indexStart) }) {
+            return sub.materialIndex
+        }
+        return doc.activeMaterial
+    }
+
+    func refreshCurve() {
+        curvePreview = nil
+        curveIssue = nil
+        guard let d = drawing else { return }
+        do {
+            let scene = try d.scene(doc.mesh,material:slot(d))
+            curvePreview = try GeneratedMesh(scene)
+        } catch ModelingError.invalid(let reason) { curveIssue = reason }
+        catch { curveIssue = "Cannot preview this shape." }
+    }
+
+    func recordCurve() {
+        if let d = drawing {
+            curveUndo.append(d.recipe)
+            curveRedo.removeAll()
+        }
+    }
+
+    func curveHistory(_ redo: Bool) {
+        guard let current = drawing?.recipe else { return }
+        if redo {
+            guard let next = curveRedo.popLast() else { return }
+            curveUndo.append(current)
+            drawing?.recipe = next
+        } else {
+            guard let previous = curveUndo.popLast() else { return }
+            curveRedo.append(current)
+            drawing?.recipe = previous
+        }
+        control = nil
+    }
+
+    func endCurve(save: Bool) {
+        guard let d = drawing else { return }
+        if save {
+            guard let preview = curvePreview else { return }
+            sceneChange { state in
+                var mesh = preview.mesh
+                if d.index == nil {
+                    let m = state.newMaterial(d.recipe.lathe ? "Lathe" : "Curve")
+                    mesh.materialNames = state.mesh.materialNames
+                    mesh.submeshes[mesh.submeshes.count-1].materialIndex = m
+                } else { state.active = slot(d) }
+                state.mesh = mesh
+            }
+            selection = [d.index ?? doc.mesh.objects.count-1]
+        } else if let i = d.index { selection = [i] }
+        drawing = nil
+        control = nil
+        curveUndo = []
+        curveRedo = []
+    }
+
+    func convertCurve() {
+        guard let index = selectedCurve else { return }
+        releaseIdle()
+        sceneChange { state in
+            state.mesh.objects[index].liveCurve = nil
+            state.mesh.objects[index].curveRecipe = nil
+        }
+        selection = [index]
+    }
+}

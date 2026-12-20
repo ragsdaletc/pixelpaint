@@ -11,9 +11,13 @@ struct CurveSurface: Codable, Equatable {
     var profile: CurvePath?
     var lathe = false
     var degrees: Float = 360
+    var spatial: [V]?
 
     func mesh() throws -> MeshData {
-        var rows = try path.samples()
+        let frames = try (lathe ? nil : spatial).map { try rings($0) }
+        var rows: [P]
+        if let frames { rows = frames.indices.map { P(Float($0),0) } }
+        else { rows = try path.samples() }
         if lathe {
             if rows.first!.y > rows.last!.y { rows.reverse() }
             for i in rows.indices {
@@ -47,7 +51,8 @@ struct CurveSurface: Codable, Equatable {
         guard width*rows.count <= 150000 else { throw ModelingError.invalid("Reduce curve resolution.") }
         var out = MeshData()
         var lengths: [Float] = [0]
-        for i in 1..<rows.count { lengths.append(lengths.last! + simd_distance(rows[i-1],rows[i])) }
+        for i in 1..<rows.count { let distance = frames.map { simd_distance($0[i-1].center,$0[i].center) } ?? simd_distance(rows[i-1],rows[i])
+            lengths.append(lengths.last! + distance) }
         let closeEnds = caps && !path.closed && (lathe ? degrees == 360 : profile == nil)
         let last = rows.count-1
         for (i,p) in rows.enumerated() {
@@ -62,14 +67,20 @@ struct CurveSurface: Codable, Equatable {
                     pos = path.world(P(p.x*s.x,p.y),depth:-p.x*s.y)
                     normal = path.world(P(t.y*s.x,-t.x),depth:-t.y*s.y)
                 } else {
-                    pos = path.world(p+left*(radius*s.x),depth:radius*s.y)
+
                     var n = s
                     if profile != nil {
                         let d = section[(j+1)%(width-1)]-section[(j+width-2)%(width-1)]
                         guard simd_length(d)>0.000001 else { throw ModelingError.invalid("Check the profile corners.") }
                         n = simd_normalize(P(d.y,-d.x))
                     }
-                    normal = path.world(left*n.x,depth:n.y)
+                    if let r = frames?[i] {
+                        pos = r.center+(r.x*s.x+r.y*s.y)*radius
+                        normal = r.x*n.x+r.y*n.y
+                    } else {
+                        pos = path.world(p+left*(radius*s.x),depth:radius*s.y)
+                        normal = path.world(left*n.x,depth:n.y)
+                    }
                 }
                 let v = lengths[i]/lengths.last!
                 let uv = P(Float(j)/Float(width-1),v*(closeEnds ? 0.66 : 1))
@@ -89,8 +100,8 @@ struct CurveSurface: Codable, Equatable {
                 let i = end*last
                 if lathe && rows[i].x == 0 { continue }
                 let direction = simd_normalize(rows[i]-rows[end == 0 ? 1 : last-1])
-                let n = path.world(lathe ? P(0,end == 0 ? -1 : 1) : direction)
-                let center = path.world(lathe ? P(0,rows[i].y) : rows[i])
+                let n = frames.map { $0[i].tangent * (end == 0 ? -1 : 1) } ?? path.world(lathe ? P(0,end == 0 ? -1 : 1) : direction)
+                let center = frames?[i].center ?? path.world(lathe ? P(0,rows[i].y) : rows[i])
                 let start = UInt32(out.vertices.count)
                 let uv = P(end == 0 ? 0.25 : 0.75,0.83)
                 out.vertices.append(Vertex(position:center,normal:n,uv:uv))

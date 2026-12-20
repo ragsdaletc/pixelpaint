@@ -30,10 +30,18 @@ struct ModelWorkspace: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 2) {
-                ribbon.fixedSize(horizontal: true, vertical: false)
+                ribbon.fixedSize(horizontal: true, vertical: false).disabled(edit.drawing != nil)
+                if let draft = edit.drawing {
+                    Text(draft.recipe.lathe ? "Lathe" : "Curve").font(.headline)
+                    Spacer()
+                    Button("Cancel") { edit.endCurve(save:false) }.frame(minHeight:44)
+                    Button("Done") { edit.endCurve(save:true) }.buttonStyle(.borderedProminent)
+                        .disabled(edit.curvePreview == nil).padding(.horizontal)
+                } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {
                         Picker("Selection", selection: Binding(get: { edit.mode }, set: { mode in
+                            if mode == .vertex, let i = edit.selectedCurve { edit.beginCurve(index:i); return }
                             edit.releaseIdle()
                             edit.select(nil)
                             edit.knife = false
@@ -50,6 +58,7 @@ struct ModelWorkspace: View {
                 }.scrollBounceBehavior(.basedOnSize)
                 headerButton("Objects", "square.stack.3d.up") { edit.expandedObjects.toggle() }
                     .padding(.trailing,8)
+                }
             }.disabled(edit.busy)
             Divider()
             GeometryReader { geo in
@@ -59,9 +68,14 @@ struct ModelWorkspace: View {
                         ScenePanel(edit: edit, doc: doc)
                             .padding(10).frame(maxWidth: .infinity, alignment: .trailing)
                     }
+                    if let draft = edit.drawing {
+                        CurveTools(edit:edit,draft:draft)
+                            .padding(10).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+                    } else {
                     toolRail
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         .padding(10)
+                    }
                     if let action = edit.action, !edit.expandedObjects || edit.busy {
                         controls(action)
                             .position(x: max(140,min(geo.size.width-140,geo.size.width-158+offset.width+dragging.width)),
@@ -70,6 +84,12 @@ struct ModelWorkspace: View {
                 }
             }
             HStack {
+                if let draft = edit.drawing {
+                    Text(edit.curveIssue ?? (draft.recipe.lathe ? "Draw on the profile plane · Drag points to reshape" : "Tap or draw with Pencil · Drag points or axis arrows to reshape"))
+                        .font(.callout)
+                    Spacer()
+                    Text("\(draft.points.count) points")
+                } else {
                 if edit.regionTool != .tap {
                     Picker("Selection operation", selection: $edit.selectionOp) {
                         ForEach(SelectionOp.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -86,6 +106,7 @@ struct ModelWorkspace: View {
                 Text(edit.knife ? "Drag Pencil across faces · midpoint snap" : edit.action != nil ? (edit.surfaceTool?.immediate == true ? "Preview" : "Pencil drag to adjust") : edit.selection.isEmpty ? "Tap to select" : "\(edit.selection.count) selected")
                     .font(.callout)
                 Button("Clear") { edit.releaseIdle(); edit.select(nil) }.disabled(edit.selection.isEmpty)
+                }
             }.padding().disabled(edit.busy)
         }
         .onChange(of: edit.selection) { _, _ in edit.retarget() }
@@ -179,6 +200,13 @@ struct ModelWorkspace: View {
                 }
                 switch edit.mode {
                 case .object:
+                    if let i = edit.selectedCurve {
+                        tool("Points","point.topleft.down.to.point.bottomright.curvepath",true) { edit.beginCurve(index:i) }
+                        tool("To mesh","cube",true) { edit.convertCurve() }
+                    } else {
+                        tool("Curve","scribble",true) { edit.beginCurve() }
+                        tool("Lathe","rotate.3d",true) { edit.beginCurve(lathe:true) }
+                    }
                     tool("Origin", "scope", count == 1 && edit.selection.allSatisfy { doc.mesh.objects.indices.contains($0) && !doc.mesh.objects[$0].group }) {
                         originPanel = true
                     }.popover(isPresented: $originPanel) { OriginPanel(edit: edit) }

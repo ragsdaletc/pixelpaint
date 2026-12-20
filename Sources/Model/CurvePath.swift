@@ -12,7 +12,7 @@ struct CurvePath: Codable, Equatable {
     func samples() throws -> [Point] {
         guard points.count >= (closed ? 3 : 2), points.count <= 128,
               (1...16).contains(steps), (0...2).contains(plane),
-              points.allSatisfy({ simd_length_squared($0) <= 4 }) else {
+              points.allSatisfy({ simd_length_squared($0) <= 1e12 }) else {
             throw ModelingError.invalid("Draw at least two points, or three for a closed path.")
         }
         let n = points.count

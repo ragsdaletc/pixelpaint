@@ -4,7 +4,6 @@ struct ScenePanel: View {
     @ObservedObject var edit: ModelEdit
     @ObservedObject var doc: PaintDocument
     @State private var showingStack = false
-    @State private var drawing = false
     @State private var creating = false
     @State private var collapsed: Set<UUID> = []
     @State private var rename: UUID?
@@ -14,7 +13,7 @@ struct ScenePanel: View {
     private var items: [SceneItem] { doc.mesh.objects }
     private var selectedMesh: Int? {
         guard edit.mode == .object, edit.selection.count == 1, let i = edit.selection.first,
-              items.indices.contains(i), !items[i].group else { return nil }
+              items.indices.contains(i), !items[i].group, items[i].liveCurve != true else { return nil }
         return i
     }
 
@@ -55,11 +54,16 @@ struct ScenePanel: View {
                 Button("Add primitive", systemImage: "plus") { creating = true }
                     .frame(minHeight: 44)
                     .popover(isPresented: $creating) { PrimitivePanel(edit: edit) }
-                Button("Curve",systemImage:"scribble") { drawing = true }
-                    .frame(minHeight:44)
-                    .sheet(isPresented:$drawing) {
-                        CurveStudio(sources:items) { edit.addCurve($0) }
-                    }
+                Menu("Curve",systemImage:"scribble") {
+                    Button("Draw curve") { edit.beginCurve() }
+                    Button("Lathe") { edit.beginCurve(lathe:true) }
+                }.frame(minHeight:44)
+                }
+                if let i = edit.selectedCurve {
+                    HStack {
+                        Button("Edit points") { edit.beginCurve(index:i) }
+                        Button("Convert to mesh") { edit.convertCurve() }
+                    }.frame(minHeight:44)
                 }
                 if edit.mode == .object && !edit.selection.isEmpty {
                     Menu("Object transforms") {
@@ -119,7 +123,7 @@ struct ScenePanel: View {
                 if edit.mode != .object { edit.select(nil); edit.mode = .object }
                 edit.select(i)
             } label: {
-                Label(item.name, systemImage: item.group ? "folder" : "cube")
+                Label(item.name, systemImage: item.group ? "folder" : (item.liveCurve == true ? "scribble" : "cube"))
                     .lineLimit(1).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
             }.disabled(!edit.visible(i))

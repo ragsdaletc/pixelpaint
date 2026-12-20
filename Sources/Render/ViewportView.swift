@@ -64,7 +64,11 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private var gizmo: GizmoOverlay?
     private let dial = NavigationDial()
     private var draggingDial = false
+    private var curveDragStart: SIMD3<Float>?
+    private var curveStroke = false
+    private var curveLast = CGPoint.zero
     private var evaluated: GeneratedMesh? {
+        if let preview = editor?.curvePreview { return preview }
         if let editor {
             guard editor.mode == .object else { return nil }
             if editor.preview != nil { return editor.generatedPreview }
@@ -257,6 +261,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     @objc private func handleRedoTap() { history(redo: true) }
 
     private func history(redo: Bool) {
+        if let editor, editor.drawing != nil { editor.curveHistory(redo); setNeedsDisplay(); return }
         guard !isPreview || editor != nil, editor?.busy != true,
               redo ? doc.canRedo : doc.canUndo else { return }
         if let uv = editor?.uvEditor { uv.history(redo); return }
@@ -917,6 +922,23 @@ extension ViewportView {
     }
 
     private func refreshGizmo(_ e: ModelEdit) {
+        gizmo?.curvePoints = []
+        if let draft = e.drawing {
+            let vp = viewProjection()
+            gizmo?.curvePoints = draft.points.map { screenPoint($0,vp) }
+            gizmo?.selectedPoint = e.control
+            gizmo?.closed = draft.recipe.path.closed
+            gizmo?.layoutData = nil
+            if let i = e.control, draft.points.indices.contains(i), !draft.recipe.lathe {
+                let world = draft.points[i]
+                if let p = screenPoint(world,vp) {
+                    let depth = e.orthographic ? distance : simd_dot(world-eye,basis.forward)
+                    let units = 2*depth*tan(fovY*0.5)/Float(max(1,bounds.height))
+                    gizmo?.layoutData = TransformGizmo(center:[Float(p.x),Float(p.y)],right:basis.right,up:basis.up,units:units,moveOnly:true)
+                }
+            }
+            return
+        }
         guard e.surfaceTool == nil, e.action != nil, let p = screenPoint(e.gizmoCenter, viewProjection()) else {
             gizmo?.layoutData = nil
             return
@@ -934,6 +956,7 @@ extension ViewportView {
             if g.state == .began || g.state == .changed { handleOrbit(g) }
             return
         }
+        if e.drawing != nil { dragCurve(g,e); return }
         if e.knife && e.mode == .face && e.action == nil {
             let point = g.location(in: self)
             if g.state == .began {
@@ -1095,6 +1118,16 @@ extension ViewportView {
             }
             return
         }
+        if var draft = e.drawing {
+            if let i = curvePoint(at:p,draft) { e.control = i }
+            else if let world = placement(p,draft) {
+                e.recordCurve()
+                draft.place(world)
+                e.drawing = draft
+                e.control = draft.points.indices.last
+            }
+            return
+        }
         if e.action != nil, let h = gizmo?.layoutData?.hit(SIMD2(Float(p.x),Float(p.y)))?.handle {
             e.useHandle(h.operation, h.constraint)
             return
@@ -1115,6 +1148,10 @@ extension ViewportView {
         guard let hit = pick(at: p) else { if let uv = e.uvEditor { uv.tap(nil) } else { e.select(nil) }; return }
         if let uv = e.uvEditor, hit.material != uv.chart.material { doc.activeMaterial = hit.material; uv.reload() }
         if e.mode == .object { e.select(hit.objectIndex); return }
+        if doc.mesh.objects.indices.contains(hit.objectIndex), doc.mesh.objects[hit.objectIndex].liveCurve == true, e.uvEditor == nil {
+            e.beginCurve(index:hit.objectIndex)
+            return
+        }
         guard let t = TriangleFill.triangle(in: doc.mesh, material: hit.material, uv: hit.uv, position: hit.position, object: hit.objectIndex) else { return }
         if e.mode == .face {
             if let uv = e.uvEditor { uv.tap(t*3) } else { e.select(e.topology.faceID[t]) }
@@ -1259,5 +1296,88 @@ extension ViewportView {
         e.performMesh {
             try topo.splitFaces(mesh, faces: [], fractions: cuts.filter { used.contains($0.key) }, knifeFaces: faces)
         }
+    }
+}
+
+extension ViewportView {
+    private func curvePoint(at point: CGPoint, _ draft: CurveDraft) -> Int? {
+        var best: Int?, distance: CGFloat = 16
+        let vp = viewProjection()
+        for (i,p) in draft.points.enumerated() {
+            guard let q = screenPoint(p,vp) else { continue }
+            let d = hypot(point.x-q.x,point.y-q.y)
+            if d < distance { best = i; distance = d }
+        }
+        return best
+    }
+
+    private func placement(_ point: CGPoint, _ draft: CurveDraft, anchor: SIMD3<Float>? = nil) -> SIMD3<Float>? {
+        let camera = basis
+        var normal = camera.forward
+        var center = anchor ?? draft.points.last ?? target
+        if draft.recipe.lathe {
+            let axis = draft.recipe.path.world(.zero,depth:1)
+            normal = simd_normalize(draft.transform.linear.inverse.transpose * axis)
+            center = draft.world(.zero)
+        }
+        let scale = 2*tan(fovY*0.5)/Float(max(1,bounds.height))
+        let dx = Float(point.x-bounds.midX)*scale
+        let dy = Float(bounds.midY-point.y)*scale
+        let offset = camera.right*dx+camera.up*dy
+        let parallel = editor?.orthographic == true
+        let origin = parallel ? eye+offset*distance : eye
+        let ray = parallel ? camera.forward : camera.forward+offset
+        let dot = simd_dot(normal,ray)
+        guard abs(dot)>0.05 else { return nil }
+        let t = simd_dot(center-origin,normal)/dot
+        guard t>0 && t<distance*100 else { return nil }
+        return origin+ray*t
+    }
+
+    private func dragCurve(_ g: UIPanGestureRecognizer, _ edit: ModelEdit) {
+        guard var draft = edit.drawing else { return }
+        let p = g.location(in:self), delta = g.translation(in:self)
+        if g.state == .began {
+            let start = CGPoint(x:p.x-delta.x,y:p.y-delta.y)
+            let picked = curvePoint(at:start,draft)
+            handleDrag = picked == nil ? gizmo?.layoutData?.hit([Float(start.x),Float(start.y)]) : nil
+            curveStroke = picked == nil && handleDrag == nil
+            curveDragStart = nil
+            if curveStroke {
+                guard let world = placement(start,draft) else { curveStroke = false; return }
+                edit.recordCurve()
+                draft.place(world)
+                curveLast = start
+            } else {
+                guard let i = picked ?? edit.control, draft.points.indices.contains(i) else { return }
+                edit.recordCurve()
+                edit.control = i
+                curveDragStart = draft.points[i]
+            }
+        }
+        if g.state == .cancelled || g.state == .failed {
+            if curveStroke || curveDragStart != nil { edit.curveHistory(false) }
+            handleDrag = nil
+            return
+        }
+        if curveStroke {
+            let d = hypot(p.x-curveLast.x,p.y-curveLast.y)
+            if (d >= 24 || (g.state == .ended && d>5)), let world = placement(p,draft) {
+                draft.place(world)
+                curveLast = p
+            }
+            edit.control = draft.points.indices.last
+        } else if let base = curveDragStart, let i = edit.control {
+            if let drag = handleDrag {
+                let change = drag.change([Float(delta.x),Float(delta.y)])
+                draft.place(base+TransformGizmo.axes[drag.axis]*change,at:i)
+            } else if let q = screenPoint(base,viewProjection()),
+                      let world = placement(CGPoint(x:q.x+delta.x,y:q.y+delta.y),draft,anchor:base) {
+                draft.place(world,at:i)
+            }
+        }
+        edit.drawing = draft
+        if g.state == .ended { handleDrag = nil; curveDragStart = nil; curveStroke = false }
+        setNeedsDisplay()
     }
 }

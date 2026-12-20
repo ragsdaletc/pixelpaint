@@ -42,6 +42,7 @@ extension ModelEdit {
         let mesh = mode == .object ? doc.paintMesh : doc.mesh
         for sub in mesh.submeshes where !doc.hiddenMaterials.contains(sub.materialIndex) {
             guard let owner = mesh.owner(sub), visible(owner) else { continue }
+            if mode != .object && mesh.objects[owner].liveCurve == true { continue }
             for t in stride(from: sub.indexStart, to: sub.indexStart+sub.indexCount, by: 3) {
                 visit(t/3, owner, sub.materialIndex)
             }

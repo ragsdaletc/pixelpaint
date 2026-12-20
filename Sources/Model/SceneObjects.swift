@@ -9,6 +9,7 @@ struct SceneItem: Codable, Identifiable, Equatable {
     var vertices: Range<Int>
     var indices: Range<Int>
     var uvMarks: UVMarks?
+    var liveCurve: Bool?
     var curveRecipe: CurveSurface?
     var curveSource: CurvePath? { curveRecipe?.path }
     var modifiers: [MeshModifier]?
@@ -137,7 +138,10 @@ struct SceneState {
         let offset = SIMD3<Float>(max(0.01,(b.max.x-b.min.x)*0.2),0,0)
         for j in ids {
             var item = source.objects[j]
-            item.transform = nil
+            if item.liveCurve == true {
+                let linear = item.transform?.linear ?? matrix_identity_float3x3
+                item.transform = ObjectTransform(linear,(item.transform?.offset ?? .zero)+offset)
+            } else { item.transform = nil }
             item.id = fresh[item.id]!
             if let parent = item.parent { item.parent = fresh[parent] ?? parent }
             if j == i { item.name += " copy"; item.hidden = false }

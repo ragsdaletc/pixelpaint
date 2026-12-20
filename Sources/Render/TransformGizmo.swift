@@ -37,7 +37,7 @@ struct TransformGizmo {
     var handles: [Handle] = []
 
     init(center: V, right: SIMD3<Float>, up: SIMD3<Float>, units: Float,
-         frame: simd_quatf = simd_quatf(real: 1, imag: .zero)) {
+         frame: simd_quatf = simd_quatf(real: 1, imag: .zero), moveOnly: Bool = false) {
         self.center = center
         self.units = units
         let projected = Self.axes.map { axis -> V in
@@ -71,6 +71,7 @@ struct TransformGizmo {
             handles.append(Handle(kind: .arrow, axis: i, path: [center+dir*15,center+dir*108]))
             handles.append(Handle(kind: .box, axis: i, path: [center+dir*54]))
         }
+        if moveOnly { handles.removeAll { $0.kind != .arrow }; return }
         handles.append(Handle(kind: .hub, axis: 3, path: [center]))
     }
 
@@ -104,9 +105,33 @@ struct TransformGizmo {
 }
 
 final class GizmoOverlay: UIView {
+    var curvePoints: [CGPoint?] = []
+    var selectedPoint: Int?
+    var closed = false
     var layoutData: TransformGizmo? { didSet { setNeedsDisplay() } }
     override func draw(_ rect: CGRect) {
-        guard let g = layoutData, let ctx = UIGraphicsGetCurrentContext() else { return }
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        if !curvePoints.isEmpty {
+            let path = UIBezierPath()
+            for (i,p) in curvePoints.enumerated() {
+                guard let p else { continue }
+                if i == 0 || curvePoints[i-1] == nil { path.move(to:p) } else { path.addLine(to:p) }
+            }
+            if closed { path.close() }
+            path.lineWidth = 2
+            UIColor.cyan.setStroke()
+            path.stroke()
+            for (i,p) in curvePoints.enumerated() {
+                guard let p else { continue }
+                let r: CGFloat = i == selectedPoint ? 8 : 6
+                let dot = UIBezierPath(ovalIn:CGRect(origin:p,size:.zero).insetBy(dx:-r,dy:-r))
+                (i == selectedPoint ? UIColor.systemOrange : UIColor.white).setFill()
+                dot.fill()
+                UIColor.black.setStroke()
+                dot.stroke()
+            }
+        }
+        guard let g = layoutData else { return }
         func point(_ v: TransformGizmo.V) -> CGPoint { CGPoint(x: CGFloat(v.x), y: CGFloat(v.y)) }
         let colors: [UIColor] = [.systemRed, .systemGreen, .systemBlue, .white]
         ctx.setShadow(offset: CGSize(width: 0, height: 1), blur: 3, color: UIColor.black.cgColor)

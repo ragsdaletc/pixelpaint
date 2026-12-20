@@ -53,3 +53,40 @@ extension WorkspaceTests {
         XCTAssertEqual(e.uv,old)
     }
 }
+
+extension WorkspaceTests {
+    func testSpatialEditingAndConversion() throws {
+        let doc = PaintDocument()
+        doc.newModelProject()
+        let edit = ModelEdit(doc)
+        edit.beginCurve()
+        edit.drawing?.place([0,0,0])
+        edit.drawing?.place([1,0,0])
+        edit.drawing?.place([1,0,1])
+        XCTAssertNotNil(edit.curvePreview)
+        edit.endCurve(save:true)
+        XCTAssertEqual(edit.selectedCurve,0)
+        let saved = try ProjectFile.decode(doc.projectData())
+        XCTAssertEqual(saved.mesh.objects.first?.curveRecipe?.spatial?.last,[1,0,1])
+        edit.beginCurve(index:0)
+        edit.drawing?.place([1,1,1],at:2)
+        edit.endCurve(save:true)
+        XCTAssertEqual(doc.mesh.objects.count,1)
+        XCTAssertTrue(doc.mesh.validQuads())
+        edit.convertCurve()
+        XCTAssertNil(doc.mesh.objects.first?.liveCurve)
+        doc.performUndo()
+        XCTAssertEqual(doc.mesh.objects.first?.liveCurve,true)
+    }
+
+    func testEditableLathe() throws {
+        let doc = PaintDocument()
+        let e = ModelEdit(doc)
+        e.beginCurve(lathe:true)
+        e.drawing?.place([0.3,-0.5,0])
+        e.drawing?.place([0.5,0.5,0])
+        e.endCurve(save:true)
+        XCTAssertEqual(e.selectedCurve,1)
+        XCTAssertTrue(doc.mesh.validScene())
+    }
+}

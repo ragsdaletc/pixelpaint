@@ -19,6 +19,7 @@ extension ModelEdit {
         var mesh = doc.mesh
         for i in selectedObjects {
             let item = mesh.objects[i]
+            if item.liveCurve == true && !reset { throw ModelingError.invalid("Convert the curve to a mesh before applying transforms.") }
             if reset, let t = item.transform {
                 let inverse = t.linear.inverse
                 guard inverse.determinant.isFinite else { throw ModelingError.invalid("Cannot invert transform.") }
@@ -39,6 +40,9 @@ extension ModelEdit {
 
     func joinObjects() throws -> MeshResult {
         let mesh = doc.mesh
+        if selection.contains(where:{ mesh.objects[$0].liveCurve == true }) {
+            throw ModelingError.invalid("Convert curves to meshes before joining.")
+        }
         guard let base = selection.min(), selection.count > 1,
               selection.allSatisfy({ !mesh.objects[$0].group && mesh.ancestors($0).allSatisfy { !selection.contains($0) } }) else {
             throw ModelingError.invalid("Select independent mesh objects.")

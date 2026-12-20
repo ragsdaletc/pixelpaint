@@ -178,6 +178,12 @@ struct EditTopology {
 }
 
 final class ModelEdit: ObservableObject {
+    @Published var drawing: CurveDraft? { didSet { refreshCurve() } }
+    @Published var control: Int?
+    var curvePreview: GeneratedMesh?
+    var curveIssue: String?
+    var curveUndo = [CurveSurface]()
+    var curveRedo = [CurveSurface]()
     weak var uvEditor: UVEditor?
     let doc: PaintDocument
     var topology: EditTopology { didSet { wireBuffer = nil } }
@@ -571,6 +577,7 @@ extension ModelEdit {
 
     func visible(_ i: Int) -> Bool {
         let mesh = doc.mesh
+        if curvePreview != nil && i == mesh.objects.count { return true }
         guard mesh.objects.indices.contains(i) else { return false }
         let path = [i] + mesh.ancestors(i)
         if let isolated { return path.contains { mesh.objects[$0].id == isolated } }
