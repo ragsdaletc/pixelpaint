@@ -222,7 +222,7 @@ private struct NodeView: View {
     private var regularCard: some View {
         let spec = node.spec
         let size = NodeGeometry.size(node)
-        ZStack(alignment: .topLeading) {
+        return ZStack(alignment: .topLeading) {
             VStack(spacing: 0) {
                 Text(spec.label)
                     .font(.system(size: 13, weight: .semibold))
