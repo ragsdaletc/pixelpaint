@@ -122,7 +122,7 @@ struct ScenePanel: View {
             }
             if edit.mode == .object, edit.selection.count == 1, let i = edit.selection.first,
                items.indices.contains(i) {
-                let values = ObjectDetails(items[i])
+                let values = edit.objectDetails(i)
                 Text(items[i].name).lineLimit(1).foregroundStyle(.secondary)
                 Grid(horizontalSpacing: 5, verticalSpacing: 12) {
                     GridRow {

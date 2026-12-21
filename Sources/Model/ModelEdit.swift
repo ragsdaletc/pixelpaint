@@ -622,18 +622,13 @@ final class ModelEdit: ObservableObject {
         creation = nil
         guard !selection.isEmpty, action == nil else { return }
         if mode == .object {
-            targets.removeAll()
-            for i in selectedObjects {
-                for v in doc.mesh.objects[i].vertices { targets.insert(topology.corner[v]) }
-            }
+            targets = objectTargets(selectedObjects)
         } else { targets = topology.targets(mode, selection) }
         guard !targets.isEmpty else { return }
         if let first = targets.min() {
             owner = doc.mesh.objects.firstIndex { $0.vertices.contains(first) }
         }
-        pivot = .zero
-        for i in targets.sorted() { pivot += doc.mesh.vertices[i].position }
-        pivot /= Float(targets.count)
+        pivot = targetCenter(targets)
         switch pivotMode {
         case .origin:
             if mode == .object, selection.count == 1, let i = selection.first, let p = doc.mesh.objects[i].origin { pivot = p }

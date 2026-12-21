@@ -6,9 +6,9 @@ struct ObjectDetails {
     let degrees: SIMD3<Float>
     let scale: SIMD3<Float>
 
-    init(_ item: SceneItem) {
+    init(_ item: SceneItem, implicitOrigin: SIMD3<Float>? = nil) {
         // The renderer stores Y-up, while the gizmo presents X, -Z, Y.
-        let p = item.origin ?? item.transform?.offset ?? .zero
+        let p = item.origin ?? implicitOrigin ?? item.transform?.offset ?? .zero
         position = SIMD3(p.x, -p.z, p.y)
         let m = item.transform?.linear ?? matrix_identity_float3x3
         scale = SIMD3(simd_length(m.columns.0), simd_length(m.columns.2), simd_length(m.columns.1))
@@ -25,6 +25,32 @@ struct ObjectDetails {
 }
 
 extension ModelEdit {
+    func objectDetails(_ index: Int) -> ObjectDetails {
+        let mesh = doc.mesh
+        let item = mesh.objects[index]
+        if item.origin != nil { return ObjectDetails(item) }
+        // Imported meshes and older projects can have translation baked into
+        // their vertices. Use the same welded points as the Origin gizmo.
+        let points = objectTargets(mesh.branch([index]))
+        return ObjectDetails(item, implicitOrigin: points.isEmpty ? nil : targetCenter(points))
+    }
+
+    func objectTargets(_ objects: Set<Int>) -> Set<Int> {
+        var points = Set<Int>()
+        for i in objects {
+            for v in doc.mesh.objects[i].vertices { points.insert(topology.corner[v]) }
+        }
+        return points
+    }
+
+    func targetCenter(_ points: Set<Int>) -> SIMD3<Float> {
+        guard !points.isEmpty else { return .zero }
+        let mesh = doc.mesh
+        var center = SIMD3<Float>.zero
+        for i in points.sorted() { center += mesh.vertices[i].position }
+        return center / Float(points.count)
+    }
+
     func selectHierarchyItem(_ i: Int) {
         guard !busy, doc.mesh.objects.indices.contains(i), visible(i) else { return }
         releaseIdle()

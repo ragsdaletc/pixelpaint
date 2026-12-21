@@ -35,6 +35,22 @@ final class ObjectDetailsTests: XCTestCase {
         XCTAssertEqual(vertices.map { $0.position.x }.min(), -2)
     }
 
+    func testBakedPositionsMatchGizmoWithoutExplicitOrigin() {
+        let doc = PaintDocument()
+        let edit = ModelEdit(doc)
+        edit.sceneChange { state in
+            for i in state.mesh.vertices.indices {
+                state.mesh.vertices[i].position += SIMD3(2,3,-4)
+            }
+            state.mesh.objects[0].origin = nil
+        }
+        edit.selectHierarchyItem(0)
+        let details = edit.objectDetails(0)
+        edit.start(.move)
+        XCTAssertEqual(details.position, [2,4,3])
+        XCTAssertEqual(edit.gizmoCenter, [2,3,-4])
+    }
+
     func testTransformDisplayUsesZUpAndCustomOrigin() {
         let doc = PaintDocument()
         let edit = ModelEdit(doc)
