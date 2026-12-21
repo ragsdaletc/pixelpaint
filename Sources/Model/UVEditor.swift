@@ -151,7 +151,7 @@ final class UVEditor: ObservableObject {
         }
     }
 
-    private(set) var activeFace: Int?
+    var activeFace: Int?
 
     func select(_ ids: Set<Int>) {
         let added = ids.subtracting(selected)

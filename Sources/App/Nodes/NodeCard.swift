@@ -886,7 +886,7 @@ private struct NodeFamilyPicker: View {
               let i = g.nodes.firstIndex(where: { $0.id == node.id }) else { return }
         g.nodes[i].params["mixType"] = .option(type.rawValue)
         for key in ["A","B"] where node.inputValues[key] != nil {
-            let v = node.inputDefault(key)
+            let v = SocketConvert.convert(node.inputDefault(key), from: node.mixType, to: type)
             switch type {
             case .value: g.nodes[i].inputValues[key] = .float(v.x)
             case .vector: g.nodes[i].inputValues[key] = .vector(SIMD3(v.x,v.y,v.z))

@@ -499,3 +499,29 @@ extension NodeGPUTests {
         }
     }
 }
+
+extension NodeGPUTests {
+    func testTypedMixAndClampFactor() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        var b = Built()
+        let id = b.add(.colorLerp, ["mixType":.option("vector")])
+        let i = try XCTUnwrap(b.graph.nodes.firstIndex { $0.id == id })
+        b.graph.nodes[i].set("in:A", .vector([1,0,0]))
+        b.graph.nodes[i].set("in:B", .vector([0,0,1]))
+        b.graph.nodes[i].set("in:Factor", .float(0.25))
+        try b.wire(id, "Color", b.outputID, "Color")
+        let (channels,_) = try run(b.graph)
+        let rgb = try XCTUnwrap(channels[.baseColor])
+        XCTAssertEqual(Float(rgb[0]),191,accuracy:1)
+        XCTAssertEqual(Float(rgb[2]),64,accuracy:1)
+        b.graph.nodes[i].set("mixType", .option("value"))
+        b.graph.nodes[i].set("in:A", .float(0))
+        b.graph.nodes[i].set("in:B", .float(0.25))
+        b.graph.nodes[i].set("in:Factor", .float(2))
+        let (clamped,_) = try run(b.graph)
+        XCTAssertEqual(Float(try XCTUnwrap(clamped[.baseColor]?.first)),64,accuracy:1)
+        b.graph.nodes[i].set("clampFactor", .bool(false))
+        let (free,_) = try run(b.graph)
+        XCTAssertEqual(Float(try XCTUnwrap(free[.baseColor]?.first)),128,accuracy:1)
+    }
+}

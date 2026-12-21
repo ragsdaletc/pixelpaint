@@ -74,7 +74,8 @@ struct UVWorkspace: View {
         switch action {
         case .stitch: return edit.selected.count == 1
         case .clear,.mark,.unmark,.split,.pin,.unpin: return !edit.selected.isEmpty
-        case .alignU,.alignV,.stretchU,.stretchV,.straighten: return edit.affected.count > 1
+        case .alignment,.flipU,.flipV,.left90,.right90,.spaceU,.spaceV,.square,.follow,
+             .alignU,.alignV,.stretchU,.stretchV,.straighten: return edit.affected.count > 1
         default: return true
         }
     }
@@ -102,6 +103,12 @@ struct UVWorkspace: View {
         case .stretchU: edit.stretchToFit(0)
         case .stretchV: edit.stretchToFit(1)
         case .straighten: edit.align(nil)
+        case .alignment: alignment = true
+        case .flipU,.flipV: edit.arrange(.flip(action == .flipU ? 0 : 1))
+        case .left90,.right90: edit.arrange(.quarterTurn(action == .left90 ? -1 : 1))
+        case .spaceU,.spaceV: edit.arrange(.distribute(action == .spaceU ? 0 : 1))
+        case .square: edit.arrange(.square)
+        case .follow: edit.arrange(.follow)
         case .unwrap: edit.layout(unwrap:true)
         case .pack: packing = true
         default: break
@@ -484,14 +491,14 @@ final class UVSheetView: UIView {
 }
 
 private struct UVAlignmentPanel: View {
+    @Environment(\.dismiss) private var dismiss
     @ObservedObject var edit: UVEditor
     var body: some View {
         VStack(spacing: 6) {
             HStack {
                 Text("UV Alignment").font(.headline)
                 Spacer()
-                Button { edit.history(false) } label: { Image(systemName:"arrow.uturn.backward") }.accessibilityLabel("Undo")
-                Button { edit.history(true) } label: { Image(systemName:"arrow.uturn.forward") }.accessibilityLabel("Redo")
+                Button("Done") { dismiss() }
             }
             axis("Align") { edit.align($0) }
             axis("Stretch to Fit") { edit.stretchToFit($0) }

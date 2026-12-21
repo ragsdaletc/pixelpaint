@@ -49,3 +49,27 @@ final class Build93Tests: XCTestCase {
         }
     }
 }
+
+extension Build93Tests {
+    func testPinnedSelectionAndRadialChoices() {
+        let editor = UVEditor(PaintDocument())
+        editor.mode = .island
+        editor.tap(0)
+        editor.commit(pins:[0])
+        let point = editor.uv[0]
+        editor.arrange(.flip(0))
+        XCTAssertEqual(editor.uv[0],point)
+        XCTAssertTrue(RingSet.uvFace.choices.contains(.follow))
+        XCTAssertFalse(RingSet.uvVertex.choices.contains(.follow))
+        XCTAssertTrue(RingSet.edge.choices.contains(.sharpEdges))
+    }
+
+    func testShapeOutlines() {
+        for kind in [ShapeKind.ellipse,.triangle,.polygon,.rect] {
+            let outline = Painter.outline(kind, [20,30], [0,0], sides:7, corner:5)
+            XCTAssertTrue(outline.allSatisfy { (0...20).contains($0.x) && (0...30).contains($0.y) })
+            XCTAssertGreaterThanOrEqual(outline.count,3)
+            if kind == .polygon { XCTAssertEqual(outline.count,7) }
+        }
+    }
+}

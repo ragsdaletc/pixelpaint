@@ -79,12 +79,14 @@ extension UVChart {
 
 extension UVEditor {
     func commit(_ values: [UVPoint]? = nil, seams: Set<Int>? = nil, pins: Set<Int>? = nil) {
+        let reference = activeFace
         let chosen = chart.corners.filter { selected.contains(key($0)) }
         do {
             let mesh = try chart.updating(values,seams:seams ?? chart.markedEdges,pins:pins ?? chart.pinned)
             doc.changeScene { $0.mesh = mesh }
             reload()
             select(Set(chosen.map(key)).subtracting([-1]))
+            if mode == .face, let reference, selected.contains(reference) { activeFace = reference }
         } catch ModelingError.invalid(let reason) { cancelPreview(); doc.errorMessage = reason }
         catch { cancelPreview(); doc.errorMessage = "Unable to update UVs." }
     }

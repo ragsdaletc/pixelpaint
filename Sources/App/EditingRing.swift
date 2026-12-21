@@ -50,6 +50,13 @@ enum RingAction: String, CaseIterable {
     case stretchU = "Stretch to Fit U"
     case stretchV = "Stretch to Fit V"
     case straighten = "Straighten"
+    case alignment = "UV Alignment"
+    case flipU = "Flip U", flipV = "Flip V"
+    case left90 = "Rotate −90°", right90 = "Rotate +90°"
+    case spaceU = "Distribute U", spaceV = "Distribute V"
+    case square = "Square Selection", follow = "Follow Active Quads"
+    case sharpEdges = "Sharp edges", seamEdges = "Seams", boundary = "Boundary edges"
+    case byMaterial = "Active material", byNormal = "By normal direction (5°)"
     case mark = "Mark seam"
     case unmark = "Clear seam"
     case seams = "Select seams"
@@ -119,6 +126,20 @@ enum RingAction: String, CaseIterable {
         case .stretchU: return "arrow.left.and.right.square"
         case .stretchV: return "arrow.up.and.down.square"
         case .straighten: return "ruler"
+        case .alignment: return "align.horizontal.center"
+        case .flipU: return "arrow.left.and.right.righttriangle.left.righttriangle.right"
+        case .flipV: return "arrow.up.and.down.righttriangle.up.righttriangle.down"
+        case .left90: return "rotate.left"
+        case .right90: return "rotate.right"
+        case .spaceU: return "distribute.horizontal.center"
+        case .spaceV: return "distribute.vertical.center"
+        case .square: return "square"
+        case .follow: return "square.grid.2x2"
+        case .sharpEdges: return "triangle"
+        case .seamEdges: return "scissors"
+        case .boundary: return "square.dashed"
+        case .byMaterial: return "paintpalette"
+        case .byNormal: return "arrow.up.forward"
         case .mark: return "scissors"
         case .unmark: return "xmark.circle"
         case .seams: return "point.topleft.down.to.point.bottomright.curvepath"
@@ -195,12 +216,14 @@ enum RingSet: String, CaseIterable {
         var extras: [RingAction] = [.selection,.all,.clear,.invert]
         if isUV {
             extras += [.select,.brush,.multi,.fit,.pack,.unwrap,.pin,.unpin,.alignU,.alignV,.stretchU,.stretchV,.straighten,.project]
+            extras += [.alignment,.flipU,.flipV,.left90,.right90,.spaceU,.spaceV,.square]
+            if self == .uvFace { extras += [.follow] }
             if self == .uvEdge { extras += [.seams] }
         } else {
-            extras += [.tap,.box,.brush,.lasso]
+            extras += [.tap,.box,.brush,.lasso,.byMaterial]
             if self != .object { extras += [.grow,.shrink,.linked] }
-            if self == .edge { extras += [.soften,.dissolve,.bridge,.fill,.subdivide] }
-            if self == .face { extras += [.triangulate,.quad] }
+            if self == .edge { extras += [.sharpEdges,.seamEdges,.boundary,.soften,.dissolve,.bridge,.fill,.subdivide] }
+            if self == .face { extras += [.triangulate,.quad,.byNormal] }
         }
         return RingAction.allCases.filter { defaults.contains($0) || extras.contains($0) }
     }

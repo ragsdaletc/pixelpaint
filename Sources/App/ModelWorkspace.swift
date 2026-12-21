@@ -167,7 +167,7 @@ struct ModelWorkspace: View {
         case .quad: return edit.joinPair != nil
         case .triangulate: return edit.canSplit
         case .extrude,.bevel,.sharp,.soften,.inset,.subdivide,.separate,.group,.dissolve,
-             .clear,.linked,.grow,.shrink: return count > 0
+             .clear,.linked,.grow,.shrink,.byNormal: return count > 0
         default: return true
         }
     }
