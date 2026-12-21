@@ -61,6 +61,7 @@ struct ToolbarView: View {
 
     private var paintControls: some View {
         HStack(spacing: 5) {
+            toolOptions
             HStack(spacing: 6) {
                 Circle().fill(doc.displayedBrushColor)
                     .frame(width: 12, height: 12)
@@ -101,7 +102,6 @@ struct ToolbarView: View {
                 doc.tool = doc.tool == .shade ? .brush : .shade
             }
 
-            toolOptions
 
             Divider().frame(height: 28)
 
@@ -148,8 +148,15 @@ struct ToolbarView: View {
     /// Options that only matter for the current tool.
     @ViewBuilder
     private var toolOptions: some View {
+        if [.fill, .islandFill, .triangleFill].contains(doc.tool) {
+            Picker("Fill", selection: $doc.tool) {
+                Text("Color").tag(Tool.fill)
+                Text("Island").tag(Tool.islandFill)
+                Text("Triangle").tag(Tool.triangleFill)
+            }.pickerStyle(.segmented).frame(width: 238)
+        }
         switch doc.tool {
-        case .fill, .islandFill, .triangleFill:
+        case .fill:
             Divider().frame(height: 28)
             Menu {
                 Toggle("Only connected texels", isOn: $doc.fillContiguous)
@@ -168,11 +175,33 @@ struct ToolbarView: View {
                     .background(Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
             }
             .accessibilityLabel("Fill options")
-        case .rect:
-            Divider().frame(height: 28)
-            ToggleIcon(on: doc.shapeFilled, systemImage: "rectangle.fill", label: "Filled rectangles") {
-                doc.shapeFilled.toggle()
+        case .line, .rect, .ellipse, .triangle, .polygon:
+            Picker("Draw shape", selection: $doc.tool) {
+                ForEach([RadialAction.line, .rect, .ellipse, .triangle, .polygon]) { item in
+                    Label(item.label, systemImage: item.icon).labelStyle(.iconOnly)
+                        .tag(Tool(rawValue: item.rawValue) ?? .line)
+                }
+            }.pickerStyle(.segmented).frame(width: 235)
+            if doc.tool != .line {
+                ToggleIcon(on: doc.shapeFilled, systemImage: doc.shapeFilled ? "square.fill" : "square", label: "Filled") {
+                    doc.shapeFilled.toggle()
+                }
             }
+            Menu {
+                Toggle("Draw from center", isOn: $doc.fromCenter)
+                Toggle(doc.tool == .line ? "Snap to 45°" : "Equal width and height", isOn: $doc.constrainShape)
+                if doc.tool == .polygon {
+                    Picker("Sides", selection: $doc.polygonSides) {
+                        ForEach(3...32, id: \.self) { Text(String($0)).tag($0) }
+                    }
+                }
+                if doc.tool == .rect {
+                    Picker("Corner radius", selection: $doc.cornerRadius) {
+                        ForEach(0...32, id: \.self) { Text("\($0) px").tag($0) }
+                    }
+                }
+            } label: { Image(systemName:"slider.horizontal.3").frame(width:44,height:44) }
+            .accessibilityLabel("Shape options")
         default:
             EmptyView()
         }

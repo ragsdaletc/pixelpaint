@@ -151,7 +151,12 @@ final class UVEditor: ObservableObject {
         }
     }
 
+    private(set) var activeFace: Int?
+
     func select(_ ids: Set<Int>) {
+        let added = ids.subtracting(selected)
+        if mode == .face, let face = added.min() { activeFace = face }
+        else if mode != .face || !ids.contains(activeFace ?? -1) { activeFace = nil }
         let hits = visibleCorners.filter { ids.contains(key($0)) }
         selected = Set(hits.map(key))
         updateOverlay(hits: hits)

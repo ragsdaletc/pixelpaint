@@ -33,8 +33,21 @@ struct GraphNode: Codable, Identifiable, Equatable {
     var subgraph: NodeGraph? = nil
 
     /// Sockets and label of this node: the catalog for fixed kinds, the inner pins for groups.
+    var mixType: SocketType {
+        if case .option(let raw)? = params["mixType"] { return SocketType(rawValue:raw) ?? .color }
+        return .color
+    }
+
     var spec: NodeSpec {
         switch kind {
+        case .colorLerp:
+            let base = kind.spec
+            let type = mixType
+            let label = type == .value ? "Float" : (type == .vector ? "Vector" : "Color")
+            let inputs = [SocketSpec("A",type), SocketSpec("B",type,default:SIMD4<Float>(repeating:1)),base.inputs[2]]
+            // Keep the serialized output name stable for old links and named reroutes.
+            return NodeSpec(kind:kind,label:"Mix · " + label,category:.math,inputs:inputs,
+                            outputs:[SocketSpec("Color",type,label:label)],params:base.params)
         case .paint:
             let base = kind.spec
             return NodeSpec(kind: kind, label: name ?? base.label, category: base.category, inputs: [],

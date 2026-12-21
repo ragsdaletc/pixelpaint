@@ -63,6 +63,14 @@ struct ModelWorkspace: View {
                         Picker("Selection", selection: Binding(get: { edit.mode }, set: changeMode)) {
                             ForEach(MeshMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }.pickerStyle(.segmented).frame(width: 280)
+                        Picker("Selection method", selection: Binding(get: { edit.regionTool }, set: { method in
+                            edit.releaseIdle()
+                            edit.armed = false
+                            edit.knife = false
+                            edit.regionTool = method
+                        })) {
+                            ForEach(RegionTool.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }.pickerStyle(.menu)
                         SelectionHeader(edit:edit)
                     }
                 }.scrollBounceBehavior(.basedOnSize)
@@ -78,7 +86,7 @@ struct ModelWorkspace: View {
                             Text(edit.curveIssue ?? doc.modelName)
                                 .font(.callout.weight(.medium)).lineLimit(1)
                                 .foregroundStyle(.white).shadow(color: .black, radius: 2)
-                                .padding(.leading, 96).padding(.bottom, 12)
+                                .padding(.leading, 96).padding(.bottom, 26)
                                 .allowsHitTesting(false)
                         }
                     if edit.expandedObjects {
@@ -95,7 +103,7 @@ struct ModelWorkspace: View {
                     }
                     if let creation = edit.creation, edit.drawing == nil {
                         PrimitivePanel(edit:edit,shape:creation.shape,id:creation.id)
-                            .id(creation.id).padding(10)
+                            .id(creation.id).padding(10).padding(.bottom, 16)
                             .frame(maxHeight:.infinity,alignment:.bottom)
                     }
                     if let action = edit.action {
@@ -241,23 +249,19 @@ struct ModelWorkspace: View {
         return ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 4) {
                 Menu {
-                    ForEach(RegionTool.allCases, id: \.self) { shape in
-                        Button(shape.rawValue) {
-                            edit.releaseIdle()
-                            edit.armed = false
-                            edit.knife = false
-                            edit.regionTool = shape
-                        }
+                    if edit.mode == .edge {
+                        Button("Edge Loop") { expandEdges(false) }.disabled(count != 1)
+                        Button("Edge Ring") { expandEdges(true) }.disabled(count != 1)
+                        Divider()
                     }
-                    Divider()
-                    ForEach(SelectionCommand.allCases, id: \.self) { command in
+                    ForEach(SelectionCommand.allCases.filter { $0.supports(edit.mode) }, id: \.self) { command in
                         Button(command.rawValue) { edit.selectUsing(command) }
                             .disabled(!command.available(edit.mode, empty: edit.selection.isEmpty))
                     }
                 } label: {
                     VStack {
                         Image(systemName: "rectangle.dashed")
-                        Text(edit.regionTool.rawValue).font(.caption)
+                        Text("Select").font(.caption)
                     }.frame(width: 72, height: 46)
                 }.disabled(edit.busy).accessibilityLabel("Selection tool")
                 tool("Gizmo", "move.3d", true, active: edit.armed) {
@@ -278,7 +282,7 @@ struct ModelWorkspace: View {
                     } label: {
                         VStack {
                             Image(systemName: "circle.lefthalf.filled")
-                            Text("Normals").font(.caption)
+                            Text(edit.mode == .edge ? "Sharp" : "Normals").font(.caption)
                         }.frame(width: 72, height: 46)
                     }.disabled(edit.busy || count == 0)
                 }
@@ -305,8 +309,6 @@ struct ModelWorkspace: View {
                     surface(.merge, "arrow.triangle.merge", count > 1)
                 case .edge:
                     surface(.bevel, "square.dashed", edge)
-                    tool("Loop", "oval", count == 1) { expandEdges(false) }
-                    tool("Ring", "circle.circle", count == 1) { expandEdges(true) }
                     surface(.cut, "scissors", count == 1)
                     surface(.dissolve, "eraser", edge)
                     surface(.bridge, "rectangle.split.3x1", count > 1)

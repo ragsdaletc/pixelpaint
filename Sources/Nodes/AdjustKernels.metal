@@ -272,13 +272,15 @@ kernel void node_directionalBlur(NODE_ARGS) {
     float angle = p.f[0].x * (M_PI_F / 180.0);
     float2 axis = float2(cos(angle), sin(angle));
     float4 sum = float4(0.0);
-    for (int i = -r; i <= r; ++i) {
+    // Sample behind the destination so a bright point trails along the chosen angle.
+    int end = nodeInt(p, 2) != 0 ? 0 : r;
+    for (int i = -r; i <= end; ++i) {
         int2 q = int2(gid) + int2(round(axis * float(i)));
         float4 c = nodeInAt(in0, adjustWrap(q, nodeSize(p), nodeInt(p, 1) != 0));
         sum += float4(c.rgb * c.a, c.a);
     }
     float3 rgb = sum.a > 1e-6 ? sum.rgb / sum.a : float3(0.0);
-    nodeWrite(out0, gid, float4(rgb, sum.a / float(2 * r + 1)));
+    nodeWrite(out0, gid, float4(rgb, sum.a / float(end + r + 1)));
 }
 
 // Grayscale dilation (positive) or erosion (negative) with a disk footprint.

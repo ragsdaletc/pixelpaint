@@ -1,13 +1,26 @@
 import Foundation
+import simd
 
 enum SelectionCommand: String, CaseIterable {
     case all = "Select all", none = "Select none", invert = "Invert"
     case linked = "Select linked", grow = "Grow", shrink = "Shrink"
     case boundary = "Boundary edges", material = "Active material"
 
+    case sharp = "Sharp edges", seams = "Seams", direction = "By normal direction (5°)"
+
+    func supports(_ mode: MeshMode) -> Bool {
+        switch self {
+        case .boundary, .sharp, .seams: return mode == .edge
+        case .direction: return mode == .face
+        case .grow, .shrink, .linked: return mode != .object
+        default: return true
+        }
+    }
+
     func available(_ mode: MeshMode, empty: Bool) -> Bool {
         switch self {
-        case .boundary: return mode == .edge
+        case .direction: return mode == .face && !empty
+        case .boundary, .sharp, .seams: return mode == .edge
         case .grow, .shrink, .linked: return mode != .object && !empty
         case .none: return !empty
         default: return true
@@ -64,6 +77,19 @@ extension ModelEdit {
         case .all, .material: selection = candidates
         case .none: selection = []
         case .invert: selection = candidates.subtracting(mode == .object ? selectedObjects : selection)
+        case .sharp, .seams:
+            var marked = Set<Int>()
+            for item in doc.mesh.objects {
+                let indices = command == .sharp ? item.sharpSides : item.uvMarks?.cuts
+                for i in indices ?? [] where i >= 0 && i < item.indices.count {
+                    marked.insert(topo.sides[item.indices.lowerBound + i])
+                }
+            }
+            selection = candidates.intersection(marked)
+        case .direction:
+            guard let seed = current.min() else { return }
+            let n = simd_normalize(topo.normal(seed, in: doc.mesh))
+            selection = candidates.filter { simd_dot(n, simd_normalize(topo.normal($0, in: doc.mesh))) >= 0.9961947 }
         case .boundary:
             let map = topo.sideMap()
             selection = candidates.filter { map[$0].count == 1 }

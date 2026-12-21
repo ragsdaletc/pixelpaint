@@ -7,6 +7,7 @@ struct UVWorkspace: View {
     let ribbon: ToolbarView
     @StateObject var edit: UVEditor
     @State private var packing = false
+    @State private var alignment = false
     @State private var precision = false
     @State private var split: CGFloat = 0.46
 
@@ -165,13 +166,11 @@ struct UVWorkspace: View {
             Button("Unpin selection") { edit.commit(pins:edit.chart.pinned.subtracting(edit.affected)) }
             if edit.mode == .edge { Button("Stitch edge") { edit.stitch() } }
             if edit.mode == .edge || edit.mode == .face { Button("Split") { edit.splitUV() } }
-            Button("Align U") { edit.align(0) }
-            Button("Align V") { edit.align(1) }
-            Button("Stretch to Fit U") { edit.stretchToFit(0) }
-            Button("Stretch to Fit V") { edit.stretchToFit(1) }
-            Button("Straighten") { edit.align(nil) }
         } label: { label("Edit UVs","pencil") }
         .disabled(edit.selected.isEmpty)
+        Button { alignment = true } label: { label("Alignment","align.horizontal.center") }
+            .disabled(edit.affected.count < 2)
+            .popover(isPresented: $alignment) { UVAlignmentPanel(edit:edit) }
         Button { edit.layout(unwrap:true) } label: { label("Unwrap","map") }
         Button { packing = true } label: { label("Pack","square.grid.2x2") }.popover(isPresented:$packing) {
             VStack(spacing:16) {
@@ -480,6 +479,37 @@ final class UVSheetView: UIView {
             UIColor.systemOrange.setStroke()
             circle.lineWidth = 1.5
             circle.stroke()
+        }
+    }
+}
+
+private struct UVAlignmentPanel: View {
+    @ObservedObject var edit: UVEditor
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack {
+                Text("UV Alignment").font(.headline)
+                Spacer()
+                Button { edit.history(false) } label: { Image(systemName:"arrow.uturn.backward") }.accessibilityLabel("Undo")
+                Button { edit.history(true) } label: { Image(systemName:"arrow.uturn.forward") }.accessibilityLabel("Redo")
+            }
+            axis("Align") { edit.align($0) }
+            axis("Stretch to Fit") { edit.stretchToFit($0) }
+            axis("Flip") { edit.arrange(.flip($0)) }
+            axis("Rotate","−90°","+90°") { edit.arrange(.quarterTurn($0 == 0 ? -1 : 1)) }
+            axis("Distribute") { edit.arrange(.distribute($0)) }
+            Divider()
+            Button("Straighten") { edit.align(nil) }
+            Button("Square Selection") { edit.arrange(.square) }
+            Button("Follow Active Quads") { edit.arrange(.follow) }.disabled(edit.mode != .face)
+        }.buttonStyle(.bordered).controlSize(.large).padding().frame(width:350)
+    }
+    private func axis(_ title:String, _ first:String = "U", _ second:String = "V", action:@escaping (Int)->Void) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Button { action(0) } label: { Text(first).frame(width:48) }
+            Button { action(1) } label: { Text(second).frame(width:48) }
         }
     }
 }

@@ -57,6 +57,7 @@ struct ContentView: View {
             }
             }
         }
+        .ignoresSafeArea(.container, edges: modeling == .paint ? [] : .bottom)
         .onChange(of:doc.mesh.indices.isEmpty,initial:true) { _,empty in
             if empty { modeling = .model }
         }

@@ -183,8 +183,16 @@ kernel void node_vectorMath(NODE_ARGS) {
 
 kernel void node_colorLerp(NODE_ARGS) {
     NODE_GUARD
-    float factor = saturate(nodeInValue(in2, gid));
-    nodeWrite(out0, gid, mix(nodeInColor(in0, gid), nodeInColor(in1, gid), factor));
+    float factor = nodeInValue(in2, gid);
+    if (nodeInt(p, 0) != 0) factor = saturate(factor);
+    if (nodeInt(p, 1) == 1) {
+        nodeWrite(out0, gid, nodeValueOut(mix(nodeInValue(in0, gid), nodeInValue(in1, gid), factor)));
+    } else if (nodeInt(p, 1) == 2) {
+        float3 v = mix(nodeInVector(in0, gid), nodeInVector(in1, gid), factor);
+        nodeWrite(out0, gid, float4(v,0.0));
+    } else {
+        nodeWrite(out0, gid, mix(nodeInColor(in0, gid), nodeInColor(in1, gid), factor));
+    }
 }
 
 /// f[0..3].x = fromMin, fromMax, toMin, toMax. Not clamped.

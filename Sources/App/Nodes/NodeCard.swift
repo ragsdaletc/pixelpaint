@@ -89,6 +89,9 @@ struct NodeCard: View {
                     .font(.callout)
                     .foregroundStyle(Color(white: 0.83))
             }
+            if node.kind == .colorLerp || node.kind == .blur || node.kind == .directionalBlur {
+                NodeFamilyPicker(model:model,node:node)
+            }
             ForEach(params, id: \.name) { p in
                 paramRow(node, p)
             }
@@ -129,7 +132,7 @@ struct NodeCard: View {
         let key = "in:" + s.name
         let value = node.value(key)
         let act = actions(node.id, key)
-        let spec = Self.inputSpec(s, colorFactor: node.kind == .colorLerp && s.name == "Factor")
+        let spec = Self.inputSpec(s, colorFactor: node.kind == .colorLerp && s.name == "Factor" && node.value("clampFactor") == .bool(true))
         switch s.type {
         case .value:
             FloatControl(spec: spec, value: Self.float(value), actions: act)
@@ -187,7 +190,13 @@ struct NodeCard: View {
         case .bool:
             BoolControl(spec: spec, value: Self.bool(value), actions: act)
         case .option:
-            OptionControl(spec: spec, value: Self.option(value, spec), actions: act)
+            if node.kind == .math && spec.name == "op" && value != .option("lerp") {
+                let visible = ParamSpec(name:spec.name,label:spec.label,defaultValue:spec.defaultValue,
+                                        range:spec.range,options:spec.options.filter { $0 != "lerp" })
+                OptionControl(spec:visible,value:Self.option(value,spec),actions:act)
+            } else {
+                OptionControl(spec: spec, value: Self.option(value, spec), actions: act)
+            }
         case .color:
             ColorControl(spec: spec, value: Self.color(value), actions: act)
         case .vector:
@@ -848,5 +857,58 @@ struct RampEditor: View {
 
     static func color(_ c: SIMD4<Float>) -> Color {
         Color(red: Double(c.x), green: Double(c.y), blue: Double(c.z))
+    }
+}
+
+private struct NodeFamilyPicker: View {
+    @ObservedObject var model: NodeWorkspaceModel
+    let node: GraphNode
+    var body: some View {
+        if node.kind == .colorLerp {
+            Picker("Mix type", selection: Binding(get:{ node.mixType },set:{ changeMix($0) })) {
+                Text("Float").tag(SocketType.value)
+                Text("Color").tag(SocketType.color)
+                Text("Vector").tag(SocketType.vector)
+            }.pickerStyle(.segmented)
+            .disabled(!node.split.isEmpty)
+            if !node.split.isEmpty { Text("Recombine split pins to change type.").font(.caption) }
+        } else {
+            Picker("Blur type",selection: Binding(get:{ node.kind }, set:{ changeBlur($0) })) {
+                Text("Standard").tag(NodeKind.blur)
+                Text("Directional").tag(NodeKind.directionalBlur)
+            }.pickerStyle(.segmented)
+        }
+    }
+
+    private func changeMix(_ type: SocketType) {
+        var g = model.graph
+        guard type != node.mixType, node.split.isEmpty,
+              let i = g.nodes.firstIndex(where: { $0.id == node.id }) else { return }
+        g.nodes[i].params["mixType"] = .option(type.rawValue)
+        for key in ["A","B"] where node.inputValues[key] != nil {
+            let v = node.inputDefault(key)
+            switch type {
+            case .value: g.nodes[i].inputValues[key] = .float(v.x)
+            case .vector: g.nodes[i].inputValues[key] = .vector(SIMD3(v.x,v.y,v.z))
+            case .color: g.nodes[i].inputValues[key] = .color(v)
+            }
+        }
+        model.apply(g,changed:[node.id])
+    }
+
+    private func changeBlur(_ kind: NodeKind) {
+        var g = model.graph
+        guard kind != node.kind, let i = g.nodes.firstIndex(where: { $0.id == node.id }) else { return }
+        var n = node
+        n.params[node.kind.rawValue+"Radius"] = node.value("radius")
+        let radius = n.params[kind.rawValue+"Radius"]
+        if kind == .blur, case .int(let r) = node.value("radius") {
+            n.params["radius"] = radius ?? .float(Float(min(4,max(1,r))))
+        } else if case .float(let r) = node.value("radius") {
+            n.params["radius"] = radius ?? .int(Int(min(32,max(0,r.rounded()))))
+        }
+        n.kind = kind
+        g.nodes[i] = n
+        model.apply(g,changed:[node.id])
     }
 }

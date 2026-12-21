@@ -454,11 +454,11 @@ extension NodeAdjustTests {
         let texture = try px.withUnsafeBytes { raw in
             try XCTUnwrap(gpu.makeTexture(width: 8, height: 8, format: .rgba8Unorm, bytes: raw, bytesPerRow: 32))
         }
-        func row(_ kind: NodeKind, _ radius: Int, angle: Float = 0, tile: Bool = false) throws -> [UInt8] {
+        func row(_ kind: NodeKind, _ radius: Int, angle: Float = 0, tile: Bool = false, one: Bool = false) throws -> [UInt8] {
             var g = Built()
             let id = UUID()
             let img = g.add(.image, ["image": .image(id)])
-            let filter = g.add(kind, ["radius": .int(radius), "tile": .bool(tile), "angle": .float(angle)])
+            let filter = g.add(kind, ["radius": .int(radius), "tile": .bool(tile), "angle": .float(angle), "oneSided": .bool(one)])
             let socket = kind == .growShrink ? "Value" : "Color"
             try g.wire(img, "Color", filter, socket)
             try g.wire(filter, socket, g.outputID, "Roughness")
@@ -470,6 +470,9 @@ extension NodeAdjustTests {
         XCTAssertEqual(try row(.growShrink, -1), [0,0,0,0,0,255,255,255])
         XCTAssertEqual(try row(.growShrink, 1, tile: true).first, 255)
         XCTAssertEqual(try row(.directionalBlur, 1), [0,0,0,85,170,255,255,255])
+        XCTAssertEqual(try row(.directionalBlur, 2, one: true), [0,0,0,0,85,170,255,255])
+        XCTAssertEqual(try row(.directionalBlur, 2, angle: 180, one: true), [0,0,85,170,255,255,255,255])
+        XCTAssertEqual(try row(.directionalBlur, 0, one: true), try row(.growShrink, 0))
         XCTAssertEqual(try row(.directionalBlur, 1, angle: 90), try row(.growShrink, 0))
     }
 }

@@ -28,7 +28,7 @@ extension GraphNode {
         case .uvMapping: return "Scale, rotate or offset Coords before sampling a texture. Crop trims the sides. Polar wraps the pattern around a center."
         case .math:
             switch value("op") {
-            case .option("lerp"): return "Mixes numbers. Factor 0 gives A, 1 gives B and 0.5 gives their average. Use Color Lerp to preserve color."
+            case .option("lerp"): return "Mixes numbers. Factor 0 gives A, 1 gives B and 0.5 gives their average. Use Mix in Color mode (formerly Color Lerp) to preserve color."
             case .option("sin"), .option("cos"): return "A is an angle in radians. One full cycle spans 2π. The result ranges from −1 to 1."
             case .option("step"): return "Returns 1 where A reaches or exceeds B and 0 elsewhere."
             case .option("smoothstep"): return "Fades smoothly from 0 to 1 as A goes from 0 to B."
@@ -115,7 +115,7 @@ extension GraphNode {
     }
 
     private func helpDetail(_ key: String) -> String? {
-        if kind == .colorLerp {
+        if kind == .colorLerp && mixType == .color {
             if key == "A" { return "Starting color at Factor 0." }
             if key == "B" { return "Ending color at Factor 1." }
         }
@@ -130,6 +130,8 @@ extension GraphNode {
         case "Direction": return "Controls displacement at each pixel."
         case "Pattern": return "Mask used for each stamp."
         case "op": return nil // The operation is explained by the dynamic summary.
+        case "clampFactor": return "Limit Factor to 0–1. Turn off to extrapolate past A or B."
+        case "oneSided": return "Extend the blur only along the angle. 0° goes right, 90° down. Add 180° to reverse."
         case "factor": return "Overall blend strength before masking."
         case "mode": return "Chooses how B combines with A."
         case "color": return "Sets the output color and alpha."

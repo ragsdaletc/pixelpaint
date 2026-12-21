@@ -152,6 +152,7 @@ struct NodeWheelView: View {
     @ViewBuilder
     private func itemsView(for s: WheelSlice, layout: RadialLayout) -> some View {
         let items = NodeWheel.items(s, hasOutput: hasOutput, blocked: blocked, custom: custom, wire: state.wire)
+            .filter { $0 != .kind(.directionalBlur) }
         if items.isEmpty {
             Text(s == .myNodes ? "No saved nodes yet" : "Nothing fits here")
                 .font(.footnote).foregroundStyle(.secondary)

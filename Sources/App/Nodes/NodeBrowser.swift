@@ -58,6 +58,7 @@ extension WheelItem {
     }
     var searchTerms: String {
         switch self {
+        case .kind(.colorLerp): return "Mix Lerp Color Lerp Float Vector Math Factor"
         case .kind(let k): return ([title, k.rawValue, k.spec.category.rawValue] + k.spec.params.map { $0.label }).joined(separator: " ")
         case .custom: return title + " My nodes"
         }
@@ -115,7 +116,10 @@ struct NodeBrowser: View {
             return recent.compactMap { key in matches.first { $0.browserKey == key } }
         }
         let keys = stars
-        return matches.filter { filter == 0 || keys.contains($0.browserKey) }
+        return matches.filter { item in
+            if filter == 0 && query.isEmpty && item == .kind(.directionalBlur) { return false }
+            return filter == 0 || keys.contains(item.browserKey)
+        }
             .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
 

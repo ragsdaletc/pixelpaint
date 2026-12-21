@@ -361,11 +361,11 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
                 doc.painter.beginStroke()
                 paintTriangles(touch, event)
                 return
-            case .line, .rect:
+            case .line, .rect, .ellipse, .triangle, .polygon:
                 strokeActive = true
                 shapeStart = t
                 doc.painter.beginShape()
-                doc.painter.updateShape(material: mi, kind: doc.tool == .line ? .line : .rect,
+                doc.painter.updateShape(material: mi, kind: ShapeKind(rawValue: doc.tool.rawValue) ?? .line,
                                         from: t, to: t, filled: doc.shapeFilled)
                 doc.requestRedraw()
                 return
@@ -387,7 +387,7 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
             }
             if let start = shapeStart {
                 let t = texelInt(touch.location(in: self))
-                doc.painter.updateShape(material: activeIndex, kind: doc.tool == .line ? .line : .rect,
+                doc.painter.updateShape(material: activeIndex, kind: ShapeKind(rawValue: doc.tool.rawValue) ?? .line,
                                         from: start, to: t, filled: doc.shapeFilled)
                 doc.requestRedraw()
                 continue

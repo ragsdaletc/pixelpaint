@@ -234,6 +234,9 @@ final class NodeWorkspaceModel: ObservableObject {
         switch item {
         case .kind(let kind):
             id = g.add(kind, at: at)
+            if kind == .colorLerp, let type = wire?.type, let i = g.nodes.firstIndex(where: { $0.id == id }) {
+                g.nodes[i].params["mixType"] = .option(type.rawValue)
+            }
         case .custom(let c):
             // Images live in the root graph only, so the level gets the node without them.
             var lvl = g

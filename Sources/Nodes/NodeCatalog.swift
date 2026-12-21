@@ -309,8 +309,8 @@ enum NodeCatalog {
                      [vec("Vector"), v("Value")],
                      [p("op", "Operation", .option("add"), options: vectorOps)])
         case .colorLerp:
-            return s("Color Lerp", .math, [col("A"), SocketSpec("B", .color, default: SIMD4<Float>(repeating: 1)),
-                     SocketSpec("Factor", .value, default: SIMD4<Float>(repeating: 0.5))], [col("Color")])
+            return s("Mix", .math, [col("A"), SocketSpec("B", .color, default: SIMD4<Float>(repeating: 1)),
+                     SocketSpec("Factor", .value, default: SIMD4<Float>(repeating: 0.5))], [col("Color")], [p("clampFactor", "Clamp factor", .bool(true))])
         case .mapRange:
             return s("Map range", .math, [v("Value")], [v("Value")],
                      [f("fromMin", "From min", 0), f("fromMax", "From max", 1),
@@ -363,7 +363,8 @@ enum NodeCatalog {
         case .directionalBlur:
             return s("Directional blur", .adjust, [col("Color")], [col("Color")],
                      [p("radius", "Radius", .int(4), range: 0...32),
-                      f("angle", "Angle", 0, 0...180), p("tile", "Tile", .bool(true))])
+                      f("angle", "Angle", 0, 0...360), p("tile", "Tile", .bool(true)),
+                      p("oneSided", "One direction", .bool(false))])
         case .growShrink:
             return s("Grow / shrink", .adjust, [v("Value")], [v("Value")],
                      [p("radius", "Signed radius", .int(1), range: -8...8),

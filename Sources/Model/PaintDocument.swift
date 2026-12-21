@@ -4,11 +4,11 @@ import Metal
 import SwiftUI
 import UIKit
 
-enum Tool: Hashable { case brush, eraser, eyedropper, fill, islandFill, triangleFill, line, rect, shade
+enum Tool: String, Hashable { case brush, eraser, eyedropper, fill, islandFill, triangleFill, line, rect, ellipse, triangle, polygon, shade
 
     /// Tools that paint (and so need a paintable layer).
     var paints: Bool { self != .eyedropper }
-    var uvOnly: Bool { self == .line || self == .rect }
+    var uvOnly: Bool { ShapeKind(rawValue: rawValue) != nil }
 }
 enum BrushShape: Hashable { case square, round }
 enum ViewLayout: Hashable { case model, split, uv }
@@ -40,10 +40,16 @@ final class PaintDocument: ObservableObject {
     @Published private(set) var materials: [PaintMaterial] = []
     @Published var activeMaterial = 0
     @Published var tool: Tool = .brush {
-        didSet { if oldValue != tool { previousTool = oldValue } }
+        didSet {
+            if oldValue != tool { previousTool = oldValue }
+            if tool.uvOnly { lastShape = tool }
+            if [.fill, .islandFill, .triangleFill].contains(tool) { lastFill = tool }
+        }
     }
     /// The tool before the current one (Pencil double-tap "switch to previous").
     private(set) var previousTool: Tool = .eraser
+    private(set) var lastShape: Tool = .line
+    private(set) var lastFill: Tool = .fill
     @Published var dynamics = BrushDynamics()
     @Published var brushSize = 1
     @Published var brushShape: BrushShape = .square
@@ -74,6 +80,10 @@ final class PaintDocument: ObservableObject {
     @Published var fillContiguous = true
     @Published var fillAllLayers = true
     @Published var fillTolerance = 0
+    @Published var polygonSides = 6
+    @Published var cornerRadius = 0
+    @Published var fromCenter = false
+    @Published var constrainShape = false
     @Published var shapeFilled = false
     @Published var faceVisibility = FaceVisibility() {
         didSet {

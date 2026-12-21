@@ -33,7 +33,7 @@ extension UVEditor {
             let axis = simd_normalize(b-a)
             for i in movable { values[i] = a+axis*simd_dot(uv[i]-a,axis) }
         }
-        commit(values)
+        if values != uv { commit(values) }
     }
 
     func splitUV() {
@@ -88,5 +88,94 @@ extension UVEditor {
             if pins.contains(i) && result[i] != uv[i] { doc.errorMessage = "Unpin the moving island first."; return }
         }
         commit(result,seams:chart.markedEdges.subtracting([e]))
+    }
+}
+
+extension UVEditor {
+    enum Alignment {
+        case flip(Int), quarterTurn(Int), distribute(Int), square, follow
+    }
+
+    func arrange(_ operation: Alignment) {
+        let ids = Set(affected.map { chart.vertex[$0] })
+        guard ids.count > 1 else { return }
+        var values = uv
+        let low = ids.reduce(UVPoint(repeating: .infinity)) { simd_min($0,uv[$1]) }
+        let high = ids.reduce(UVPoint(repeating: -.infinity)) { simd_max($0,uv[$1]) }
+        let mid = (low+high)/2
+        var targets = [Int:UVPoint]()
+        switch operation {
+        case .flip(let axis):
+            for i in ids { var p = uv[i]; p[axis] = 2*mid[axis]-p[axis]; targets[i] = p }
+        case .quarterTurn(let sign):
+            for i in ids {
+                let p = uv[i]-mid
+                targets[i] = mid + UVPoint(-p.y,p.x)*Float(sign)
+            }
+        case .distribute(let axis):
+            let positions = Set(ids.map { uv[$0][axis] }).sorted()
+            guard positions.count > 2 else { return }
+            let step = (high[axis]-low[axis])/Float(positions.count-1)
+            let ranks = Dictionary(uniqueKeysWithValues: positions.enumerated().map { ($1,$0) })
+            for i in ids {
+                var p = uv[i]
+                if let rank = ranks[p[axis]] { p[axis] = low[axis]+Float(rank)*step }
+                targets[i] = p
+            }
+        case .square:
+            guard ids.count == 4 else { doc.errorMessage = "Select four UV vertices."; return }
+            let radius = max(high.x-low.x,high.y-low.y)/2
+            for i in ids {
+                targets[i] = mid + UVPoint(uv[i].x < mid.x ? -radius : radius, uv[i].y < mid.y ? -radius : radius)
+            }
+            guard Set(targets.values).count == 4 else {
+                doc.errorMessage = "Rotate the selection so each corner occupies a different quadrant."
+                return
+            }
+        case .follow:
+            guard mode == .face, selected.count > 1, let seed = activeFace ?? selected.min() else {
+                doc.errorMessage = "Select adjacent quad faces and tap the reference face last."
+                return
+            }
+            let topo = chart.topo
+            let first = topo.boundary(seed)
+            guard first.count == 4 else { doc.errorMessage = "Choose a quad as the reference face."; return }
+            for i in first { targets[chart.vertex[i]] = uv[i] }
+            var seen: Set<Int> = [seed], queue = [seed]
+            while let face = queue.popLast() {
+                let corners = topo.boundary(face)
+                for k in 0..<4 {
+                    let i = corners[k], j = corners[(k+1)%4]
+                    let a = chart.vertex[i], b = chart.vertex[j]
+                    let edge = topo.sides[i]
+                    guard edge >= 0, chart.pairs[edge].count == 2,
+                          let side = chart.pairs[edge].first(where: { $0 != i }),
+                          chart.vertex[side] == b, chart.vertex[EditTopology.next(side)] == a else { continue }
+                    let other = topo.faceID[side/3]
+                    let next = topo.boundary(other)
+                    guard selected.contains(other), !seen.contains(other), next.count == 4,
+                          let offset = next.firstIndex(of:side) else { continue }
+                    for n in 0...1 {
+                        let root = chart.vertex[next[(offset+2+n)%4]]
+                        let opposite = chart.vertex[corners[(k+3-n)%4]]
+                        guard let end = targets[n == 0 ? a : b], let start = targets[opposite] else { return }
+                        let point = end+(end-start)
+                        if let old = targets[root], simd_distance_squared(old,point) > 1e-10 {
+                            doc.errorMessage = "Select a regular quad strip or grid without wrapping loops."
+                            return
+                        }
+                        targets[root] = point
+                    }
+                    seen.insert(other)
+                    queue.append(other)
+                }
+            }
+            guard seen == selected else { doc.errorMessage = "Choose connected quads within one UV island."; return }
+        }
+        let fixed = Set(chart.pinned.map { chart.vertex[$0] })
+        for i in affected where !fixed.contains(chart.vertex[i]) {
+            if let p = targets[chart.vertex[i]] { values[i] = p }
+        }
+        if values != uv { commit(values) }
     }
 }

@@ -198,6 +198,9 @@ struct NodeParams: Equatable {
 
     private static func packCore(_ node: GraphNode) -> NodeParams {
         var p = packGeneric(node)
+        if node.kind == .colorLerp {
+            p.setInt(1, node.mixType == .value ? 1 : (node.mixType == .vector ? 2 : 0))
+        }
         if node.kind == .blend {
             p.setInt(1, Int32(blendRawValue(node)))
         }

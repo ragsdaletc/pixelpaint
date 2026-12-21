@@ -1,3 +1,4 @@
+import Foundation
 import simd
 
 struct PickHit {
@@ -22,7 +23,7 @@ struct CameraBasis {
     }
 }
 
-enum ShapeKind { case line, rect }
+enum ShapeKind: String { case line, rect, ellipse, triangle, polygon }
 
 /// Applies brush, eraser, fill and shape strokes to layer images. Whole texels only.
 final class Painter {
@@ -489,9 +490,37 @@ final class Painter {
     func updateShape(material m: Int, kind: ShapeKind, from a: SIMD2<Int>, to b: SIMD2<Int>, filled: Bool) {
         restoreShape()
         let size = doc.brushSize
+        var delta = b&-a
+        if doc.constrainShape {
+            if kind == .line {
+                let step = Double.pi/4
+                let angle = (atan2(Double(delta.y),Double(delta.x))/step).rounded()*step
+                let length = hypot(Double(delta.x),Double(delta.y))
+                delta = SIMD2(Int((length*cos(angle)).rounded()), Int((length*sin(angle)).rounded()))
+            } else {
+                let side = max(abs(delta.x),abs(delta.y))
+                delta = SIMD2(delta.x < 0 ? -side : side,delta.y < 0 ? -side : side)
+            }
+        }
+        let b = a &+ delta
+        let a = doc.fromCenter ? a &- delta : a
         switch kind {
         case .line:
             for p in Self.linePoints(a, b) { stampShapePoint(m, p, size) }
+        case .ellipse, .triangle, .polygon, .rect where doc.cornerRadius > 0:
+            let points = Self.outline(kind, a, b, sides: doc.polygonSides, corner: doc.cornerRadius)
+            var spans = [Int: ClosedRange<Int>]()
+            for i in points.indices {
+                for p in Self.linePoints(points[i],points[(i+1)%points.count]) {
+                    if !filled { stampShapePoint(m,p,size); continue }
+                    let span = spans[p.y] ?? (p.x...p.x)
+                    spans[p.y] = min(span.lowerBound,p.x)...max(span.upperBound,p.x)
+                }
+            }
+            stampID += 2
+            for (y,span) in spans {
+                for x in span { applyTexel(m,x,y,opacity:1,stencilPos:nil) }
+            }
         case .rect:
             let x0 = min(a.x, b.x), x1 = max(a.x, b.x), y0 = min(a.y, b.y), y1 = max(a.y, b.y)
             if filled {
@@ -506,6 +535,37 @@ final class Painter {
                 }
             }
         }
+    }
+
+    // Convex perimeter. Rasterize consecutive points with the same pixel line as Line.
+    static func outline(_ kind: ShapeKind, _ a: SIMD2<Int>, _ b: SIMD2<Int>, sides: Int, corner: Int) -> [SIMD2<Int>] {
+        let cx = Double(a.x+b.x)/2, cy = Double(a.y+b.y)/2
+        let rx = Double(abs(b.x-a.x))/2, ry = Double(abs(b.y-a.y))/2
+        func pixel(_ x: Double, _ y: Double) -> SIMD2<Int> {
+            SIMD2(Int((cx+x).rounded()), Int((cy+y).rounded()))
+        }
+        if rx == 0 || ry == 0 { return [a,b] }
+        var points = [SIMD2<Int>]()
+        if kind == .rect {
+            let r = min(Double(corner),rx,ry)
+            let steps = max(1,Int(ceil(r*2)))
+            for k in 0..<4 {
+                let x = (k == 0 || k == 3) ? rx-r : r-rx
+                let y = k < 2 ? ry-r : r-ry
+                for j in 0...steps {
+                    let t = (Double(k)+Double(j)/Double(steps))*Double.pi/2
+                    points.append(pixel(x+r*cos(t),y+r*sin(t)))
+                }
+            }
+        } else {
+            let count = kind == .ellipse ? max(12,Int(ceil(max(rx,ry)*7))) : (kind == .triangle ? 3 : sides)
+            for k in 0..<count {
+                let t = Double(k)*2*Double.pi/Double(count)
+                let p = pixel(rx*sin(t),-ry*cos(t))
+                if points.last != p { points.append(p) }
+            }
+        }
+        return points
     }
 
     private func stampShapePoint(_ m: Int, _ p: SIMD2<Int>, _ size: Int) {
