@@ -37,12 +37,26 @@ final class Build90Tests: XCTestCase {
         reopened.hideSelectedFaces()
         XCTAssertEqual(reopened.selection, selection)
         XCTAssertNotNil(doc.errorMessage)
+        reopened.selectUsing(.all)
         doc.faceVisibility.showHidden = false
+        reopened.retainVisibleSelection()
+        XCTAssertEqual(reopened.selection, selection)
         XCTAssertEqual(uv.visibleTriangles.count, count - 2)
         reopened.faceVisibility.reveal()
         XCTAssertEqual(uv.visibleTriangles.count, count)
         doc.newModelProject()
         XCTAssertTrue(doc.faceVisibility.isEmpty)
+    }
+
+    @MainActor
+    func testNavigationDialClearsHierarchyPanel() async {
+        let width: CGFloat = 1024
+        let normal = NavigationDial.placement(width: width, trailingInset: 0)
+        let panel = ScenePanel.panelWidth + 10
+        let open = NavigationDial.placement(width: width, trailingInset: panel)
+        XCTAssertEqual(open.maxX, width - panel - 10)
+        XCTAssertEqual(open.size, normal.size)
+        XCTAssertEqual(normal.maxX, width - 10)
     }
 
     func testHelpFollowsActiveInputsAndSettings() throws {

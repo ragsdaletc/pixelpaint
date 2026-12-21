@@ -91,7 +91,7 @@ struct ModelWorkspace: View {
             },enabled:ringEnabled,active:ringActive,perform:ringPerform)
         }
         .onChange(of: doc.faceVisibility.showHidden) { _, showing in
-            if !showing && edit.mode != .object && !edit.busy { edit.select(nil) }
+            if !showing { edit.retainVisibleSelection() }
         }
         .onChange(of: edit.selection) { _, _ in edit.retarget() }
         .onChange(of: edit.armed && edit.action == nil) { _, ready in

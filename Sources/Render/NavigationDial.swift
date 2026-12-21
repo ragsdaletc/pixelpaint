@@ -10,6 +10,10 @@ func parallelProjection(height: Float, aspect: Float, near: Float, far: Float) -
 
 /// Labels use the same Z-up basis as TransformGizmo.
 final class NavigationDial: UIView {
+    static func placement(width: CGFloat, trailingInset: CGFloat) -> CGRect {
+        CGRect(x: max(0, width - trailingInset - 134), y: 8, width: 124, height: 124)
+    }
+
     struct Tip {
         let index: Int
         let center: CGPoint

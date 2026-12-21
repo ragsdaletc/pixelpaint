@@ -58,6 +58,29 @@ struct FaceVisibility {
 }
 
 extension ModelEdit {
+    // Turning the override off should keep any still-visible selection so
+    // the user can immediately retry Hide after the warning.
+    func retainVisibleSelection() {
+        guard !faceVisibility.showHidden, !faceVisibility.isEmpty, mode != .object,
+              !selection.isEmpty, !busy else { return }
+        var kept = Set<Int>()
+        visibleTriangles { t, _, _ in
+            if mode == .face {
+                let id = topology.faceID[t]
+                if selection.contains(id) { kept.insert(id) }
+            } else {
+                for i in (3*t)..<(3*t+3) {
+                    let id = mode == .vertex ? topology.points[i] : topology.sides[i]
+                    if selection.contains(id) { kept.insert(id) }
+                }
+            }
+        }
+        if kept != selection {
+            releaseIdle()
+            selection = kept
+        }
+    }
+
     func hideSelectedFaces() {
         guard mode == .face, !busy, !selection.isEmpty else { return }
         guard !doc.faceVisibility.showHidden else {

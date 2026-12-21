@@ -473,6 +473,7 @@ final class ModelEdit: ObservableObject {
             mode = state.mode
             selection = state.ids
             selectionOrder = state.order
+            retainVisibleSelection()
         }
         doc.requestRedraw()
     }

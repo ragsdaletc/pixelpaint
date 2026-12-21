@@ -65,11 +65,9 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private var gizmo: GizmoOverlay?
     private let dial = NavigationDial()
     private func positionDial() {
-        let inset: CGFloat = editor?.expandedObjects == true ? ScenePanel.panelWidth + 10 : 0
-        let x = max(0, bounds.width - 134 - inset)
-        if dial.frame.minX != x || dial.frame.width != 124 {
-            dial.frame = CGRect(x: x, y: 8, width: 124, height: 124)
-        }
+        let panel = editor?.expandedObjects == true ? ScenePanel.panelWidth + 10 : 0
+        let target = NavigationDial.placement(width: bounds.width, trailingInset: panel)
+        if dial.frame != target { dial.frame = target }
     }
 
     private var draggingDial = false
