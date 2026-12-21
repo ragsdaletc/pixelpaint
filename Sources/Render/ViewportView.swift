@@ -1205,7 +1205,9 @@ extension ViewportView {
             return
         }
         if var draft = e.drawing {
-            if let i = curvePoint(at:p,draft) { e.control = i }
+            if let i = curvePoint(at:p,draft) {
+                if e.control != i { e.recordCurve(); e.control = i }
+            }
             else if let world = placement(p,draft) {
                 e.recordCurve()
                 draft.place(world)

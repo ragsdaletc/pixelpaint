@@ -290,10 +290,6 @@ final class NodeWorkspaceModel: ObservableObject {
         // Images live in the root: drop the ones nothing uses any more.
         applyRoot(GraphEditing.pruneImages(root.updatingSubgraph(at: path) { $0 = g }), changed: [])
         if let s = selection, graph.node(s) == nil { selection = nil }
-        if let saved = history.focus, saved.path == path {
-            selection = saved.selection
-            boxSelection = saved.box
-        }
         pruneBoxSelection()
         syncInspect()
     }
@@ -558,6 +554,10 @@ final class NodeWorkspaceModel: ObservableObject {
             wheel = nil
             if canvasSize.width > 0, canvasSize.height > 0 { fit(in: canvasSize) }
             refreshThumbnails()
+        }
+        if let saved = history.focus, saved.path == path {
+            selection = saved.selection
+            boxSelection = saved.box
         }
         if let s = selection, graph.node(s) == nil { selection = nil }
         pruneBoxSelection()

@@ -158,23 +158,26 @@ extension ModelEdit {
 
     func recordCurve() {
         if let d = drawing {
-            curveUndo.append(d.recipe)
+            curveUndo.append((d.recipe, control))
             curveRedo.removeAll()
         }
     }
 
     func curveHistory(_ redo: Bool) {
-        guard let current = drawing?.recipe else { return }
+        guard let recipe = drawing?.recipe else { return }
+        let current: CurveStep = (recipe, control)
+        let step: CurveStep
         if redo {
             guard let next = curveRedo.popLast() else { return }
             curveUndo.append(current)
-            drawing?.recipe = next
+            step = next
         } else {
             guard let previous = curveUndo.popLast() else { return }
             curveRedo.append(current)
-            drawing?.recipe = previous
+            step = previous
         }
-        control = nil
+        if recipe != step.recipe { drawing?.recipe = step.recipe }
+        control = step.control
     }
 
     func endCurve(save: Bool) {

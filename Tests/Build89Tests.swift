@@ -24,6 +24,17 @@ final class Build89Tests: XCTestCase {
         XCTAssertFalse(doc.canUndo)
     }
 
+    func testCurveSelectionHistory() {
+        let edit = ModelEdit(PaintDocument())
+        edit.beginCurve(preset: .circle)
+        edit.recordCurve()
+        edit.control = 0
+        edit.curveHistory(false)
+        XCTAssertNil(edit.control)
+        edit.curveHistory(true)
+        XCTAssertEqual(edit.control, 0)
+    }
+
     func testUVModeAndClear() throws {
         let doc = PaintDocument()
         let edit = UVEditor(doc)

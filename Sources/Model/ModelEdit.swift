@@ -183,8 +183,9 @@ final class ModelEdit: ObservableObject {
     var curvePreview: GeneratedMesh?
     var curveBase: MeshData?
     var curveIssue: String?
-    var curveUndo = [CurveSurface]()
-    var curveRedo = [CurveSurface]()
+    typealias CurveStep = (recipe: CurveSurface, control: Int?)
+    var curveUndo = [CurveStep]()
+    var curveRedo = [CurveStep]()
     weak var uvEditor: UVEditor?
     let doc: PaintDocument
     var topology: EditTopology { didSet { wireBuffer = nil } }
@@ -285,6 +286,11 @@ final class ModelEdit: ObservableObject {
 
     func surfaceHistory(redo: Bool) {
         guard let tool = surfaceTool, !tool.immediate, redo ? doc.canRedo : doc.canUndo else { return }
+        if doc.undo.isSelection(redo: redo) {
+            endSurface(false)
+            if redo { doc.performRedo() } else { doc.performUndo() }
+            return
+        }
         let step = doc.undo.surfaceStep(redo:redo)
         if redo { doc.performRedo() } else { doc.performUndo() }
         if let step, step.session == surfaceSession {
@@ -474,7 +480,7 @@ final class ModelEdit: ObservableObject {
         guard let start = selectionStart else { return }
         selectionStart = nil
         let end = SelectionState(self)
-        guard start != end else { return }
+        guard drawing == nil, start != end else { return }
         if cancelled { restoreSelection(start); return }
         doc.undo.pushSelection(self, from: start, to: end)
         doc.refreshUndoState()
