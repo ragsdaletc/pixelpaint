@@ -62,6 +62,10 @@ struct MeshBuilder {
         let grid = max(1,Int(ceil(sqrt(Double(total)))))
         var tile = 0
         for (object,var item) in source.objects.enumerated() {
+            if item.isPath {
+                out.appendItem(item, from: source)
+                continue
+            }
             let v0 = out.vertices.count, t0 = out.indices.count
             var local: [UInt32:UInt32] = [:]
             for sub in source.submeshes where item.indices.contains(sub.indexStart) {

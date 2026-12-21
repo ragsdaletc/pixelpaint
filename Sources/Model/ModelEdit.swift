@@ -427,6 +427,7 @@ final class ModelEdit: ObservableObject {
     }
     @Published var isolated: UUID?
     @Published var creation: Creation?
+    @Published var faceVisibility = FaceVisibility()
     @Published var expandedObjects = false
     @Published var mode = MeshMode.object
     @Published var mergeTarget = MergeTarget.center
@@ -479,7 +480,7 @@ final class ModelEdit: ObservableObject {
     }
 
     func retarget() {
-        guard armed, !busy, !expandedObjects else { return }
+        guard armed, !busy else { return }
         let op = action ?? .move
         releaseIdle()
         start(op)
@@ -730,6 +731,7 @@ extension ModelEdit {
     }
 
     func sceneChange(_ body: (inout SceneState) -> Void) {
+        releaseIdle()
         guard action == nil else { return }
         doc.changeScene(body)
         rebuildScene()
@@ -737,6 +739,7 @@ extension ModelEdit {
     }
 
     func addPrimitive(_ shape: PrimitiveShape, size: Float, segments: Int, options: ShapeOptions = ShapeOptions()) {
+        releaseIdle()
         guard action == nil, size.isFinite, size > 0 else { return }
         var base = doc.mesh
         armed = false
@@ -745,7 +748,6 @@ extension ModelEdit {
         sceneChange { $0.add(shape, size: size, segments: segments, options: options) }
         guard doc.mesh.objects.count == base.objects.count + 1, let item = doc.mesh.objects.last else { return }
         selection = [doc.mesh.objects.count-1]
-        expandedObjects = false
         base.materialNames = doc.mesh.materialNames
         creation = Creation(shape: shape, id: item.id, base: base, slot: doc.activeMaterial, revision: doc.geometryRevision)
         doc.requestFrame()

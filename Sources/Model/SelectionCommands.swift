@@ -54,6 +54,9 @@ extension ModelEdit {
                 }
             }
         }
+        if mode == .object && command != .material {
+            for (i,item) in doc.mesh.objects.enumerated() where item.isPath && visible(i) { candidates.insert(i) }
+        }
         let current = candidates.intersection(selection)
         switch command {
         case .all, .material: selection = candidates

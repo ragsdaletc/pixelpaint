@@ -22,7 +22,8 @@ struct SceneItem: Codable, Identifiable, Equatable {
         if let q = orientation, simd_length_squared(q) > 0.00001 { return simd_quatf(vector: simd_normalize(q)) }
         return simd_quatf(real: 1, imag: .zero)
     }
-    var group: Bool { indices.isEmpty }
+    var isPath: Bool { liveCurve == true && curveRecipe?.pathOnly == true }
+    var group: Bool { indices.isEmpty && !isPath }
 }
 
 extension MeshData {
@@ -58,7 +59,7 @@ extension MeshData {
             if let p = item.parent, !objects.contains(where: { $0.id == p }) || ancestors(i).contains(i) { return false }
             guard item.vertices.lowerBound == v, item.indices.lowerBound == t,
                   item.vertices.upperBound <= vertices.count, item.indices.upperBound <= indices.count,
-                  item.indices.upperBound % 3 == 0, item.group == item.vertices.isEmpty,
+                  item.indices.upperBound % 3 == 0, item.group == item.vertices.isEmpty, !item.isPath || (item.indices.isEmpty && item.vertices.count >= 2),
                   indices[item.indices].allSatisfy({ item.vertices.contains(Int($0)) }) else { return false }
             v = item.vertices.upperBound
             t = item.indices.upperBound

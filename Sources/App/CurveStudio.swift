@@ -152,6 +152,8 @@ struct CurveTools: View {
                         NumberField(value:field(\.degrees),range:1...360,clamp:true,integer:false)
                     }
                 } else {
+                    Toggle("Bevel", isOn: Binding(get: { !recipe.pathOnly }, set: { field(\.bevel).wrappedValue = $0 }))
+                    if !recipe.pathOnly {
                     HStack {
                         Text("Radius")
                         NumberField(value:field(\.radius),range:0.001...2,clamp:true,integer:false)
@@ -166,12 +168,13 @@ struct CurveTools: View {
                     if recipe.profile != nil {
                         Button("Round profile") { field(\.profile).wrappedValue = nil }
                     }
+                    }
                 }
                 Toggle("Smooth",isOn:field(\.path.smooth))
                 if recipe.path.smooth { Stepper("Steps  \(recipe.path.steps)",value:field(\.path.steps),in:1...16) }
-                if draft.arraySlot == nil && recipe.profile == nil { Stepper("Sides  \(recipe.sides)",value:field(\.sides),in:3...96) }
+                if !recipe.pathOnly && draft.arraySlot == nil && recipe.profile == nil { Stepper("Sides  \(recipe.sides)",value:field(\.sides),in:3...96) }
                 Toggle("Closed",isOn:field(\.path.closed))
-                if draft.arraySlot == nil && !recipe.path.closed && recipe.profile == nil && (!recipe.lathe || recipe.degrees == 360) {
+                if !recipe.pathOnly && draft.arraySlot == nil && !recipe.path.closed && recipe.profile == nil && (!recipe.lathe || recipe.degrees == 360) {
                     Toggle("Caps",isOn:field(\.caps))
                 }
                 Divider()

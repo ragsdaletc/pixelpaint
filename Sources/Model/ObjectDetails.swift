@@ -58,3 +58,64 @@ extension ModelEdit {
         selection = [i]
     }
 }
+
+extension ModelEdit {
+    /// Absolute values in the Details panel use the same Z-up axes as the gizmo.
+    func setDetail(_ id: UUID, _ action: MeshAction, axis: Int, value: Float) {
+        guard mode == .object, !busy, drawing == nil, selection.count == 1,
+              let index = selection.first, doc.mesh.objects.indices.contains(index),
+              doc.mesh.objects[index].id == id, (0...2).contains(axis),
+              value.isFinite, abs(value) <= 1_000_000 else { return }
+        let item = doc.mesh.objects[index]
+        let details = objectDetails(index)
+        let p = details.position
+        let center = SIMD3(p.x,p.z,-p.y)
+        var translation = SIMD3<Float>.zero
+        var rotation = simd_quatf(real: 1, imag: .zero)
+        var matrix = matrix_identity_float3x3
+        switch action {
+        case .move:
+            guard value != p[axis] else { return }
+            translation = TransformGizmo.axes[axis] * (value - p[axis])
+        case .rotate:
+            var angles = details.degrees
+            guard angles[axis] != value else { return }
+            angles[axis] = value
+            for k in 0..<3 {
+                rotation = simd_quatf(angle: angles[k] * .pi / 180, axis: TransformGizmo.axes[k]) * rotation
+            }
+            rotation = (rotation * item.rotation.inverse).normalized
+            matrix = simd_float3x3(rotation)
+        case .scale:
+            guard value >= 0.001 else { doc.flash("Scale must be at least 0.001."); return }
+            guard details.scale[axis] > 0, details.scale[axis] != value else { return }
+            let linear = item.transform?.linear ?? matrix_identity_float3x3
+            var factors = SIMD3<Float>(repeating: 1)
+            factors[[0,2,1][axis]] = value / details.scale[axis]
+            matrix = linear * simd_float3x3(diagonal: factors) * linear.inverse
+        }
+        let normals = matrix.inverse.transpose
+        guard normals.determinant.isFinite else { return }
+        func point(_ v: SIMD3<Float>) -> SIMD3<Float> { center + translation + matrix * (v-center) }
+        releaseIdle()
+        let objects = selectedObjects
+        doc.changeScene { state in
+            for i in objects {
+                let source = state.mesh.objects[i]
+                for v in source.vertices {
+                    let vertex = state.mesh.vertices[v]
+                    state.mesh.vertices[v].position = point(vertex.position)
+                    let n = normals * vertex.normal
+                    if simd_length_squared(n) > 0 { state.mesh.vertices[v].normal = simd_normalize(n) }
+                }
+                let old = source.transform
+                state.mesh.objects[i].transform = ObjectTransform(matrix * (old?.linear ?? matrix_identity_float3x3),
+                                                                   point(old?.offset ?? .zero))
+                if let origin = source.origin { state.mesh.objects[i].origin = point(origin) }
+                if action == .rotate { state.mesh.objects[i].orientation = (rotation * source.rotation).normalized.vector }
+            }
+            state.mesh.computeTangents()
+        }
+        retarget()
+    }
+}

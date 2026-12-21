@@ -3,6 +3,13 @@ import SwiftUI
 struct ScenePanel: View {
     @ObservedObject var edit: ModelEdit
     @ObservedObject var doc: PaintDocument
+    @State private var field: DetailField?
+    @State private var entry = KeypadEntry(value: 0, integer: false)
+    private struct DetailField: Hashable {
+        let id: UUID
+        let action: MeshAction
+        let axis: Int
+    }
     @State private var curveDefaults = false
     @State private var showingStack = false
     @State private var collapsed: Set<UUID> = []
@@ -55,7 +62,7 @@ struct ScenePanel: View {
                     }.disabled(edit.mode != .object || edit.selection.isEmpty)
                 } label: {
                     Image(systemName:"plus").frame(width:44,height:44).contentShape(Rectangle())
-                }.accessibilityLabel("Add to scene")
+                }.disabled(edit.busy || edit.drawing != nil).accessibilityLabel("Add to scene")
                 Button("Close", systemImage: "xmark") { edit.expandedObjects = false }
                     .labelStyle(.iconOnly).frame(width: 36,height: 40)
             }
@@ -64,7 +71,7 @@ struct ScenePanel: View {
             }
             if showingStack, let i = selectedMesh {
                 Button("Back to objects") { showingStack = false }.frame(minHeight: 44)
-                ModifierPanel(edit: edit, doc: doc, index: i).id(items[i].id)
+                ModifierPanel(edit: edit, doc: doc, index: i).id(items[i].id).disabled(edit.busy || edit.drawing != nil)
             } else {
                 GeometryReader { area in
                     VStack(spacing: 0) {
@@ -81,6 +88,7 @@ struct ScenePanel: View {
                         }
                     }
                 }
+                .disabled(edit.busy || edit.drawing != nil)
             }
         }
         .padding(12).frame(width: 320).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
@@ -131,9 +139,9 @@ struct ScenePanel: View {
                         Text("Y").foregroundStyle(.green)
                         Text("Z").foregroundStyle(.blue)
                     }.bold()
-                    components("Position", values.position, "m")
-                    components("Rotation", values.degrees, "°")
-                    components("Scale", values.scale, "")
+                    components(items[i].id, .move, "Position", values.position, "m")
+                    components(items[i].id, .rotate, "Rotation", values.degrees, "°")
+                    components(items[i].id, .scale, "Scale", values.scale, "")
                 }.font(.caption.monospacedDigit())
                 Divider().padding(.top, 6)
                 if items[i].liveCurve == true {
@@ -152,13 +160,31 @@ struct ScenePanel: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func components(_ name: String, _ vector: SIMD3<Float>, _ unit: String) -> some View {
+    private func components(_ id: UUID, _ action: MeshAction, _ name: String, _ vector: SIMD3<Float>, _ unit: String) -> some View {
         GridRow {
             Text(name).gridColumnAlignment(.leading)
             ForEach(0..<3, id: \.self) { axis in
                 let value: Float = abs(vector[axis]) < 0.0005 ? 0 : vector[axis]
-                Text(value.formatted(.number.precision(.fractionLength(0...3))) + unit)
-                    .lineLimit(1).minimumScaleFactor(0.65).frame(maxWidth: .infinity)
+                let key = DetailField(id: id, action: action, axis: axis)
+                Button {
+                    entry = KeypadEntry(value: vector[axis], integer: false, precise: true)
+                    field = key
+                } label: {
+                    Text(value.formatted(.number.precision(.fractionLength(0...3))) + unit)
+                        .lineLimit(1).minimumScaleFactor(0.55)
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(name + " " + ["X","Y","Z"][axis])
+                .popover(isPresented: Binding(get: { field == key }, set: { if !$0 { field = nil } })) {
+                    NumberKeypad(entry: $entry, integer: false) {
+                        field = nil
+                        if !entry.fresh, let number = entry.result(range: nil, clamp: false) {
+                            edit.setDetail(id, action, axis: axis, value: number)
+                        }
+                    }.presentationCompactAdaptation(.popover)
+                }
             }
         }
     }
@@ -193,7 +219,7 @@ struct ScenePanel: View {
         }
         .buttonStyle(.plain)
         .padding(.leading, CGFloat(min(4,doc.mesh.ancestors(i).count))*12)
-        .background(selected ? Color.accentColor.opacity(0.45) : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+        .background(selected ? (edit.selectionOrder.last == i ? Color.orange.opacity(0.65) : Color.orange.opacity(0.27)) : Color.clear, in: RoundedRectangle(cornerRadius: 10))
     }
 
     @ViewBuilder private func actions(_ i: Int, _ item: SceneItem) -> some View {
@@ -212,7 +238,7 @@ struct ScenePanel: View {
                 Button(items[j].name) { edit.sceneChange { $0.parent(i, to: j) } }
             }
         }
-        if !item.group {
+        if !item.group && !item.isPath {
             Menu("Assign material") {
                 Button("New blank material") {
                     edit.sceneChange { state in

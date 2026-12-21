@@ -164,13 +164,25 @@ private struct ModifierSettings: View {
                 }.pickerStyle(.segmented)
                 Stepper("Count  \(item.count)",value:field(\.count),in:2...128)
                 if item.usePath == true, item.arrayPath != nil {
-                    Button("Edit path in Model",action:editPath).frame(minHeight:44)
+                    if let source = sources.first(where: { $0.id == item.pathObjectID && $0.liveCurve == true }) {
+                        Label(source.name, systemImage: "link")
+                        Button("Unlink path") {
+                            var changed = item
+                            changed.pathObjectID = nil
+                            changed.arrayPath = source.curveRecipe?.path
+                            changed.arrayControls = source.curveRecipe?.spatial
+                            commit(changed)
+                        }
+                    } else {
+                        Button("Edit path in Model",action:editPath).frame(minHeight:44)
+                    }
                     if sources.contains(where:{ $0.curveRecipe != nil }) {
-                        Menu("Use curve") {
+                        Menu("Link curve") {
                             ForEach(sources) { source in
                                 if let curve = source.curveRecipe {
                                     Button(source.name) {
                                         var changed = item
+                                        changed.pathObjectID = source.id
                                         changed.arrayPath = curve.path
                                         changed.arrayControls = curve.spatial
                                         commit(changed)
@@ -180,7 +192,7 @@ private struct ModifierSettings: View {
                         }
                     }
                     Toggle("Align axis to path",isOn:Binding(get:{ item.alignPath == true },set:{ field(\.alignPath).wrappedValue = $0 }))
-                    ModifierNumber(title:"Path scale",value:field(\.distance),range:0.001...1000)
+                    if !sources.contains(where: { $0.id == item.pathObjectID && $0.liveCurve == true }) { ModifierNumber(title:"Path scale",value:field(\.distance),range:0.001...1000) }
                 } else {
                 ModifierNumber(title:item.radial ? "Radius" : "Spacing",value:field(\.distance),range:-1000...1000)
                 if item.radial { ModifierNumber(title:"Arc (°)",value:field(\.angle),range:-360...360) }

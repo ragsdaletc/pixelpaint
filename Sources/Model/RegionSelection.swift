@@ -51,12 +51,15 @@ extension ModelEdit {
         else if let id { selection = selectionOp.combine(selection,[id]) }
     }
 
+    var selectionMesh: MeshData { mode == .object && !showBaseForHiddenFaces ? doc.paintMesh : doc.mesh }
+
     func visibleTriangles(_ visit: (Int, Int, Int) -> Void) {
-        let mesh = mode == .object ? doc.paintMesh : doc.mesh
+        let mesh = selectionMesh
         for sub in mesh.submeshes where !doc.hiddenMaterials.contains(sub.materialIndex) {
             guard let owner = mesh.owner(sub), visible(owner) else { continue }
             if mode != .object && mesh.objects[owner].liveCurve == true { continue }
             for t in stride(from: sub.indexStart, to: sub.indexStart+sub.indexCount, by: 3) {
+                if faceVisibility.contains(t, in: mesh.objects[owner]) { continue }
                 visit(t/3, owner, sub.materialIndex)
             }
         }
@@ -66,8 +69,8 @@ extension ModelEdit {
     func regionHits(interior: (SIMD3<Float>,SIMD3<Float>,SIMD3<Float>) -> Bool,
                     edgeHit: (SIMD3<Float>,SIMD3<Float>) -> Bool,
                     _ matches: (SIMD3<Float>) -> Bool) -> Set<Int> {
-        let vertices = (mode == .object ? doc.paintMesh : doc.mesh).vertices
-        let topo = mode == .object ? (doc.generated?.topology ?? topology) : topology
+        let vertices = selectionMesh.vertices
+        let topo = mode == .object && !showBaseForHiddenFaces ? (doc.generated?.topology ?? topology) : topology
         var result = Set<Int>(), seen = Set<Int>()
         let uv = uvEditor
         visibleTriangles { t, owner, material in
@@ -91,6 +94,14 @@ extension ModelEdit {
                     let edge = topo.edges[id]
                     let a = vertices[edge.x].position, b = vertices[edge.y].position
                     if matches((a+b)/2) || edgeHit(a,b) { result.insert(id) }
+                }
+            }
+        }
+        if mode == .object {
+            for (i,item) in selectionMesh.objects.enumerated() where item.isPath && visible(i) {
+                for v in item.vertices.dropFirst() {
+                    let a = vertices[v-1].position, b = vertices[v].position
+                    if matches(a) || matches(b) || edgeHit(a,b) { result.insert(i); break }
                 }
             }
         }

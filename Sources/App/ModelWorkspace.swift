@@ -53,7 +53,7 @@ struct ModelWorkspace: View {
             GeometryReader { geo in
                 ZStack {
                     ModelViewport(edit: edit)
-                    if edit.expandedObjects && !edit.busy {
+                    if edit.expandedObjects {
                         ScenePanel(edit: edit, doc: doc)
                             .padding(10).frame(maxWidth: .infinity, alignment: .trailing)
                     }
@@ -70,9 +70,9 @@ struct ModelWorkspace: View {
                             .id(creation.id).padding(10)
                             .frame(maxHeight:.infinity,alignment:.bottom)
                     }
-                    if let action = edit.action, !edit.expandedObjects || edit.busy {
+                    if let action = edit.action {
                         controls(action)
-                            .position(x: max(140,min(geo.size.width-140,geo.size.width-158+offset.width+dragging.width)),
+                            .position(x: max(140,min(geo.size.width-140,geo.size.width-(edit.expandedObjects ? 494 : 158)+offset.width+dragging.width)),
                                       y: max(192,min(geo.size.height-192,geo.size.height/2+offset.height+dragging.height)))
                     }
                 }
@@ -99,7 +99,7 @@ struct ModelWorkspace: View {
             },enabled:ringEnabled,active:ringActive,perform:ringPerform)
         }
         .onChange(of: edit.selection) { _, _ in edit.retarget() }
-        .onChange(of: edit.armed && edit.action == nil && !edit.expandedObjects) { _, ready in
+        .onChange(of: edit.armed && edit.action == nil) { _, ready in
             if ready { edit.retarget() }
         }
         .preferredColorScheme(.dark)
@@ -158,7 +158,6 @@ struct ModelWorkspace: View {
         guard !edit.busy, edit.drawing == nil, ringEnabled(action) else { return }
         edit.releaseIdle()
         edit.creation = nil
-        edit.expandedObjects = false
         if action != .knife { edit.knife = false }
         if let shape = PrimitiveShape(rawValue:action.rawValue) {
             edit.addPrimitive(shape,size:1,segments:24,options:ShapeOptions(rings:12))
@@ -243,9 +242,14 @@ struct ModelWorkspace: View {
                     }.frame(width: 72, height: 46)
                 }.disabled(edit.busy).accessibilityLabel("Selection tool")
                 tool("Gizmo", "move.3d", true, active: edit.armed) {
-                    edit.expandedObjects = false
                     edit.regionTool = .tap
                     edit.armed.toggle()
+                }
+                if edit.mode == .face {
+                    tool("Hide faces", "eye.slash", face) { edit.hideSelectedFaces() }
+                }
+                if !edit.faceVisibility.isEmpty {
+                    tool("Reveal", "eye", true) { edit.faceVisibility.reveal() }
                 }
                 if edit.mode != .vertex {
                     Menu {

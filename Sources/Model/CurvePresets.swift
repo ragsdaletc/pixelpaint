@@ -51,6 +51,6 @@ struct CurveDefaults: Codable, Equatable {
         case nil: break
         }
         let positions = path.points.map { path.world($0) }
-        return CurveSurface(path: path, radius: radius, sides: sides, caps: caps, spatial: positions)
+        return CurveSurface(path: path, radius: radius, sides: sides, caps: caps, spatial: positions, bevel: false)
     }
 }

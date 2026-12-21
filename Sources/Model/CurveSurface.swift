@@ -12,6 +12,19 @@ struct CurveSurface: Codable, Equatable {
     var lathe = false
     var degrees: Float = 360
     var spatial: [V]?
+    // Missing in older documents, which always had a swept profile.
+    var bevel: Bool?
+    var pathOnly: Bool { !lathe && bevel == false }
+
+    func pathGeometry() throws -> MeshData {
+        let controls = spatial ?? path.points.map { path.world($0) }
+        let samples = try rings(controls)
+        var mesh = MeshData()
+        mesh.vertices = samples.map { Vertex(position: $0.center, normal: $0.x, uv: .zero) }
+        mesh.objects = [SceneItem(name: "Curve", vertices: mesh.vertices.indices, indices: 0..<0,
+                                  liveCurve: true, curveRecipe: self)]
+        return mesh
+    }
 
     func mesh() throws -> MeshData {
         let frames = try (lathe ? nil : spatial).map { try rings($0) }

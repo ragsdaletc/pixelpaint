@@ -353,7 +353,7 @@ vertex ModelLineOut wire3d_vertex(uint vid [[vertex_id]],
     float3 toEye = frame.cameraPos.xyz - p;
     float dist = length(toEye);
     p += toEye / max(dist, 1e-6) * dist * 0.002;
-    ModelLineOut o; o.size = 14.0;
+    ModelLineOut o; o.size = frame.params.y > 0.0 ? frame.params.y : 14.0;
     o.position = frame.viewProj * float4(p, 1.0);
     return o;
 }

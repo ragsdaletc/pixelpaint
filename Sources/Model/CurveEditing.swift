@@ -37,7 +37,7 @@ struct CurveDraft {
     }
 
     func scene(_ base: MeshData, material: Int) throws -> MeshData {
-        var part = try recipe.mesh()
+        var part = try recipe.pathOnly ? recipe.pathGeometry() : recipe.mesh()
         let normalMatrix = transform.linear.inverse.transpose
         for i in part.vertices.indices {
             let v = part.vertices[i]
@@ -89,7 +89,6 @@ extension ModelEdit {
         releaseIdle()
         let item = index.map { doc.mesh.objects[$0] }
         let recipe = item?.curveRecipe ?? (lathe ? CurveSurface(path:CurvePath(),lathe:true) : CurveDefaults.load().recipe(preset))
-        expandedObjects = false
         armed = false
         knife = false
         regionTool = .tap
@@ -118,7 +117,6 @@ extension ModelEdit {
         let transform = ObjectTransform(linear,center-linear*start)
         let recipe = CurveSurface(path:path,spatial:controls)
         releaseIdle()
-        expandedObjects = false
         selection = []
         armed = false
         control = nil
@@ -186,11 +184,17 @@ extension ModelEdit {
             } else {
             sceneChange { state in
                 var mesh = preview.mesh
-                if d.index == nil {
-                    let m = state.newMaterial(d.preset?.rawValue ?? (d.recipe.lathe ? "Lathe" : "Curve"))
-                    mesh.materialNames = state.mesh.materialNames
-                    mesh.submeshes[mesh.submeshes.count-1].materialIndex = m
-                } else { state.active = slot(d) }
+                if !d.recipe.pathOnly {
+                    if d.index.map({ state.mesh.objects[$0].isPath }) ?? true {
+                        let m = state.newMaterial(d.preset?.rawValue ?? (d.recipe.lathe ? "Lathe" : "Curve"))
+                        mesh.materialNames = state.mesh.materialNames
+                        let owner = d.index ?? mesh.objects.count - 1
+                        let range = mesh.objects[owner].indices
+                        for j in mesh.submeshes.indices where range.contains(mesh.submeshes[j].indexStart) {
+                            mesh.submeshes[j].materialIndex = m
+                        }
+                    } else { state.active = slot(d) }
+                }
                 state.mesh = mesh
             }
             selection = [d.index ?? doc.mesh.objects.count-1]
@@ -205,7 +209,21 @@ extension ModelEdit {
     func convertCurve() {
         guard let index = selectedCurve else { return }
         releaseIdle()
+        let object = doc.mesh.objects[index]
+        var converted: MeshData?
+        if object.isPath, var recipe = object.curveRecipe {
+            // This mesh editor supports faces, not loose edges. Sweep only on explicit conversion.
+            recipe.bevel = true
+            let draft = CurveDraft(recipe: recipe, index: index,
+                                   transform: object.transform ?? ObjectTransform(matrix_identity_float3x3,.zero))
+            guard let mesh = try? draft.scene(doc.mesh, material:doc.activeMaterial) else {
+                doc.flash("Check the bevel settings before converting.")
+                return
+            }
+            converted = mesh
+        }
         sceneChange { state in
+            if let converted { state.mesh = converted }
             state.mesh.objects[index].liveCurve = nil
             state.mesh.objects[index].curveRecipe = nil
         }

@@ -28,6 +28,7 @@ struct MeshModifier: Codable, Identifiable, Equatable {
     var angle: Float = 360
     var radial = false
     var arrayPath: CurvePath?
+    var pathObjectID: UUID?
     var arrayControls: [SIMD3<Float>]?
     var alignPath: Bool?
     var usePath: Bool?
@@ -73,8 +74,8 @@ struct MeshModifier: Codable, Identifiable, Equatable {
                 let first = frames[0].0
                 for (n,frame) in frames.enumerated() {
                     if n > 0 { result.appendItem(item,from:input) }
-                    let offset = item.rotation.act(frame.0-first)*distance
-                    let tangent = item.rotation.act(frame.1)
+                    let offset = pathObjectID == nil ? item.rotation.act(frame.0-first)*distance : frame.0-center
+                    let tangent = pathObjectID == nil ? item.rotation.act(frame.1) : frame.1
                     let spin = simd_quatf(from:direction,to:tangent)
                     let start = n*input.vertices.count
                     for (i,v) in input.vertices.enumerated() {
@@ -166,7 +167,18 @@ extension MeshData {
             let center = part.modifierOrigin
             part.objects[0].origin = center
             let limit = applying.map { $0.through+1 } ?? stack.count
-            for modifier in stack.prefix(limit) where modifier.enabled {
+            for var modifier in stack.prefix(limit) where modifier.enabled {
+                if modifier.kind == .array, modifier.usePath == true, let id = modifier.pathObjectID {
+                    if let source = objects.first(where: { $0.id == id && $0.liveCurve == true }),
+                       let recipe = source.curveRecipe {
+                        let local = recipe.spatial ?? recipe.path.points.map { recipe.path.world($0) }
+                        let transform = source.transform ?? ObjectTransform(matrix_identity_float3x3,.zero)
+                        modifier.arrayPath = recipe.path
+                        modifier.arrayControls = local.map { transform.linear * $0 + transform.offset }
+                    } else {
+                        modifier.pathObjectID = nil
+                    }
+                }
                 var tool: MeshData?
                 if modifier.kind == .boolean {
                     guard let id = modifier.operandID, id != item.id,
@@ -207,7 +219,7 @@ final class GeneratedMesh {
     init(_ mesh: MeshData) throws {
         let gpu = GPU.shared.device
         guard let vb = gpu.makeBuffer(bytes: mesh.vertices, length: mesh.vertices.count * MemoryLayout<Vertex>.stride,options: .storageModeShared),
-              let ib = gpu.makeBuffer(bytes: mesh.indices, length: mesh.indices.count*4,options: .storageModeShared)
+              let ib = mesh.indices.isEmpty ? gpu.makeBuffer(length: 4, options: .storageModeShared) : gpu.makeBuffer(bytes: mesh.indices, length: mesh.indices.count*4,options: .storageModeShared)
         else { throw ModelingError.invalid("Not enough GPU memory for modifiers.") }
         self.mesh = mesh
         vertices = vb

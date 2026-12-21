@@ -71,7 +71,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private var evaluated: GeneratedMesh? {
         if let preview = editor?.curvePreview { return preview }
         if let editor {
-            guard editor.mode == .object else { return nil }
+            guard editor.mode == .object, !editor.showBaseForHiddenFaces else { return nil }
             if editor.preview != nil { return editor.generatedPreview }
         }
         return doc.generated
@@ -86,6 +86,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private var handleDrag: TransformGizmo.Drag?
     private var initialMovement = SIMD3<Float>.zero
     private var initialDrag: Float = 0
+    private var pickVisibility = 0
     private var pickIsolation: UUID?
     private var pickValid = false
     private var pickHidden: Set<Int> = []
@@ -458,8 +459,15 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
                 enc.drawPrimitives(type:.triangle,vertexStart:sub.indexStart,vertexCount:sub.indexCount)
                 continue
             }
-            enc.drawIndexedPrimitives(type: .triangle, indexCount: sub.indexCount, indexType: .uint32,
-                                      indexBuffer: ib, indexBufferOffset: sub.indexStart * 4)
+            if let editor, editor.faceVisibility.applies(mesh.objects[owner]) {
+                for range in editor.faceVisibility.ranges(sub, item: mesh.objects[owner]) {
+                    enc.drawIndexedPrimitives(type: .triangle, indexCount: range.count, indexType: .uint32,
+                                              indexBuffer: ib, indexBufferOffset: range.lowerBound * 4)
+                }
+            } else {
+                enc.drawIndexedPrimitives(type: .triangle, indexCount: sub.indexCount, indexType: .uint32,
+                                          indexBuffer: ib, indexBufferOffset: sub.indexStart * 4)
+            }
         }
     }
 
@@ -655,6 +663,10 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         if pickGenerated != (evaluated != nil) { pickGenerated.toggle(); pickValid = false }
         let ortho = doc.orthographic
         if pickOrtho != ortho { pickOrtho = ortho; pickValid = false }
+        if pickVisibility != (editor?.faceVisibility.revision ?? 0) {
+            pickVisibility = editor?.faceVisibility.revision ?? 0
+            pickValid = false
+        }
         if pickIsolation != editor?.isolated {
             pickIsolation = editor?.isolated
             pickValid = false
@@ -1220,6 +1232,30 @@ extension ViewportView {
     }
 
     private func selectElement(_ p: CGPoint, _ e: ModelEdit) {
+        if e.uvEditor == nil {
+            let vp = viewProjection()
+            var closest: Int?
+            var distance: CGFloat = 12
+            for (i,item) in doc.mesh.objects.enumerated() where item.isPath && e.visible(i) {
+                for v in item.vertices.dropFirst() {
+                    let a = doc.mesh.vertices[v-1].position, b = doc.mesh.vertices[v].position
+                    guard let u = screenPoint(a,vp), let w = screenPoint(b,vp) else { continue }
+                    let dx = w.x-u.x, dy = w.y-u.y
+                    let t = max(0,min(1,((p.x-u.x)*dx+(p.y-u.y)*dy)/max(0.001,dx*dx+dy*dy)))
+                    let d = hypot(p.x-u.x-dx*t,p.y-u.y-dy*t)
+                    if d < distance {
+                        if let hit = pick(at:CGPoint(x:u.x+t*dx,y:u.y+t*dy)),
+                           simd_dot(a+(b-a)*Float(t)-hit.position,basis.forward) > self.distance*0.003 { continue }
+                        distance = d
+                        closest = i
+                    }
+                }
+            }
+            if let closest {
+                if e.mode == .object { e.tapSelection(closest) } else { e.beginCurve(index: closest) }
+                return
+            }
+        }
         guard let hit = pick(at: p) else { if let uv = e.uvEditor { uv.tap(nil) } else { e.tapSelection(nil) }; return }
         if let uv = e.uvEditor, hit.material != uv.chart.material { doc.activeMaterial = hit.material; uv.reload() }
         if e.mode == .object { e.tapSelection(hit.objectIndex); return }
@@ -1263,12 +1299,43 @@ extension ViewportView {
         }
         let gold = SIMD4<Float>(1,0.62,0.08,1)
         let selected = e.mode == .object ? e.selectedObjects : []
+        let active = e.mode == .object ? e.selectionOrder.last : nil
+        func tintFor(_ owner: Int) -> SIMD4<Float> {
+            if active == owner { return SIMD4(1,0.72,0.18,1) }
+            return selected.contains(owner) ? SIMD4(1,0.28,0.035,1) : doc.wireRGBA
+        }
+        for (i,item) in mesh.objects.enumerated() where item.isPath && e.visible(i) {
+            guard let vb = evaluated?.vertices ?? e.buffer ?? doc.vertexBuffer else { continue }
+            var color = selected.contains(i) ? tintFor(i) : SIMD4<Float>(0.66,0.85,1,1)
+            enc.setFragmentBytes(&color, length: 16, index: 1)
+            enc.setVertexBuffer(vb, offset: 0, index: 0)
+            frame.params.x = 1
+            enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+            enc.drawPrimitives(type: .lineStrip, vertexStart: item.vertices.lowerBound, vertexCount: item.vertices.count)
+        }
         for (index,sub) in mesh.submeshes.enumerated() where !doc.hiddenMaterials.contains(sub.materialIndex) {
             guard let owner = mesh.owner(sub), e.visible(owner) else { continue }
             guard doc.display3D == .wire || doc.modelWire(editing:true) || selected.contains(owner) else { continue }
             let range = (evaluated?.topology ?? e.displayTopology).wireRanges[index]
             guard !range.isEmpty, let ib = evaluated?.wires ?? e.wireIndexBuffer(), let vb = evaluated?.vertices ?? e.buffer ?? doc.vertexBuffer else { continue }
-            var tint = selected.contains(owner) ? gold : doc.wireRGBA
+            var tint = tintFor(owner)
+            if e.faceVisibility.applies(mesh.objects[owner]) {
+                let topo = evaluated?.topology ?? e.displayTopology
+                var lines = [SIMD4<Float>]()
+                for part in e.faceVisibility.ranges(sub, item: mesh.objects[owner]) {
+                    for side in part where topo.sides[side] >= 0 {
+                        for k in [side, EditTopology.next(side)] {
+                            lines.append(SIMD4(mesh.vertices[Int(mesh.indices[k])].position,1))
+                        }
+                    }
+                }
+                if !lines.isEmpty {
+                    frame.params.x = 0
+                    enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+                    draw(.line, GPU.shared.device.makeBuffer(bytes: lines, length: lines.count*16, options: .storageModeShared), lines.count, tint)
+                }
+                continue
+            }
             enc.setFragmentBytes(&tint, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
             enc.setVertexBuffer(vb, offset: 0, index: 0)
             frame.params.x = 1
@@ -1276,7 +1343,29 @@ extension ViewportView {
             enc.drawIndexedPrimitives(type: .line, indexCount: range.count, indexType: .uint32,
                                       indexBuffer: ib, indexBufferOffset: range.lowerBound * 4)
         }
-        guard e.mode != .object else { return }
+        if e.mode == .object {
+            frame.params.x = 0
+            enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+            enc.setDepthStencilState(overlayDepth)
+            for i in e.selectionOrder where doc.mesh.objects.indices.contains(i) && e.visible(i) {
+                let item = (e.preview ?? doc.mesh).objects[i]
+                var location = item.origin
+                if location == nil {
+                    let display = e.objectDetails(i).position
+                    location = SIMD3(display.x,display.z,-display.y)
+                }
+                guard let location else { continue }
+                var point = SIMD4(location,Float(1))
+                let dot = GPU.shared.device.makeBuffer(bytes: &point,length:16,options:.storageModeShared)
+                frame.params.y = 12
+                enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+                draw(.point,dot,1,SIMD4(0.07,0.05,0.02,1))
+                frame.params.y = 8
+                enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+                draw(.point,dot,1,tintFor(i))
+            }
+            return
+        }
         frame.params.x = 0
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
         if e.uvEditor == nil {
@@ -1285,6 +1374,7 @@ extension ViewportView {
                 guard let marks = item.sharpSides, e.visible(owner) else { continue }
                 for offset in marks where (0..<item.indices.count).contains(offset) {
                     let side = item.indices.lowerBound + offset
+                    if e.faceVisibility.contains(side, in: item) { continue }
                     if !doc.hiddenMaterials.isEmpty && mesh.submeshes.contains(where: {
                         doc.hiddenMaterials.contains($0.materialIndex) && side >= $0.indexStart && side < $0.indexStart+$0.indexCount
                     }) { continue }

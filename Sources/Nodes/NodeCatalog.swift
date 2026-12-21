@@ -189,7 +189,8 @@ enum NodeCatalog {
             return s("Color", .inputs, [], [col("Color")],
                      [p("color", "Color", .color(SIMD4<Float>(0.5, 0.5, 0.5, 1)))])
         case .image:
-            return s("Image", .inputs, [coords], [col("Color"), v("Alpha")],
+            return s("Image", .inputs, [SocketSpec("Coords", .vector, editable: false,
+                     visibleWhen: VisibleWhen(param: "projection", values: ["UV"]))], [col("Color"), v("Alpha")],
                      [p("image", "Image", .image(nil)),
                       p("projection", "Projection", .option("UV"), options: TextureMapping.Projection.allCases.map { $0.rawValue }),
                       p("wrap", "Wrap", .option("Repeat"), options: TextureMapping.Wrap.allCases.map { $0.rawValue }),
@@ -295,12 +296,14 @@ enum NodeCatalog {
                       polarOnly("polarCenter", "Polar center", .vector(SIMD3<Float>(0.5, 0.5, 0)), nil),
                       polarOnly("polarRepeat", "Polar repeat", .int(1), 1...64)])
         case .math:
-            return s("Math", .math, [v("A"), SocketSpec("B", .value, default: SIMD4<Float>(repeating: 0.5)),
+            return s("Math", .math, [v("A"), SocketSpec("B", .value, default: SIMD4<Float>(repeating: 0.5),
+                                     visibleWhen: VisibleWhen(param: "op", values: ["add","subtract","multiply","divide","min","max","power","modulo","step","smoothstep","lerp"])),
                                      SocketSpec("Factor", .value, default: SIMD4<Float>(repeating: 0.5),
                                                 visibleWhen: VisibleWhen(param: "op", values: ["lerp"]))],
                      [v("Value")], [p("op", "Operation", .option("add"), options: mathOps)])
         case .vectorMath:
-            return s("Vector math", .math, [vec("A"), SocketSpec("B", .vector, default: SIMD4<Float>(1, 1, 1, 0)),
+            return s("Vector math", .math, [vec("A"), SocketSpec("B", .vector, default: SIMD4<Float>(1, 1, 1, 0),
+                                     visibleWhen: VisibleWhen(param: "op", values: ["add","subtract","multiply","divide","dot","cross","distance"])),
                                      SocketSpec("Amount", .value, default: SIMD4<Float>(repeating: 1),
                                                 visibleWhen: VisibleWhen(param: "op", values: ["scale", "rotate"]))],
                      [vec("Vector"), v("Value")],
