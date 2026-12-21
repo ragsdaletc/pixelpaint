@@ -496,6 +496,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         else if doc.show3DWire || doc.display3D == .wire { encodeWireframe(enc) }
         if !isPreview, doc.stencilVisible, let s = doc.stencil, let tex = s.texture { encodeStencil(enc, s, tex) }
         enc.endEncoding()
+        #if !targetEnvironment(simulator)
         if strokeActive, let sample = pencilSample, presentedPreview != doc.nodes.previewSerial {
             presentedPreview = doc.nodes.previewSerial
             pencilSample = nil
@@ -504,6 +505,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
                             "Latest sample to presentation %.2f ms", (frame.presentedTime - sample) * 1000)
             }
         }
+        #endif
         commands.present(drawable)
         commands.commit()
     }
