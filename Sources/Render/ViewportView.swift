@@ -1032,7 +1032,7 @@ extension ViewportView {
         let depth = e.orthographic ? distance : simd_dot(e.gizmoCenter - eye, basis.forward)
         let units = 2 * depth * tan(fovY * 0.5) / Float(max(1,bounds.height))
         gizmo?.layoutData = TransformGizmo(center: SIMD2(Float(p.x),Float(p.y)), right: basis.right,
-                                            up: basis.up, units: units, frame: e.frame, scaling: e.action == .scale)
+                                            up: basis.up, units: units, frame: e.frame)
     }
 
     @objc private func modelDrag(_ g: UIPanGestureRecognizer) {
@@ -1116,14 +1116,10 @@ extension ViewportView {
         }
         if let handleDrag {
             let delta = SIMD2<Float>(Float(d.x), Float(d.y))
-            if handleDrag.handle.kind == .plane {
-                let normal = e.frame.act(TransformGizmo.axes[handleDrag.axis])
-                let ray = basis.forward
-                let dot = simd_dot(ray, normal)
-                guard abs(dot) > 0.01 else { return }
-                let offset = basis.right * delta.x - basis.up * delta.y
-                let planar = offset - ray * (simd_dot(offset, normal) / dot)
-                e.move(to: planar * (gizmo?.layoutData?.units ?? 0))
+            if handleDrag.handle.kind == .plane || handleDrag.handle.kind == .hub {
+                let offset = handleDrag.displacement(delta, right:basis.right, up:basis.up,
+                                                     frame:e.frame, units:gizmo?.layoutData?.units ?? 0)
+                e.move(to:initialMovement + offset)
             } else {
                 e.update(initialDrag + handleDrag.change(delta))
             }
