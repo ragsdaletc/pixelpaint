@@ -7,6 +7,7 @@ struct CurveDraft {
     let index: Int?
     let transform: ObjectTransform
     var arraySlot: Int?
+    var preset: CurvePreset?
     var points: [V] {
         let local = recipe.spatial ?? recipe.path.points.map { recipe.path.world($0) }
         return local.map { world($0) }
@@ -46,6 +47,8 @@ struct CurveDraft {
         part.computeTangents()
         var result = base
         var item = part.objects[0]
+        item.origin = .zero
+        if let preset { item.name = preset.rawValue }
         if let index {
             let old = base.objects[index]
             item.id = old.id
@@ -81,11 +84,11 @@ extension ModelEdit {
         return i
     }
 
-    func beginCurve(lathe: Bool = false, index: Int? = nil) {
+    func beginCurve(lathe: Bool = false, index: Int? = nil, preset: CurvePreset? = nil) {
         guard !busy else { return }
         releaseIdle()
         let item = index.map { doc.mesh.objects[$0] }
-        let recipe = item?.curveRecipe ?? CurveSurface(path:CurvePath(),lathe:lathe,spatial:lathe ? nil : [])
+        let recipe = item?.curveRecipe ?? (lathe ? CurveSurface(path:CurvePath(),lathe:true) : CurveDefaults.load().recipe(preset))
         expandedObjects = false
         armed = false
         knife = false
@@ -96,7 +99,7 @@ extension ModelEdit {
         control = nil
         curveUndo = []
         curveRedo = []
-        drawing = CurveDraft(recipe:recipe,index:index,transform:item?.transform ?? ObjectTransform(matrix_identity_float3x3,.zero))
+        drawing = CurveDraft(recipe:recipe,index:index,transform:item?.transform ?? ObjectTransform(matrix_identity_float3x3,.zero),preset:preset)
     }
 
     func beginArrayPath(_ index: Int, _ modifier: MeshModifier) {
@@ -184,7 +187,7 @@ extension ModelEdit {
             sceneChange { state in
                 var mesh = preview.mesh
                 if d.index == nil {
-                    let m = state.newMaterial(d.recipe.lathe ? "Lathe" : "Curve")
+                    let m = state.newMaterial(d.preset?.rawValue ?? (d.recipe.lathe ? "Lathe" : "Curve"))
                     mesh.materialNames = state.mesh.materialNames
                     mesh.submeshes[mesh.submeshes.count-1].materialIndex = m
                 } else { state.active = slot(d) }

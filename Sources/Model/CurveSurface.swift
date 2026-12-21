@@ -130,8 +130,9 @@ extension ModelEdit {
         guard action == nil, let item = part.objects.first else { return }
         sceneChange { state in
             let slot = state.newMaterial(item.name)
-            let shift = state.mesh.bounds().max.x-part.bounds().min.x+0.2
-            state.mesh.appendItem(item,from:part,offset:SIMD3(shift,0,0),material:slot)
+            var object = item
+            object.origin = .zero
+            state.mesh.appendItem(object,from:part,material:slot)
         }
         selection = [doc.mesh.objects.count-1]
         doc.requestFrame()

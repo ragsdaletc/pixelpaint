@@ -132,9 +132,8 @@ struct SceneState {
         var part = shape.mesh(size: size, segments: segments, options: options)
         part.computeTangents()
         part.ensureScene(shape.rawValue)
-        let bounds = mesh.bounds()
-        let offset = mesh.indices.isEmpty ? .zero : SIMD3<Float>(bounds.max.x + size * 0.65, 0, 0)
-        mesh.appendItem(part.objects[0], from: part, offset: offset, material: slot)
+        part.objects[0].origin = .zero
+        mesh.appendItem(part.objects[0], from: part, material: slot)
     }
 
     mutating func duplicate(_ i: Int) {

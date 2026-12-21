@@ -3,6 +3,7 @@ import SwiftUI
 struct ScenePanel: View {
     @ObservedObject var edit: ModelEdit
     @ObservedObject var doc: PaintDocument
+    @State private var curveDefaults = false
     @State private var showingStack = false
     @State private var collapsed: Set<UUID> = []
     @State private var rename: UUID?
@@ -41,6 +42,10 @@ struct ScenePanel: View {
                     }
                     Section("Curve") {
                         Button("Draw curve",systemImage:"scribble") { edit.beginCurve() }
+                        ForEach(CurvePreset.allCases, id: \.self) { preset in
+                            Button(preset.rawValue) { edit.beginCurve(preset:preset) }
+                        }
+                        Button("Curve defaults…",systemImage:"slider.horizontal.3") { curveDefaults = true }
                         Button("Lathe",systemImage:"rotate.3d") { edit.beginCurve(lathe:true) }
                     }
                     Button("Group selection",systemImage:"folder.badge.plus") {
@@ -54,41 +59,32 @@ struct ScenePanel: View {
                 Button("Close", systemImage: "xmark") { edit.expandedObjects = false }
                     .labelStyle(.iconOnly).frame(width: 36,height: 40)
             }
-            if let i = selectedMesh {
-                Button(showingStack ? "Back to objects" : "Modifiers (\(items[i].modifiers?.count ?? 0))") {
-                    showingStack.toggle()
-                }.frame(minHeight: 44)
+            if edit.isolated != nil {
+                Button("Exit isolation") { edit.isolated = nil; edit.select(nil) }
             }
             if showingStack, let i = selectedMesh {
+                Button("Back to objects") { showingStack = false }.frame(minHeight: 44)
                 ModifierPanel(edit: edit, doc: doc, index: i).id(items[i].id)
             } else {
-                if let i = edit.selectedCurve {
-                    HStack {
-                        Button("Edit points") { edit.beginCurve(index:i) }
-                        Button("Convert to mesh") { edit.convertCurve() }
-                    }.frame(minHeight:44)
-                }
-                if edit.mode == .object && !edit.selection.isEmpty {
-                    Menu("Object transforms") {
-                        Button("Apply transforms") { edit.performMesh { try edit.objectTransforms(reset: false) } }
-                        Button("Reset transforms") { edit.performMesh { try edit.objectTransforms(reset: true) } }
-                    }
-                }
-                if edit.isolated != nil {
-                    Button("Exit isolation") { edit.isolated = nil; edit.select(nil) }
-                }
-                ScrollView {
-                    LazyVStack(spacing: 2) {
-                        ForEach(order, id: \.self) { i in
-                            if items.indices.contains(i) { row(i) }
+                GeometryReader { area in
+                    VStack(spacing: 0) {
+                        ScrollView {
+                            LazyVStack(spacing: 2) {
+                                ForEach(order, id: \.self) { i in
+                                    if items.indices.contains(i) { row(i) }
+                                }
+                            }
+                        }.frame(height: max(0, area.size.height / 2 - 24))
+                        Divider()
+                        ScrollView {
+                            details.padding(.top, 8)
                         }
                     }
                 }
-                Text("Visibility applies in Model. Duplicates share paint until you assign a new material.")
-                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .padding(12).frame(width: 320).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .sheet(isPresented: $curveDefaults) { CurveDefaultsPanel() }
         .alert("Rename", isPresented: Binding(get: { rename != nil }, set: { if !$0 { rename = nil } })) {
             TextField("Name", text: $title)
             Button("Cancel", role: .cancel) {}
@@ -110,6 +106,63 @@ struct ScenePanel: View {
         } message: { _ in Text("Children and paint materials will be kept.") }
     }
 
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Details").font(.headline)
+                Spacer()
+                if edit.mode == .object && !edit.selection.isEmpty {
+                    Menu {
+                        Button("Apply transforms") { edit.performMesh { try edit.objectTransforms(reset: false) } }
+                        Button("Reset transforms") { edit.performMesh { try edit.objectTransforms(reset: true) } }
+                    } label: {
+                        Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
+                    }.accessibilityLabel("Object transforms")
+                }
+            }
+            if edit.mode == .object, edit.selection.count == 1, let i = edit.selection.first,
+               items.indices.contains(i) {
+                let values = ObjectDetails(items[i])
+                Text(items[i].name).lineLimit(1).foregroundStyle(.secondary)
+                Grid(horizontalSpacing: 5, verticalSpacing: 12) {
+                    GridRow {
+                        Color.clear.frame(width: 74, height: 1)
+                        Text("X").foregroundStyle(.red)
+                        Text("Y").foregroundStyle(.green)
+                        Text("Z").foregroundStyle(.blue)
+                    }.bold()
+                    components("Position", values.position, "m")
+                    components("Rotation", values.degrees, "°")
+                    components("Scale", values.scale, "")
+                }.font(.caption.monospacedDigit())
+                Divider().padding(.top, 6)
+                if items[i].liveCurve == true {
+                    HStack {
+                        Button("Edit points") { edit.beginCurve(index:i) }
+                        Spacer()
+                        Button("Convert to mesh") { edit.convertCurve() }
+                    }.frame(minHeight:44)
+                } else if !items[i].group {
+                    Button("Modifiers (\(items[i].modifiers?.count ?? 0))") { showingStack = true }
+                        .frame(minHeight:44)
+                }
+            } else {
+                Text("Select one object to view its transforms.").foregroundStyle(.secondary)
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func components(_ name: String, _ vector: SIMD3<Float>, _ unit: String) -> some View {
+        GridRow {
+            Text(name).gridColumnAlignment(.leading)
+            ForEach(0..<3, id: \.self) { axis in
+                let value: Float = abs(vector[axis]) < 0.0005 ? 0 : vector[axis]
+                Text(value.formatted(.number.precision(.fractionLength(0...3))) + unit)
+                    .lineLimit(1).minimumScaleFactor(0.65).frame(maxWidth: .infinity)
+            }
+        }
+    }
+
     private func row(_ i: Int) -> some View {
         let item = items[i]
         let selected = edit.mode == .object && edit.selection.contains(i)
@@ -123,8 +176,7 @@ struct ScenePanel: View {
                 }
             }
             Button {
-                if edit.mode != .object { edit.select(nil); edit.mode = .object }
-                edit.select(i)
+                edit.selectHierarchyItem(i)
             } label: {
                 Label(item.name, systemImage: item.group ? "folder" : (item.liveCurve == true ? "scribble" : "cube"))
                     .lineLimit(1).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
