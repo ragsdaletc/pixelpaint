@@ -262,7 +262,7 @@ private struct NodeView: View {
 
     /// "Vector X" for a component socket, the plain name otherwise.
     private func label(_ s: SocketSpec) -> String {
-        guard let p = NodeSockets.parent(of: s.name) else { return s.name }
+        guard let p = NodeSockets.parent(of: s.name) else { return s.label }
         return p.pin + " " + p.component.capitalized
     }
 

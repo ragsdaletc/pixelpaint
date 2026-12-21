@@ -126,6 +126,14 @@ struct MeshBuilder {
             if out.indices.count > start {
                 out.submeshes.append(Submesh(indexStart: start,indexCount: out.indices.count-start,materialIndex: wallSlot))
             }
+            if let marks = item.sharpSides {
+                let kept = Set(marks.compactMap { offset -> Int? in
+                    let side = item.indices.lowerBound + offset
+                    guard item.indices.contains(side), let triangle = remap[side/3] else { return nil }
+                    return 3*triangle + side%3 - t0
+                })
+                item.sharpSides = kept.isEmpty ? nil : kept
+            }
             item.vertices = v0..<out.vertices.count
             item.indices = t0..<out.indices.count
             if !source.objects[object].group && item.group { throw ModelingError.invalid("Keep at least one face per object.") }

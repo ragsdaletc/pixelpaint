@@ -25,8 +25,8 @@ enum RingAction: String, CaseIterable {
     case bevel = "Bevel"
     case loop = "Loop"
     case cut = "Loop cut"
-    case sharp = "Mark sharp"
-    case soften = "Smooth edges"
+    case sharp = "Mark Sharp"
+    case soften = "Clear Sharp"
     case ring = "Ring"
     case dissolve = "Dissolve"
     case bridge = "Bridge"
@@ -203,7 +203,7 @@ enum RingSet: String, CaseIterable {
 
     var key: String { "ring." + rawValue }
     func decode(_ raw: String) -> [RingAction] {
-        let items = raw.split(separator:",").compactMap { RingAction(rawValue:String($0)) }
+        let items = raw.split(separator:",").compactMap { RingAction(rawValue: $0 == "Smooth edges" ? "Clear Sharp" : $0 == "Mark sharp" ? "Mark Sharp" : String($0)) }
         guard items.count == 8, Set(items).count == 8, items.allSatisfy(choices.contains) else { return defaults }
         return items
     }

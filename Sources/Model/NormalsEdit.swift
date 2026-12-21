@@ -3,7 +3,7 @@ import simd
 
 enum NormalEdit: String, CaseIterable {
     case recalculate = "Recalculate outside", flip = "Flip normals", flat = "Shade flat", smooth = "Shade smooth"
-    case sharp = "Mark sharp", soften = "Smooth edges"
+    case sharp = "Mark Sharp", soften = "Clear Sharp"
 }
 
 private struct GeometricSide: Hashable {
@@ -101,6 +101,23 @@ extension ModelEdit {
             }
         }
         var result = try builder.build()
+        // A winding reversal swaps the first and last sides of that triangle.
+        for (o,item) in mesh.objects.enumerated() {
+            let base = item.indices.lowerBound
+            var marks = item.sharpSides ?? []
+            if !flip.isEmpty {
+                marks = Set(marks.map { k in
+                    flip.contains((base+k)/3) ? k - k%3 + (2-k%3) : k
+                })
+            }
+            if mode == .edge && (operation == .sharp || operation == .soften) {
+                for i in item.indices where selection.contains(topo.sides[i]) {
+                    if operation == .sharp { marks.insert(i-base) }
+                    else { marks.remove(i-base) }
+                }
+            }
+            result.mesh.objects[o].sharpSides = marks.isEmpty ? nil : marks
+        }
         result.mode = mode
         result.selection = mode == .edge ? [] : selection
         return result

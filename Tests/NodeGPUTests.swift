@@ -61,7 +61,7 @@ final class NodeGPUTests: XCTestCase {
     }
 
     func testReservedSlotsAreLast() {
-        XCTAssertEqual(NodeParams.paramIntSlots, 14)
+        XCTAssertEqual(NodeParams.paramIntSlots, 12)
         XCTAssertEqual(NodeParams.pairBaseSlot, 14)
         XCTAssertEqual(NodeParams.extraCountSlot, 15)
         var p = NodeParams()
@@ -402,5 +402,63 @@ extension NodeGPUTests {
         XCTAssertEqual(color[3], 255)
         XCTAssertEqual(color[6], 255)
         XCTAssertEqual(Int(try XCTUnwrap(channels[.roughness]?.first)), 64, accuracy: 1)
+    }
+}
+
+extension NodeGPUTests {
+    func testBlendDisplayLabelsKeepWireAndParameterKeys() throws {
+        let blend = node(.blend).spec
+        XCTAssertEqual(blend.inputs.first { $0.name == "Factor" }?.label, "Mask")
+        XCTAssertEqual(blend.params.first { $0.name == "factor" }?.label, "Opacity")
+    }
+
+    func testRegionalStrokeMatchesFullPackOnLift() throws {
+        guard let gpu = NodeGPU.shared else { throw XCTSkip("Metal unavailable") }
+        var graph = NodeGraph.painting()
+        let paint = try XCTUnwrap(graph.paintID)
+        let output = try XCTUnwrap(graph.outputNode?.id)
+        let invert = graph.add(.invert, at: .zero)
+        try graph.connect(NodeLink(from: paint, fromSocket: "Color", to: invert, toSocket: "Color"))
+        try graph.connect(NodeLink(from: invert, fromSocket: "Color", to: output, toSocket: "Color"))
+        let evaluator = NodeEvaluator(width: 64, height: 64)
+        evaluator.wantsThumbnails = false
+        var pixels = [UInt8](repeating: 255, count: 64*64*4)
+        let buffer = try XCTUnwrap(gpu.device.makeBuffer(length: pixels.count, options: .storageModeShared))
+        func render(live: Bool, bounds: CGRect? = nil) throws {
+            var inputs = NodeInputs()
+            inputs.paint[.baseColor] = pixels.withUnsafeBytes {
+                gpu.makeTexture(width: 64, height: 64, format: .rgba8Unorm, bytes: $0, bytesPerRow: 256)
+            }
+            let cb = try XCTUnwrap(gpu.queue.makeCommandBuffer())
+            XCTAssertTrue(evaluator.evaluate(graph: graph.processingGraph, inputs: inputs,
+                dirty: [paint], commands: cb, live: live, bounds: bounds))
+            if live {
+                let tex = try XCTUnwrap(evaluator.preview?.channels[.baseColor])
+                let blit = try XCTUnwrap(cb.makeBlitCommandEncoder())
+                blit.copy(from: tex, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOriginMake(0,0,0),
+                          sourceSize: MTLSizeMake(64,64,1), to: buffer, destinationOffset: 0,
+                          destinationBytesPerRow: 256, destinationBytesPerImage: 64*256)
+                blit.endEncoding()
+            }
+            cb.commit()
+            cb.waitUntilCompleted()
+            XCTAssertNil(cb.error)
+        }
+        try render(live: true)
+        let index = (63*64+61)*4
+        pixels[index] = 0
+        try render(live: true, bounds: CGRect(x:61,y:63,width:1,height:1))
+        let preview = Array(UnsafeBufferPointer(start: buffer.contents().assumingMemoryBound(to: UInt8.self), count: pixels.count))
+        XCTAssertEqual(preview[index], 255)
+        XCTAssertEqual(preview[0], 0)
+        try render(live: false)
+        let done = expectation(description: "Full readback")
+        evaluator.outputBytes { channels, _ in
+            XCTAssertEqual(channels[.baseColor], preview)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 5)
+        XCTAssertFalse(NodeEvaluator.pointwise(.blur))
+        XCTAssertFalse(NodeEvaluator.pointwise(.warp))
     }
 }

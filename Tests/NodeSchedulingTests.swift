@@ -159,7 +159,7 @@ final class NodeSchedulingTests: XCTestCase {
         XCTAssertFalse(doc.nodes.busyLayers.contains(ghost))
     }
 
-    func testStrokeThrottle() {
+    func testStrokeCoalescesUntilGPUFinishes() {
         let p = paint("P")
         let n = reader("N", reading: p.id)
         let tree = [n, p]
@@ -167,11 +167,12 @@ final class NodeSchedulingTests: XCTestCase {
         s.sourcesChanged(material: 0, layers: [p.id], in: tree)
         let first = s.take(material: 0, in: tree, now: 10, strokeInProgress: true)
         s.sourcesChanged(material: 0, layers: [p.id], in: tree)
-        let second = s.take(material: 0, in: tree, now: 10.1, strokeInProgress: true)
+        let second = s.take(material: 0, in: tree, now: 10.003, strokeInProgress: true, busy: [n.id])
         XCTAssertEqual(first.count + second.count, 1)
         XCTAssertEqual(s.pending(material: 0, in: tree), [n.id])
-        // Once the interval has passed it runs; without a stroke it runs at once.
-        XCTAssertEqual(s.take(material: 0, in: tree, now: 10.3, strokeInProgress: true).count, 1)
+        // Another dab joins the pending work and the next frame can consume both.
+        s.sourcesChanged(material: 0, layers: [p.id], in: tree)
+        XCTAssertEqual(s.take(material: 0, in: tree, now: 10.008, strokeInProgress: true).count, 1)
         s.sourcesChanged(material: 0, layers: [p.id], in: tree)
         XCTAssertEqual(s.take(material: 0, in: tree, now: 10.31, strokeInProgress: false).count, 1)
     }

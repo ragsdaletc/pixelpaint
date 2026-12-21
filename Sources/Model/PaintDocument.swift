@@ -591,7 +591,7 @@ final class PaintDocument: ObservableObject {
         strokeInProgress = false
         // Readbacks during the stroke didn't tell SwiftUI; one change now.
         if nodes.strokeEnded() { objectWillChange.send() }
-        // The throttled final evaluation needs a frame to run in.
+        // The final full-resolution evaluation needs a frame to run in.
         if nodes.hasPendingWork { requestRedraw() }
         refreshUndoState()
     }

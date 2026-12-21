@@ -113,6 +113,7 @@ extension MeshData {
             result.hasUVs = true
         }
         result.objects[0].uvMarks = nil
+        result.objects[0].sharpSides = nil
         result.collapseCopies()
         return result
     }

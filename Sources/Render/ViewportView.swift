@@ -1,4 +1,5 @@
 import MetalKit
+import os.signpost
 import UIKit
 import simd
 
@@ -92,6 +93,9 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private var seenMeshRevision = -1
     private var seenFrameRequest = -1
     private var strokeActive = false
+    private static let paintLog = OSLog(subsystem: "PixelPaint", category: "Stroke")
+    private var pencilSample: TimeInterval?
+    private var presentedPreview = 0
     /// Where the current lone finger went down (window coordinates), so a hold opens the wheel there.
     private var fingerDown: CGPoint?
     private var lastPoint: CGPoint?
@@ -492,6 +496,14 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         else if doc.show3DWire || doc.display3D == .wire { encodeWireframe(enc) }
         if !isPreview, doc.stencilVisible, let s = doc.stencil, let tex = s.texture { encodeStencil(enc, s, tex) }
         enc.endEncoding()
+        if strokeActive, let sample = pencilSample, presentedPreview != doc.nodes.previewSerial {
+            presentedPreview = doc.nodes.previewSerial
+            pencilSample = nil
+            drawable.addPresentedHandler { frame in
+                os_signpost(.event, log: ViewportView.paintLog, name: "Processed stroke",
+                            "Latest sample to presentation %.2f ms", (frame.presentedTime - sample) * 1000)
+            }
+        }
         commands.present(drawable)
         commands.commit()
     }
@@ -704,6 +716,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         if EndEditingOnTap.dismissIfEditing(in: window) { return }
         noteFingerDown(touches, event)
         for touch in touches where touch.type == .pencil {
+            pencilSample = touch.timestamp
+            presentedPreview = doc.nodes.previewSerial
             doc.lastPencilPoint = touch.overlayLocation(from: self)
             clearHover()
             if doc.tool.uvOnly {
@@ -757,6 +771,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches where touch.type == .pencil && strokeActive {
+            pencilSample = touch.timestamp
             if doc.tool == .triangleFill {
                 let samples = event?.coalescedTouches(for: touch) ?? [touch]
                 for sample in samples { fillTriangleSegment(to: sample.location(in: self)) }
@@ -1262,6 +1277,25 @@ extension ViewportView {
         guard e.mode != .object else { return }
         frame.params.x = 0
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+        if e.uvEditor == nil {
+            var sharp = [SIMD4<Float>]()
+            for (owner,item) in mesh.objects.enumerated() {
+                guard let marks = item.sharpSides, e.visible(owner) else { continue }
+                for offset in marks where (0..<item.indices.count).contains(offset) {
+                    let side = item.indices.lowerBound + offset
+                    if !doc.hiddenMaterials.isEmpty && mesh.submeshes.contains(where: {
+                        doc.hiddenMaterials.contains($0.materialIndex) && side >= $0.indexStart && side < $0.indexStart+$0.indexCount
+                    }) { continue }
+                    for k in [side, EditTopology.next(side)] {
+                        sharp.append(SIMD4(mesh.vertices[Int(mesh.indices[k])].position,1))
+                    }
+                }
+            }
+            if !sharp.isEmpty {
+                let buffer = GPU.shared.device.makeBuffer(bytes: sharp, length: sharp.count*16, options: .storageModeShared)
+                draw(.line,buffer,sharp.count,SIMD4(0,1,1,1))
+            }
+        }
         if let uv = e.uvEditor {
             var lines = [SIMD4<Float>]()
             for id in uv.chart.markedEdges where e.topology.edges.indices.contains(id) {

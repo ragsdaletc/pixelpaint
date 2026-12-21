@@ -9,6 +9,8 @@ struct SceneItem: Codable, Identifiable, Equatable {
     var vertices: Range<Int>
     var indices: Range<Int>
     var uvMarks: UVMarks?
+    /// Object-local triangle sides, independent of UV cuts and split vertex IDs.
+    var sharpSides: Set<Int>?
     var liveCurve: Bool?
     var curveRecipe: CurveSurface?
     var curveSource: CurvePath? { curveRecipe?.path }

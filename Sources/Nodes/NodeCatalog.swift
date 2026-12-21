@@ -21,6 +21,7 @@ enum NodeKind: String, Codable, CaseIterable {
 
 struct SocketSpec {
     let name: String
+    let label: String
     let type: SocketType
     /// The value an unconnected input holds until the user types one in.
     let defaultValue: SIMD4<Float>
@@ -31,7 +32,8 @@ struct SocketSpec {
     let visibleWhen: VisibleWhen?
 
     init(_ name: String, _ type: SocketType, default def: SIMD4<Float>? = nil, editable: Bool = true,
-         visibleWhen: VisibleWhen? = nil) {
+         visibleWhen: VisibleWhen? = nil, label: String? = nil) {
+        self.label = label ?? name
         self.name = name
         self.type = type
         self.editable = editable
@@ -319,10 +321,10 @@ enum NodeCatalog {
         case .combineVector:
             return hidden("Combine vector", [v("X"), v("Y"), v("Z")], [vec("Vector")])
         case .blend:
-            return s("Blend", .adjust, [col("A"), col("B"), SocketSpec("Factor", .value, default: SIMD4<Float>(repeating: 1), editable: false)],
+            return s("Blend", .adjust, [col("A"), col("B"), SocketSpec("Factor", .value, default: SIMD4<Float>(repeating: 1), editable: false, label: "Mask")],
                      [col("Color")],
                      [p("mode", "Mode", .option(String(describing: BlendMode.normal)), options: blendOptions),
-                      f("factor", "Factor", 1, 0...1)])
+                      f("factor", "Opacity", 1, 0...1)])
         case .levels:
             return s("Levels", .adjust, [col("Color")], [col("Color")],
                      [f("inLow", "In low", 0, 0...1), f("inHigh", "In high", 1, 0...1),

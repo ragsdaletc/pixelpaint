@@ -85,6 +85,19 @@ final class NodeEvaluator {
     private var lastSplits: [OutputRef: UUID] = [:]
     private var dummyOut: MTLTexture?
 
+    private var region: CGRect?
+    private var live = false
+    private(set) var preview: LivePaint?
+
+    static func pointwise(_ kind: NodeKind) -> Bool {
+        switch kind {
+        case .paint, .paintMask, .blend, .levels, .invert, .hsvAdjust, .threshold, .posterize,
+             .colorRamp, .math, .vectorMath, .mapRange, .clamp, .splitColor, .combineColor,
+             .splitVector, .combineVector, .output: return true
+        default: return false
+        }
+    }
+
     private var channelTextures: [MTLTexture] = []
     private var coverageTexture: MTLTexture?
     private var channelBuffers: [MTLBuffer] = []
@@ -113,7 +126,8 @@ final class NodeEvaluator {
     /// pack and readback blits. Returns false when there was nothing to do.
     /// Runs on `graph.expandedForEvaluation()`: split pins become hidden split/combine nodes,
     /// which are dirty whenever their owner is (and get no thumbnails).
-    func evaluate(graph source: NodeGraph, inputs: NodeInputs, dirty: Set<UUID>, commands: MTLCommandBuffer) -> Bool {
+    func evaluate(graph source: NodeGraph, inputs: NodeInputs, dirty: Set<UUID>, commands: MTLCommandBuffer,
+                  live: Bool = false, bounds: CGRect? = nil) -> Bool {
         guard let gpu else { return false }
         let expanded = source.expandedForEvaluation()
         let graph = expanded.graph
@@ -142,6 +156,9 @@ final class NodeEvaluator {
             for (hidden, ownerID) in owner where changed.contains(ownerID) { changed.insert(hidden) }
             toRun = graph.affectedNodes(changed)
         }
+        let reuse = live && !structureChanged && preview != nil && lastGraph == graph
+        preview = nil
+        self.live = live
         lastGraph = graph
         lastAlias = expanded.outputAlias
         lastSplits = expanded.splitOutputs
@@ -152,6 +169,12 @@ final class NodeEvaluator {
         let runList = order.filter { toRun.contains($0) }
         if runList.isEmpty { return !hasOutput && structureChanged }
 
+        // Nonlocal filters can change pixels outside the dab (including wrapped edges).
+        if reuse, let bounds, !bounds.isEmpty,
+           runList.allSatisfy({ graph.node($0).map { Self.pointwise($0.kind) } == true }) {
+            region = bounds
+        }
+        defer { region = nil }
         texelNodes = Self.texelNodes(in: graph)
         for id in runList {
             guard let node = graph.node(id) else { continue }
@@ -480,14 +503,19 @@ final class NodeEvaluator {
         guard let enc = commands.makeComputeCommandEncoder() else { return }
         enc.setComputePipelineState(pipe)
         for (i, t) in textures.enumerated() { enc.setTexture(t, index: i) }
-        let bytes = params.bytes
+        var p = params
+        if let r = region {
+            p.i[3].x = Int32(r.minX)
+            p.i[3].y = Int32(r.minY)
+        }
+        let bytes = p.bytes
         bytes.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 0) }
         if let extra {
             let data = extra.isEmpty ? [SIMD4<Float>.zero] : extra
             data.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 1) }
         }
-        let gw = grid?.0 ?? width
-        let gh = grid?.1 ?? height
+        let gw = grid?.0 ?? region.map { Int($0.width) } ?? width
+        let gh = grid?.1 ?? region.map { Int($0.height) } ?? height
         let tw = max(1, pipe.threadExecutionWidth)
         let th = max(1, pipe.maxTotalThreadsPerThreadgroup / tw)
         let groups = MTLSize(width: (gw + tw - 1) / tw, height: (gh + th - 1) / th, depth: 1)
@@ -530,6 +558,15 @@ final class NodeEvaluator {
         let textures = ins + [maps[2]] + channelTextures + [coverage]
         dispatch(pipe, textures: textures, params: p, extra: nil, commands: commands)
 
+        if live {
+            var channels: [Channel: MTLTexture] = [:]
+            for (c, channel) in Channel.allCases.enumerated() where mask & (1 << UInt32(c)) != 0 {
+                channels[channel] = channelTextures[c]
+            }
+            preview = LivePaint(channels: channels, mask: graph.hasMaskOutput ? coverage : nil)
+            packedChannels = nil
+            return
+        }
         var written: [Channel] = []
         guard let blit = commands.makeBlitCommandEncoder() else { return }
         for (c, channel) in Channel.allCases.enumerated() where mask & (1 << UInt32(c)) != 0 {

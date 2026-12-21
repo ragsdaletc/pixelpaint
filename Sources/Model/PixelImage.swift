@@ -9,6 +9,15 @@ final class PixelImage {
     weak var maskCache: MaskCache?
 
     private var texture: MTLTexture?
+    private var uploadedRevision = -1
+
+    /// Only valid if no other consumer uploaded part of the stroke in between.
+    func pendingBounds(since revision: Int) -> CGRect? {
+        guard revision == uploadedRevision, let d = dirty else { return nil }
+        return CGRect(x: d.x0, y: d.y0, width: d.x1-d.x0+1, height: d.y1-d.y0+1)
+            .intersection(CGRect(x: 0, y: 0, width: width, height: height))
+    }
+
     private var dirty: (x0: Int, y0: Int, x1: Int, y1: Int)?
     /// Bumped on every change, so thumbnails know when to re-render.
     private(set) var revision = 0
@@ -87,6 +96,7 @@ final class PixelImage {
         }
         let tex = texture!
         if let d = dirty {
+            uploadedRevision = revision
             dirty = nil
             let x0 = max(0, d.x0), y0 = max(0, d.y0)
             let x1 = min(width - 1, d.x1), y1 = min(height - 1, d.y1)

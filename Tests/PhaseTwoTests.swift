@@ -88,3 +88,32 @@ final class PhaseTwoTests: XCTestCase {
         XCTAssertTrue(mesh.vertices.allSatisfy { abs(simd_length($0.normal)-1) < 0.001 })
     }
 }
+
+extension PhaseTwoTests {
+    func testSharpPersistenceClearingAndSeamIndependence() throws {
+        let doc = PaintDocument()
+        let e = ModelEdit(doc)
+        e.mode = .edge
+        let side = try XCTUnwrap(e.topology.sides.firstIndex(where: { $0 >= 0 }))
+        let seam = UVMarks(count: doc.mesh.objects[0].indices.count, cuts: [side])
+        e.performMesh {
+            var mesh = doc.mesh
+            mesh.objects[0].uvMarks = seam
+            return MeshResult(mesh: mesh, selection: [], mode: .edge)
+        }
+        e.selection = [e.topology.sides[side]]
+        e.performMesh { try e.shade(.sharp) }
+        let marked = try XCTUnwrap(doc.mesh.objects[0].sharpSides)
+        XCTAssertTrue(marked.contains(side))
+        XCTAssertEqual(doc.mesh.objects[0].uvMarks, seam)
+        XCTAssertEqual(try ProjectFile.decode(doc.projectData()).mesh.objects[0].sharpSides, marked)
+        e.selection = [e.topology.sides[side]]
+        e.performMesh { try e.shade(.soften) }
+        XCTAssertNil(doc.mesh.objects[0].sharpSides)
+        XCTAssertEqual(doc.mesh.objects[0].uvMarks, seam)
+        doc.performUndo()
+        XCTAssertEqual(doc.mesh.objects[0].sharpSides, marked)
+        doc.performRedo()
+        XCTAssertNil(doc.mesh.objects[0].sharpSides)
+    }
+}

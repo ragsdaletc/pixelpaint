@@ -36,12 +36,8 @@ struct NodeSchedule {
         }
     }
 
-    /// While a stroke is in progress, a material's node layers evaluate at most this often.
-    static let throttle: TimeInterval = 0.25
-
     /// Per material: node layer id -> what it needs.
     private(set) var dirty: [Int: [UUID: Dirt]] = [:]
-    private var lastRun: [Int: TimeInterval] = [:]
 
     mutating func mark(material: Int, layer: UUID, _ d: Dirt) {
         dirty[material, default: [:]][layer, default: Dirt()].merge(d)
@@ -85,7 +81,6 @@ struct NodeSchedule {
 
     mutating func reset() {
         dirty = [:]
-        lastRun = [:]
     }
 
     func hasPending(material: Int) -> Bool {
@@ -105,15 +100,14 @@ struct NodeSchedule {
         pending(material: material, in: tree).filter { $0 == open || !Self.insideHiddenGroup($0, in: tree) }
     }
 
-    /// The layers to evaluate now; they leave pending. Nothing during a stroke if the material
-    /// ran less than `throttle` ago. Layers inside hidden groups stay pending until visible.
+    /// Coalesce edits while the GPU is busy. Each layer can run again on the first
+    /// frame after completion. Layers inside hidden groups stay pending until visible.
     /// A layer that reads another pending or `busy` (awaiting readback) node layer waits for it,
     /// except for layers on a loop with it (they would wait for each other forever). The
     /// `open` layer is never held back by a hidden group.
     mutating func take(material: Int, in tree: [LayerNode], now: TimeInterval, strokeInProgress: Bool,
                        busy: Set<UUID> = [], open: UUID? = nil) -> [(layer: UUID, dirt: Dirt)] {
         guard var map = dirty[material], !map.isEmpty else { return [] }
-        if strokeInProgress, let last = lastRun[material], now - last < Self.throttle { return [] }
         for id in Array(map.keys) where tree.find(id)?.hasGraph != true { map[id] = nil }
         let runnable = Self.ordered(Set(map.keys), in: tree)
             .filter { $0 == open || !Self.insideHiddenGroup($0, in: tree) }
@@ -128,7 +122,6 @@ struct NodeSchedule {
             if let d = map.removeValue(forKey: id) { out.append((id, d)) }
         }
         dirty[material] = map.isEmpty ? nil : map
-        if !out.isEmpty { lastRun[material] = now }
         return out
     }
 
@@ -380,6 +373,7 @@ final class NodeLayerManager {
     private var loggedForeignDevice = false
     /// Bumped by reset(): readbacks and bakes from before a load are ignored.
     private var epoch = 0
+    private(set) var previewSerial = 0
 
     private enum MapState {
         case waiting
@@ -445,6 +439,7 @@ final class NodeLayerManager {
     /// (a project opens showing its saved results).
     func reset() {
         epoch += 1
+        for m in doc?.materials ?? [] { m.livePaint.removeAll() }
         failedLayers.removeAll()
         schedule.reset()
         evaluators = [:]
@@ -516,6 +511,16 @@ final class NodeLayerManager {
     /// document during the stroke without telling SwiftUI (the caller sends one change).
     @discardableResult
     func strokeEnded() -> Bool {
+        // A completed preview may have consumed all dirty samples. Always publish
+        // a final full-resolution result to the document, even in that case.
+        if let doc {
+            for (i,m) in doc.materials.enumerated() {
+                for id in m.livePaint.keys {
+                    schedule.mark(material: i, layer: id, NodeSchedule.Dirt(full: true))
+                }
+                m.livePaint.removeAll()
+            }
+        }
         dropAllIdleEvaluators(includingDrag: false)
         let changed = changedDuringStroke
         changedDuringStroke = false
@@ -816,6 +821,15 @@ final class NodeLayerManager {
             let unit = max(0.000001, doc.positionMap(for: i).texelWorldSize)
             inputs.projectionFrame = SIMD4(center / unit, max(0.000001, max(extent.x, extent.y, extent.z) / unit))
         }
+        // Readers depend on committed images. Keep their source on the readback
+        // path until all consumers can share the transient textures.
+        let live = doc.strokeInProgress && layer.hasPaintSource && !open && sameDevice &&
+            m.activeLayerID == id && NodeSchedule.readers(of: [id], in: m.layers).isEmpty
+        var bounds: CGRect?
+        if live, !dirt.full, !dirt.inputs, graph.maskID == nil,
+           let paint = graph.paintID, dirt.nodes == [paint] {
+            bounds = m.livePaint[id]?.changedBounds(layer.images)
+        }
         if layer.hasPaintSource {
             func texture(_ image: PixelImage) -> MTLTexture? {
                 if sameDevice { return image.gpuTexture() }
@@ -851,7 +865,8 @@ final class NodeLayerManager {
         }
 
         let evaluation = layer.hasPaintSource ? graph.processingGraph : graph
-        guard ev.evaluate(graph: evaluation, inputs: inputs, dirty: dirt.dirtyNodes(in: graph), commands: commands) else {
+        guard ev.evaluate(graph: evaluation, inputs: inputs, dirty: dirt.dirtyNodes(in: graph), commands: commands,
+                          live: live, bounds: bounds) else {
             // An unchanged graph needs no command buffer work and is safe to export.
             if !NodeGPU.isAvailable { failedLayers.insert(id) }
             return
@@ -860,6 +875,22 @@ final class NodeLayerManager {
         lastUsed[id] = ProcessInfo.processInfo.systemUptime
         let token = beginEvaluation(id, material: i)
         let epoch = self.epoch
+        if live, var preview = ev.preview {
+            preview.sources = layer.images.mapValues { NodeSchedule.ImageStamp($0) }
+            m.livePaint[id] = preview
+            if preview.mask != nil { m.compositeDirty = true }
+            else { m.dirtyChannels.formUnion(preview.channels.keys) }
+            previewSerial &+= 1
+            commands.addCompletedHandler { [weak self, weak doc] cb in
+                let failed = cb.status == .error
+                DispatchQueue.main.async {
+                    guard let self, self.epoch == epoch, self.finishEvaluation(id, token: token) else { return }
+                    if failed { self.schedule.mark(material: i, layer: id, NodeSchedule.Dirt(full: true)) }
+                    if self.schedule.hasPending(material: i) { doc?.requestRedraw() }
+                }
+            }
+            return
+        }
         ev.outputBytes { [weak self, weak doc, weak m] channels, coverage in
             guard let self, self.epoch == epoch, self.finishEvaluation(id, token: token) else { return }
             guard let doc, let m else { return }
@@ -908,7 +939,10 @@ final class NodeLayerManager {
             mask = layer.processedMask?.pixels == image.pixels ? layer.processedMask : image
         }
         m.layers.update(id) { n in n.processed = result; n.processedMask = mask }
-        m.compositeDirty = true
+        if mask !== layer.processedMask { m.compositeDirty = true }
+        else {
+            for c in Channel.allCases where result[c] !== layer.processed[c] { m.dirtyChannels.insert(c) }
+        }
         if doc.strokeInProgress { changedDuringStroke = true }
         else { doc.objectWillChange.send() }
         doc.requestRedraw()

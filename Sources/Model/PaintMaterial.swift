@@ -12,6 +12,26 @@ struct PaintTarget {
     var inverted = false
 }
 
+/// Transient textures encoded before the composite on the same Metal queue.
+/// Never enter project files or undo snapshots.
+struct LivePaint {
+    let channels: [Channel: MTLTexture]
+    let mask: MTLTexture?
+    var sources: [Channel: NodeSchedule.ImageStamp] = [:]
+
+    func changedBounds(_ images: [Channel: PixelImage]) -> CGRect? {
+        guard images.count == sources.count else { return nil }
+        var rect = CGRect.null
+        for (channel, image) in images {
+            guard let prior = sources[channel], prior.id == ObjectIdentifier(image) else { return nil }
+            if prior.revision == image.revision { continue }
+            guard let bounds = image.pendingBounds(since: prior.revision) else { return nil }
+            rect = rect.union(bounds)
+        }
+        return rect.isEmpty ? nil : rect
+    }
+}
+
 /// One material of the model: its layer stack, per-channel GPU composites, and the
 /// values shown where nothing is painted.
 final class PaintMaterial {
@@ -31,6 +51,7 @@ final class PaintMaterial {
             }
         }
     }
+    var livePaint: [UUID: LivePaint] = [:]
     var mappingPreview: MappingPreview?
     var maskView = false
     var editingMask = false { didSet { if !editingMask { maskView = false } } }
