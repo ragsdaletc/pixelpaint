@@ -89,6 +89,14 @@ final class NodeEvaluator {
     private var live = false
     private(set) var preview: LivePaint?
 
+    /// Only follow wires leaving changed Paint sockets. This runs on the expanded
+    /// graph, where group and component connections have already been resolved.
+    static func paintBranches(_ graph: NodeGraph, paint: UUID, changed: Set<Channel>) -> Set<UUID> {
+        let names = Set(LayerNode.socketChannels.filter { changed.contains($0.1) }.map { $0.0 })
+        let starts = graph.links.filter { $0.from == paint && names.contains($0.fromSocket) }
+        return graph.affectedNodes(Set(starts.map { $0.to })).union([paint])
+    }
+
     static func pointwise(_ kind: NodeKind) -> Bool {
         switch kind {
         case .paint, .paintMask, .blend, .levels, .invert, .hsvAdjust, .threshold, .posterize,
@@ -127,7 +135,7 @@ final class NodeEvaluator {
     /// Runs on `graph.expandedForEvaluation()`: split pins become hidden split/combine nodes,
     /// which are dirty whenever their owner is (and get no thumbnails).
     func evaluate(graph source: NodeGraph, inputs: NodeInputs, dirty: Set<UUID>, commands: MTLCommandBuffer,
-                  live: Bool = false, bounds: CGRect? = nil) -> Bool {
+                  live: Bool = false, bounds: CGRect? = nil, changedPaint: Set<Channel>? = nil) -> Bool {
         guard let gpu else { return false }
         let expanded = source.expandedForEvaluation()
         let graph = expanded.graph
@@ -157,6 +165,16 @@ final class NodeEvaluator {
             toRun = graph.affectedNodes(changed)
         }
         let reuse = live && !structureChanged && preview != nil && lastGraph == graph
+        var affected: Set<Channel>?
+        if reuse, let changedPaint, let paint = graph.paintID, dirty == [paint], let output = graph.outputNode {
+            let branches = Self.paintBranches(graph, paint: paint, changed: changedPaint)
+            guard branches.contains(output.id) else { return false }
+            toRun = branches
+            let sockets = Set(graph.links.filter { $0.to == output.id && branches.contains($0.from) }.map { $0.toSocket })
+            if !sockets.contains("Mask") {
+                affected = Set(LayerNode.socketChannels.filter { sockets.contains($0.0) }.map { $0.1 })
+            }
+        }
         preview = nil
         self.live = live
         lastGraph = graph
@@ -186,6 +204,7 @@ final class NodeEvaluator {
             }
         }
 
+        preview?.affected = affected
         pending += 1
         // Strong on purpose (one-shot): a dropped evaluator still answers its waiters.
         commands.addCompletedHandler { _ in

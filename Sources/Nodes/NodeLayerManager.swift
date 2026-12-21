@@ -415,6 +415,7 @@ final class NodeLayerManager {
     /// Texture size, UVs or model changed: drop the material's evaluators and maps, and
     /// re-evaluate all its node layers.
     func sizeChanged(material: Int) {
+        doc?.materials[safe: material]?.livePaint.removeAll()
         evaluators = evaluators.filter { $0.value.material != material }
         busy = busy.filter { $0.value.material != material }
         maps[material] = nil
@@ -826,9 +827,15 @@ final class NodeLayerManager {
         let live = doc.strokeInProgress && layer.hasPaintSource && !open && sameDevice &&
             m.activeLayerID == id && NodeSchedule.readers(of: [id], in: m.layers).isEmpty
         var bounds: CGRect?
+        var changedPaint: Set<Channel>?
         if live, !dirt.full, !dirt.inputs, graph.maskID == nil,
            let paint = graph.paintID, dirt.nodes == [paint] {
-            bounds = m.livePaint[id]?.changedBounds(layer.images)
+            if let prior = m.livePaint[id], let rect = prior.changedBounds(layer.images) {
+                bounds = rect
+                changedPaint = Set(layer.images.keys.filter { channel in
+                    prior.sources[channel]?.revision != layer.images[channel]?.revision
+                })
+            }
         }
         if layer.hasPaintSource {
             func texture(_ image: PixelImage) -> MTLTexture? {
@@ -866,7 +873,7 @@ final class NodeLayerManager {
 
         let evaluation = layer.hasPaintSource ? graph.processingGraph : graph
         guard ev.evaluate(graph: evaluation, inputs: inputs, dirty: dirt.dirtyNodes(in: graph), commands: commands,
-                          live: live, bounds: bounds) else {
+                          live: live, bounds: bounds, changedPaint: changedPaint) else {
             // An unchanged graph needs no command buffer work and is safe to export.
             if !NodeGPU.isAvailable { failedLayers.insert(id) }
             return
@@ -878,7 +885,8 @@ final class NodeLayerManager {
         if live, var preview = ev.preview {
             preview.sources = layer.images.mapValues { NodeSchedule.ImageStamp($0) }
             m.livePaint[id] = preview
-            if preview.mask != nil { m.compositeDirty = true }
+            if let affected = preview.affected { m.dirtyChannels.formUnion(affected) }
+            else if preview.mask != nil { m.compositeDirty = true }
             else { m.dirtyChannels.formUnion(preview.channels.keys) }
             previewSerial &+= 1
             commands.addCompletedHandler { [weak self, weak doc] cb in

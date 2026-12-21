@@ -412,6 +412,20 @@ extension NodeGPUTests {
         XCTAssertEqual(blend.params.first { $0.name == "factor" }?.label, "Opacity")
     }
 
+    func testColorDabSkipsIndependentBranches() throws {
+        var graph = NodeGraph.painting()
+        let paint = try XCTUnwrap(graph.paintID)
+        let output = try XCTUnwrap(graph.outputNode?.id)
+        let color = graph.add(.invert, at: .zero)
+        let roughness = graph.add(.clamp, at: .zero)
+        try graph.connect(NodeLink(from: paint, fromSocket: "Color", to: color, toSocket: "Color"))
+        try graph.connect(NodeLink(from: color, fromSocket: "Color", to: output, toSocket: "Color"))
+        try graph.connect(NodeLink(from: paint, fromSocket: "Roughness", to: roughness, toSocket: "Value"))
+        try graph.connect(NodeLink(from: roughness, fromSocket: "Value", to: output, toSocket: "Roughness"))
+        XCTAssertEqual(NodeEvaluator.paintBranches(graph.processingGraph, paint: paint, changed: [.baseColor]),
+                       [paint, color, output])
+    }
+
     func testRegionalStrokeMatchesFullPackOnLift() throws {
         guard let gpu = NodeGPU.shared else { throw XCTSkip("Metal unavailable") }
         var graph = NodeGraph.painting()

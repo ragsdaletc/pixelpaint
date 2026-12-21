@@ -18,6 +18,7 @@ struct LivePaint {
     let channels: [Channel: MTLTexture]
     let mask: MTLTexture?
     var sources: [Channel: NodeSchedule.ImageStamp] = [:]
+    var affected: Set<Channel>?
 
     func changedBounds(_ images: [Channel: PixelImage]) -> CGRect? {
         guard images.count == sources.count else { return nil }
