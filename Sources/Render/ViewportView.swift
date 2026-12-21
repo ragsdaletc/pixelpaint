@@ -74,15 +74,13 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private var curveDragStart: SIMD3<Float>?
     private var curveStroke = false
     private var curveLast = CGPoint.zero
-    private var evaluated: GeneratedMesh? {
-        if let preview = editor?.curvePreview { return preview }
-        if let editor {
-            guard editor.mode == .object, !editor.showBaseForHiddenFaces else { return nil }
-            if editor.preview != nil { return editor.generatedPreview }
-        }
-        if editor == nil && doc.showBaseForHiddenFaces { return nil }
-        return doc.generated
+    private func result(picking: Bool) -> GeneratedMesh? {
+        if let editor { return editor.viewportResult(picking: picking) }
+        return doc.showBaseForHiddenFaces ? nil : doc.generated
     }
+
+    private var evaluated: GeneratedMesh? { result(picking: false) }
+    private weak var pickedResult: GeneratedMesh?
     private var pickGenerated = false
     private var pickOrtho = false
     private var knifeStart: CGPoint?
@@ -225,6 +223,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     }
 
     @objc private func handleFitTap(_ g: UITapGestureRecognizer) {
+        guard !cameraLocked else { return }
         let hits = pick(at: g.location(in: self))
         guard hits == nil else { return }
         if isPreview { frameModel() } else { doc.requestFrame() }
@@ -299,6 +298,12 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     // MARK: Camera
 
+    private var axisProjection = AxisProjection()
+    private var cameraLocked: Bool { editor?.cameraLocked == true }
+    private var usesParallelProjection: Bool {
+        axisProjection.usesParallelProjection(orthographic: doc.orthographic)
+    }
+
     private var eye: SIMD3<Float> {
         target + distance * SIMD3<Float>(cos(pitch) * sin(yaw), sin(pitch), cos(pitch) * cos(yaw))
     }
@@ -313,7 +318,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     private func viewProjection() -> simd_float4x4 {
         let w = Float(max(drawableSize.width, 1)), h = Float(max(drawableSize.height, 1))
-        if doc.orthographic {
+        if usesParallelProjection {
             let hWorld = 2 * distance * tan(fovY * 0.5)
             let ortho = parallelProjection(height: hWorld, aspect: w/h, near: distance*0.01, far: distance*100)
             return ortho * lookAt(eye: eye, center: target, up: SIMD3<Float>(0,1,0))
@@ -323,6 +328,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     }
 
     private func frameModel() {
+        axisProjection.moved()
         let b = (evaluated?.mesh ?? doc.mesh).bounds()
         target = (b.min + b.max) * 0.5
         let radius = max(simd_length(b.max - b.min) * 0.5, 1e-3)
@@ -345,6 +351,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             setNeedsDisplay()
             return
         }
+        guard !cameraLocked, t != .zero else { g.setTranslation(.zero, in: self); return }
+        axisProjection.moved()
         yaw -= Float(t.x) * 0.008
         pitch = min(1.5, max(-1.5, pitch + Float(t.y) * 0.008))
         g.setTranslation(.zero, in: self)
@@ -364,6 +372,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             setNeedsDisplay()
             return
         }
+        guard !cameraLocked, t != .zero else { g.setTranslation(.zero, in: self); return }
+        axisProjection.moved()
         let worldPerPoint = 2 * distance * tan(fovY * 0.5) / Float(max(bounds.height, 1))
         let b = basis
         target -= b.right * Float(t.x) * worldPerPoint
@@ -384,6 +394,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             setNeedsDisplay()
             return
         }
+        guard !cameraLocked, g.scale != 1 else { g.scale = 1; return }
+        axisProjection.moved()
         distance = max(1e-3, distance / Float(max(g.scale, 0.01)))
         g.scale = 1
         cameraChanged()
@@ -419,6 +431,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     private func encodeMesh(_ enc: MTLRenderCommandEncoder, pipeline: MTLRenderPipelineState,
                             override: MTLTexture? = nil) {
+        let evaluated = result(picking: pipeline === pickPipeline)
         let mesh = evaluated?.mesh ?? editor?.preview ?? doc.mesh
         guard let vb = evaluated?.vertices ?? editor?.buffer ?? doc.vertexBuffer, let ib = evaluated?.indices ?? editor?.surfaceIndices ?? doc.indexBuffer else { return }
         let light = doc.lightDirection
@@ -437,7 +450,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         // visible face as a back face, flip its normal, and light the model from the
         // opposite side of the light.
         enc.setFrontFacing(.counterClockwise)
-        let live = editor?.uvEditor?.liveCorners
+        let live = evaluated == nil ? editor?.uvEditor?.liveCorners : nil
         enc.setVertexBuffer(live ?? vb, offset: 0, index: 0)
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
         enc.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
@@ -483,10 +496,12 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     func draw(in view: MTKView) {
         if !isPreview { doc.viewportSize = bounds.size }
         if doc.meshRevision != seenMeshRevision || doc.frameRequest != seenFrameRequest {
+            let newMesh = doc.meshRevision != seenMeshRevision
             seenMeshRevision = doc.meshRevision
             seenFrameRequest = doc.frameRequest
-            frameModel()
+            if newMesh || !cameraLocked { frameModel() }
         }
+        if doc.orthographic { axisProjection.moved() }
         if let editor {
             positionDial()
             dial.refresh(basis)
@@ -670,8 +685,13 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     }
 
     private func ensurePickBuffers() {
-        if pickGenerated != (evaluated != nil) { pickGenerated.toggle(); pickValid = false }
-        let ortho = doc.orthographic
+        let current = result(picking: true)
+        if pickGenerated != (current != nil) || pickedResult !== current {
+            pickedResult = current
+            pickGenerated = current != nil
+            pickValid = false
+        }
+        let ortho = usesParallelProjection
         if pickOrtho != ortho { pickOrtho = ortho; pickValid = false }
         if pickVisibility != (doc.faceVisibility.revision) {
             pickVisibility = doc.faceVisibility.revision
@@ -1028,7 +1048,7 @@ extension ViewportView {
             if let i = e.control, draft.points.indices.contains(i), !draft.recipe.lathe {
                 let world = draft.points[i]
                 if let p = screenPoint(world,vp) {
-                    let depth = e.orthographic ? distance : simd_dot(world-eye,basis.forward)
+                    let depth = usesParallelProjection ? distance : simd_dot(world-eye,basis.forward)
                     let units = 2*depth*tan(fovY*0.5)/Float(max(1,bounds.height))
                     gizmo?.layoutData = TransformGizmo(center:[Float(p.x),Float(p.y)],right:basis.right,up:basis.up,units:units,moveOnly:true)
                 }
@@ -1039,7 +1059,7 @@ extension ViewportView {
             gizmo?.layoutData = nil
             return
         }
-        let depth = e.orthographic ? distance : simd_dot(e.gizmoCenter - eye, basis.forward)
+        let depth = usesParallelProjection ? distance : simd_dot(e.gizmoCenter - eye, basis.forward)
         let units = 2 * depth * tan(fovY * 0.5) / Float(max(1,bounds.height))
         gizmo?.layoutData = TransformGizmo(center: SIMD2(Float(p.x),Float(p.y)), right: basis.right,
                                             up: basis.up, units: units, frame: e.frame)
@@ -1201,10 +1221,11 @@ extension ViewportView {
     }
 
     @objc private func modelTap(_ g: UITapGestureRecognizer) {
-        guard let e = editor, e.surfaceTool == nil else { return }
+        guard let e = editor else { return }
         let p = g.location(in: self)
         if dial.frame.contains(p) {
-            if var i = dial.axis(at: g.location(in: dial)) {
+            if !cameraLocked, var i = dial.axis(at: g.location(in: dial)) {
+                axisProjection.snap(orthographic: doc.orthographic)
                 let v = TransformGizmo.axes[i%3] * Float(i < 3 ? 1 : -1)
                 if simd_dot(v,-basis.forward) > 0.99999 { i = (i+3)%6 }
                 yaw = [Float.pi/2, .pi, 0, -.pi/2, 0, 0][i]
@@ -1213,6 +1234,7 @@ extension ViewportView {
             }
             return
         }
+        guard e.surfaceTool == nil else { return }
         if var draft = e.drawing {
             if let i = curvePoint(at:p,draft) {
                 if e.control != i { e.recordCurve(); e.control = i }
@@ -1301,6 +1323,9 @@ extension ViewportView {
         enc.setRenderPipelineState(wirePipeline)
         enc.setDepthStencilState(e.through ? overlayDepth : wireDepth)
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+        // Draw the editable cage over the evaluated surface. Wireframe
+        // display also needs to expose generated copies and subdivisions.
+        let evaluated = e.mode == .object || doc.display3D == .wire ? self.evaluated : nil
         let mesh = evaluated?.mesh ?? e.preview ?? doc.mesh
         func draw(_ type: MTLPrimitiveType, _ buffer: MTLBuffer?, _ count: Int, _ color: SIMD4<Float>) {
             guard let buffer, count > 0 else { return }
@@ -1380,18 +1405,19 @@ extension ViewportView {
         }
         frame.params.x = 0
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+        let cage = e.preview ?? doc.mesh
         if e.uvEditor == nil {
             var sharp = [SIMD4<Float>]()
-            for (owner,item) in mesh.objects.enumerated() {
+            for (owner,item) in cage.objects.enumerated() {
                 guard let marks = item.sharpSides, e.visible(owner) else { continue }
                 for offset in marks where (0..<item.indices.count).contains(offset) {
                     let side = item.indices.lowerBound + offset
                     if e.faceVisibility.contains(side, in: item) { continue }
-                    if !doc.hiddenMaterials.isEmpty && mesh.submeshes.contains(where: {
+                    if !doc.hiddenMaterials.isEmpty && cage.submeshes.contains(where: {
                         doc.hiddenMaterials.contains($0.materialIndex) && side >= $0.indexStart && side < $0.indexStart+$0.indexCount
                     }) { continue }
                     for k in [side, EditTopology.next(side)] {
-                        sharp.append(SIMD4(mesh.vertices[Int(mesh.indices[k])].position,1))
+                        sharp.append(SIMD4(cage.vertices[Int(cage.indices[k])].position,1))
                     }
                 }
             }
@@ -1404,8 +1430,8 @@ extension ViewportView {
             var lines = [SIMD4<Float>]()
             for id in uv.visibleSeams where e.topology.edges.indices.contains(id) {
                 let edge = e.topology.edges[id]
-                lines.append(SIMD4(mesh.vertices[edge.x].position,1))
-                lines.append(SIMD4(mesh.vertices[edge.y].position,1))
+                lines.append(SIMD4(cage.vertices[edge.x].position,1))
+                lines.append(SIMD4(cage.vertices[edge.y].position,1))
             }
             if !lines.isEmpty {
                 let buf = GPU.shared.device.makeBuffer(bytes:lines,length:lines.count*16,options:.storageModeShared)
@@ -1423,7 +1449,7 @@ extension ViewportView {
             case .face: ids = topology.faceVertices(i)
             case .object: continue
             }
-            for id in ids { positions.append(SIMD4(mesh.vertices[id].position, 1)) }
+            for id in ids { positions.append(SIMD4(cage.vertices[id].position, 1)) }
         }
         guard !positions.isEmpty else { return }
         let buf = GPU.shared.device.makeBuffer(bytes: positions, length: positions.count * 16, options: .storageModeShared)
@@ -1506,7 +1532,7 @@ extension ViewportView {
         let dx = Float(point.x-bounds.midX)*scale
         let dy = Float(bounds.midY-point.y)*scale
         let offset = camera.right*dx+camera.up*dy
-        let parallel = doc.orthographic
+        let parallel = usesParallelProjection
         let origin = parallel ? eye+offset*distance : eye
         let ray = parallel ? camera.forward : camera.forward+offset
         let dot = simd_dot(normal,ray)

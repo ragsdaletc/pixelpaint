@@ -44,6 +44,7 @@ final class UVEditor: ObservableObject {
 
     // Per-corner preview keeps both sides of a split independent without rebuilding
     // topology or invalidating the document's paint maps on every Pencil sample.
+    private(set) var modifierPreview: GeneratedMesh?
     private(set) var liveCorners: MTLBuffer?
     func preview(_ values: [UVPoint]) {
         let mesh = chart.mesh
@@ -55,18 +56,25 @@ final class UVEditor: ObservableObject {
             v.uv = values[i]
             dst[i] = v
         }
+        modifierPreview = nil
+        if doc.generated != nil, !model.showBaseForHiddenFaces,
+           let updated = try? chart.updating(values, seams: chart.markedEdges, pins: chart.pinned) {
+            modifierPreview = try? GeneratedMesh(updated.evaluated())
+        }
         liveCorners = buffer
         uv = values
         model.objectWillChange.send()
     }
 
     func cancelPreview() {
+        modifierPreview = nil
         liveCorners = nil
         uv = chart.coordinates
         model.objectWillChange.send()
     }
 
     func reload() {
+        modifierPreview = nil
         liveCorners = nil
         model.rebuildScene()
         visibilityRevision = -1
@@ -80,7 +88,6 @@ final class UVEditor: ObservableObject {
     private var visibilityRevision = -1
     private var sheetTriangles = [Int]()
     private var sheetCorners = [Int]()
-    private var sheetVertices = [Int]()
     private var sheetSeams = Set<Int>()
 
     private func updateVisibility() {
@@ -99,15 +106,11 @@ final class UVEditor: ObservableObject {
             }
             sheetTriangles = sheetCorners.compactMap { $0 % 3 == 0 ? $0 / 3 : nil }
         }
-        // A shared vertex's representative corner can itself be hidden.
-        var seen = Set<Int>()
-        sheetVertices = sheetCorners.filter { seen.insert(chart.vertex[$0]).inserted }
         sheetSeams = chart.markedEdges.intersection(sheetCorners.map { chart.topo.sides[$0] })
     }
 
     var visibleTriangles: [Int] { updateVisibility(); return sheetTriangles }
     var visibleCorners: [Int] { updateVisibility(); return sheetCorners }
-    var visibleVertices: [Int] { updateVisibility(); return sheetVertices }
     var visibleSeams: Set<Int> { updateVisibility(); return sheetSeams }
 
     func key(_ i: Int) -> Int {
@@ -126,9 +129,32 @@ final class UVEditor: ObservableObject {
         }
     }
 
+    // Only the overlay is filtered. Picking still uses the full visible sheet.
+    // Expand a hit on either triangle of a quad to the complete editable face.
+    private(set) var overlayTriangles = [Int]()
+    private(set) var overlayVertices = [Int]()
+
+    private func updateOverlay(hits: [Int]) {
+        guard !hits.isEmpty else {
+            overlayTriangles = []
+            overlayVertices = []
+            return
+        }
+        let faces = Set(hits.map { chart.topo.faceID[$0 / 3] })
+        overlayTriangles = visibleTriangles.filter { faces.contains(chart.topo.faceID[$0]) }
+        var seen = Set<Int>()
+        overlayVertices = []
+        for t in overlayTriangles {
+            for i in (3*t)..<(3*t+3) where seen.insert(chart.vertex[i]).inserted {
+                overlayVertices.append(i)
+            }
+        }
+    }
+
     func select(_ ids: Set<Int>) {
         let hits = visibleCorners.filter { ids.contains(key($0)) }
         selected = Set(hits.map(key))
+        updateOverlay(hits: hits)
         var roots = Set(hits.map { chart.vertex[$0] })
         if mode == .edge { for i in hits { roots.insert(chart.vertex[EditTopology.next(i)]) } }
         affected = Set(chart.corners.filter { roots.contains(chart.vertex[$0]) })

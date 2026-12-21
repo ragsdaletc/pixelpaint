@@ -40,7 +40,7 @@ struct ModifierPanel: View {
                     }
                 }
             }
-            Text("Edit the base mesh in component modes. Object and Paint show the stack. Copies share UVs.")
+            Text("Enabled modifiers preview live. Edit the original mesh in component modes. Copies share UVs.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -73,7 +73,7 @@ struct ModifierPanel: View {
                     } label: { Image(systemName:"ellipsis").frame(width:40,height:44) }
                 }
                 if expanded == item.id {
-                    ModifierSettings(item: item, editPath:{ edit.beginArrayPath(index,item) }, sources:doc.mesh.objects.filter { !$0.group && $0.id != doc.mesh.objects[index].id }) { changed in
+                    ModifierSettings(item: item, preview: { edit.previewModifier(index, $0) }, editPath:{ edit.beginArrayPath(index,item) }, sources:doc.mesh.objects.filter { !$0.group && $0.id != doc.mesh.objects[index].id }) { changed in
                         edit.changeModifiers(index) { list in
                             if let k = list.firstIndex(where: { $0.id == changed.id }) { list[k] = changed }
                         }
@@ -86,6 +86,7 @@ struct ModifierPanel: View {
 
 private struct ModifierSettings: View {
     let item: MeshModifier
+    let preview: (MeshModifier?) -> Void
     let editPath: () -> Void
     let sources: [SceneItem]
     let commit: (MeshModifier) -> Void
@@ -100,6 +101,20 @@ private struct ModifierSettings: View {
             }
             commit(updated)
         })
+    }
+
+    private func number(_ title: String, _ key: WritableKeyPath<MeshModifier, Float>?,
+                        _ range: ClosedRange<Float>) -> some View {
+        let value = key.map { item[keyPath: $0] } ?? item.remainingPercent ?? 50
+        func changed(_ n: Float) -> MeshModifier {
+            var updated = item
+            if let key { updated[keyPath: key] = n }
+            else { updated.remainingPercent = n }
+            return updated
+        }
+        return ModifierNumber(title: title, value: value, range: range,
+                              preview: { preview($0.map(changed)) },
+                              commit: { commit(changed($0)) })
     }
 
     private func field<T>(_ key: WritableKeyPath<MeshModifier,T>) -> Binding<T> {
@@ -125,7 +140,7 @@ private struct ModifierSettings: View {
                 Stepper("Smooth  \(item.smoothingPasses ?? 1)",value:Binding(get:{ item.smoothingPasses ?? 1 },set:{ field(\.smoothingPasses).wrappedValue = $0 }),in:0...4)
                 Text("Closed solids only. Rebuilds UVs and uses the first material. Existing paint may shift.").font(.caption).foregroundStyle(.orange)
             case .decimate:
-                ModifierNumber(title:"Keep (%)",value:Binding(get:{ item.remainingPercent ?? 50 },set:{ field(\.remainingPercent).wrappedValue = $0 }),range:1...100)
+                number("Keep (%)", nil, 1...100)
                 Toggle("Lock open borders",isOn:Binding(get:{ item.lockBorder ?? true },set:{ field(\.lockBorder).wrappedValue = $0 }))
                 Text("UV seams and material borders can limit reduction.").font(.caption)
             case .boolean:
@@ -142,20 +157,20 @@ private struct ModifierSettings: View {
                 Stepper("Viewport  \(item.segments)",value:field(\.segments),in:0...4)
                 Stepper("GLB export  \(item.exportLevel)",value:field(\.exportLevel),in:0...4)
             case .solidify:
-                ModifierNumber(title:"Thickness",value:field(\.distance),range:0.00001...1000)
-                ModifierNumber(title:"Offset (−1 to 1)",value:field(\.profile),range:-1...1)
+                number("Thickness", \.distance, 0.00001...1000)
+                number("Offset (−1 to 1)", \.profile, -1...1)
                 Toggle("Fill rim",isOn:field(\.caps))
             case .bevel:
-                ModifierNumber(title:"Width",value:field(\.distance),range:0.00001...1000)
-                ModifierNumber(title:"Angle limit (°)",value:field(\.angle),range:0...180)
+                number("Width", \.distance, 0.00001...1000)
+                number("Angle limit (°)", \.angle, 0...180)
                 Stepper("Segments  \(item.segments)",value:field(\.segments),in:1...12)
-                if item.segments > 1 { ModifierNumber(title:"Profile",value:field(\.profile),range:0.05...0.8) }
+                if item.segments > 1 { number("Profile", \.profile, 0.05...0.8) }
             case .mirror:
-                ModifierNumber(title:"Plane offset",value:field(\.distance),range:-1000...1000)
+                number("Plane offset", \.distance, -1000...1000)
                 Toggle("Clip at plane",isOn:field(\.clip))
                 if item.clip { Toggle("Keep negative side",isOn:field(\.flipSide)) }
                 Toggle("Weld center",isOn:field(\.weld))
-                if item.weld { ModifierNumber(title:"Tolerance",value:field(\.threshold),range:0...1) }
+                if item.weld { number("Tolerance", \.threshold, 0...1) }
             case .array:
                 Picker("Pattern",selection:pattern) {
                     Text("Linear").tag(0)
@@ -192,10 +207,10 @@ private struct ModifierSettings: View {
                         }
                     }
                     Toggle("Align axis to path",isOn:Binding(get:{ item.alignPath == true },set:{ field(\.alignPath).wrappedValue = $0 }))
-                    if !sources.contains(where: { $0.id == item.pathObjectID && $0.liveCurve == true }) { ModifierNumber(title:"Path scale",value:field(\.distance),range:0.001...1000) }
+                    if !sources.contains(where: { $0.id == item.pathObjectID && $0.liveCurve == true }) { number("Path scale", \.distance, 0.001...1000) }
                 } else {
-                ModifierNumber(title:item.radial ? "Radius" : "Spacing",value:field(\.distance),range:-1000...1000)
-                if item.radial { ModifierNumber(title:"Arc (°)",value:field(\.angle),range:-360...360) }
+                number(item.radial ? "Radius" : "Spacing", \.distance, -1000...1000)
+                if item.radial { number("Arc (°)", \.angle, -360...360) }
                 }
             }
         }
@@ -204,18 +219,28 @@ private struct ModifierSettings: View {
 
 private struct ModifierNumber: View {
     let title: String
-    @Binding var value: Float
+    let value: Float
     let range: ClosedRange<Float>
+    let preview: (Float?) -> Void
+    let commit: (Float) -> Void
     @State private var draft: Float?
     var body: some View {
         HStack {
             Text(title)
             Spacer()
-            NumberField(value: Binding(get: { draft ?? value },set: { draft = $0 }),
-                        range: nil,clamp:false) {
-                if let n = draft { value = min(range.upperBound,max(range.lowerBound,n)) }
+            NumberField(value: Binding(get: { draft ?? value }, set: { proposed in
+                let n = min(range.upperBound, max(range.lowerBound, proposed))
+                draft = n
+                preview(n)
+            }), range: nil, clamp: false) {
+                preview(nil)
+                if let draft, draft != value { commit(draft) }
                 draft = nil
-            }.frame(width: 106)
+            }
+            .frame(width: 106)
+            .onDisappear {
+                if draft != nil { preview(nil); draft = nil }
+            }
         }
     }
 }

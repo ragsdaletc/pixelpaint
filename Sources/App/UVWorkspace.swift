@@ -422,28 +422,34 @@ final class UVSheetView: UIView {
                 }
             }
         case .stretch:
-            for t in edit.visibleTriangles {
+            for t in edit.overlayTriangles {
                 let value = CGFloat(edit.chart.distortion(t,edit.uv))
                 UIColor(hue:(1-value)*0.55,saturation:0.85,brightness:0.9,alpha:0.9).setFill()
                 triangle(t).fill()
             }
         case .overlap:
             UIColor.systemRed.withAlphaComponent(0.85).setFill()
-            for t in edit.chart.overlaps(edit.uv, visible: edit.visibleTriangles) { triangle(t).fill() }
+            if !edit.overlayTriangles.isEmpty {
+                let hits = edit.chart.overlaps(edit.uv, visible: edit.visibleTriangles)
+                for t in edit.overlayTriangles where hits.contains(t) { triangle(t).fill() }
+            }
         case .layout: break
         }
         UIColor.gray.setStroke()
         UIBezierPath(rect:sheet).stroke()
         if edit.mode == .face || edit.mode == .island {
             UIColor.systemOrange.withAlphaComponent(0.38).setFill()
-            for t in edit.visibleTriangles where edit.selected.contains(edit.key(t*3)) { triangle(t).fill() }
+            for t in edit.overlayTriangles { triangle(t).fill() }
         }
         let plain = UIBezierPath(), active = UIBezierPath(), seam = UIBezierPath()
         let cuts = edit.chart.markedEdges
-        for i in edit.visibleCorners where edit.chart.topo.sides[i] >= 0 {
-            let path = edit.mode == .edge && edit.selected.contains(edit.key(i)) ? active : (cuts.contains(edit.chart.topo.sides[i]) ? seam : plain)
-            path.move(to:point(i))
-            path.addLine(to:point(EditTopology.next(i)))
+        for t in edit.overlayTriangles {
+            for i in (3*t)..<(3*t+3) where edit.chart.topo.sides[i] >= 0 {
+                let selected = edit.mode == .edge && edit.selected.contains(edit.key(i))
+                let path = selected ? active : (cuts.contains(edit.chart.topo.sides[i]) ? seam : plain)
+                path.move(to:point(i))
+                path.addLine(to:point(EditTopology.next(i)))
+            }
         }
         if edit.doc.showUVWire {
             UIColor(edit.doc.uvWireColor).withAlphaComponent(CGFloat(edit.doc.uvWireOpacity)).setStroke()
@@ -456,14 +462,14 @@ final class UVSheetView: UIView {
         active.lineWidth = 3
         active.stroke()
         if edit.mode == .vertex {
-            for i in edit.visibleVertices {
+            for i in edit.overlayVertices {
                 (edit.selected.contains(edit.chart.vertex[i]) ? UIColor.systemOrange : .white).setFill()
                 UIBezierPath(ovalIn:CGRect(origin:point(i),size:.zero).insetBy(dx:-4,dy:-4)).fill()
             }
         }
         UIColor.systemCyan.setStroke()
         let pins = edit.chart.pinned
-        for i in edit.visibleVertices where pins.contains(i) {
+        for i in edit.overlayVertices where pins.contains(i) {
             let ring = UIBezierPath(ovalIn:CGRect(origin:point(i),size:.zero).insetBy(dx:-6,dy:-6))
             ring.lineWidth = 2
             ring.stroke()

@@ -438,6 +438,7 @@ final class ModelEdit: ObservableObject {
         get { doc.faceVisibility }
         set { doc.faceVisibility = newValue }
     }
+    @Published var cameraLocked = false
     @Published var expandedObjects = false
     @Published var mode = MeshMode.object
     @Published var mergeTarget = MergeTarget.center
@@ -613,11 +614,54 @@ final class ModelEdit: ObservableObject {
     @Published var value: Float = 0
     @Published var step: Float = 0
     @Published var units: Float = 1
+    // Numeric modifier drafts never enter the document or its undo stack.
+    @Published private(set) var modifierDraft: GeneratedMesh?
+    private var pendingModifier: (index: Int, item: MeshModifier)?
+    private var modifierScheduled = false
+
+    func previewModifier(_ index: Int, _ item: MeshModifier?) {
+        guard let item, item.enabled, !busy else {
+            pendingModifier = nil
+            if modifierDraft != nil { modifierDraft = nil }
+            return
+        }
+        pendingModifier = (index, item)
+        guard !modifierScheduled else { return }
+        modifierScheduled = true
+        // Coalesce Pencil samples before evaluating expensive stacks.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 30) { [weak self] in
+            self?.renderModifierDraft()
+        }
+    }
+
+    func renderModifierDraft() {
+        modifierScheduled = false
+        guard let (index, item) = pendingModifier else { return }
+        pendingModifier = nil
+        var mesh = doc.mesh
+        guard mesh.objects.indices.contains(index),
+              let slot = mesh.objects[index].modifiers?.firstIndex(where: { $0.id == item.id }) else { return }
+        mesh.objects[index].modifiers?[slot] = item
+        modifierDraft = try? GeneratedMesh(mesh.evaluated())
+    }
+
+    // The shaded result can have a different vertex count and ordering from
+    // the editable geometry. Component picking always uses original indices.
+    func viewportResult(picking: Bool) -> GeneratedMesh? {
+        if picking && mode != .object { return nil }
+        if let curvePreview { return curvePreview }
+        guard !showBaseForHiddenFaces else { return nil }
+        if let modifierDraft { return modifierDraft }
+        if preview != nil { return generatedPreview }
+        if let uvEditor, uvEditor.liveCorners != nil { return uvEditor.modifierPreview }
+        return doc.generated
+    }
+
     private(set) var generatedPreview: GeneratedMesh?
     private(set) var preview: MeshData? {
         didSet {
             generatedPreview = nil
-            if mode == .object, let preview, preview.hasModifiers {
+            if let preview, preview.hasModifiers, !showBaseForHiddenFaces {
                 generatedPreview = try? GeneratedMesh(preview.evaluated())
             }
         }

@@ -8,6 +8,22 @@ func parallelProjection(height: Float, aspect: Float, near: Float, far: Float) -
         SIMD4(0,0,z,0), SIMD4(0,0,z*near,1)))
 }
 
+// A dial snap only overrides perspective in this viewport. The document's
+// projection preference remains unchanged, including in other workspaces.
+struct AxisProjection {
+    private(set) var temporary = false
+
+    mutating func snap(orthographic: Bool) {
+        temporary = !orthographic
+    }
+
+    mutating func moved() { temporary = false }
+
+    func usesParallelProjection(orthographic: Bool) -> Bool {
+        orthographic || temporary
+    }
+}
+
 /// Labels use the same Z-up basis as TransformGizmo.
 final class NavigationDial: UIView {
     static func placement(width: CGFloat, trailingInset: CGFloat) -> CGRect {

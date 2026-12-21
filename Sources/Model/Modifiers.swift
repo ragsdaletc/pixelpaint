@@ -229,6 +229,7 @@ final class GeneratedMesh {
 
 extension ModelEdit {
     func changeModifiers(_ index: Int, apply: Int? = nil, update: (inout [MeshModifier]) -> Void) {
+        previewModifier(index, nil)
         guard !busy, doc.mesh.objects.indices.contains(index), !doc.mesh.objects[index].group else { return }
         releaseIdle()
         var mesh = doc.mesh

@@ -1,6 +1,27 @@
 import SwiftUI
 
-struct ModelViewport: UIViewRepresentable {
+struct ModelViewport: View {
+    @ObservedObject var edit: ModelEdit
+
+    var body: some View {
+        ModelViewportSurface(edit: edit)
+            .overlay(alignment: .topTrailing) {
+                Button { edit.cameraLocked.toggle() } label: {
+                    Image(systemName: edit.cameraLocked ? "lock.fill" : "lock.open")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(edit.cameraLocked ? Color.orange : Color.white)
+                        .frame(width: 44, height: 44)
+                        .background(.regularMaterial, in: Circle())
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(edit.cameraLocked ? "Unlock camera" : "Lock camera")
+                .padding(.top, 136)
+                .padding(.trailing, 50 + (edit.expandedObjects ? ScenePanel.panelWidth + 10 : 0))
+            }
+    }
+}
+
+private struct ModelViewportSurface: UIViewRepresentable {
     @ObservedObject var edit: ModelEdit
     func makeUIView(context: Context) -> ViewportView {
         let view = ViewportView(doc: edit.doc, preview: true)
