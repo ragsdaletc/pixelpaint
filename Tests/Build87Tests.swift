@@ -45,6 +45,15 @@ final class Build87Tests: XCTestCase {
         XCTAssertFalse(doc.mesh.indices.isEmpty)
         XCTAssertEqual(e.selectedCurve,0)
         XCTAssertEqual(doc.mesh.objects.first?.id,path.id)
+        let slots = doc.materials.count
+        e.beginCurve(index:0)
+        e.drawing?.recipe.bevel = false
+        e.endCurve(save:true)
+        XCTAssertTrue(doc.mesh.indices.isEmpty)
+        e.beginCurve(index:0)
+        e.drawing?.recipe.bevel = true
+        e.endCurve(save:true)
+        XCTAssertEqual(doc.materials.count,slots)
         e.convertCurve()
         XCTAssertNil(e.selectedCurve)
         doc.performUndo()
@@ -68,6 +77,9 @@ final class Build87Tests: XCTestCase {
         XCTAssertEqual(result.vertices[0].position,base + SIMD3(-0.5,3,0))
         e.beginCurve(index:1)
         e.drawing?.place([-2,3,0],at:0)
+        let live = try XCTUnwrap(e.curvePreview?.mesh)
+        XCTAssertEqual(live.vertices[0].position,base + SIMD3(-2,3,0))
+        XCTAssertEqual(doc.mesh.vertices[0].position,base)
         e.endCurve(save:true)
         XCTAssertEqual(try doc.mesh.evaluated().vertices[0].position,base + SIMD3(-2,3,0))
     }

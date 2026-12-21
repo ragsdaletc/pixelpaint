@@ -67,7 +67,7 @@ struct ScenePanel: View {
                     .labelStyle(.iconOnly).frame(width: 36,height: 40)
             }
             if edit.isolated != nil {
-                Button("Exit isolation") { edit.isolated = nil; edit.select(nil) }
+                Button("Exit isolation") { edit.releaseIdle(); edit.isolated = nil; edit.select(nil) }.disabled(edit.busy)
             }
             if showingStack, let i = selectedMesh {
                 Button("Back to objects") { showingStack = false }.frame(minHeight: 44)
@@ -148,7 +148,7 @@ struct ScenePanel: View {
                     HStack {
                         Button("Edit points") { edit.beginCurve(index:i) }
                         Spacer()
-                        Button("Convert to mesh") { edit.convertCurve() }
+                        Button(items[i].isPath ? "Sweep to mesh" : "Convert to mesh") { edit.convertCurve() }
                     }.frame(minHeight:44)
                 } else if !items[i].group {
                     Button("Modifiers (\(items[i].modifiers?.count ?? 0))") { showingStack = true }

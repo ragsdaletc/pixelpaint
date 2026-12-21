@@ -27,6 +27,7 @@ struct CurveSurface: Codable, Equatable {
     }
 
     func mesh() throws -> MeshData {
+        if pathOnly { return try pathGeometry() }
         let frames = try (lathe ? nil : spatial).map { try rings($0) }
         var rows: [P]
         if let frames { rows = frames.indices.map { P(Float($0),0) } }

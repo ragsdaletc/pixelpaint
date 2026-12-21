@@ -181,6 +181,7 @@ final class ModelEdit: ObservableObject {
     @Published var drawing: CurveDraft? { didSet { refreshCurve() } }
     @Published var control: Int?
     var curvePreview: GeneratedMesh?
+    var curveBase: MeshData?
     var curveIssue: String?
     var curveUndo = [CurveSurface]()
     var curveRedo = [CurveSurface]()

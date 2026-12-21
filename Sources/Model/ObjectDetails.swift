@@ -26,7 +26,7 @@ struct ObjectDetails {
 
 extension ModelEdit {
     func objectDetails(_ index: Int) -> ObjectDetails {
-        let mesh = doc.mesh
+        let mesh = preview ?? doc.mesh
         let item = mesh.objects[index]
         if item.origin != nil { return ObjectDetails(item) }
         // Imported meshes and older projects can have translation baked into
@@ -45,7 +45,7 @@ extension ModelEdit {
 
     func targetCenter(_ points: Set<Int>) -> SIMD3<Float> {
         guard !points.isEmpty else { return .zero }
-        let mesh = doc.mesh
+        let mesh = preview ?? doc.mesh
         var center = SIMD3<Float>.zero
         for i in points.sorted() { center += mesh.vertices[i].position }
         return center / Float(points.count)

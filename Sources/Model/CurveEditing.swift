@@ -37,7 +37,7 @@ struct CurveDraft {
     }
 
     func scene(_ base: MeshData, material: Int) throws -> MeshData {
-        var part = try recipe.pathOnly ? recipe.pathGeometry() : recipe.mesh()
+        var part = try recipe.mesh()
         let normalMatrix = transform.linear.inverse.transpose
         for i in part.vertices.indices {
             let v = part.vertices[i]
@@ -58,6 +58,7 @@ struct CurveDraft {
             item.orientation = old.orientation
             item.origin = old.origin
             item.modifiers = old.modifiers
+            item.curveMaterial = base.submeshes.first(where: { old.indices.contains($0.indexStart) })?.materialIndex ?? old.curveMaterial
         }
         item.liveCurve = true
         if let index {
@@ -133,6 +134,7 @@ extension ModelEdit {
     }
 
     func refreshCurve() {
+        curveBase = nil
         curvePreview = nil
         curveIssue = nil
         guard let d = drawing else { return }
@@ -146,7 +148,10 @@ extension ModelEdit {
                 return
             }
             let scene = try d.scene(doc.mesh,material:slot(d))
-            curvePreview = try GeneratedMesh(scene)
+            // A linked array follows point edits immediately, but Done must save
+            // the source geometry rather than baking the evaluated modifier stack.
+            curvePreview = try GeneratedMesh(scene.evaluated())
+            curveBase = scene
         } catch ModelingError.invalid(let reason) { curveIssue = reason }
         catch { curveIssue = "Cannot preview this shape." }
     }
@@ -175,29 +180,32 @@ extension ModelEdit {
     func endCurve(save: Bool) {
         guard let d = drawing else { return }
         if save {
-            guard let preview = curvePreview else { return }
+            guard curvePreview != nil else { return }
             if let k = d.arraySlot, let i = d.index {
                 changeModifiers(i) { list in
                     list[k].arrayPath = d.recipe.path
                     list[k].arrayControls = d.recipe.spatial
                 }
-            } else {
-            sceneChange { state in
-                var mesh = preview.mesh
-                if !d.recipe.pathOnly {
-                    if d.index.map({ state.mesh.objects[$0].isPath }) ?? true {
-                        let m = state.newMaterial(d.preset?.rawValue ?? (d.recipe.lathe ? "Lathe" : "Curve"))
+            } else if var mesh = curveBase {
+                let owner = d.index ?? mesh.objects.count - 1
+                sceneChange { state in
+                    if !d.recipe.pathOnly {
+                        let material: Int
+                        if let saved = mesh.objects[owner].curveMaterial, state.materials.indices.contains(saved) {
+                            material = saved
+                        } else {
+                            material = state.newMaterial(d.preset?.rawValue ?? (d.recipe.lathe ? "Lathe" : "Curve"))
+                        }
+                        state.active = material
                         mesh.materialNames = state.mesh.materialNames
-                        let owner = d.index ?? mesh.objects.count - 1
                         let range = mesh.objects[owner].indices
                         for j in mesh.submeshes.indices where range.contains(mesh.submeshes[j].indexStart) {
-                            mesh.submeshes[j].materialIndex = m
+                            mesh.submeshes[j].materialIndex = material
                         }
-                    } else { state.active = slot(d) }
+                    }
+                    state.mesh = mesh
                 }
-                state.mesh = mesh
-            }
-            selection = [d.index ?? doc.mesh.objects.count-1]
+                selection = [owner]
             }
         } else if let i = d.index { selection = [i] }
         drawing = nil
@@ -226,6 +234,7 @@ extension ModelEdit {
             if let converted { state.mesh = converted }
             state.mesh.objects[index].liveCurve = nil
             state.mesh.objects[index].curveRecipe = nil
+            state.mesh.objects[index].curveMaterial = nil
         }
         selection = [index]
     }

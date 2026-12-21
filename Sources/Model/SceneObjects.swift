@@ -12,6 +12,7 @@ struct SceneItem: Codable, Identifiable, Equatable {
     /// Object-local triangle sides, independent of UV cuts and split vertex IDs.
     var sharpSides: Set<Int>?
     var liveCurve: Bool?
+    var curveMaterial: Int?
     var curveRecipe: CurveSurface?
     var curveSource: CurvePath? { curveRecipe?.path }
     var modifiers: [MeshModifier]?
@@ -149,6 +150,12 @@ struct SceneState {
                 let linear = item.transform?.linear ?? matrix_identity_float3x3
                 item.transform = ObjectTransform(linear,(item.transform?.offset ?? .zero)+offset)
             } else { item.transform = nil }
+            if var stack = item.modifiers {
+                for k in stack.indices {
+                    if let linked = stack[k].pathObjectID, let copy = fresh[linked] { stack[k].pathObjectID = copy }
+                }
+                item.modifiers = stack
+            }
             item.id = fresh[item.id]!
             if let parent = item.parent { item.parent = fresh[parent] ?? parent }
             if j == i { item.name += " copy"; item.hidden = false }
