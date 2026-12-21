@@ -19,6 +19,7 @@ struct LayerSnapshot {
 }
 
 enum UndoRecord {
+    case visibility(FaceVisibility, SelectionStep, Bool)
     case selection(SelectionStep, Bool)
     case scene(SceneState, ModelEdit.SurfaceStep?)
     case geometry([Vertex])
@@ -64,6 +65,8 @@ final class UndoStack {
                     bytes += state.mesh.vertices.count * MemoryLayout<Vertex>.stride + state.mesh.indices.count * 4
                     for mat in state.materials { visit(mat.layers) }
                 case .geometry(let vertices): bytes += vertices.count * MemoryLayout<Vertex>.stride
+                case .visibility(let state, let step, _):
+                    bytes += state.estimatedBytes + step.estimatedBytes
                 case .selection(let step, _):
                     bytes += step.estimatedBytes
                 case .mapping: break
@@ -124,7 +127,13 @@ final class UndoStack {
         append(.selection(SelectionStep(editor, from, to), false))
     }
 
+    func pushVisibility(_ editor: ModelEdit, _ previous: FaceVisibility, _ before: ModelEdit.SelectionState) {
+        let selection = SelectionStep(editor, before, ModelEdit.SelectionState(editor))
+        append(.visibility(previous, selection, false))
+    }
+
     func isSelection(redo: Bool) -> Bool {
+        if case .visibility = (redo ? redoRecords.last : undoRecords.last) { return true }
         if case .selection = (redo ? redoRecords.last : undoRecords.last) { return true }
         return false
     }
@@ -183,6 +192,11 @@ final class UndoStack {
     private func apply(_ record: UndoRecord, _ doc: PaintDocument) -> UndoRecord {
         let materials = doc.materials
         switch record {
+        case .visibility(let state, let step, let forward):
+            let inverse = doc.faceVisibility
+            doc.faceVisibility.restoreHidden(state)
+            step.editor?.restoreSelection(forward ? step.after : step.before)
+            return .visibility(inverse, step, !forward)
         case .selection(let step, let forward):
             step.editor?.restoreSelection(forward ? step.after : step.before)
             return .selection(step, !forward)

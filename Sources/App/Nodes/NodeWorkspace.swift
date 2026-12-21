@@ -117,7 +117,11 @@ final class NodeWorkspaceModel: ObservableObject {
         // Images live in the root graph, whatever level is shown.
         var level = graph
         level.images = root.images
-        return Set(NodeDependencies.unresolvedInputs(level, in: m.layers, layer: layerID))
+        var ids = Set(NodeDependencies.unresolvedInputs(level, in: m.layers, layer: layerID))
+        for n in level.nodes where n.routeRole == .reference && level.link(into: n.id, socket: "In") == nil {
+            ids.insert(n.id)
+        }
+        return ids
     }
 
     /// Node kinds that can't be added: Everything below when a layer below reads this one.
@@ -164,8 +168,12 @@ final class NodeWorkspaceModel: ObservableObject {
 
     /// Like `apply`, for an edit made on the whole root graph (group pins, images).
     private func applyRoot(_ newRoot: NodeGraph, changed: Set<UUID>, record: Bool = true) {
+        let level = newRoot.subgraph(at: path) ?? newRoot
+        var synced = level
+        synced.syncRoutes()
+        let newRoot = synced == level ? newRoot : newRoot.updatingSubgraph(at: path) { $0 = synced }
         root = newRoot
-        graph = newRoot.subgraph(at: path) ?? newRoot
+        graph = synced
         let flat = Set(changed.map { NodeGraph.flatID($0, path: path) })
         doc?.setNodeGraph(newRoot, layer: layerID, changed: flat, undoable: false)
         if record { commit() }
@@ -343,6 +351,12 @@ final class NodeWorkspaceModel: ObservableObject {
             level.nodes.append(node)
         }
         level.links += copy.graph.links.filter { copy.ids.contains($0.from) && copy.ids.contains($0.to) }
+        // A reference copied alone can reconnect by name in its new graph.
+        for n in nodes where n.routeRole == .reference && level.link(into: n.id, socket: "In") == nil {
+            if let source = graph.declarations.first(where: { $0.name == n.name }) {
+                try? level.connect(NodeLink(from: source.id, fromSocket: "Out", to: n.id, toSocket: "In"))
+            }
+        }
         var result = root.updatingSubgraph(at: path) { $0 = level }
         for (key, data) in clip.images where result.images[key] == nil { result.images[key] = data }
         if let material {
@@ -423,7 +437,7 @@ final class NodeWorkspaceModel: ObservableObject {
 
     /// Shows a group's inner graph.
     func open(_ group: UUID) {
-        guard graph.node(group)?.kind == .group, root.subgraph(at: path + [group]) != nil else { return }
+        guard graph.node(group)?.kind == .group, graph.node(group)?.routeRole == nil, root.subgraph(at: path + [group]) != nil else { return }
         if pendingCommit != nil { commit() }
         setPath(path + [group])
     }
@@ -684,7 +698,12 @@ final class NodeWorkspaceModel: ObservableObject {
 
     /// Double-tap on a group opens it; on empty space it fits the graph.
     func doubleTap(at p: CGPoint, size: CGSize) {
-        guard let id = NodeGeometry.node(at: transform.toGraph(p), in: graph) else {
+        let point = transform.toGraph(p)
+        guard let id = NodeGeometry.node(at: point, in: graph) else {
+            if let link = NodeGeometry.wire(at: point, in: graph, scale: transform.scale) {
+                addRoute(.junction, at: point, source: SocketRef(node: link.from, socket: link.fromSocket, isInput: false), replacing: link)
+                return
+            }
             fit(in: size)
             return
         }
@@ -717,6 +736,7 @@ final class NodeWorkspaceModel: ObservableObject {
     /// any output (Preview; not on Group inputs, which only stand for the group's inputs);
     /// nil for value input pins.
     private func pinMenu(for s: SocketRef, at p: CGPoint) -> PinMenu? {
+        if graph.node(s.node)?.routeRole != nil { return nil }
         let canPreview = !s.isInput && graph.node(s.node)?.kind != .groupInputs
         if let parent = NodeSockets.parent(of: s.socket) {
             return PinMenu(node: s.node, pin: parent.pin, socket: s.socket, isInput: s.isInput, showsSplit: true,
@@ -891,6 +911,10 @@ struct NodeWorkspace: View {
                             // Inside a group there is no Output to add (the group's outputs take its place).
                             hasOutput: model.graph.outputNode != nil || !model.path.isEmpty,
                             blocked: model.blockedKinds, custom: doc.customNodes,
+                            routes: model.graph.declarations,
+                            onRoute: { role, source in
+                                model.addRoute(role, at: w.graph, source: source)
+                            },
                             onPick: { item in
                                 model.wheel = nil
                                 model.add(item, at: w.graph, wire: w.wire)

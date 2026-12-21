@@ -151,10 +151,9 @@ private struct WireLayer: View {
     }
 
     private func draw(_ ctx: inout GraphicsContext, from a: CGPoint, to b: CGPoint, color: Color) {
-        let bend = max(40 * transform.scale, abs(b.x - a.x) * 0.5)
-        var path = Path()
-        path.move(to: a)
-        path.addCurve(to: b, control1: CGPoint(x: a.x + bend, y: a.y), control2: CGPoint(x: b.x - bend, y: b.y))
+        let path = NodeGeometry.wirePath(transform.toGraph(a), transform.toGraph(b))
+            .applying(CGAffineTransform(a: transform.scale, b: 0, c: 0, d: transform.scale,
+                                        tx: transform.offset.x, ty: transform.offset.y))
         ctx.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: max(1.5, 2.5 * transform.scale), lineCap: .round))
     }
 }
@@ -197,6 +196,30 @@ private struct NodeView: View {
     let previewedSocket: String?
 
     var body: some View {
+        if let role = node.routeRole {
+            let color = SocketStyle.color(node.spec.outputs.first?.type)
+            HStack(spacing: 6) {
+                if role != .reference { Circle().fill(color).frame(width: 14, height: 14) }
+                if role == .junction {
+                    Image(systemName: "arrow.triangle.branch").foregroundStyle(color)
+                        .frame(maxWidth: .infinity)
+                } else {
+                    Image(systemName: role == .declaration ? "arrow.up.to.line" : "arrow.down.to.line")
+                        .foregroundStyle(color)
+                    Text(node.name ?? "Signal").lineLimit(1).font(.system(size: 13, weight: .semibold))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Circle().fill(color).frame(width: 14, height: 14)
+            }
+            .frame(width: NodeGeometry.size(node).width, height: 42)
+            .background(Color(white: 0.12), in: Capsule())
+            .overlay(Capsule().stroke(outline, lineWidth: selected || unresolved ? 3 : 1))
+        } else {
+            regularCard
+        }
+    }
+
+    private var regularCard: some View {
         let spec = node.spec
         let size = NodeGeometry.size(node)
         ZStack(alignment: .topLeading) {

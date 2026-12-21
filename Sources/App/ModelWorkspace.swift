@@ -268,7 +268,7 @@ struct ModelWorkspace: View {
                     tool("Hide faces", "eye.slash", face) { edit.hideSelectedFaces() }
                 }
                 if !edit.faceVisibility.isEmpty {
-                    tool("Unhide all", "eye", true) { edit.faceVisibility.reveal() }
+                    tool("Unhide all", "eye", true) { edit.unhideAllFaces() }
                 }
                 if edit.mode != .vertex {
                     Menu {

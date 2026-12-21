@@ -92,6 +92,9 @@ enum NodeGeometry {
     }
 
     static func size(_ node: GraphNode) -> CGSize {
+        if let role = node.routeRole {
+            return CGSize(width: role == .junction ? 76 : 168, height: 42)
+        }
         let thumb: CGFloat = hasThumbnail(node.kind) ? thumbBlock : 0
         let body = CGFloat(rows(node)) * row
         return CGSize(width: width, height: header + thumb + body + footer)
@@ -104,6 +107,10 @@ enum NodeGeometry {
 
     /// Center of a visible socket, relative to the node's top-left (nil for an unknown socket).
     static func socketOffset(_ node: GraphNode, socket: String, isInput: Bool) -> CGPoint? {
+        if let role = node.routeRole {
+            guard !(isInput && role == .reference), socket == (isInput ? "In" : "Out") else { return nil }
+            return CGPoint(x: isInput ? 0 : size(node).width, y: 21)
+        }
         guard let i = visibleSockets(node, isInput: isInput).firstIndex(where: { $0.name == socket }) else { return nil }
         let thumb: CGFloat = hasThumbnail(node.kind) ? thumbBlock : 0
         let y = header + thumb + (CGFloat(i) + 0.5) * row
@@ -153,6 +160,7 @@ enum NodeGeometry {
         let dx = abs(c.x - p.x)
         let dy = abs(c.y - p.y)
         guard dx <= reach.across, dy <= reach.along else { return }
+        if n.routeRole != nil && dx > size(n).width / 3 { return }
         let d = dx * dx + dy * dy
         if d < bestD {
             bestD = d
@@ -174,7 +182,7 @@ enum NodeGeometry {
 
     /// The 48 pt thumbnail square, centered in its block under the header (nil for Output).
     static func thumbnailRect(_ node: GraphNode) -> CGRect? {
-        guard hasThumbnail(node.kind) else { return nil }
+        guard node.routeRole == nil, hasThumbnail(node.kind) else { return nil }
         let side: CGFloat = 48
         let x = CGFloat(node.position.x) + (width - side) / 2
         let y = CGFloat(node.position.y) + header + (thumbBlock - side) / 2
@@ -281,6 +289,10 @@ enum GraphEditing {
         copy.exposed = []
         var g = graph
         g.nodes.append(copy)
+        if n.routeRole == .reference, var feed = graph.link(into: n.id, socket: "In") {
+            feed.to = copy.id
+            g.links.append(feed)
+        }
         return (g, copy.id)
     }
 
@@ -651,6 +663,12 @@ extension GraphEditing {
         for l in graph.links {
             guard let from = map[l.from], let to = map[l.to] else { continue }
             g.links.append(NodeLink(from: from, fromSocket: l.fromSocket, to: to, toSocket: l.toSocket))
+        }
+        for (id, newID) in map where graph.node(id)?.routeRole == .reference {
+            if var feed = graph.link(into: id, socket: "In"), map[feed.from] == nil {
+                feed.to = newID
+                g.links.append(feed)
+            }
         }
         return (g, Set(map.values))
     }

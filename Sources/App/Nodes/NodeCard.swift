@@ -29,7 +29,7 @@ struct NodeCard: View {
                     Spacer()
                     Button { model.pick { model.selection = nil } } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color(white: 0.83))
                             .frame(width: 44, height: 44)
                     }
                     .accessibilityLabel("Close")
@@ -44,6 +44,8 @@ struct NodeCard: View {
                         case .paintMask:
                             Text("Select the mask thumbnail to paint. White reveals and black hides. Connect a procedural pattern to Base to combine it with your painted mask.")
                                 .font(.callout)
+                        case .group where node.routeRole != nil:
+                            RouteControls(model: model, node: node).id(node.id)
                         case .group:
                             VStack(alignment: .leading, spacing: 12) {
                                 GroupControls(model: model, node: node)
@@ -58,8 +60,7 @@ struct NodeCard: View {
                         default:
                             rows(node, spec)
                         }
-                        if !node.helpText.isEmpty {
-                            Divider()
+                        if node.routeRole == nil && !node.helpText.isEmpty {
                             NodeHelpList(node: node)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .allowsHitTesting(false)
@@ -67,12 +68,13 @@ struct NodeCard: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.bottom, 8)
+                    .id(node.id)
                 }
                 .scrollBounceBehavior(.basedOnSize)
             }
             .padding(.horizontal, 14)
             .padding(.bottom, 12)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+            .background(Color(white: 0.15), in: RoundedRectangle(cornerRadius: 14))
             .shadow(radius: 10)
             .environment(\.nodePalettes, NodePaletteSet(palettes: model.palettes, activeID: model.activePaletteID))
         }
@@ -85,7 +87,7 @@ struct NodeCard: View {
             if params.isEmpty && inputs.isEmpty {
                 Text("This node has no settings.")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color(white: 0.83))
             }
             ForEach(params, id: \.name) { p in
                 paramRow(node, p)
@@ -93,7 +95,7 @@ struct NodeCard: View {
             if !inputs.isEmpty {
                 Text("Inputs")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color(white: 0.83))
                 ForEach(inputs, id: \.name) { s in
                     inputRow(node, s)
                 }
@@ -335,7 +337,7 @@ private struct PinList: View {
             if node.pins.isEmpty {
                 Text(isInput ? "This group has no inputs yet." : "This group has no outputs yet.")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color(white: 0.83))
             }
             ForEach(node.pins, id: \.name) { pin in
                 PinRow(pin: pin,
@@ -428,7 +430,7 @@ private struct ExposeStar: View {
     var body: some View {
         Button(action: toggle) {
             Image(systemName: on ? "star.fill" : "star")
-                .foregroundStyle(on ? Color.yellow : Color.secondary)
+                .foregroundStyle(on ? Color.yellow : Color(white: 0.76))
                 .frame(width: 44, height: 44)
         }
         .accessibilityLabel(on ? "Hide from layer settings" : "Show in layer settings")
@@ -588,7 +590,7 @@ struct VectorControl: View {
             actions.set(.vector(nv), false)
         }), range: typedOnly ? nil : range, clamp: spec.clamp && !typedOnly, onEnd: actions.commit)
         return HStack {
-            Text(label).foregroundStyle(.secondary).frame(width: 16)
+            Text(label).foregroundStyle(Color(white: 0.83)).frame(width: 16)
             Spacer()
             number
         }

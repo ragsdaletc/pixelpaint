@@ -22,6 +22,16 @@ struct FaceVisibility {
     }
 
 
+    var estimatedBytes: Int {
+        hidden.values.reduce(0) { $0 + 64 + $1.triangles.count * MemoryLayout<Int>.stride }
+    }
+
+    // Keep revisions monotonic even after undo branches or a temporary reveal.
+    mutating func restoreHidden(_ snapshot: FaceVisibility) {
+        hidden = snapshot.hidden
+        revision &+= 1
+    }
+
     mutating func hide(_ faces: Set<Int>, mesh: MeshData, topology: EditTopology) {
         for item in mesh.objects where !item.group && item.liveCurve != true {
             var entry = hidden[item.id] ?? Entry(count: item.indices.count)
@@ -88,8 +98,22 @@ extension ModelEdit {
             return
         }
         releaseIdle()
+        let previous = faceVisibility
+        let before = SelectionState(self)
         faceVisibility.hide(selection, mesh: doc.mesh, topology: topology)
         selection = []
+        doc.undo.pushVisibility(self, previous, before)
+        doc.refreshUndoState()
+    }
+
+    func unhideAllFaces() {
+        guard !busy, !faceVisibility.isEmpty else { return }
+        releaseIdle()
+        let previous = faceVisibility
+        let before = SelectionState(self)
+        faceVisibility.reveal()
+        doc.undo.pushVisibility(self, previous, before)
+        doc.refreshUndoState()
     }
 
     var showBaseForHiddenFaces: Bool { doc.showBaseForHiddenFaces }

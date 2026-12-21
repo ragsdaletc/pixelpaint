@@ -110,6 +110,8 @@ struct NodeWheelView: View {
     let hasOutput: Bool
     let blocked: Set<NodeKind>
     let custom: [CustomNode]
+    let routes: [GraphNode]
+    let onRoute: (RouteRole, SocketRef?) -> Void
     let onPick: (WheelItem) -> Void
     let onDismiss: () -> Void
     let onSearch: () -> Void
@@ -155,12 +157,27 @@ struct NodeWheelView: View {
                 .font(.footnote).foregroundStyle(.secondary)
                 .padding(10).background(.regularMaterial, in: Capsule())
                 .position(x: layout.center.x, y: layout.center.y + layout.radius + 60)
-        } else if NodeWheel.opensAsList(s, count: items.count) {
+        } else if s == .inputs || NodeWheel.opensAsList(s, count: items.count) {
             let onRight = layout.center.x < size.width/2
-            let height = min(CGFloat(items.count)*48+16,max(120,size.height-24))
+            let height = min(CGFloat(items.count + (s == .inputs ? 2 + (state.wire == nil ? routes.count : 0) : 0))*48+16,max(120,size.height-24))
             let x = onRight ? layout.center.x+layout.radius+136 : layout.center.x-layout.radius-136
             ScrollView {
                 VStack(spacing: 4) {
+                    if s == .inputs {
+                        Button("Reroute") { onRoute(.junction, state.wire?.source) }
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                        Button("Named reroute") { onRoute(.declaration, state.wire?.source) }
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                        if state.wire == nil && !routes.isEmpty {
+                            Text("Named reroutes").font(.caption.bold())
+                            ForEach(routes) { route in
+                                Button(route.name ?? "Signal") {
+                                    onRoute(.reference, SocketRef(node: route.id, socket: "Out", isInput: false))
+                                }.lineLimit(1).frame(maxWidth: .infinity, minHeight: 44)
+                            }
+                        }
+                        Divider()
+                    }
                     ForEach(Array(items.enumerated()), id: \.offset) { _, item in itemButton(item) }
                 }
                 .padding(8)

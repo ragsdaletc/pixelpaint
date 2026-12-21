@@ -84,17 +84,23 @@ struct NodeHelpList: View {
     var body: some View {
         let entries = node.helpEntries
         VStack(alignment: .leading, spacing: 8) {
-            Text("About \(node.spec.label)").font(.subheadline.weight(.semibold))
+            Text("About \(node.spec.label)").font(.subheadline.weight(.semibold)).foregroundStyle(Color.white)
             if entries.isEmpty || node.kind == .math || node.kind == .vectorMath || node.kind == .group {
                 Text(node.helpText)
             }
             ForEach(entries.indices, id: \.self) { i in
-                (Text(entries[i].label + "  ").bold() + Text(entries[i].detail))
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(entries[i].label).bold().foregroundStyle(Color.white)
+                    Text(entries[i].detail)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .font(.footnote)
-        .foregroundStyle(.secondary)
+        .font(.callout)
+        .foregroundStyle(Color(white: 0.87))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color(white: 0.09), in: RoundedRectangle(cornerRadius: 10))
     }
 }
 
@@ -109,6 +115,10 @@ extension GraphNode {
     }
 
     private func helpDetail(_ key: String) -> String? {
+        if kind == .colorLerp {
+            if key == "A" { return "Starting color at Factor 0." }
+            if key == "B" { return "Ending color at Factor 1." }
+        }
         switch key {
         case "A": return kind == .blend ? "Base color beneath the blend." : "Starting input for the operation."
         case "B": return kind == .blend ? "Color blended over A." : "Second input for the operation."
