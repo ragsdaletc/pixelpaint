@@ -105,7 +105,9 @@ private struct ModifierSettings: View {
 
     private func number(_ title: String, _ key: WritableKeyPath<MeshModifier, Float>?,
                         _ range: ClosedRange<Float>) -> some View {
-        let value = key.map { item[keyPath: $0] } ?? item.remainingPercent ?? 50
+        let value: Float
+        if let key { value = item[keyPath: key] }
+        else { value = item.remainingPercent ?? 50 }
         func changed(_ n: Float) -> MeshModifier {
             var updated = item
             if let key { updated[keyPath: key] = n }
