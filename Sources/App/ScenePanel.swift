@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct ScenePanel: View {
+    static let panelWidth: CGFloat = 320
     @ObservedObject var edit: ModelEdit
     @ObservedObject var doc: PaintDocument
     @State private var field: DetailField?
@@ -91,7 +92,7 @@ struct ScenePanel: View {
                 .disabled(edit.busy || edit.drawing != nil)
             }
         }
-        .padding(12).frame(width: 320).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .padding(12).frame(width: Self.panelWidth).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
         .sheet(isPresented: $curveDefaults) { CurveDefaultsPanel() }
         .alert("Rename", isPresented: Binding(get: { rename != nil }, set: { if !$0 { rename = nil } })) {
             TextField("Name", text: $title)

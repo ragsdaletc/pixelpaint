@@ -1,3 +1,5 @@
+import SwiftUI
+
 extension GraphNode {
     var helpText: String {
         switch kind {
@@ -70,6 +72,131 @@ extension GraphNode {
         case .group: return "Inputs feed the nodes inside this group. Open the group to edit its connections and pins."
         case .groupInputs: return "Add pins here to bring values from the parent graph into this group."
         case .groupOutputs: return "Connect internal results here to make them available outside the group."
+        }
+    }
+}
+
+/// A single glossary after all controls. Only describe settings used by
+/// the current operation, including sockets whose values come from wires.
+struct NodeHelpList: View {
+    let node: GraphNode
+
+    var body: some View {
+        let entries = node.helpEntries
+        VStack(alignment: .leading, spacing: 8) {
+            Text("About \(node.spec.label)").font(.subheadline.weight(.semibold))
+            if entries.isEmpty || node.kind == .math || node.kind == .vectorMath || node.kind == .group {
+                Text(node.helpText)
+            }
+            ForEach(entries.indices, id: \.self) { i in
+                (Text(entries[i].label + "  ").bold() + Text(entries[i].detail))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+    }
+}
+
+extension GraphNode {
+    var helpEntries: [(label: String, detail: String)] {
+        let params = spec.params.filter { $0.isVisible(in: self) }.map { ($0.name, $0.label) }
+        let sockets = spec.inputs.filter { $0.isVisible(in: self) }.map { ($0.name, $0.label) }
+        return (params + sockets).compactMap { key, label in
+            guard let detail = helpDetail(key) else { return nil }
+            return (label, detail)
+        }
+    }
+
+    private func helpDetail(_ key: String) -> String? {
+        switch key {
+        case "A": return kind == .blend ? "Base color beneath the blend." : "Starting input for the operation."
+        case "B": return kind == .blend ? "Color blended over A." : "Second input for the operation."
+        case "Factor": return kind == .blend ? "Black keeps A. White applies the full blend." : "0 gives A, 1 gives B and 0.5 mixes equally. Connect a mask to vary the mix."
+        case "Amount": return value("op") == .option("rotate") ? "Angle around Z in degrees." : "Multiplies every component of A."
+        case "Color": return kind == .output ? "Writes the layer’s base color." : "Color to process at each pixel."
+        case "Value": return kind == .colorRamp ? "Samples the ramp from left (0) to right (1)." : "Number or grayscale map to process."
+        case "Coords": return "Sets sampling positions. Leave open to use mesh UVs."
+        case "Direction": return "Controls displacement at each pixel."
+        case "Pattern": return "Mask used for each stamp."
+        case "op": return nil // The operation is explained by the dynamic summary.
+        case "factor": return "Overall blend strength before masking."
+        case "mode": return "Chooses how B combines with A."
+        case "color": return "Sets the output color and alpha."
+        case "roughness": return kind == .noise ? "Strength of finer noise layers." : "Higher values soften reflections."
+        case "metal": return "Blends from a nonmetal to a metal surface."
+        case "opacity": return "Controls how much of the layer is visible."
+        case "emissive": return "Color the surface adds independently of lighting."
+        case "ao": return "Lower values darken ambient light."
+        case "height": return kind == .materialFill ? "Surface relief for height shading." : "Vertical size of the shape."
+        case "layer": return "Layer supplying the input channels."
+        case "source": return "Raw reads original data. Processed includes the layer’s graph."
+        case "value": return kind == .hsvAdjust ? "Multiplies brightness." : "Number sent to all connected inputs."
+        case "integer": return "Restricts the value to whole numbers."
+        case "image": return "Texture to sample."
+        case "projection": return "How the image maps onto the surface."
+        case "wrap": return "How the image continues beyond its edges."
+        case "sharpness": return "Higher values narrow the blend between projections."
+        case "tileU", "tileV": return "Image repeats along this axis."
+        case "offsetU", "offsetV": return "Shifts the image along this axis."
+        case "type": return kind == .noise ? "Chooses the noise algorithm." : "Chooses the shape of the fade."
+        case "scale": return kind == .noise ? "Higher values make smaller features." : kind == .splatter ? "Size of each stamp." : "Multiplies the incoming coordinates."
+        case "offset": return kind == .bricks ? "Staggers alternate rows." : "Shifts the sampling position."
+        case "seed": return "Changes the random pattern without changing its settings."
+        case "octaves": return "Number of noise layers."
+        case "lacunarity": return "Frequency multiplier between noise layers."
+        case "jitter": return "Randomness of cell positions."
+        case "cellOutput": return "Chooses the value each cell produces."
+        case "center", "polarCenter": return "Origin in UV coordinates."
+        case "repeat", "polarRepeat": return "Number of cycles."
+        case "mirror": return "Reverses alternating cycles."
+        case "angle", "rotation": return "Turns the pattern or direction in degrees."
+        case "shape": return "Outline used to generate the mask."
+        case "width": return kind == .edgeDetect ? "Distance between compared pixels." : kind == .stripes ? "Bright fraction of each band." : "Horizontal size of the shape."
+        case "sides": return "Number of sides or star points."
+        case "corner": return "Rounds sharp corners."
+        case "outline": return "Draws only the border."
+        case "thickness": return "Width of the outline."
+        case "columns", "countX": return "Number of repeats across the texture."
+        case "rows", "countY": return "Number of repeats down the texture."
+        case "pairs": return "Number of staggered row pairs."
+        case "gap", "mortar": return "Space between adjacent tiles."
+        case "bevel": return "Softens tile edges."
+        case "count": return kind == .stripes ? "Number of bands." : "Number of stamps."
+        case "layout": return "Arrangement of the stamps."
+        case "alignToCircle": return "Turns stamps to follow the circle."
+        case "sizeJitter", "scaleJitter": return "Varies size randomly."
+        case "rotationJitter": return "Varies orientation randomly."
+        case "positionJitter": return "Varies placement randomly."
+        case "valueJitter": return "Varies stamp brightness randomly."
+        case "edge": return "How coordinates outside the mapped area are handled."
+        case "cropLeft", "cropRight", "cropTop", "cropBottom": return "Amount trimmed from this edge."
+        case "polar": return "Wraps coordinates around a center."
+        case "fromMin", "fromMax": return "Input endpoint mapped to the corresponding output endpoint."
+        case "toMin": return "Result when Value equals From min."
+        case "toMax": return "Result when Value equals From max."
+        case "min": return "Lower limit of the result."
+        case "max": return "Upper limit of the result."
+        case "inLow": return "Input treated as black."
+        case "inHigh": return "Input treated as white."
+        case "outLow": return "Output level for black."
+        case "outHigh": return "Output level for white."
+        case "gamma": return "Adjusts midtones between the endpoints."
+        case "ramp": return "Move color stops to change where colors transition."
+        case "hue": return "Shifts colors around the color wheel."
+        case "saturation": return "Changes color intensity. Zero gives grayscale."
+        case "threshold": return "Cutoff between black and white."
+        case "scaleX", "scaleY": return "Stretches the image on this axis."
+        case "tile": return "Wraps sampling across opposite edges."
+        case "amount": return "Distance to displace the image."
+        case "radius":
+            if kind == .growShrink { return "Positive expands bright areas. Negative shrinks them." }
+            return kind == .splatter ? "Distance of stamps from the center." : "How far the blur samples neighboring pixels."
+        case "steps": return "Number of tones kept per color channel."
+        case "palette": return "Each color snaps to the nearest match in this palette."
+        case "pattern": return "Arrangement of light and dark pixels."
+        case "preserveAlpha": return "Limits the adjustment to existing coverage."
+        default: return nil
         }
     }
 }

@@ -33,6 +33,8 @@ struct WorkspaceViewMenu: View {
                     link(.channels,"square.3.layers.3d",doc.viewMode.label)
                     link(.wires,"square.grid.3x3")
                     link(.grid,"grid",doc.showGrid ? "On" : "Off")
+                    Toggle("Show Hidden Faces", isOn: $doc.faceVisibility.showHidden)
+                        .frame(minHeight: 44)
                     Picker("Projection",selection:$doc.orthographic) {
                         Text("Perspective").tag(false)
                         Text("Orthographic").tag(true)

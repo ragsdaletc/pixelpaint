@@ -434,7 +434,10 @@ final class ModelEdit: ObservableObject {
     }
     @Published var isolated: UUID?
     @Published var creation: Creation?
-    @Published var faceVisibility = FaceVisibility()
+    var faceVisibility: FaceVisibility {
+        get { doc.faceVisibility }
+        set { doc.faceVisibility = newValue }
+    }
     @Published var expandedObjects = false
     @Published var mode = MeshMode.object
     @Published var mergeTarget = MergeTarget.center

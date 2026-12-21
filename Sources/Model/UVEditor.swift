@@ -69,10 +69,46 @@ final class UVEditor: ObservableObject {
     func reload() {
         liveCorners = nil
         model.rebuildScene()
+        visibilityRevision = -1
         chart = UVChart(doc.mesh,material:doc.activeMaterial,topo:model.topology)
         uv = chart.coordinates
         select([])
     }
+
+    // Keep the full chart for topology and storage. Filter only the visible
+    // sheet, so a temporarily hidden face never creates a permanent seam.
+    private var visibilityRevision = -1
+    private var sheetTriangles = [Int]()
+    private var sheetCorners = [Int]()
+    private var sheetVertices = [Int]()
+    private var sheetSeams = Set<Int>()
+
+    private func updateVisibility() {
+        let visibility = doc.faceVisibility
+        guard visibilityRevision != visibility.revision else { return }
+        visibilityRevision = visibility.revision
+        if visibility.isEmpty || visibility.showHidden {
+            sheetTriangles = chart.triangles
+            sheetCorners = chart.corners
+        } else {
+            sheetCorners = []
+            for sub in chart.mesh.submeshes where sub.materialIndex == chart.material {
+                for range in visibility.visibleRanges(sub, in: chart.mesh) {
+                    sheetCorners.append(contentsOf: range)
+                }
+            }
+            sheetTriangles = sheetCorners.compactMap { $0 % 3 == 0 ? $0 / 3 : nil }
+        }
+        // A shared vertex's representative corner can itself be hidden.
+        var seen = Set<Int>()
+        sheetVertices = sheetCorners.filter { seen.insert(chart.vertex[$0]).inserted }
+        sheetSeams = chart.markedEdges.intersection(sheetCorners.map { chart.topo.sides[$0] })
+    }
+
+    var visibleTriangles: [Int] { updateVisibility(); return sheetTriangles }
+    var visibleCorners: [Int] { updateVisibility(); return sheetCorners }
+    var visibleVertices: [Int] { updateVisibility(); return sheetVertices }
+    var visibleSeams: Set<Int> { updateVisibility(); return sheetSeams }
 
     func key(_ i: Int) -> Int {
         switch mode {
@@ -91,15 +127,15 @@ final class UVEditor: ObservableObject {
     }
 
     func select(_ ids: Set<Int>) {
-        selected = ids
-        let hits = chart.corners.filter { ids.contains(key($0)) }
+        let hits = visibleCorners.filter { ids.contains(key($0)) }
+        selected = Set(hits.map(key))
         var roots = Set(hits.map { chart.vertex[$0] })
         if mode == .edge { for i in hits { roots.insert(chart.vertex[EditTopology.next(i)]) } }
         affected = Set(chart.corners.filter { roots.contains(chart.vertex[$0]) })
         model.mode = mode == .vertex ? .vertex : (mode == .edge ? .edge : .face)
         switch mode {
         case .vertex: model.selection = Set(hits.map { chart.topo.points[$0] })
-        case .edge: model.selection = ids
+        case .edge: model.selection = selected
         case .face, .island: model.selection = Set(hits.map { chart.topo.faceID[$0/3] })
         }
     }

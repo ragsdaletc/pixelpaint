@@ -33,8 +33,8 @@ private struct UVTriangle {
 }
 
 extension UVChart {
-    func overlaps(_ uv: [UVPoint]) -> Set<Int> {
-        let sorted = triangles.map { UVTriangle($0,uv) }.sorted { $0.lo.x < $1.lo.x }
+    func overlaps(_ uv: [UVPoint], visible: [Int]? = nil) -> Set<Int> {
+        let sorted = (visible ?? triangles).map { UVTriangle($0,uv) }.sorted { $0.lo.x < $1.lo.x }
         var active = [UVTriangle](), hits = Set<Int>()
         for t in sorted {
             active.removeAll { $0.hi.x <= t.lo.x }

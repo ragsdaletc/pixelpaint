@@ -54,6 +54,7 @@ struct UVWorkspace: View {
         }
         .onDisappear { edit.model.discardSelectionHistory() }
         .preferredColorScheme(.dark)
+        .onChange(of:doc.faceVisibility.revision) { _,_ in edit.select(edit.selected) }
         .onChange(of:doc.activeMaterial) { _,m in if m != edit.chart.material { edit.reload() } }
         .onChange(of:doc.viewMode) { _,_ in edit.inspection = .texture }
         .onChange(of:doc.meshRevision) { _,_ in edit.reload() }
@@ -72,7 +73,7 @@ struct UVWorkspace: View {
         switch action {
         case .stitch: return edit.selected.count == 1
         case .clear,.mark,.unmark,.split,.pin,.unpin: return !edit.selected.isEmpty
-        case .alignU,.alignV,.straighten: return edit.affected.count > 1
+        case .alignU,.alignV,.stretchU,.stretchV,.straighten: return edit.affected.count > 1
         default: return true
         }
     }
@@ -83,7 +84,7 @@ struct UVWorkspace: View {
         if let method = UVProjection(rawValue:action.rawValue) { edit.project(method); return }
         switch action {
         case .all,.invert:
-            let ids = Set(edit.chart.corners.map(edit.key)).subtracting([-1])
+            let ids = Set(edit.visibleCorners.map(edit.key)).subtracting([-1])
             edit.choose(action == .all ? ids : ids.subtracting(edit.selected))
         case .clear: edit.choose([])
         case .multi: edit.additive.toggle()
@@ -92,11 +93,13 @@ struct UVWorkspace: View {
         case .unpin: edit.commit(pins:edit.chart.pinned.subtracting(edit.affected))
         case .mark: edit.commit(seams:edit.chart.markedEdges.union(edit.selected))
         case .unmark: edit.commit(seams:edit.chart.markedEdges.subtracting(edit.selected))
-        case .seams: edit.choose(edit.chart.markedEdges)
+        case .seams: edit.choose(edit.visibleSeams)
         case .stitch: edit.stitch()
         case .split: edit.splitUV()
         case .alignU: edit.align(0)
         case .alignV: edit.align(1)
+        case .stretchU: edit.stretchToFit(0)
+        case .stretchV: edit.stretchToFit(1)
         case .straighten: edit.align(nil)
         case .unwrap: edit.layout(unwrap:true)
         case .pack: packing = true
@@ -129,7 +132,7 @@ struct UVWorkspace: View {
                         }
                         if edit.inspection == .overlap {
                             Button("Select overlaps") {
-                                edit.choose(Set(edit.chart.overlaps(edit.uv).map { edit.chart.topo.faceID[$0] }), mode: .face)
+                                edit.choose(Set(edit.chart.overlaps(edit.uv, visible: edit.visibleTriangles).map { edit.chart.topo.faceID[$0] }), mode: .face)
                             }
                         }
                     } label: { label(edit.inspection.rawValue,"eye") }
@@ -141,12 +144,12 @@ struct UVWorkspace: View {
                             Button("Clear seam") { edit.commit(seams:edit.chart.markedEdges.subtracting(edit.selected)) }.disabled(edit.selected.isEmpty)
                         }
                         Button("Select seams") {
-                            edit.choose(edit.chart.markedEdges, mode: .edge)
+                            edit.choose(edit.visibleSeams, mode: .edge)
                         }
                     } label: { label("Seams","scissors") }
                     editingTools
                     Button { edit.fit += 1 } label: { label("Fit","viewfinder") }
-                    Button { edit.choose(Set(edit.chart.corners.map(edit.key)).subtracting([-1])) } label: { label("All","square.dashed") }
+                    Button { edit.choose(Set(edit.visibleCorners.map(edit.key)).subtracting([-1])) } label: { label("All","square.dashed") }
                     Button { edit.choose([]) } label: { label("Clear","xmark") }
                     Text("\(edit.selected.count) selected").font(.caption2).foregroundStyle(.secondary)
                     Text(doc.activeMaterialObject.name).font(.caption2).lineLimit(1).foregroundStyle(.secondary)
@@ -164,6 +167,8 @@ struct UVWorkspace: View {
             if edit.mode == .edge || edit.mode == .face { Button("Split") { edit.splitUV() } }
             Button("Align U") { edit.align(0) }
             Button("Align V") { edit.align(1) }
+            Button("Stretch to Fit U") { edit.stretchToFit(0) }
+            Button("Stretch to Fit V") { edit.stretchToFit(1) }
             Button("Straighten") { edit.align(nil) }
         } label: { label("Edit UVs","pencil") }
         .disabled(edit.selected.isEmpty)
@@ -349,7 +354,7 @@ final class UVSheetView: UIView {
     private func brushHits(from a:CGPoint,to b:CGPoint) -> Set<Int> {
         let stroke = SelectionBrush(start:a,end:b,radius:edit.model.brushRadius)
         var hits = Set<Int>()
-        for t in edit.chart.triangles {
+        for t in edit.visibleTriangles {
             let first = 3*t
             if edit.mode == .face || edit.mode == .island {
                 let id = edit.key(first)
@@ -378,12 +383,12 @@ final class UVSheetView: UIView {
             return
         }
         if edit.mode == .face || edit.mode == .island {
-            edit.tap(edit.chart.triangles.last(where: { triangle($0).contains(p) }).map { $0*3 })
+            edit.tap(edit.visibleTriangles.last(where: { triangle($0).contains(p) }).map { $0*3 })
             return
         }
         var best: Int?
         var distance: CGFloat = 20
-        for i in edit.chart.corners where edit.key(i) >= 0 {
+        for i in edit.visibleCorners where edit.key(i) >= 0 {
             let a = point(i), b = point(EditTopology.next(i))
             let x = b.x-a.x, y = b.y-a.y
             let u = ((p.x-a.x)*x+(p.y-a.y)*y)/max(0.001,x*x+y*y)
@@ -417,25 +422,25 @@ final class UVSheetView: UIView {
                 }
             }
         case .stretch:
-            for t in edit.chart.triangles {
+            for t in edit.visibleTriangles {
                 let value = CGFloat(edit.chart.distortion(t,edit.uv))
                 UIColor(hue:(1-value)*0.55,saturation:0.85,brightness:0.9,alpha:0.9).setFill()
                 triangle(t).fill()
             }
         case .overlap:
             UIColor.systemRed.withAlphaComponent(0.85).setFill()
-            for t in edit.chart.overlaps(edit.uv) { triangle(t).fill() }
+            for t in edit.chart.overlaps(edit.uv, visible: edit.visibleTriangles) { triangle(t).fill() }
         case .layout: break
         }
         UIColor.gray.setStroke()
         UIBezierPath(rect:sheet).stroke()
         if edit.mode == .face || edit.mode == .island {
             UIColor.systemOrange.withAlphaComponent(0.38).setFill()
-            for t in edit.chart.triangles where edit.selected.contains(edit.key(t*3)) { triangle(t).fill() }
+            for t in edit.visibleTriangles where edit.selected.contains(edit.key(t*3)) { triangle(t).fill() }
         }
         let plain = UIBezierPath(), active = UIBezierPath(), seam = UIBezierPath()
         let cuts = edit.chart.markedEdges
-        for i in edit.chart.corners where edit.chart.topo.sides[i] >= 0 {
+        for i in edit.visibleCorners where edit.chart.topo.sides[i] >= 0 {
             let path = edit.mode == .edge && edit.selected.contains(edit.key(i)) ? active : (cuts.contains(edit.chart.topo.sides[i]) ? seam : plain)
             path.move(to:point(i))
             path.addLine(to:point(EditTopology.next(i)))
@@ -451,13 +456,14 @@ final class UVSheetView: UIView {
         active.lineWidth = 3
         active.stroke()
         if edit.mode == .vertex {
-            for i in edit.chart.corners where edit.chart.vertex[i] == i {
-                (edit.selected.contains(i) ? UIColor.systemOrange : .white).setFill()
+            for i in edit.visibleVertices {
+                (edit.selected.contains(edit.chart.vertex[i]) ? UIColor.systemOrange : .white).setFill()
                 UIBezierPath(ovalIn:CGRect(origin:point(i),size:.zero).insetBy(dx:-4,dy:-4)).fill()
             }
         }
         UIColor.systemCyan.setStroke()
-        for i in edit.chart.pinned where edit.chart.vertex[i] == i {
+        let pins = edit.chart.pinned
+        for i in edit.visibleVertices where pins.contains(i) {
             let ring = UIBezierPath(ovalIn:CGRect(origin:point(i),size:.zero).insetBy(dx:-6,dy:-6))
             ring.lineWidth = 2
             ring.stroke()

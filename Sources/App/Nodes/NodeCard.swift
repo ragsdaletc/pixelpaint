@@ -35,35 +35,38 @@ struct NodeCard: View {
                     .accessibilityLabel("Close")
                 }
                 ScrollView {
-                    switch node.kind {
-                    case .paint:
-                        Text(node.name == "Fill source" ? "Edit the original fill and its textures in layer properties." :
-                             "Paint on the layer thumbnail. Connect these channels through filters to keep the original strokes editable.")
-                            .font(.callout)
-                    case .paintMask:
-                        Text("Select the mask thumbnail to paint. White reveals and black hides. Connect a procedural pattern to Base to combine it with your painted mask.")
-                            .font(.callout)
-                    case .group:
-                        VStack(alignment: .leading, spacing: 12) {
-                            GroupControls(model: model, node: node)
-                                .id(node.id)
-                            if !Self.editableInputs(node, graph: model.graph).isEmpty {
-                                rows(node, spec)
+                    VStack(alignment: .leading, spacing: 16) {
+                        switch node.kind {
+                        case .paint:
+                            Text(node.name == "Fill source" ? "Edit the original fill and its textures in layer properties." :
+                                 "Paint on the layer thumbnail. Connect these channels through filters to keep the original strokes editable.")
+                                .font(.callout)
+                        case .paintMask:
+                            Text("Select the mask thumbnail to paint. White reveals and black hides. Connect a procedural pattern to Base to combine it with your painted mask.")
+                                .font(.callout)
+                        case .group:
+                            VStack(alignment: .leading, spacing: 12) {
+                                GroupControls(model: model, node: node)
+                                    .id(node.id)
+                                if !Self.editableInputs(node, graph: model.graph).isEmpty {
+                                    rows(node, spec)
+                                }
                             }
+                        case .groupInputs, .groupOutputs:
+                            PinList(model: model, node: node)
+                                .id(node.id)
+                        default:
+                            rows(node, spec)
                         }
-                    case .groupInputs, .groupOutputs:
-                        PinList(model: model, node: node)
-                            .id(node.id)
-                    default:
-                        rows(node, spec)
+                        if !node.helpText.isEmpty {
+                            Divider()
+                            NodeHelpList(node: node)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .allowsHitTesting(false)
+                        }
                     }
-                    if !node.helpText.isEmpty {
-                        Divider().padding(.vertical, 8)
-                        Text(node.helpText)
-                            .font(.footnote).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, 8)
                 }
                 .scrollBounceBehavior(.basedOnSize)
             }

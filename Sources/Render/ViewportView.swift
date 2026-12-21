@@ -64,6 +64,14 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private var geometryRevision = -1
     private var gizmo: GizmoOverlay?
     private let dial = NavigationDial()
+    private func positionDial() {
+        let inset: CGFloat = editor?.expandedObjects == true ? ScenePanel.panelWidth + 10 : 0
+        let x = max(0, bounds.width - 134 - inset)
+        if dial.frame.minX != x || dial.frame.width != 124 {
+            dial.frame = CGRect(x: x, y: 8, width: 124, height: 124)
+        }
+    }
+
     private var draggingDial = false
     private var curveDragStart: SIMD3<Float>?
     private var curveStroke = false
@@ -74,6 +82,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             guard editor.mode == .object, !editor.showBaseForHiddenFaces else { return nil }
             if editor.preview != nil { return editor.generatedPreview }
         }
+        if editor == nil && doc.showBaseForHiddenFaces { return nil }
         return doc.generated
     }
     private var pickGenerated = false
@@ -399,11 +408,14 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         enc.setDepthStencilState(wireDepth)
         enc.setVertexBuffer(vb, offset: 0, index: 0)
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
-        for sub in (evaluated?.mesh ?? doc.mesh).submeshes where sub.indexCount > 0 && !doc.hiddenMaterials.contains(sub.materialIndex) {
+        let mesh = evaluated?.mesh ?? doc.mesh
+        for sub in mesh.submeshes where sub.indexCount > 0 && !doc.hiddenMaterials.contains(sub.materialIndex) {
             guard let tex = doc.hoverPreview.texture(for: sub.materialIndex) else { continue }
             enc.setFragmentTexture(tex, index: 0)
-            enc.drawIndexedPrimitives(type: .triangle, indexCount: sub.indexCount, indexType: .uint32,
-                                      indexBuffer: ib, indexBufferOffset: sub.indexStart * 4)
+            for range in doc.faceVisibility.visibleRanges(sub, in: mesh) {
+                enc.drawIndexedPrimitives(type: .triangle, indexCount: range.count, indexType: .uint32,
+                                          indexBuffer: ib, indexBufferOffset: range.lowerBound * 4)
+            }
         }
     }
 
@@ -435,11 +447,14 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             && !doc.hiddenMaterials.contains(sub.materialIndex) {
             let owner = editor == nil ? 0 : (mesh.owner(sub) ?? 0)
             if let editor, !editor.visible(owner) { continue }
+            let ranges = doc.faceVisibility.visibleRanges(sub, in: mesh)
             if let override, sub.materialIndex == overrideMaterial {
                 enc.setRenderPipelineState(overridePipeline)
                 enc.setFragmentTexture(override, index: 0)
-                enc.drawIndexedPrimitives(type: .triangle, indexCount: sub.indexCount, indexType: .uint32,
-                                          indexBuffer: ib, indexBufferOffset: sub.indexStart * 4)
+                for range in ranges {
+                    enc.drawIndexedPrimitives(type: .triangle, indexCount: range.count, indexType: .uint32,
+                                              indexBuffer: ib, indexBufferOffset: range.lowerBound * 4)
+                }
                 enc.setRenderPipelineState(pipeline)
                 continue
             }
@@ -456,18 +471,13 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             enc.setFragmentTexture(m.existingComposite(.emissive) ?? comp.transparent, index: 5)
             enc.setFragmentTexture(m.existingComposite(.ao) ?? comp.transparent, index: 6)
             enc.setFragmentTexture(m.existingComposite(.height) ?? comp.transparent, index: 7)
-            if live != nil {
-                enc.drawPrimitives(type:.triangle,vertexStart:sub.indexStart,vertexCount:sub.indexCount)
-                continue
-            }
-            if let editor, editor.faceVisibility.applies(mesh.objects[owner]) {
-                for range in editor.faceVisibility.ranges(sub, item: mesh.objects[owner]) {
+            for range in ranges {
+                if live != nil {
+                    enc.drawPrimitives(type: .triangle, vertexStart: range.lowerBound, vertexCount: range.count)
+                } else {
                     enc.drawIndexedPrimitives(type: .triangle, indexCount: range.count, indexType: .uint32,
                                               indexBuffer: ib, indexBufferOffset: range.lowerBound * 4)
                 }
-            } else {
-                enc.drawIndexedPrimitives(type: .triangle, indexCount: sub.indexCount, indexType: .uint32,
-                                          indexBuffer: ib, indexBufferOffset: sub.indexStart * 4)
             }
         }
     }
@@ -480,6 +490,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             frameModel()
         }
         if let editor {
+            positionDial()
             dial.refresh(basis)
             editor.cameraAxis = -basis.forward
             editor.uvEditor?.projectionView = viewProjection()
@@ -664,8 +675,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         if pickGenerated != (evaluated != nil) { pickGenerated.toggle(); pickValid = false }
         let ortho = doc.orthographic
         if pickOrtho != ortho { pickOrtho = ortho; pickValid = false }
-        if pickVisibility != (editor?.faceVisibility.revision ?? 0) {
-            pickVisibility = editor?.faceVisibility.revision ?? 0
+        if pickVisibility != (doc.faceVisibility.revision) {
+            pickVisibility = doc.faceVisibility.revision
             pickValid = false
         }
         if pickIsolation != editor?.isolated {
@@ -983,7 +994,7 @@ extension ViewportView {
         gizmo = overlay
         dial.backgroundColor = .clear
         dial.isUserInteractionEnabled = false
-        dial.frame = CGRect(x: bounds.width-134,y: 8,width: 124,height: 124)
+        positionDial()
         dial.autoresizingMask = [.flexibleLeftMargin,.flexibleBottomMargin]
         addSubview(dial)
         outline.fillColor = UIColor.systemOrange.withAlphaComponent(0.18).cgColor
@@ -1393,7 +1404,7 @@ extension ViewportView {
         }
         if let uv = e.uvEditor {
             var lines = [SIMD4<Float>]()
-            for id in uv.chart.markedEdges where e.topology.edges.indices.contains(id) {
+            for id in uv.visibleSeams where e.topology.edges.indices.contains(id) {
                 let edge = e.topology.edges[id]
                 lines.append(SIMD4(mesh.vertices[edge.x].position,1))
                 lines.append(SIMD4(mesh.vertices[edge.y].position,1))

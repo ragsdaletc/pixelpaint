@@ -75,6 +75,13 @@ final class PaintDocument: ObservableObject {
     @Published var fillAllLayers = true
     @Published var fillTolerance = 0
     @Published var shapeFilled = false
+    @Published var faceVisibility = FaceVisibility() {
+        didSet {
+            wire3DCache.removeAll()
+            for material in materials { material.wireframe = nil }
+            requestRedraw()
+        }
+    }
     @Published var hiddenMaterials: Set<Int> = []
     // View preferences belong to the session, shared by Model, UV and Paint.
     @Published var display3D = ModelEdit.Display.material
@@ -297,6 +304,7 @@ final class PaintDocument: ObservableObject {
         mesh.ensureScene(name)
         if mesh.indices.isEmpty { showGrid = true }
         mesh.computeTangents()
+        faceVisibility = FaceVisibility()
         self.mesh = mesh
         var mats: [PaintMaterial]
         var skippedNormal = false
@@ -432,20 +440,20 @@ final class PaintDocument: ObservableObject {
     func wireframe(for index: Int) -> (buffer: MTLBuffer?, count: Int) {
         let m = materials[index]
         if let w = m.wireframe { return w }
-        let mesh = paintMesh
+        let mesh = showBaseForHiddenFaces ? self.mesh : paintMesh
         var seen = Set<UInt64>()
         var points: [SIMD2<Float>] = []
         for sub in mesh.submeshes where sub.materialIndex == index {
-            var t = sub.indexStart
-            while t + 2 < sub.indexStart + sub.indexCount {
-                let tri = [mesh.indices[t], mesh.indices[t + 1], mesh.indices[t + 2]]
-                t += 3
-                for e in 0..<3 {
-                    let a = tri[e], b = tri[(e + 1) % 3]
-                    let key = (UInt64(min(a, b)) << 32) | UInt64(max(a, b))
-                    if seen.insert(key).inserted {
-                        points.append(mesh.vertices[Int(a)].uv)
-                        points.append(mesh.vertices[Int(b)].uv)
+            for range in faceVisibility.visibleRanges(sub, in: mesh) {
+                for t in stride(from: range.lowerBound, to: range.upperBound, by: 3) {
+                    let tri = [mesh.indices[t], mesh.indices[t + 1], mesh.indices[t + 2]]
+                    for e in 0..<3 {
+                        let a = tri[e], b = tri[(e + 1) % 3]
+                        let key = (UInt64(min(a, b)) << 32) | UInt64(max(a, b))
+                        if seen.insert(key).inserted {
+                            points.append(mesh.vertices[Int(a)].uv)
+                            points.append(mesh.vertices[Int(b)].uv)
+                        }
                     }
                 }
             }
@@ -461,7 +469,7 @@ final class PaintDocument: ObservableObject {
     /// Model edges of one material as a line list in world space, for the 3D wireframe.
     func wireframe3D(for index: Int) -> (buffer: MTLBuffer?, count: Int) {
         if let w = wire3DCache[index] { return w }
-        let mesh = paintMesh
+        let mesh = showBaseForHiddenFaces ? self.mesh : paintMesh
         var seen = Set<UInt64>()
         var points: [SIMD4<Float>] = []
         // Weld by position so UV seams don't show as doubled edges.
@@ -473,16 +481,16 @@ final class PaintDocument: ObservableObject {
             return i
         }
         for sub in mesh.submeshes where sub.materialIndex == index {
-            var t = sub.indexStart
-            while t + 2 < sub.indexStart + sub.indexCount {
-                let tri = [id(mesh.indices[t]), id(mesh.indices[t + 1]), id(mesh.indices[t + 2])]
-                t += 3
-                for e in 0..<3 {
-                    let a = tri[e], b = tri[(e + 1) % 3]
-                    let key = (UInt64(min(a, b)) << 32) | UInt64(max(a, b))
-                    if seen.insert(key).inserted {
-                        points.append(SIMD4(mesh.vertices[Int(a)].position, 1))
-                        points.append(SIMD4(mesh.vertices[Int(b)].position, 1))
+            for range in faceVisibility.visibleRanges(sub, in: mesh) {
+                for t in stride(from: range.lowerBound, to: range.upperBound, by: 3) {
+                    let tri = [id(mesh.indices[t]), id(mesh.indices[t + 1]), id(mesh.indices[t + 2])]
+                    for e in 0..<3 {
+                        let a = tri[e], b = tri[(e + 1) % 3]
+                        let key = (UInt64(min(a, b)) << 32) | UInt64(max(a, b))
+                        if seen.insert(key).inserted {
+                            points.append(SIMD4(mesh.vertices[Int(a)].position, 1))
+                            points.append(SIMD4(mesh.vertices[Int(b)].position, 1))
+                        }
                     }
                 }
             }

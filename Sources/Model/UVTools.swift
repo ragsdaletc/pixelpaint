@@ -1,6 +1,20 @@
 import simd
 
 extension UVEditor {
+    /// Fit the movable selection as one unit, preserving the other coordinate.
+    func stretchToFit(_ axis: Int) {
+        let movable = affected.subtracting(chart.pinned)
+        let coordinates = movable.map { uv[$0][axis] }
+        guard let low = coordinates.min(), let high = coordinates.max(), high - low > 1e-8 else {
+            doc.errorMessage = "Select unpinned UVs at different positions along this axis."
+            return
+        }
+        if low == 0 && high == 1 { return }
+        var values = uv
+        for i in movable { values[i][axis] = (uv[i][axis] - low) / (high - low) }
+        commit(values)
+    }
+
     func align(_ axis: Int?) {
         let movable = affected.subtracting(chart.pinned)
         let ids = Set(affected.map { chart.vertex[$0] })

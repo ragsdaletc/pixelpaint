@@ -90,6 +90,9 @@ struct ModelWorkspace: View {
                 if let mode = MeshMode(rawValue:page.title) { changeMode(mode) }
             },enabled:ringEnabled,active:ringActive,perform:ringPerform)
         }
+        .onChange(of: doc.faceVisibility.showHidden) { _, showing in
+            if !showing && edit.mode != .object && !edit.busy { edit.select(nil) }
+        }
         .onChange(of: edit.selection) { _, _ in edit.retarget() }
         .onChange(of: edit.armed && edit.action == nil) { _, ready in
             if ready { edit.retarget() }
@@ -244,7 +247,7 @@ struct ModelWorkspace: View {
                     tool("Hide faces", "eye.slash", face) { edit.hideSelectedFaces() }
                 }
                 if !edit.faceVisibility.isEmpty {
-                    tool("Reveal", "eye", true) { edit.faceVisibility.reveal() }
+                    tool("Unhide all", "eye", true) { edit.faceVisibility.reveal() }
                 }
                 if edit.mode != .vertex {
                     Menu {

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Temporary Model workspace visibility. Offsets stay local to an object so
+/// Session visibility shared by all workspaces. Offsets stay local to an object so
 /// editing another object's topology cannot shift the hidden faces.
 struct FaceVisibility {
     private struct Entry {
@@ -10,6 +10,17 @@ struct FaceVisibility {
     private var hidden = [UUID: Entry]()
     private(set) var revision = 0
     var isEmpty: Bool { hidden.isEmpty }
+    var showHidden = false {
+        didSet { if oldValue != showHidden { revision &+= 1 } }
+    }
+
+    func visibleRanges(_ sub: Submesh, in mesh: MeshData) -> [Range<Int>] {
+        guard !showHidden, !isEmpty, let owner = mesh.owner(sub) else {
+            return [sub.indexStart..<(sub.indexStart + sub.indexCount)]
+        }
+        return ranges(sub, item: mesh.objects[owner])
+    }
+
 
     mutating func hide(_ faces: Set<Int>, mesh: MeshData, topology: EditTopology) {
         for item in mesh.objects where !item.group && item.liveCurve != true {
@@ -29,16 +40,16 @@ struct FaceVisibility {
         revision &+= 1
     }
 
-    func applies(_ item: SceneItem) -> Bool { hidden[item.id]?.count == item.indices.count }
+    func applies(_ item: SceneItem) -> Bool { !showHidden && hidden[item.id]?.count == item.indices.count }
 
     func contains(_ side: Int, in item: SceneItem) -> Bool {
-        guard let entry = hidden[item.id], entry.count == item.indices.count else { return false }
+        guard !showHidden, let entry = hidden[item.id], entry.count == item.indices.count else { return false }
         return entry.triangles.contains((side-item.indices.lowerBound)/3)
     }
 
     func ranges(_ sub: Submesh, item: SceneItem) -> [Range<Int>] {
         let end = sub.indexStart + sub.indexCount
-        guard let entry = hidden[item.id], entry.count == item.indices.count else { return [sub.indexStart..<end] }
+        guard !showHidden, let entry = hidden[item.id], entry.count == item.indices.count else { return [sub.indexStart..<end] }
         let base = item.indices.lowerBound
         var shown = IndexSet(integersIn: (sub.indexStart-base)/3..<(end-base)/3)
         shown.subtract(entry.triangles)
@@ -49,13 +60,21 @@ struct FaceVisibility {
 extension ModelEdit {
     func hideSelectedFaces() {
         guard mode == .face, !busy, !selection.isEmpty else { return }
+        guard !doc.faceVisibility.showHidden else {
+            doc.errorMessage = "Turn off Show Hidden Faces in View before hiding more faces."
+            return
+        }
         releaseIdle()
         faceVisibility.hide(selection, mesh: doc.mesh, topology: topology)
         selection = []
     }
 
+    var showBaseForHiddenFaces: Bool { doc.showBaseForHiddenFaces }
+}
+
+extension PaintDocument {
     var showBaseForHiddenFaces: Bool {
-        !faceVisibility.isEmpty && doc.mesh.objects.contains {
+        !faceVisibility.isEmpty && !faceVisibility.showHidden && mesh.objects.contains {
             faceVisibility.applies($0) && $0.modifiers?.contains(where: { $0.enabled }) == true
         }
     }

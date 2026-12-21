@@ -47,6 +47,8 @@ enum RingAction: String, CaseIterable {
     case unpin = "Unpin"
     case alignU = "Align U"
     case alignV = "Align V"
+    case stretchU = "Stretch to Fit U"
+    case stretchV = "Stretch to Fit V"
     case straighten = "Straighten"
     case mark = "Mark seam"
     case unmark = "Clear seam"
@@ -114,6 +116,8 @@ enum RingAction: String, CaseIterable {
         case .unpin: return "pin.slash"
         case .alignU: return "arrow.left.and.right"
         case .alignV: return "arrow.up.and.down"
+        case .stretchU: return "arrow.left.and.right.square"
+        case .stretchV: return "arrow.up.and.down.square"
         case .straighten: return "ruler"
         case .mark: return "scissors"
         case .unmark: return "xmark.circle"
@@ -190,7 +194,7 @@ enum RingSet: String, CaseIterable {
     var choices: [RingAction] {
         var extras: [RingAction] = [.selection,.all,.clear,.invert]
         if isUV {
-            extras += [.select,.brush,.multi,.fit,.pack,.unwrap,.pin,.unpin,.alignU,.alignV,.straighten,.project]
+            extras += [.select,.brush,.multi,.fit,.pack,.unwrap,.pin,.unpin,.alignU,.alignV,.stretchU,.stretchV,.straighten,.project]
             if self == .uvEdge { extras += [.seams] }
         } else {
             extras += [.tap,.box,.brush,.lasso]
