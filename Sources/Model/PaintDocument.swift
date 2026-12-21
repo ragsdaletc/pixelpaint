@@ -210,6 +210,7 @@ final class PaintDocument: ObservableObject {
     /// Where the Pencil last touched or hovered, for panels opened without a menu.
     var lastPencilPoint = CGPoint(x: 400, y: 300)
 
+    var nodeClipboard: NodeGraph?
     let undo = UndoStack()
     /// When node layers re-evaluate, and with what inputs.
     let nodes = NodeLayerManager()
@@ -670,14 +671,16 @@ final class PaintDocument: ObservableObject {
         // The node workspace has its own history; its session becomes one step on close.
         if editingNodeLayer != nil { return }
         endExposedParamDrag()
-        if undo.undo(self) { afterUndoRedo() }
+        let picking = undo.isSelection(redo: false)
+        if undo.undo(self), !picking { afterUndoRedo() }
         refreshUndoState()
     }
 
     func performRedo() {
         if editingNodeLayer != nil { return }
         endExposedParamDrag()
-        if undo.redo(self) { afterUndoRedo() }
+        let picking = undo.isSelection(redo: true)
+        if undo.redo(self), !picking { afterUndoRedo() }
         refreshUndoState()
     }
 

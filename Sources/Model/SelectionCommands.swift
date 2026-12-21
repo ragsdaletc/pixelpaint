@@ -18,6 +18,8 @@ enum SelectionCommand: String, CaseIterable {
 extension ModelEdit {
     func selectUsing(_ command: SelectionCommand) {
         guard !busy, command.available(mode, empty: selection.isEmpty) else { return }
+        beginSelection()
+        defer { endSelection() }
         releaseIdle()
         if command == .none { selection = []; return }
         let topo = topology

@@ -433,6 +433,66 @@ final class ModelEdit: ObservableObject {
     @Published var mode = MeshMode.object
     @Published var mergeTarget = MergeTarget.center
     @Published var mergeDistance: Float = 0.001
+    private var selectionStart: SelectionState?
+
+    struct SelectionState: Equatable {
+        let mode: MeshMode
+        let uvMode: UVSelection?
+        let material: Int
+        let ids: Set<Int>
+        let order: [Int]
+
+        init(_ editor: ModelEdit) {
+            mode = editor.mode
+            uvMode = editor.uvEditor?.mode
+            material = editor.doc.activeMaterial
+            ids = editor.regionSelection
+            order = uvMode == nil ? editor.selectionOrder : []
+        }
+    }
+
+    func restoreSelection(_ state: SelectionState) {
+        releaseIdle()
+        if let uv = uvEditor, let mode = state.uvMode {
+            if doc.activeMaterial != state.material {
+                doc.activeMaterial = state.material
+                uv.reload()
+            }
+            uv.mode = mode
+            uv.select(state.ids)
+        } else {
+            mode = state.mode
+            selection = state.ids
+            selectionOrder = state.order
+        }
+        doc.requestRedraw()
+    }
+
+    func beginSelection() { selectionStart = SelectionState(self) }
+
+    func endSelection(cancelled: Bool = false) {
+        guard let start = selectionStart else { return }
+        selectionStart = nil
+        let end = SelectionState(self)
+        guard start != end else { return }
+        if cancelled { restoreSelection(start); return }
+        doc.undo.pushSelection(self, from: start, to: end)
+        doc.refreshUndoState()
+    }
+
+    func changingSelection(_ change: () -> Void) {
+        if selectionStart != nil { change(); return }
+        beginSelection()
+        change()
+        endSelection()
+    }
+
+    func discardSelectionHistory() {
+        selectionStart = nil
+        doc.undo.discardSelections(for: self)
+        doc.refreshUndoState()
+    }
+
     private(set) var selectionOrder = [Int]()
     @Published var selection = Set<Int>() {
         didSet {

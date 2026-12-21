@@ -12,7 +12,7 @@ enum NodeKind: String, Codable, CaseIterable {
     case layerInput, everythingBelow, value, color, image
     case noise, gradient
     case shape, bricks, hexTiles, checker, stripes, splatter, uvMapping
-    case math, vectorMath, mapRange, clamp, splitColor, combineColor, splitVector, combineVector
+    case math, vectorMath, colorLerp, mapRange, clamp, splitColor, combineColor, splitVector, combineVector
     case blend, levels, colorRamp, invert, hsvAdjust, threshold
     case transform, warp, blur, directionalBlur, growShrink, edgeDetect, posterize, snapToPalette, dither
     case output
@@ -308,6 +308,9 @@ enum NodeCatalog {
                                                 visibleWhen: VisibleWhen(param: "op", values: ["scale", "rotate"]))],
                      [vec("Vector"), v("Value")],
                      [p("op", "Operation", .option("add"), options: vectorOps)])
+        case .colorLerp:
+            return s("Color Lerp", .math, [col("A"), SocketSpec("B", .color, default: SIMD4<Float>(repeating: 1)),
+                     SocketSpec("Factor", .value, default: SIMD4<Float>(repeating: 0.5))], [col("Color")])
         case .mapRange:
             return s("Map range", .math, [v("Value")], [v("Value")],
                      [f("fromMin", "From min", 0), f("fromMax", "From max", 1),

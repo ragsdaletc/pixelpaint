@@ -178,7 +178,7 @@ struct NodeParams: Equatable {
     static let coreKinds: Set<NodeKind> = [
         .uv, .position, .texel, .normal, .curvature, .ambientOcclusion, .islandID,
         .layerInput, .everythingBelow, .value, .color,
-        .math, .vectorMath, .mapRange, .clamp, .splitColor, .combineColor, .splitVector, .combineVector,
+        .math, .vectorMath, .colorLerp, .mapRange, .clamp, .splitColor, .combineColor, .splitVector, .combineVector,
         .blend, .output
     ]
 

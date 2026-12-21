@@ -53,6 +53,13 @@ struct ModelWorkspace: View {
             GeometryReader { geo in
                 ZStack {
                     ModelViewport(edit: edit)
+                        .overlay(alignment: .bottomLeading) {
+                            Text(edit.curveIssue ?? doc.modelName)
+                                .font(.callout.weight(.medium)).lineLimit(1)
+                                .foregroundStyle(.white).shadow(color: .black, radius: 2)
+                                .padding(.leading, 96).padding(.bottom, 12)
+                                .allowsHitTesting(false)
+                        }
                     if edit.expandedObjects {
                         ScenePanel(edit: edit, doc: doc)
                             .padding(10).frame(maxWidth: .infinity, alignment: .trailing)
@@ -77,21 +84,6 @@ struct ModelWorkspace: View {
                     }
                 }
             }
-            HStack {
-                if let draft = edit.drawing {
-                    Text(edit.curveIssue ?? (draft.recipe.lathe ? "Draw on the profile plane · Drag points to reshape" : "Tap or draw with Pencil · Drag points or axis arrows to reshape"))
-                        .font(.callout)
-                    Spacer()
-                    Text("\(draft.points.count) points")
-                } else {
-                Text(doc.modelName).lineLimit(1).foregroundStyle(.secondary)
-                Spacer()
-
-                Text(edit.knife ? "Drag Pencil across faces · midpoint snap" : edit.action != nil ? (edit.surfaceTool?.immediate == true ? "Preview" : "Pencil drag to adjust") : edit.selection.isEmpty ? "Tap to select" : "\(edit.selection.count) selected")
-                    .font(.callout)
-                Button("Clear") { edit.releaseIdle(); edit.select(nil) }.disabled(edit.selection.isEmpty)
-                }
-            }.padding().disabled(edit.busy)
         }
         .overlay {
             EditingRing(doc:doc,page:ringPage,change:{ page in
@@ -102,6 +94,7 @@ struct ModelWorkspace: View {
         .onChange(of: edit.armed && edit.action == nil) { _, ready in
             if ready { edit.retarget() }
         }
+        .onDisappear { edit.discardSelectionHistory() }
         .preferredColorScheme(.dark)
 
     }
@@ -121,6 +114,8 @@ struct ModelWorkspace: View {
             edit.beginCurve(index:i)
             return
         }
+        edit.beginSelection()
+        defer { edit.endSelection() }
         edit.releaseIdle()
         edit.select(nil)
         edit.knife = false
@@ -198,7 +193,7 @@ struct ModelWorkspace: View {
             if edit.isolated != nil { edit.isolated = nil }
             else if let i = edit.selection.first { edit.isolated = doc.mesh.objects[i].id; edit.select(nil) }
         case .join: edit.performMesh { try edit.joinObjects() }
-        case .clear: edit.select(nil)
+        case .clear: edit.changingSelection { edit.select(nil) }
         case .loop,.ring: expandEdges(action == .ring)
         case .sharp,.soften: edit.performMesh { try edit.shade(action == .sharp ? .sharp : .soften) }
         case .subdivide: edit.performMesh { try edit.subdivide() }
@@ -342,7 +337,7 @@ struct ModelWorkspace: View {
 
     private func expandEdges(_ ring: Bool) {
         guard let edge = edit.selection.first else { return }
-        edit.selection = ring ? edit.topology.ring(edge) : edit.topology.loop(edge)
+        edit.changingSelection { edit.selection = ring ? edit.topology.ring(edge) : edit.topology.loop(edge) }
     }
 
     private func surfaceSetting<T>(_ key: ReferenceWritableKeyPath<ModelEdit,T>, continuous: Bool = false) -> Binding<T> {

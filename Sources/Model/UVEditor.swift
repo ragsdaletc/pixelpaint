@@ -83,6 +83,13 @@ final class UVEditor: ObservableObject {
         }
     }
 
+    func choose(_ ids: Set<Int>, mode newMode: UVSelection? = nil) {
+        model.changingSelection {
+            if let newMode { mode = newMode }
+            select(ids)
+        }
+    }
+
     func select(_ ids: Set<Int>) {
         selected = ids
         let hits = chart.corners.filter { ids.contains(key($0)) }
@@ -105,7 +112,8 @@ final class UVEditor: ObservableObject {
     }
 
     func history(_ redo: Bool) {
+        let picking = doc.undo.isSelection(redo: redo)
         if redo { doc.performRedo() } else { doc.performUndo() }
-        reload()
+        if !picking { reload() }
     }
 }

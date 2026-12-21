@@ -53,6 +53,8 @@ extension ModelEdit {
 
     func selectHierarchyItem(_ i: Int) {
         guard !busy, doc.mesh.objects.indices.contains(i), visible(i) else { return }
+        beginSelection()
+        defer { endSelection() }
         releaseIdle()
         mode = .object
         selection = [i]

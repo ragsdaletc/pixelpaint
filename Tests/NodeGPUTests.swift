@@ -476,3 +476,26 @@ extension NodeGPUTests {
         XCTAssertFalse(NodeEvaluator.pointwise(.warp))
     }
 }
+
+extension NodeGPUTests {
+    func testColorLerpEndpointsAndMidpoint() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        var b = Built()
+        let red = b.add(.color, ["color": .color(SIMD4(1,0,0,1))])
+        let blue = b.add(.color, ["color": .color(SIMD4(0,0,1,1))])
+        let mix = b.add(.colorLerp)
+        try b.wire(red, "Color", mix, "A")
+        try b.wire(blue, "Color", mix, "B")
+        try b.wire(mix, "Color", b.outputID, "Color")
+        let i = try XCTUnwrap(b.graph.nodes.firstIndex { $0.id == mix })
+        for t: Float in [0, 0.5, 1] {
+            b.graph.nodes[i].set("in:Factor", .float(t))
+            let (channels, _) = try run(b.graph)
+            let color = try XCTUnwrap(channels[.baseColor])
+            XCTAssertEqual(Float(color[0]), 255 * (1-t), accuracy: 1)
+            XCTAssertEqual(color[1], 0)
+            XCTAssertEqual(Float(color[2]), 255 * t, accuracy: 1)
+            XCTAssertEqual(color[3], 255)
+        }
+    }
+}

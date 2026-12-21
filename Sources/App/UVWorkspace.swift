@@ -22,7 +22,7 @@ struct UVWorkspace: View {
                 ribbon.fixedSize(horizontal: true,vertical:false)
                 ScrollView(.horizontal,showsIndicators:false) {
                     HStack(spacing:4) {
-                        Picker("Selection",selection:$edit.mode) {
+                        Picker("Selection",selection:Binding(get: { edit.mode }, set: { edit.choose([], mode: $0) })) {
                             ForEach(UVSelection.allCases,id: \.self) { Text($0.rawValue).tag($0) }
                         }.pickerStyle(.segmented).frame(width:280)
                         SelectionHeader(edit:edit.model)
@@ -43,7 +43,7 @@ struct UVWorkspace: View {
         }
         .overlay {
             EditingRing(doc:doc,page:ringPage,change:{ page in
-                if let mode = UVSelection(rawValue:page.title) { edit.mode = mode }
+                if let mode = UVSelection(rawValue:page.title) { edit.choose([], mode: mode) }
             },enabled:ringEnabled,active:{ action in
                 action.rawValue == edit.transformTool.rawValue || (action == .multi && edit.additive)
             },perform:ringPerform)
@@ -52,6 +52,7 @@ struct UVWorkspace: View {
         .overlay {
             if edit.processing { ProgressView("Updating UVs…").padding().background(.regularMaterial,in:RoundedRectangle(cornerRadius:16)) }
         }
+        .onDisappear { edit.model.discardSelectionHistory() }
         .preferredColorScheme(.dark)
         .onChange(of:doc.activeMaterial) { _,m in if m != edit.chart.material { edit.reload() } }
         .onChange(of:doc.viewMode) { _,_ in edit.inspection = .texture }
@@ -83,15 +84,15 @@ struct UVWorkspace: View {
         switch action {
         case .all,.invert:
             let ids = Set(edit.chart.corners.map(edit.key)).subtracting([-1])
-            edit.select(action == .all ? ids : ids.subtracting(edit.selected))
-        case .clear: edit.select([])
+            edit.choose(action == .all ? ids : ids.subtracting(edit.selected))
+        case .clear: edit.choose([])
         case .multi: edit.additive.toggle()
         case .fit: edit.fit += 1
         case .pin: edit.commit(pins:edit.chart.pinned.union(edit.affected))
         case .unpin: edit.commit(pins:edit.chart.pinned.subtracting(edit.affected))
         case .mark: edit.commit(seams:edit.chart.markedEdges.union(edit.selected))
         case .unmark: edit.commit(seams:edit.chart.markedEdges.subtracting(edit.selected))
-        case .seams: edit.select(edit.chart.markedEdges)
+        case .seams: edit.choose(edit.chart.markedEdges)
         case .stitch: edit.stitch()
         case .split: edit.splitUV()
         case .alignU: edit.align(0)
@@ -128,27 +129,25 @@ struct UVWorkspace: View {
                         }
                         if edit.inspection == .overlap {
                             Button("Select overlaps") {
-                                edit.mode = .face
-                                edit.select(Set(edit.chart.overlaps(edit.uv).map { edit.chart.topo.faceID[$0] }))
+                                edit.choose(Set(edit.chart.overlaps(edit.uv).map { edit.chart.topo.faceID[$0] }), mode: .face)
                             }
                         }
                     } label: { label(edit.inspection.rawValue,"eye") }
                     Menu {
                         if edit.mode != .edge {
-                            Button("Switch to Edge mode") { edit.mode = .edge; edit.transformTool = .select }
+                            Button("Switch to Edge mode") { edit.choose([], mode: .edge); edit.transformTool = .select }
                         } else {
                             Button("Mark seam") { edit.commit(seams:edit.chart.markedEdges.union(edit.selected)) }.disabled(edit.selected.isEmpty)
                             Button("Clear seam") { edit.commit(seams:edit.chart.markedEdges.subtracting(edit.selected)) }.disabled(edit.selected.isEmpty)
                         }
                         Button("Select seams") {
-                            if edit.mode != .edge { edit.mode = .edge }
-                            edit.select(edit.chart.markedEdges)
+                            edit.choose(edit.chart.markedEdges, mode: .edge)
                         }
                     } label: { label("Seams","scissors") }
                     editingTools
                     Button { edit.fit += 1 } label: { label("Fit","viewfinder") }
-                    Button { edit.select(Set(edit.chart.corners.map(edit.key)).subtracting([-1])) } label: { label("All","square.dashed") }
-                    Button { edit.select([]) } label: { label("Clear","xmark") }
+                    Button { edit.choose(Set(edit.chart.corners.map(edit.key)).subtracting([-1])) } label: { label("All","square.dashed") }
+                    Button { edit.choose([]) } label: { label("Clear","xmark") }
                     Text("\(edit.selected.count) selected").font(.caption2).foregroundStyle(.secondary)
                     Text(doc.activeMaterialObject.name).font(.caption2).lineLimit(1).foregroundStyle(.secondary)
                 }.frame(width:72).padding(5)
@@ -289,6 +288,7 @@ final class UVSheetView: UIView {
             let p = g.location(in:self)
             let delta = g.translation(in:self)
             if g.state == .began {
+                edit.model.beginSelection()
                 brushBefore = edit.selected
                 brushed = []
                 brushPoint = CGPoint(x:p.x-delta.x,y:p.y-delta.y)
@@ -303,6 +303,7 @@ final class UVSheetView: UIView {
                 brushPoint = p
             }
             if g.state == .cancelled || g.state == .failed || g.state == .ended {
+                edit.model.endSelection(cancelled: g.state != .ended)
                 brushPoint = nil
                 brushBefore = []
                 brushed = []
@@ -369,6 +370,8 @@ final class UVSheetView: UIView {
     }
 
     @objc private func selectAt(_ g: UITapGestureRecognizer) {
+        edit.model.beginSelection()
+        defer { edit.model.endSelection() }
         let p = g.location(in:self)
         if edit.transformTool == .brush {
             edit.select(edit.model.selectionOp.combine(edit.selected,brushHits(from:p,to:p)))

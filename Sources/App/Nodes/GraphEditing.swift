@@ -2,27 +2,49 @@ import CoreGraphics
 import Foundation
 import simd
 
+struct GraphFocus: Equatable {
+    let path: [UUID]
+    let selection: UUID?
+    let box: Set<UUID>
+}
+
 /// Undo and redo for one node workspace session: snapshots of the whole graph. Lives only
 /// while the workspace is open (closing turns the session into one painter undo step).
 struct GraphHistory {
     static let cap = 100
 
-    private var states: [NodeGraph] = []
+    private var states: [(graph: NodeGraph, focus: GraphFocus?)] = []
+    var focus: GraphFocus? { index >= 0 ? states[index].focus : nil }
     private var index = -1
 
     /// Records the graph after an edit. The first call records the starting graph.
     /// Recording the current graph again does nothing.
     mutating func record(_ g: NodeGraph) {
-        if index >= 0, states[index] == g { return }
+        if current == g { return }
+        append(g, focus: nil)
+    }
+
+    mutating func recordSelection(_ g: NodeGraph, before: GraphFocus, after: GraphFocus) {
+        guard before != after else { return }
+        record(g)
+        states[index].focus = before
+        append(g, focus: after)
+    }
+
+    mutating func setFocus(_ focus: GraphFocus) {
+        if index >= 0 { states[index].focus = focus }
+    }
+
+    private mutating func append(_ g: NodeGraph, focus: GraphFocus?) {
         if index + 1 < states.count { states.removeSubrange((index + 1)...) }
-        states.append(g)
+        states.append((g, focus))
         let limit = Self.cap + 1
         if states.count > limit { states.removeFirst(states.count - limit) }
         index = states.count - 1
     }
 
     /// The graph at the current point in history.
-    var current: NodeGraph? { index >= 0 ? states[index] : nil }
+    var current: NodeGraph? { index >= 0 ? states[index].graph : nil }
 
     var canUndo: Bool { index > 0 }
     var canRedo: Bool { index >= 0 && index + 1 < states.count }
@@ -30,13 +52,13 @@ struct GraphHistory {
     mutating func undo() -> NodeGraph? {
         guard canUndo else { return nil }
         index -= 1
-        return states[index]
+        return states[index].graph
     }
 
     mutating func redo() -> NodeGraph? {
         guard canRedo else { return nil }
         index += 1
-        return states[index]
+        return states[index].graph
     }
 }
 
@@ -336,7 +358,7 @@ extension GraphEditing {
     static let groupPinGap: Float = 220
 
     /// Kinds a selection edit never takes: Output, and the pin nodes of the level being edited.
-    private static func isFixed(_ kind: NodeKind) -> Bool {
+    static func isFixed(_ kind: NodeKind) -> Bool {
         kind.isPaintSource || kind == .output || kind == .groupInputs || kind == .groupOutputs
     }
 
@@ -606,6 +628,14 @@ extension GraphEditing {
 
     /// Copies the selected nodes (not Output), offset by (24, 24), with the wires between the
     /// copies and nothing exposed. Group copies get fresh inner ids.
+    static func clipboard(_ ids: Set<UUID>, in graph: NodeGraph) -> NodeGraph? {
+        let nodes = graph.nodes.filter { ids.contains($0.id) && !isFixed($0.kind) }
+        guard !nodes.isEmpty else { return nil }
+        let kept = Set(nodes.map(\.id))
+        let links = graph.links.filter { kept.contains($0.from) && kept.contains($0.to) }
+        return pruneImages(NodeGraph(nodes: nodes, links: links, images: graph.images))
+    }
+
     static func duplicateSelection(_ ids: Set<UUID>, in graph: NodeGraph) -> (graph: NodeGraph, ids: Set<UUID>) {
         var map: [UUID: UUID] = [:]
         var g = graph

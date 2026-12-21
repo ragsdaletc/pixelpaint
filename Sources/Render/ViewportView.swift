@@ -278,9 +278,10 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         guard !isPreview || editor != nil, editor?.busy != true,
               redo ? doc.canRedo : doc.canUndo else { return }
         if let uv = editor?.uvEditor { uv.history(redo); return }
+        let picking = doc.undo.isSelection(redo: redo)
         editor?.releaseIdle()
         if redo { doc.performRedo() } else { doc.performUndo() }
-        editor?.rebuildScene()
+        if !picking { editor?.rebuildScene() }
         pickValid = false
         setNeedsDisplay()
     }
@@ -1064,6 +1065,7 @@ extension ViewportView {
         if e.regionTool != .tap && e.action == nil {
             let point = g.location(in: self)
             if g.state == .began {
+                e.beginSelection()
                 let d = g.translation(in: self)
                 if e.regionTool == .brush {
                     brushBefore = e.regionSelection
@@ -1091,6 +1093,7 @@ extension ViewportView {
                 if g.state == .ended, let path = outline.path { applyRegion(path, e) }
             }
             if g.state == .ended || g.state == .cancelled || g.state == .failed {
+                e.endSelection(cancelled: g.state != .ended)
                 outline.path = nil
                 region = nil
                 brushed.removeAll()
@@ -1216,6 +1219,8 @@ extension ViewportView {
             return
         }
         guard !e.busy else { return }
+        e.beginSelection()
+        defer { e.endSelection() }
         e.releaseIdle()
         if e.regionTool == .brush {
             applyRegion(RegionStroke(tool: .brush, radius: e.brushRadius, points: [p]).path, e)

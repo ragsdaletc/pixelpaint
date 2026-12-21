@@ -19,6 +19,7 @@ struct LayerSnapshot {
 }
 
 enum UndoRecord {
+    case selection(SelectionStep, Bool)
     case scene(SceneState, ModelEdit.SurfaceStep?)
     case geometry([Vertex])
     case pixels([TileKey: TileData])
@@ -63,6 +64,8 @@ final class UndoStack {
                     bytes += state.mesh.vertices.count * MemoryLayout<Vertex>.stride + state.mesh.indices.count * 4
                     for mat in state.materials { visit(mat.layers) }
                 case .geometry(let vertices): bytes += vertices.count * MemoryLayout<Vertex>.stride
+                case .selection(let step, _):
+                    bytes += step.estimatedBytes
                 case .mapping: break
                 }
                 if bytes > byteBudget {
@@ -117,6 +120,24 @@ final class UndoStack {
         append(.mapping(material, layer.id, channel, value))
     }
 
+    func pushSelection(_ editor: ModelEdit, from: ModelEdit.SelectionState, to: ModelEdit.SelectionState) {
+        append(.selection(SelectionStep(editor, from, to), false))
+    }
+
+    func isSelection(redo: Bool) -> Bool {
+        if case .selection = (redo ? redoRecords.last : undoRecords.last) { return true }
+        return false
+    }
+
+    func discardSelections(for editor: ModelEdit) {
+        func expired(_ record: UndoRecord) -> Bool {
+            guard case .selection(let step, _) = record else { return false }
+            return step.editor == nil || step.editor === editor
+        }
+        undoRecords.removeAll(where: expired)
+        redoRecords.removeAll(where: expired)
+    }
+
     func pushScene(_ state: SceneState, surface: ModelEdit.SurfaceStep? = nil) {
         append(.scene(state,surface))
     }
@@ -162,6 +183,9 @@ final class UndoStack {
     private func apply(_ record: UndoRecord, _ doc: PaintDocument) -> UndoRecord {
         let materials = doc.materials
         switch record {
+        case .selection(let step, let forward):
+            step.editor?.restoreSelection(forward ? step.after : step.before)
+            return .selection(step, !forward)
         case .scene(let state,let step):
             let old = SceneState(doc)
             doc.installScene(state)
@@ -229,5 +253,20 @@ final class UndoStack {
             image.pixels.replaceSubrange(dst..<(dst + r.w * 4), with: bytes[src..<(src + r.w * 4)])
         }
         image.markDirtyRect(r.x0, r.y0, r.x0 + r.w - 1, r.y0 + r.h - 1)
+    }
+}
+
+final class SelectionStep {
+    weak var editor: ModelEdit?
+    let before, after: ModelEdit.SelectionState
+
+    init(_ editor: ModelEdit, _ before: ModelEdit.SelectionState, _ after: ModelEdit.SelectionState) {
+        self.editor = editor
+        self.before = before
+        self.after = after
+    }
+
+    var estimatedBytes: Int {
+        (before.ids.count + after.ids.count) * 32 + (before.order.count + after.order.count) * 8
     }
 }

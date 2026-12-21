@@ -97,7 +97,7 @@ enum NodeWheel {
 
     /// Long lists open beside the wheel instead of as a ring.
     static func opensAsList(_ slice: WheelSlice, count: Int) -> Bool {
-        slice == .generators || slice == .adjust || count > 8
+        slice == .math || slice == .generators || slice == .adjust || count > 8
     }
 }
 

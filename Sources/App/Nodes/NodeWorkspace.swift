@@ -290,6 +290,10 @@ final class NodeWorkspaceModel: ObservableObject {
         // Images live in the root: drop the ones nothing uses any more.
         applyRoot(GraphEditing.pruneImages(root.updatingSubgraph(at: path) { $0 = g }), changed: [])
         if let s = selection, graph.node(s) == nil { selection = nil }
+        if let saved = history.focus, saved.path == path {
+            selection = saved.selection
+            boxSelection = saved.box
+        }
         pruneBoxSelection()
         syncInspect()
     }
@@ -298,6 +302,67 @@ final class NodeWorkspaceModel: ObservableObject {
     private func pruneBoxSelection() {
         let kept = boxSelection.filter { graph.node($0) != nil }
         if kept != boxSelection { boxSelection = kept }
+    }
+
+    private var focus: GraphFocus {
+        GraphFocus(path: path, selection: selection, box: boxSelection)
+    }
+
+    func pick(_ body: () -> Void) {
+        let previous = focus
+        body()
+        let next = focus
+        history.recordSelection(root, before: previous, after: next)
+    }
+
+    var copyIDs: Set<UUID> {
+        let ids = boxSelection.isEmpty ? Set([selection].compactMap { $0 }) : boxSelection
+        return ids.filter { id in graph.node(id).map { !GraphEditing.isFixed($0.kind) } ?? false }
+    }
+
+    var canPaste: Bool { doc?.nodeClipboard != nil }
+
+    func copyNodes(_ ids: Set<UUID>) {
+        var level = graph
+        level.images = root.images
+        guard let clip = GraphEditing.clipboard(ids, in: level) else { return }
+        doc?.nodeClipboard = clip
+        objectWillChange.send()
+    }
+
+    func paste(at point: CGPoint) {
+        guard let clip = doc?.nodeClipboard else { return }
+        let copy = GraphEditing.duplicateSelection(Set(clip.nodes.map(\.id)), in: clip)
+        let nodes = copy.graph.nodes.filter { copy.ids.contains($0.id) }
+        guard !nodes.isEmpty else { return }
+        let bounds = nodes.reduce(CGRect.null) { $0.union(NodeGeometry.rect($1)) }
+        var offset = SIMD2<Float>(Float(point.x - bounds.midX), Float(point.y - bounds.midY))
+        let occupied = Set(graph.nodes.map(\.position))
+        while nodes.contains(where: { occupied.contains($0.position + offset) }) {
+            offset += SIMD2<Float>(24, 24)
+        }
+        var level = graph
+        for var node in nodes {
+            node.position += offset
+            level.nodes.append(node)
+        }
+        level.links += copy.graph.links.filter { copy.ids.contains($0.from) && copy.ids.contains($0.to) }
+        var result = root.updatingSubgraph(at: path) { $0 = level }
+        for (key, data) in clip.images where result.images[key] == nil { result.images[key] = data }
+        if let material {
+            var layers = material.layers
+            layers.update(layerID) { $0.nodeGraph = result }
+            if NodeDependencies.introducesCycle(from: material.layers, to: layers) {
+                flash(GraphEditing.loopMessage)
+                return
+            }
+        }
+        commit()
+        history.setFocus(focus)
+        applyRoot(result, changed: copy.ids)
+        selection = copy.ids.count == 1 ? copy.ids.first : nil
+        boxSelection = copy.ids.count > 1 ? copy.ids : []
+        history.setFocus(focus)
     }
 
     // MARK: Selection bar
@@ -479,12 +544,14 @@ final class NodeWorkspaceModel: ObservableObject {
     /// Shows a root graph from history. The open path is cut back to the deepest group that
     /// still exists in it.
     private func restore(_ g: NodeGraph) {
+        let graphChanged = root != g
+        menu = nil
         root = g
         let kept = Self.longestResolvingPrefix(path, in: g)
         let levelChanged = kept != path
         path = kept
         graph = g.subgraph(at: kept) ?? g
-        doc?.setNodeGraph(g, layer: layerID, changed: [], undoable: false)
+        if graphChanged { doc?.setNodeGraph(g, layer: layerID, changed: [], undoable: false) }
         if levelChanged {
             menu = nil
             pinMenu = nil
@@ -586,6 +653,8 @@ final class NodeWorkspaceModel: ObservableObject {
         menu = nil
         pinMenu = nil
         let gp = transform.toGraph(p)
+        let previous = focus
+        defer { history.recordSelection(root, before: previous, after: focus) }
         selection = NodeGeometry.node(at: gp, in: graph)
         // Empty canvas, or a node outside the box selection, ends the box selection.
         if !(selection.map { boxSelection.contains($0) } ?? false) { boxSelection = [] }
@@ -636,7 +705,7 @@ final class NodeWorkspaceModel: ObservableObject {
         }
         pinMenu = nil
         if let id = NodeGeometry.node(at: gp, in: graph) {
-            selection = id
+            pick { selection = id }
             menu = (id, p)
             return nil
         }
@@ -736,6 +805,8 @@ final class NodeWorkspaceModel: ObservableObject {
             let a = transform.toGraph(start)
             let b = transform.toGraph(p)
             let r = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
+            let previous = focus
+            defer { history.recordSelection(root, before: previous, after: focus) }
             boxSelection = NodeGeometry.nodes(touching: r, in: graph)
             if !boxSelection.isEmpty {
                 selection = nil
@@ -837,7 +908,7 @@ struct NodeWorkspace: View {
                     if let menu = model.menu, let node = model.graph.node(menu.node) {
                         NodeMenu(model: model, node: node)
                             .position(x: min(max(menu.at.x + 90, 100), geo.size.width - 100),
-                                      y: min(max(menu.at.y, 60), geo.size.height - 60))
+                                      y: min(max(menu.at.y, 76), geo.size.height - 76))
                     }
                 }
                 .onAppear { canvasSize = geo.size; model.fitIfNeeded(in: geo.size) }
@@ -911,6 +982,15 @@ struct NodeWorkspace: View {
             }
             .toggleStyle(.button)
             Menu {
+                Button("Copy", systemImage: "doc.on.doc") { model.copyNodes(model.copyIDs) }
+                    .keyboardShortcut("c", modifiers: .command)
+                    .disabled(model.copyIDs.isEmpty)
+                Button("Paste", systemImage: "doc.on.clipboard") {
+                    model.paste(at: model.centerPoint(in: canvasSize))
+                }
+                .keyboardShortcut("v", modifiers: .command)
+                .disabled(!model.canPaste)
+                Divider()
                 Button("Customize radial menu…") { customizing = true }
                 Button("Find in graph", systemImage: "magnifyingglass") {
                     model.dismissWheel()

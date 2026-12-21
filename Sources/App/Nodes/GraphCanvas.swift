@@ -334,6 +334,14 @@ struct NodeMenu: View {
             if node.kind != .output && !node.kind.isPaintSource {
                 Button {
                     model.menu = nil
+                    model.copyNodes([node.id])
+                } label: {
+                    Label("Copy", systemImage: "doc.on.doc")
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }.disabled(GraphEditing.isFixed(node.kind))
+                Divider()
+                Button {
+                    model.menu = nil
                     model.duplicate(node.id)
                 } label: {
                     Label("Duplicate", systemImage: "plus.square.on.square")
@@ -367,6 +375,11 @@ struct SelectionBar: View {
 
     var body: some View {
         HStack(spacing: 4) {
+            Button { model.copyNodes(model.copyIDs) } label: {
+                Label("Copy", systemImage: "doc.on.doc")
+                    .padding(.horizontal, 10).frame(minHeight: 44)
+            }.disabled(model.copyIDs.isEmpty)
+            Divider().frame(height: 24)
             Button { model.duplicateBoxSelection() } label: {
                 Label("Duplicate", systemImage: "plus.square.on.square")
                     .padding(.horizontal, 10)

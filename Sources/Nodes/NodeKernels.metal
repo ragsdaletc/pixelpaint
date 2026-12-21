@@ -181,6 +181,12 @@ kernel void node_vectorMath(NODE_ARGS) {
     nodeWrite(out1, gid, nodeValueOut(s));
 }
 
+kernel void node_colorLerp(NODE_ARGS) {
+    NODE_GUARD
+    float factor = saturate(nodeInValue(in2, gid));
+    nodeWrite(out0, gid, mix(nodeInColor(in0, gid), nodeInColor(in1, gid), factor));
+}
+
 /// f[0..3].x = fromMin, fromMax, toMin, toMax. Not clamped.
 kernel void node_mapRange(NODE_ARGS) {
     NODE_GUARD

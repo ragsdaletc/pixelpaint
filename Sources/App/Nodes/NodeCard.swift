@@ -27,7 +27,7 @@ struct NodeCard: View {
                     Circle().fill(SocketStyle.header(spec.category)).frame(width: 10, height: 10)
                     Text(spec.label).font(.headline)
                     Spacer()
-                    Button { model.selection = nil } label: {
+                    Button { model.pick { model.selection = nil } } label: {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundStyle(.secondary)
                             .frame(width: 44, height: 44)
@@ -56,6 +56,13 @@ struct NodeCard: View {
                             .id(node.id)
                     default:
                         rows(node, spec)
+                    }
+                    if !node.helpText.isEmpty {
+                        Divider().padding(.vertical, 8)
+                        Text(node.helpText)
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .scrollBounceBehavior(.basedOnSize)
@@ -117,7 +124,7 @@ struct NodeCard: View {
         let key = "in:" + s.name
         let value = node.value(key)
         let act = actions(node.id, key)
-        let spec = Self.inputSpec(s)
+        let spec = Self.inputSpec(s, colorFactor: node.kind == .colorLerp && s.name == "Factor")
         switch s.type {
         case .value:
             FloatControl(spec: spec, value: Self.float(value), actions: act)
@@ -138,7 +145,7 @@ struct NodeCard: View {
 
     /// A parameter spec for a typed-in input, so the shared controls can show it:
     /// labelled with the socket name, no range, no clamping.
-    static func inputSpec(_ s: SocketSpec) -> ParamSpec {
+    static func inputSpec(_ s: SocketSpec, colorFactor: Bool = false) -> ParamSpec {
         let d = s.defaultValue
         let def: NodeValue
         switch s.type {
@@ -147,7 +154,7 @@ struct NodeCard: View {
         case .value: def = .float(d.x)
         }
         return ParamSpec(name: "in:" + s.name, label: s.name, defaultValue: def,
-                         range: nil, options: [], clamp: false)
+                         range: colorFactor ? 0...1 : nil, options: [], clamp: colorFactor)
     }
 
     /// True when the node's float param is whole-number only (Value with Integer on).

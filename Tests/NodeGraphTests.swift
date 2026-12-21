@@ -88,7 +88,7 @@ final class NodeGraphTests: XCTestCase {
         }
         XCTAssertEqual(NodeKind.output.spec.inputs.map(\.name),
                        ["Color", "Roughness", "Metal", "Opacity", "Height", "Emissive", "AO", "Mask"])
-        XCTAssertEqual(NodeKind.allCases.count, 51)
+        XCTAssertEqual(NodeKind.allCases.count, 52)
     }
 
     func testOptionParamDefaultsAreListed() {

@@ -100,7 +100,7 @@ final class NodeEvaluator {
     static func pointwise(_ kind: NodeKind) -> Bool {
         switch kind {
         case .paint, .paintMask, .blend, .levels, .invert, .hsvAdjust, .threshold, .posterize,
-             .colorRamp, .math, .vectorMath, .mapRange, .clamp, .splitColor, .combineColor,
+             .colorRamp, .math, .vectorMath, .colorLerp, .mapRange, .clamp, .splitColor, .combineColor,
              .splitVector, .combineVector, .output: return true
         default: return false
         }
