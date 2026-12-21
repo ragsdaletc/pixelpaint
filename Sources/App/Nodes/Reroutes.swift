@@ -30,11 +30,11 @@ extension NodeGraph {
     // and hit target are suppressed. Names can change without losing a link.
     mutating func syncRoutes() {
         guard nodes.contains(where: { $0.routeRole != nil }) else { return }
-        var names = Set<String>()
+        var names = [String]()
         for i in nodes.indices where nodes[i].routeRole == .declaration {
             let base = nodes[i].name ?? "Signal"
             let name = GraphEditing.uniquePinName(base, existing: names)
-            names.insert(name)
+            names.append(name)
             nodes[i].name = name
         }
         var visited = Set<UUID>()
