@@ -13,7 +13,22 @@ struct UVProperties:View {
     var body:some View {
         PropertyDock("uv",tabs:[.uv,.data,.material]) {
             VStack(spacing:2) {
-                MaterialSelector(doc:doc)
+                Menu {
+                    if doc.mesh.submeshes.contains(where:{ $0.materialIndex == Submesh.unassigned }) {
+                        Button("Unassigned") { edit.showMaterial(Submesh.unassigned) }
+                    }
+                    ForEach(doc.materials.indices,id:\.self) { i in
+                        Button(doc.materials[i].name) { edit.showMaterial(i) }
+                            .disabled(!doc.mesh.submeshes.contains(where:{ $0.materialIndex == i }))
+                    }
+                } label: {
+                    HStack {
+                        Image(systemName:"square.grid.3x3")
+                        Text(edit.chart.material == Submesh.unassigned ? "Unassigned" : doc.activeMaterialObject.name).lineLimit(1)
+                        Spacer()
+                        Image(systemName:"chevron.down")
+                    }.padding(.horizontal,10).frame(minHeight:44).contentShape(Rectangle())
+                }
                 ScrollView {
                     LazyVStack(alignment:.leading) {
                         ForEach(doc.mesh.objects.indices,id:\.self) { i in
@@ -32,6 +47,7 @@ struct UVProperties:View {
                                     .padding(.leading,CGFloat(doc.mesh.ancestors(i).count)*12+8)
                                     .background(object == i ? Color.orange.opacity(0.3) : Color.clear,in:RoundedRectangle(cornerRadius:8))
                             }.disabled(item.group || item.isPath || !edit.model.visible(i))
+                                .simultaneousGesture(TapGesture(count:2).onEnded { edit.model.focusObject(i) })
                         }
                     }
                 }

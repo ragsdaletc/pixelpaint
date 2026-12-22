@@ -25,6 +25,10 @@ extension RegionTests {
         let doc = PaintDocument()
         let e = ModelEdit(doc)
         e.addPrimitive(.plane, size: 2, segments: 4)
+        doc.changeScene { state in
+            state.createMaterial("Rim")
+            state.assign(1,slot:1)
+        }
         e.mode = .edge
         e.selectUsing(.boundary)
         XCTAssertEqual(e.selection.count, 4)

@@ -52,7 +52,8 @@ extension ModelEdit {
         var loop = [first]
         while let v = next.removeValue(forKey: loop.last!) { loop.append(v) }
         guard next.isEmpty, loop.removeLast() == first, loop.count >= 3 else { throw bad }
-        var b = MeshBuilder(mesh, slot: doc.materials.count)
+        let bare = mesh.submeshes.allSatisfy { !mesh.objects[owner].indices.contains($0.indexStart) || $0.materialIndex == Submesh.unassigned }
+        var b = MeshBuilder(mesh, slot: bare ? Submesh.unassigned : doc.materials.count)
         let polygon = loop.map { mesh.vertices[$0].position }
         if loop.count == 4 {
             try b.surface(polygon, object: owner)
