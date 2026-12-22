@@ -9,6 +9,15 @@ struct CurvePath: Codable, Equatable {
     var steps = 6
     var plane = 0
 
+    var handleOverrides:Set<Int>?
+    func automatic(_ i:Int)->Bool { smooth != (handleOverrides?.contains(i) == true) }
+    mutating func shiftHandles(at i:Int,by delta:Int) {
+        handleOverrides = handleOverrides.map { Set($0.compactMap { k in
+            if delta < 0 && k == i { return nil }
+            return k < i ? k : k+delta
+        }) }
+    }
+
     func samples() throws -> [Point] { try sampled().points }
 
     private func sampled() throws -> (points:[Point], segments:[Int]) {
@@ -29,8 +38,9 @@ struct CurvePath: Codable, Equatable {
             }
             let start = result.count
             result.append(a)
-            if smooth {
-                let u = (b-p(i-1))*0.5, v = (p(i+2)-a)*0.5
+            if automatic(i) || automatic((i+1)%n) {
+                let u = automatic(i) ? (b-p(i-1))*0.5 : b-a
+                let v = automatic((i+1)%n) ? (p(i+2)-a)*0.5 : b-a
                 for k in 1..<steps {
                     let t = Float(k)/Float(steps)
                     let h = t*t*(3-2*t)

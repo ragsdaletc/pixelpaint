@@ -80,7 +80,7 @@ struct ModelWorkspace: View {
                         SelectionHeader(edit:edit)
                     }
                 }.scrollBounceBehavior(.basedOnSize)
-                headerButton("Objects", "square.stack.3d.up") { edit.creation = nil; edit.expandedObjects.toggle() }
+                headerButton("Objects", "square.stack.3d.up") { edit.expandedObjects.toggle() }
                     .padding(.trailing,8)
                 }
             }.disabled(edit.busy)
@@ -90,7 +90,7 @@ struct ModelWorkspace: View {
                 ZStack {
                     ModelViewport(edit: edit)
                         .overlay(alignment: .bottomLeading) {
-                            Text(edit.curveIssue ?? doc.modelName)
+                            Text(edit.curveIssue ?? (doc.modelName + (doc.unsaved ? " •" : "")))
                                 .font(.callout.weight(.medium)).lineLimit(1)
                                 .foregroundStyle(.white).shadow(color: .black, radius: 2)
                                 .padding(.leading, 96).padding(.bottom, 26)
@@ -189,7 +189,7 @@ struct ModelWorkspace: View {
     private func ringPerform(_ action: RingAction) {
         guard !edit.busy, edit.drawing == nil, ringEnabled(action) else { return }
         edit.releaseIdle()
-        edit.creation = nil
+        if action != .gizmo { edit.creation = nil }
         if action != .knife { edit.knife = false }
         if let shape = PrimitiveShape(rawValue:action.rawValue) {
             edit.addPrimitive(shape,size:1,segments:24,options:ShapeOptions(rings:12))

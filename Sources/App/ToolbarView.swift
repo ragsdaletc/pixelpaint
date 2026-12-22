@@ -6,8 +6,9 @@ enum WorkspaceMode { case model, uv, paint }
 struct ToolbarView: View {
     @ObservedObject var doc: PaintDocument
     @Binding var importMode: ImportMode?
-    var onSaveProject: () -> Void
+    var onSaveProject: (Bool) -> Void
     @Binding var modeling: WorkspaceMode
+    @State private var pendingOpen:ImportMode?
     @State private var confirmNew = false
     var drawing = false
     func duringCurve(_ active: Bool) -> Self {
@@ -27,7 +28,9 @@ struct ToolbarView: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            fileMenu.disabled(drawing)
+            fileMenu.disabled(drawing).overlay(alignment:.topTrailing) {
+                if doc.unsaved { Circle().fill(.orange).frame(width:6,height:6).padding(.top,6).accessibilityLabel("Unsaved changes") }
+            }
             WorkspaceViewMenu(doc:doc,workspace:modeling)
             HStack(spacing: 0) {
                 workspace("Model", .model)
@@ -49,6 +52,10 @@ struct ToolbarView: View {
                 }
             }
         }.padding(.horizontal, 8).frame(height: 56)
+    }
+
+    private func open(_ mode:ImportMode) {
+        if doc.unsaved { pendingOpen = mode } else { importMode = mode }
     }
 
     private func workspace(_ name: String, _ model: WorkspaceMode) -> some View {
@@ -215,7 +222,7 @@ struct ToolbarView: View {
             Section {
                 Button("New project…",systemImage:"doc.badge.plus") { confirmNew = true }
                     .disabled(doc.strokeInProgress || doc.isLoading)
-                Button("Import model…", systemImage: "cube") { importMode = .model }
+                Button("Import model…", systemImage: "cube") { open(.model) }
                 Picker(selection: $doc.importTextureSize) {
                     ForEach(Self.textureSizes, id: \.self) { s in
                         Text("\(s) × \(s)").tag(s)
@@ -226,8 +233,9 @@ struct ToolbarView: View {
                 .pickerStyle(.menu)
             }
             Section {
-                Button("Open project…", systemImage: "folder") { importMode = .project }
-                Button("Save project…", systemImage: "square.and.arrow.down") { onSaveProject() }
+                Button("Open project…", systemImage: "folder") { open(.project) }
+                Button("Save", systemImage: "square.and.arrow.down") { onSaveProject(false) }.keyboardShortcut("s")
+                Button("Save As…",systemImage:"doc.on.doc") { onSaveProject(true) }.keyboardShortcut("s",modifiers:[.command,.shift])
             }
             Section {
                 Button("Export textures and model…", systemImage: "square.and.arrow.up") { showExport = true }
@@ -252,6 +260,10 @@ struct ToolbarView: View {
         } message: {
             Text("This replaces the current session and its autosave. Save a project file first to keep your work.")
         }
+        .alert("Replace unsaved changes?",isPresented:Binding(get:{ pendingOpen != nil },set:{ if !$0 { pendingOpen = nil } }),presenting:pendingOpen) { mode in
+            Button("Cancel",role:.cancel) {}
+            Button("Continue",role:.destructive) { importMode = mode }
+        } message: { _ in Text("Save your project first to keep your changes.") }
         .sheet(isPresented: $showExport) {
             ExportSheet(doc: doc)
         }

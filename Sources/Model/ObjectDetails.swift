@@ -62,7 +62,7 @@ extension ModelEdit {
 
 extension ModelEdit {
     /// Absolute values in the Details panel use the same Z-up axes as the gizmo.
-    func setDetail(_ id: UUID, _ action: MeshAction, axis: Int, value: Float, uniform: Bool = false) {
+    func setDetail(_ id: UUID, _ action: MeshAction, axis: Int, value: Float, uniform: Bool = false, interactive:Bool = false) {
         guard mode == .object, !busy, drawing == nil, selection.count == 1, !lockedAxes(action).contains(axis),
               let index = selection.first, doc.mesh.objects.indices.contains(index),
               doc.mesh.objects[index].id == id, (0...2).contains(axis),
@@ -103,7 +103,7 @@ extension ModelEdit {
         func point(_ v: SIMD3<Float>) -> SIMD3<Float> { center + translation + matrix * (v-center) }
         releaseIdle()
         let objects = selectedObjects
-        doc.changeScene { state in
+        func apply(_ state:inout SceneState) {
             for i in objects {
                 let source = state.mesh.objects[i]
                 for v in source.vertices {
@@ -120,6 +120,12 @@ extension ModelEdit {
             }
             state.mesh.computeTangents()
         }
+        if interactive {
+            var state = SceneState(doc)
+            apply(&state)
+            doc.installScene(state)
+        } else { doc.changeScene(apply) }
+        creation?.revision = doc.geometryRevision
         retarget()
     }
 }

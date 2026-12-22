@@ -501,7 +501,7 @@ final class ModelEdit: ObservableObject {
         focusRequest = doc.mesh.objects[index].id
         doc.requestRedraw()
     }
-    @Published var expandedObjects = false
+    @Published var expandedObjects = false { didSet { doc.hierarchyOpen = expandedObjects } }
     var scope: Set<UUID>?
     var objectOrder = [UUID]()
     @Published var mode = MeshMode.object
@@ -754,7 +754,7 @@ final class ModelEdit: ObservableObject {
     init(_ doc: PaintDocument, restoring:Bool = false) {
         self.doc = doc
         topology = EditTopology(doc.mesh)
-        if doc.mesh.indices.isEmpty { expandedObjects = true }
+        expandedObjects = doc.hierarchyOpen || doc.mesh.indices.isEmpty
         let b = doc.mesh.bounds()
         span = max(0.001, simd_length(b.max-b.min) / 2)
         if restoring {
@@ -828,7 +828,7 @@ final class ModelEdit: ObservableObject {
     }
 
     func start(_ op: MeshAction) {
-        creation = nil
+        if mode != .object { creation = nil }
         guard !selection.isEmpty, action == nil else { return }
         if mode == .object {
             targets = objectTargets(selectedObjects)
@@ -905,6 +905,7 @@ final class ModelEdit: ObservableObject {
         if apply, let preview {
             if preview.objects != doc.mesh.objects {
                 doc.changeScene { $0.mesh = preview }
+                creation?.revision = doc.geometryRevision
             } else {
                 doc.commitGeometry(preview.vertices)
             }
@@ -1014,18 +1015,35 @@ extension ModelEdit {
         selection = [doc.mesh.objects.count-1]
         base.materialNames = doc.mesh.materialNames
         creation = Creation(shape: shape, id: item.id, base: base, slot: doc.activeMaterial, revision: doc.geometryRevision)
+        armed = true
         doc.requestFrame()
     }
 
     // Rebuild from the pre-add mesh, keeping the original undo entry, object ID and paint slot.
     func adjustPrimitive(id: UUID, size: Float, segments: Int, options: ShapeOptions) {
+        guard !busy else { return }
+        releaseIdle()
         guard var current = creation, current.id == id, current.revision == doc.geometryRevision,
               doc.mesh.objects.last?.id == id, doc.activeMaterial == current.slot,
               action == nil, mode == .object, size.isFinite, size > 0 else { return }
         var next = SceneState(doc)
+        let previous = doc.mesh.objects.last!
         next.mesh = current.base
         next.appendPrimitive(current.shape, size: size, segments: segments, options: options, slot: Submesh.unassigned)
-        next.mesh.objects[next.mesh.objects.count - 1].id = id
+        let k = next.mesh.objects.count-1
+        var restored = previous
+        restored.vertices = next.mesh.objects[k].vertices
+        restored.indices = next.mesh.objects[k].indices
+        next.mesh.objects[k] = restored
+        if let transform = previous.transform {
+            let normals = transform.linear.inverse.transpose
+            for v in restored.vertices {
+                let source = next.mesh.vertices[v]
+                next.mesh.vertices[v].position = transform.linear * source.position + transform.offset
+                next.mesh.vertices[v].normal = simd_normalize(normals * source.normal)
+            }
+            next.mesh.computeTangents()
+        }
         guard next.mesh.validScene(), next.mesh.validQuads() else { return }
         doc.installScene(next)
         topology = EditTopology(doc.mesh)
@@ -1033,5 +1051,6 @@ extension ModelEdit {
         span = max(0.001, simd_length(b.max-b.min) / 2)
         current.revision = doc.geometryRevision
         creation = current
+        retarget()
     }
 }

@@ -478,3 +478,18 @@ struct FolderDocument: FileDocument {
         wrapper
     }
 }
+
+extension ProjectFile {
+    static func overwrite(_ data:Data,at url:URL) throws {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        var coordination:NSError?
+        var failure:Error?
+        NSFileCoordinator().coordinate(writingItemAt:url,options:.forReplacing,error:&coordination) { destination in
+            do { try data.write(to:destination,options:.atomic) }
+            catch { failure = error }
+        }
+        if let error = coordination { throw error }
+        if let failure { throw failure }
+    }
+}

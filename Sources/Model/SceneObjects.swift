@@ -5,6 +5,7 @@ struct SceneItem: Codable, Identifiable, Equatable {
     var id = UUID()
     var name: String
     var parent: UUID?
+    var hierarchyRank:Int?
     var hidden = false
     var vertices: Range<Int>
     var indices: Range<Int>
@@ -213,5 +214,21 @@ struct SceneState {
         }
         if mesh.objects[i].liveCurve == true { mesh.objects[i].curveMaterial = slot }
         active = slot
+    }
+}
+
+extension MeshData {
+    // Keep geometry indices stable for UVs, undo and topology caches.
+    mutating func placeObjects(_ moving:Set<Int>,by target:Int,zone:Int) {
+        guard objects.indices.contains(target),!moving.isEmpty,moving.allSatisfy(objects.indices.contains),
+              !branch(moving).contains(target) else { return }
+        let roots = moving.filter { moving.isDisjoint(with:ancestors($0)) }
+        let parent = zone == 0 ? objects[target].id : objects[target].parent
+        let order = objects.indices.sorted { (objects[$0].hierarchyRank ?? $0) < (objects[$1].hierarchyRank ?? $1) }
+        var next = order.filter { !roots.contains($0) }
+        guard let index = next.firstIndex(of:target) else { return }
+        next.insert(contentsOf:order.filter(roots.contains),at:zone == 0 ? next.count : index+(zone > 0 ? 1 : 0))
+        for i in roots { objects[i].parent = parent }
+        for (rank,i) in next.enumerated() { objects[i].hierarchyRank = rank }
     }
 }

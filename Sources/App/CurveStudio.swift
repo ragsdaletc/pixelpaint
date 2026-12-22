@@ -33,7 +33,8 @@ private struct CurvePad: View {
                 }
                 for (i,p) in path.points.enumerated() {
                     let q = screen(p)
-                    c.fill(Path(ellipseIn:CGRect(x:q.x-6,y:q.y-6,width:12,height:12)),with:.color(selected == i ? .orange : .white))
+                    let box = CGRect(x:q.x-6,y:q.y-6,width:12,height:12)
+                    c.fill(path.automatic(i) ? Path(ellipseIn:box) : Path(box),with:.color(selected == i ? .orange : .white))
                 }
                 if path.points.isEmpty {
                     c.draw(Text(axis ? "Tap right of the axis" : "Tap to add points · Drag to adjust").font(.caption),at:center)
@@ -52,6 +53,7 @@ private struct CurvePad: View {
                     } else if path.points.count < 128 {
                         if let hit = path.insertion(near:contact,tolerance:12/Float(half)) {
                             active = hit.index
+                            path.shiftHandles(at:hit.index,by:1)
                             path.points.insert(hit.point,at:hit.index)
                         } else {
                             active = path.points.count
@@ -61,6 +63,15 @@ private struct CurvePad: View {
                     selected = active
                 } else if let i = active, hypot(g.translation.width,g.translation.height)>3 { path.points[i] = p }
             }.onEnded { _ in active = nil; end() })
+            .simultaneousGesture(SpatialTapGesture(count:2).onEnded { tap in
+                guard let i = path.points.indices.last(where:{ k in
+                    let q = screen(path.points[k])
+                    return hypot(tap.location.x-q.x,tap.location.y-q.y)<16
+                }) else { return }
+                var overrides = path.handleOverrides ?? []
+                if !overrides.insert(i).inserted { overrides.remove(i) }
+                path.handleOverrides = overrides
+            })
         }
     }
 }
@@ -85,11 +96,12 @@ struct ProfileEditor: View {
                     Button("Delete") {
                         if let i = selected, path.points.indices.contains(i) {
                             undo.append(path)
+                            path.shiftHandles(at:i,by:-1)
                             path.points.remove(at:i)
                             selected = nil
                         }
                     }.disabled(selected == nil)
-                    Button("Clear") { undo.append(path); path.points = []; selected = nil }
+                    Button("Clear") { undo.append(path); path.points = []; path.handleOverrides = nil; selected = nil }
                     Spacer()
                     Menu("Load curve") {
                         ForEach(sources) { item in
@@ -100,7 +112,7 @@ struct ProfileEditor: View {
                     }.disabled(!sources.contains { $0.curveSource != nil })
                 }.frame(minHeight:44)
                 HStack {
-                    Toggle("Smooth",isOn:$path.smooth)
+                    Text("Double-tap a point for automatic or linear handles.").font(.caption)
 
                     Toggle("Snap",isOn:$snap)
                 }

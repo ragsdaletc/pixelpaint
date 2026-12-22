@@ -1,9 +1,15 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ScenePanel: View {
     static let panelWidth: CGFloat = 320
     @ObservedObject var edit: ModelEdit
     @ObservedObject var doc: PaintDocument
+    @State private var lifted = Set<Int>()
+    @State private var hint:HierarchyHint?
+    @State private var proportional = false
+    @State private var scrubStart:Float?
+    @State private var scrubScene:SceneState?
     @State private var field: DetailField?
     @State private var entry = KeypadEntry(value: 0, integer: false)
     private struct DetailField: Hashable {
@@ -35,7 +41,7 @@ struct ScenePanel: View {
     private var order: [Int] {
         var result: [Int] = []
         func children(_ parent: UUID?) {
-            for i in items.indices where items[i].parent == parent {
+            for i in items.indices.sorted(by:{ (items[$0].hierarchyRank ?? $0) < (items[$1].hierarchyRank ?? $1) }) where items[i].parent == parent {
                 result.append(i)
                 if !collapsed.contains(items[i].id) { children(items[i].id) }
             }
@@ -103,7 +109,14 @@ struct ScenePanel: View {
             ScrollView {
                 LazyVStack(spacing:2) {
                     ForEach(order.map { items[$0] }) { item in
-                        if let i = items.firstIndex(where:{ $0.id == item.id }) { row(i) }
+                        if let i = items.firstIndex(where:{ $0.id == item.id }) {
+                            row(i).overlay {
+                                if let hint,hint.target == i {
+                                    if hint.zone == 0 { RoundedRectangle(cornerRadius:8).stroke(Color.accentColor,lineWidth:2) }
+                                    else { Rectangle().fill(Color.accentColor).frame(height:3).frame(maxHeight:.infinity,alignment:hint.zone < 0 ? .top : .bottom) }
+                                }
+                            }.onDrop(of:[UTType.text],delegate:HierarchyDrop(edit:edit,target:i,lifted:$lifted,hint:$hint))
+                        }
                     }
                 }
             }.disabled(edit.busy || edit.drawing != nil)
@@ -201,9 +214,7 @@ struct ScenePanel: View {
                     Toggle("Include in export",isOn:Binding(get:{ target.excludeFromExport != true },set:{ value in
                         if let k = items.firstIndex(where:{ $0.id == target.id }) { doc.changeScene { $0.mesh.objects[k].excludeFromExport = !value } }
                     }))
-                    Toggle("Visible",isOn:Binding(get:{ !target.hidden },set:{ value in
-                        if let k = items.firstIndex(where:{ $0.id == target.id }) { doc.changeScene { $0.mesh.objects[k].hidden = !value } }
-                    }))
+
                 }
             } else {
                 Text("Select one object to view its transforms.").foregroundStyle(.secondary)
@@ -213,7 +224,14 @@ struct ScenePanel: View {
 
     private func components(_ id: UUID, _ action: MeshAction, _ name: String, _ vector: SIMD3<Float>, _ unit: String) -> some View {
         GridRow {
-            Text(name).gridColumnAlignment(.leading)
+            HStack(spacing:2) {
+                Text(name)
+                if action == .scale {
+                    Button { proportional.toggle() } label: {
+                        Image(systemName:proportional ? "lock.fill" : "lock.open").frame(width:32,height:40)
+                    }.accessibilityLabel("Proportional scale")
+                }
+            }.gridColumnAlignment(.leading)
             ForEach(0..<3, id: \.self) { axis in
                 let value: Float = abs(vector[axis]) < 0.0005 ? 0 : vector[axis]
                 let key = DetailField(id: id, action: action, axis: axis)
@@ -227,13 +245,30 @@ struct ScenePanel: View {
                         .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
                 }
                 .buttonStyle(.plain)
+                .highPriorityGesture(DragGesture(minimumDistance:5).onChanged { drag in
+                    if scrubStart == nil {
+                        edit.releaseIdle()
+                        scrubStart = vector[axis]
+                        scrubScene = SceneState(doc)
+                    }
+                    let delta = Float(drag.translation.width) * (action == .rotate ? 0.5 : 0.01)
+                    let next = (scrubStart ?? value)+delta
+                    edit.setDetail(id,action,axis:axis,value:action == .scale ? max(0.001,next) : next,uniform:proportional,interactive:true)
+                }.onEnded { _ in
+                    if let before = scrubScene, before.mesh.objects != doc.mesh.objects {
+                        doc.undo.pushScene(before)
+                        doc.refreshUndoState()
+                    }
+                    scrubScene = nil
+                    scrubStart = nil
+                })
                 .disabled(edit.lockedAxes(action).contains(axis))
                 .accessibilityLabel(name + " " + ["X","Y","Z"][axis])
                 .popover(isPresented: Binding(get: { field == key }, set: { if !$0 { field = nil } })) {
                     NumberKeypad(entry: $entry, integer: false) {
                         field = nil
                         if !entry.fresh, let number = entry.result(range: nil, clamp: false) {
-                            edit.setDetail(id, action, axis: axis, value: number)
+                            edit.setDetail(id, action, axis: axis, value: number, uniform:proportional)
                         }
                     }.presentationCompactAdaptation(.popover)
                 }
@@ -260,6 +295,12 @@ struct ScenePanel: View {
                     .lineLimit(1).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
             }.disabled(edit.mode != .object || !edit.visible(i) || item.selectionLocked == true)
+                .onDrag {
+                    guard edit.mode == .object,!edit.busy else { return NSItemProvider() }
+                    if !edit.selection.contains(i) { edit.changingSelection { edit.selection = [i] } }
+                    lifted = edit.selection
+                    return NSItemProvider(object:item.id.uuidString as NSString)
+                }
                 .simultaneousGesture(TapGesture(count:2).onEnded { edit.focusObject(i) })
             Button {
                 edit.toggleVisibility(i)
@@ -350,5 +391,35 @@ struct PrimitivePanel: View {
                                        tube: value.tube, caps: value.caps, divisions: value.divisions)
             edit.adjustPrimitive(id:id, size:value.size, segments:value.segments, options:options)
         }
+    }
+}
+
+private struct HierarchyHint {
+    var target:Int
+    var zone:Int
+}
+
+private struct HierarchyDrop:DropDelegate {
+    let edit:ModelEdit
+    let target:Int
+    @Binding var lifted:Set<Int>
+    @Binding var hint:HierarchyHint?
+    func validateDrop(info:DropInfo)->Bool {
+        edit.mode == .object && !edit.busy && !lifted.isEmpty && !edit.doc.mesh.branch(lifted).contains(target)
+    }
+    func dropUpdated(info:DropInfo)->DropProposal? {
+        let y = info.location.y
+        hint = HierarchyHint(target:target,zone:y < 12 ? -1 : (y > 32 ? 1 : 0))
+        return DropProposal(operation:.move)
+    }
+    func dropExited(info:DropInfo) { if hint?.target == target { hint = nil } }
+    func performDrop(info:DropInfo)->Bool {
+        defer { hint = nil; lifted = [] }
+        guard validateDrop(info:info) else { return false }
+        let zone = hint?.zone ?? 0
+        edit.releaseIdle()
+        edit.doc.changeScene { $0.mesh.placeObjects(lifted,by:target,zone:zone) }
+        edit.retarget()
+        return true
     }
 }

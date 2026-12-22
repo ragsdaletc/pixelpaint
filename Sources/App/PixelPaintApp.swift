@@ -35,6 +35,7 @@ struct ContentView: View {
     @State private var importMode: ImportMode?
     @State private var projectDoc: ProjectDocument?
     @State private var modeling = WorkspaceMode.paint
+    @State private var savedSerial = 0
     @State private var savingProject = false
 
     var body: some View {
@@ -98,10 +99,17 @@ struct ContentView: View {
                                      contentType: .pixelPaintProject,
                                      defaultFilename: Exporter.safeName(doc.modelName.isEmpty ? "Project" : doc.modelName)) { result in
                 if case .failure(let error) = result { doc.errorMessage = error.localizedDescription }
-                else { doc.flash("Project saved.") }
+                else if case .success(let url) = result {
+                    doc.projectURL = url
+                    if doc.editSerial == savedSerial { doc.unsaved = false }
+                    doc.flash("Project saved.")
+                }
                 projectDoc = nil
             }
         )
+        .onReceive(Timer.publish(every:300,on:.main,in:.common).autoconnect()) { _ in
+            if scenePhase == .active && doc.unsaved && !doc.isLoading && !doc.strokeInProgress { doc.autosaveNow() }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { doc.autosaveNow() }
         }
@@ -134,20 +142,32 @@ struct ContentView: View {
 }
 
 extension ContentView {
-    /// Encodes the project in the background, then asks where to save it.
-    func saveProject() {
+    func saveProject(_ saveAs:Bool) {
+        guard !doc.isLoading,!savingProject,!doc.strokeInProgress else { return }
+        savedSerial = doc.editSerial
+        let destination = saveAs ? nil : doc.projectURL
         let snap = ProjectFile.snapshot(doc)
         doc.isLoading = true
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try ProjectFile.encode(snap) }
+            let result = Result { () throws -> Data? in
+                let data = try ProjectFile.encode(snap)
+                guard let destination else { return data }
+                try ProjectFile.overwrite(data,at:destination)
+                return nil
+            }
             DispatchQueue.main.async {
                 doc.isLoading = false
                 switch result {
                 case .success(let data):
+                    guard let data else {
+                        if doc.editSerial == savedSerial { doc.unsaved = false }
+                        doc.flash("Project saved.")
+                        return
+                    }
                     projectDoc = ProjectDocument(data: data)
                     savingProject = true
                 case .failure(let error):
-                    doc.errorMessage = error.localizedDescription
+                    doc.errorMessage = error.localizedDescription + " Try Save As to choose another location."
                 }
             }
         }

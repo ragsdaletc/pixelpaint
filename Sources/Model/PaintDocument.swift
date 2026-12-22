@@ -203,6 +203,13 @@ final class PaintDocument: ObservableObject {
         sunChanged.send()
     }
     @Published var importTextureSize = 256
+    var hierarchyOpen = false
+    var projectURL:URL?
+    var editSerial = 0
+    @Published var unsaved = false
+    @Published var paintObject:UUID? {
+        didSet { if oldValue != paintObject { for m in materials { m.wireframe = nil } } }
+    }
     @Published private(set) var modelName = ""
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
@@ -348,6 +355,8 @@ final class PaintDocument: ObservableObject {
         materials = mats
         activeMaterial = 0
         modelName = name
+        projectURL = nil
+        paintObject = nil
         lightDirection = SunGizmo.defaultDirection
         hiddenMaterials = []
         wire3DCache = [:]
@@ -367,6 +376,7 @@ final class PaintDocument: ObservableObject {
         editingNodeLayer = nil
         nodeOpenSnapshot = nil
         refreshUndoState()
+        unsaved = false
         refreshModifiers()
         meshRevision += 1
         uvFitRequest += 1
@@ -454,6 +464,7 @@ final class PaintDocument: ObservableObject {
         var seen = Set<UInt64>()
         var points: [SIMD2<Float>] = []
         for sub in mesh.submeshes where sub.materialIndex == index {
+            if let id = paintObject,let i = mesh.owner(sub),mesh.objects[i].id != id { continue }
             for range in faceVisibility.visibleRanges(sub, in: mesh) {
                 for t in stride(from: range.lowerBound, to: range.upperBound, by: 3) {
                     let tri = [mesh.indices[t], mesh.indices[t + 1], mesh.indices[t + 2]]
@@ -1150,6 +1161,8 @@ final class PaintDocument: ObservableObject {
 
     /// Schedules an autosave a few seconds after the last change.
     func markEdited() {
+        editSerial &+= 1
+        unsaved = true
         autosaveWork?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.autosaveNow() }
         autosaveWork = work
@@ -1177,6 +1190,7 @@ final class PaintDocument: ObservableObject {
                 let decoded = try ProjectFile.decode(try Data(contentsOf: url))
                 DispatchQueue.main.async {
                     self.apply(decoded)
+                    self.projectURL = url
                     self.isLoading = false
                     self.flash("Opened \(decoded.modelName).")
                 }
