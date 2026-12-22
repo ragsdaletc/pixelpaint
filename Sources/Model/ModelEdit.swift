@@ -555,7 +555,7 @@ final class ModelEdit: ObservableObject {
         guard drawing == nil, start != end else { return }
         if cancelled { restoreSelection(start); return }
         doc.undo.pushSelection(self, from: start, to: end)
-        doc.refreshUndoState()
+        doc.refreshUndoState(edited:false)
     }
 
     func changingSelection(_ change: () -> Void) {
@@ -568,7 +568,7 @@ final class ModelEdit: ObservableObject {
     func discardSelectionHistory() {
         selectionStart = nil
         doc.undo.discardSelections(for: self)
-        doc.refreshUndoState()
+        doc.refreshUndoState(edited:false)
     }
 
     private(set) var selectionOrder = [Int]()
@@ -775,6 +775,7 @@ final class ModelEdit: ObservableObject {
     }
 
     func select(_ id: Int?) {
+        if armed { releaseIdle() }
         guard action == nil else { return }
         guard let id else { selection.removeAll(); return }
         if !selection.insert(id).inserted { selection.remove(id) }

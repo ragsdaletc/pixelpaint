@@ -206,7 +206,11 @@ final class PaintDocument: ObservableObject {
     var hierarchyOpen = false
     var projectURL:URL?
     var editSerial = 0
-    @Published var unsaved = false
+    var unsaved = false {
+        didSet {
+            if unsaved != oldValue && !strokeInProgress { objectWillChange.send() }
+        }
+    }
     @Published var paintObject:UUID? {
         didSet { if oldValue != paintObject { for m in materials { m.wireframe = nil } } }
     }
@@ -701,16 +705,18 @@ final class PaintDocument: ObservableObject {
         if editingNodeLayer != nil { return }
         endExposedParamDrag()
         let picking = undo.isSelection(redo: false)
-        if undo.undo(self), !picking { afterUndoRedo() }
-        refreshUndoState()
+        let changed = undo.undo(self) && !picking
+        if changed { afterUndoRedo() }
+        refreshUndoState(edited:changed)
     }
 
     func performRedo() {
         if editingNodeLayer != nil { return }
         endExposedParamDrag()
         let picking = undo.isSelection(redo: true)
-        if undo.redo(self), !picking { afterUndoRedo() }
-        refreshUndoState()
+        let changed = undo.redo(self) && !picking
+        if changed { afterUndoRedo() }
+        refreshUndoState(edited:changed)
     }
 
     /// Node layers that read what changed are found by the per-frame comparison.
@@ -1151,10 +1157,10 @@ final class PaintDocument: ObservableObject {
         return activeMaterialObject.activeLayerID
     }
 
-    func refreshUndoState() {
+    func refreshUndoState(edited:Bool = true) {
         canUndo = undo.canUndo
         canRedo = undo.canRedo
-        markEdited()
+        if edited { markEdited() }
     }
 
     // MARK: Project files and autosave
