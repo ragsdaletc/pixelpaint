@@ -66,7 +66,12 @@ enum SurfaceAnalysis {
         let extent = hi-lo
         let axis = extent.x >= max(extent.y,extent.z) ? 0 : (extent.y >= extent.z ? 1 : 2)
         let center = (lo[axis]+hi[axis])
-        var mid = edges[range].partition { $0.a[axis]+$0.b[axis] >= center }
+        // Partition in place without copying an ArraySlice at every branch.
+        var mid = range.lowerBound
+        for i in range where edges[i].a[axis]+edges[i].b[axis] < center {
+            if i != mid { edges.swapAt(i,mid) }
+            mid += 1
+        }
         if min(mid-range.lowerBound,range.upperBound-mid) < max(1,range.count/8) {
             mid = range.lowerBound+range.count/2
         }

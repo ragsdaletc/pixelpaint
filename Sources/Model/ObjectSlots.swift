@@ -7,27 +7,43 @@ extension PointGroup {
         corners.contains(start) && corners.contains(start+1) && corners.contains(start+2)
     }
 
-    func faceCount(_ item:SceneItem,_ topology:EditTopology?) -> Int {
-        var ids = Set<Int>()
-        for c in corners where c%3 == 0 && covers(c) {
-            let t = (item.indices.lowerBound+c)/3
-            if let topology,topology.faceID.indices.contains(t) { ids.insert(topology.faceID[t]) }
-            else { ids.insert(t) }
+    func coversFace(_ c:Int,_ partners:[Int:Int]) -> Bool {
+        guard covers(c) else { return false }
+        if let mate = partners[c] { return covers(mate) }
+        return true
+    }
+
+    func faceCount(_ partners:[Int:Int]) -> Int {
+        corners.reduce(0) { count,c in
+            if c%3 != 0 || c > (partners[c] ?? c) || !coversFace(c,partners) { return count }
+            return count+1
         }
-        return ids.count
     }
 }
 
 extension MeshData {
+    // Neither diagonal half of a quad can be assigned on its own.
+    func slotPartners(_ i:Int)->[Int:Int] {
+        let range = objects[i].indices
+        var result = [Int:Int]()
+        for pair in quads where range.contains(3*pair.x) {
+            let a = 3*pair.x-range.lowerBound, b = 3*pair.y-range.lowerBound
+            result[a] = b
+            result[b] = a
+        }
+        return result
+    }
+
     // Adapt imported submeshes and pre-100 projects without mutating them on open.
     func objectSlots(_ i:Int)->[PointGroup] {
         guard objects.indices.contains(i) else { return [] }
         let item = objects[i]
         var list = (item.vertexGroups ?? []).filter { $0.material != nil }
         var names = Set((item.vertexGroups ?? []).map(\.name))
+        let mates = slotPartners(i)
         var covered = Set<Int>()
         for group in list {
-            for k in group.corners where k%3 == 0 && group.covers(k) { covered.insert(k) }
+            for k in group.corners where k%3 == 0 && group.coversFace(k,mates) { covered.insert(k) }
         }
         var missing = [Int:Set<Int>]()
         for sub in submeshes where item.indices.contains(sub.indexStart) && sub.materialIndex != Submesh.unassigned {
@@ -51,9 +67,10 @@ extension MeshData {
         let ordinary = (item.vertexGroups ?? []).filter { $0.material == nil }
         objects[i].vertexGroups = ordinary+list
         objects[i].materialSlots = nil
+        let mates = slotPartners(i)
         var assignments = Array(repeating:Submesh.unassigned,count:item.indices.count/3)
         for slot in list {
-            for c in slot.corners where c >= 0 && c%3 == 0 && c < item.indices.count && slot.covers(c) {
+            for c in slot.corners where c >= 0 && c%3 == 0 && c < item.indices.count && slot.coversFace(c,mates) {
                 assignments[c/3] = slot.material ?? Submesh.unassigned
             }
         }
@@ -76,8 +93,11 @@ extension MeshData {
         let key = old ?? slot.name
         if let k = list.firstIndex(where:{ $0.name == key }) { list[k] = slot }
         else { list.append(slot) }
+        let mates = slotPartners(i)
+        let claimed = slot.corners.filter { $0%3 == 0 && slot.coversFace($0,mates) }
         for k in list.indices where list[k].name != slot.name {
-            for c in slot.corners where c%3 == 0 && slot.covers(c) && list[k].covers(c) {
+            let previous = list[k]
+            for c in claimed where previous.coversFace(c,mates) {
                 list[k].corners.subtract(c..<(c+3))
             }
         }
@@ -103,6 +123,29 @@ extension MeshData {
 }
 
 extension ModelEdit {
+    func selectSlot(_ i:Int,_ group:PointGroup) {
+        guard mode != .object,canEdit(i),!busy else { return }
+        let base = doc.mesh.objects[i].indices.lowerBound
+        let mates = doc.mesh.slotPartners(i)
+        var hits = Set<Int>()
+        visibleTriangles { t,owner,_ in
+            guard owner == i else { return }
+            if self.mode == .face {
+                if group.coversFace(3*t-base,mates) { hits.insert(self.topology.faceID[t]) }
+                return
+            }
+            for c in 3*t..<(3*t+3) where group.corners.contains(c-base) {
+                if self.mode == .vertex { hits.insert(self.topology.points[c]) }
+                else if self.topology.sides[c] >= 0 && group.corners.contains(3*t+(c+1)%3-base) {
+                    hits.insert(self.topology.sides[c])
+                }
+            }
+        }
+        releaseIdle()
+        changingSelection { selection = hits }
+        retargetIfModeling()
+    }
+
     func materialCorners(_ i:Int)->Set<Int> {
         let item = doc.mesh.objects[i]
         if mode == .object { return Set(0..<item.indices.count) }

@@ -94,6 +94,7 @@ struct MaterialProperties:View {
 
     @ViewBuilder private func slotList(_ i:Int,_ list:[PointGroup])->some View {
         let item = doc.mesh.objects[i]
+        let mates = doc.mesh.slotPartners(i)
         let slot = list.first(where:{ $0.name == selected }) ?? list.first
         HStack {
             Text(item.name).font(.headline).lineLimit(1)
@@ -112,7 +113,7 @@ struct MaterialProperties:View {
                 } label: {
                     VStack(alignment:.leading,spacing:2) {
                         Text(group.name).lineLimit(1)
-                        let count = group.faceCount(item,edit?.topology)
+                        let count = group.faceCount(mates)
                         Text(materialName(group.material)+" · \(count) faces").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }.frame(maxWidth:.infinity,minHeight:48,alignment:.leading).padding(.leading,8).contentShape(Rectangle())
                 }.buttonStyle(.plain)
@@ -125,7 +126,7 @@ struct MaterialProperties:View {
         if let slot {
             if let edit, edit.mode != .object && edit.uvEditor == nil {
                 HStack(spacing:5) {
-                    Button("Select") { edit.groupSelection(i,group:slot,remove:false) }
+                    Button("Select") { edit.selectSlot(i,slot) }
                     Button("Add") { membership(i,slot,remove:false) }.disabled(edit.selection.isEmpty)
                     Button("Remove") { membership(i,slot,remove:true) }.disabled(edit.selection.isEmpty)
                 }.buttonStyle(.bordered).controlSize(.small)
@@ -230,7 +231,10 @@ struct MaterialProperties:View {
 
     private func assign(_ m:Int) {
         picker = false
-        guard let i = owner,var group = current else { doc.activeMaterial = m; return }
+        guard let i = owner,var group = current else {
+            if doc.materials.indices.contains(m) { doc.activeMaterial = m }
+            return
+        }
         group.material = m
         change { state in
             state.mesh.updateSlot(i,group)
