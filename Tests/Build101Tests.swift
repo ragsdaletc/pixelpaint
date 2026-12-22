@@ -84,6 +84,7 @@ extension Build101Tests {
         func texture(_ format:MTLPixelFormat)throws -> MTLTexture {
             let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:format,width:16,height:16,mipmapped:false)
             d.usage = [.renderTarget,.shaderRead]
+            d.storageMode = .private
             return try XCTUnwrap(gpu.device.makeTexture(descriptor:d))
         }
         let mask = try texture(.r32Float), depth = try texture(.depth32Float), output = try texture(.rgba8Unorm)
