@@ -57,6 +57,7 @@ struct ScenePanel: View {
                 ObjectDataPanel(doc:doc,edit:edit,index:inspected)
             case .material:
                 MaterialProperties(doc:doc,edit:edit,object:inspected,paint:paint)
+                    .id(inspected.map { items[$0].id })
                     .disabled(edit.busy || edit.drawing != nil)
             default: ScrollView { details }.disabled(edit.busy || edit.drawing != nil)
             }

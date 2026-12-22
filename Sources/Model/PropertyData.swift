@@ -11,6 +11,7 @@ struct StoredUV: Codable, Equatable {
 struct PointGroup: Codable, Equatable {
     var name: String
     var corners: Set<Int> = []
+    var material:Int?
 }
 
 extension PaintMaterial {
@@ -46,6 +47,9 @@ extension MeshData {
     func slots(_ index:Int) -> [Int] {
         let item = objects[index]
         var result = item.materialSlots ?? []
+        for group in item.vertexGroups ?? [] {
+            if let m = group.material,!result.contains(m) { result.append(m) }
+        }
         for sub in submeshes where item.indices.contains(sub.indexStart) && !result.contains(sub.materialIndex) {
             result.append(sub.materialIndex)
         }
@@ -106,6 +110,11 @@ extension SceneState {
         for i in mesh.objects.indices {
             let obj = mesh.objects[i]
             mesh.objects[i].curveMaterial = obj.curveMaterial.map(shifted)
+            mesh.objects[i].vertexGroups = obj.vertexGroups?.map { group in
+                var copy = group
+                copy.material = group.material.map(shifted)
+                return copy
+            }
             if let slots = obj.materialSlots {
                 var unique = Set<Int>()
                 mesh.objects[i].materialSlots = slots.map(shifted).filter { unique.insert($0).inserted }
@@ -228,7 +237,7 @@ extension SceneItem {
             rimLayers = kept.isEmpty ? nil : kept
         }
         uvMarks = marks(uvMarks)
-        vertexGroups = vertexGroups?.map { PointGroup(name:$0.name,corners:Set($0.corners.compactMap(remap))) }
+        vertexGroups = vertexGroups?.map { PointGroup(name:$0.name,corners:Set($0.corners.compactMap(remap)),material:$0.material) }
         otherUVs = otherUVs?.map { old in
             var values = mesh.indices[start...].map { mesh.vertices[Int($0)].uv }
             for k in old.coordinates.indices {
@@ -255,7 +264,7 @@ extension SceneItem {
             rimLayers = kept
         }
         uvMarks = marks(uvMarks)
-        vertexGroups = vertexGroups?.map { PointGroup(name:$0.name,corners:Set($0.corners.map(shifted))) }
+        vertexGroups = vertexGroups?.map { PointGroup(name:$0.name,corners:Set($0.corners.map(shifted)),material:$0.material) }
         otherUVs = otherUVs?.map { m in
             var copy = m
             copy.marks = marks(m.marks)
@@ -268,6 +277,7 @@ extension SceneItem {
 
     mutating func combineCornerData(_ parts:[SceneItem],mesh:MeshData) {
         var groups = [String:Set<Int>]()
+        var bindings = [String:Int]()
         var offset = 0
         var tags = [Int:Int]()
         var sharp = Set<Int>()
@@ -277,7 +287,13 @@ extension SceneItem {
         for part in parts {
             for (k,v) in part.rimLayers ?? [:] { tags[k+offset] = v }
             for group in part.vertexGroups ?? [] {
-                groups[group.name,default:[]].formUnion(group.corners.map { $0+offset })
+                var label = group.name, n = 2
+                while groups[label] != nil && bindings[label] != group.material {
+                    label = group.name+" \(n)"
+                    n += 1
+                }
+                bindings[label] = group.material
+                groups[label,default:[]].formUnion(group.corners.map { $0+offset })
             }
             for map in part.otherUVs ?? [] where !names.contains(map.name) { names.append(map.name) }
             sharp.formUnion((part.sharpSides ?? []).map { $0+offset })
@@ -288,7 +304,7 @@ extension SceneItem {
         rimLayers = tags.isEmpty ? nil : tags
         sharpSides = sharp.isEmpty ? nil : sharp
         uvMarks = active.pins.isEmpty && active.cuts.isEmpty ? nil : active
-        vertexGroups = groups.isEmpty ? nil : groups.keys.sorted().map { PointGroup(name:$0,corners:groups[$0] ?? []) }
+        vertexGroups = groups.isEmpty ? nil : groups.keys.sorted().map { PointGroup(name:$0,corners:groups[$0] ?? [],material:bindings[$0]) }
         otherUVs = names.isEmpty ? nil : names.map { name in
             var coords = [UVPoint]()
             var marks = UVMarks(count:count)

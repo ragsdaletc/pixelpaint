@@ -102,12 +102,7 @@ final class PaintDocument: ObservableObject {
     @Published var showGrid = false
     @Published var gridOpacity = 0.32
     @Published var showUVWire = true
-    @Published var uvWireColor = Color.white
-    @Published var uvWireOpacity = 0.4
-    var uvWireRGBA: SIMD4<Float> {
-        let c = uvWireColor.resolve(in:EnvironmentValues())
-        return SIMD4(c.red,c.green,c.blue,Float(uvWireOpacity))
-    }
+    var uvWireRGBA: SIMD4<Float> { wireRGBA }
     @Published var wireColor = Color.white
     @Published var wireOpacity = 0.4
 

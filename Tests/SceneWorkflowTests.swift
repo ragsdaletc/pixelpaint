@@ -64,7 +64,6 @@ extension SceneWorkflowTests {
         model.orthographic = true
         model.showGrid = true
         doc.gridOpacity = 0.63
-        doc.uvWireOpacity = 0.2
         doc.wireOpacity = 0.8
         doc.show3DWire = true
         let uv = UVEditor(doc)
@@ -72,7 +71,7 @@ extension SceneWorkflowTests {
         XCTAssertTrue(uv.model.orthographic)
         XCTAssertTrue(uv.model.showGrid)
         XCTAssertEqual(doc.gridOpacity,0.63)
-        XCTAssertEqual(doc.uvWireRGBA.w,0.2)
+        XCTAssertEqual(doc.uvWireRGBA.w,0.8)
         XCTAssertEqual(doc.wireRGBA.w,0.8)
         XCTAssertTrue(doc.modelWire(editing:false))
         doc.chooseChannel(.roughness)

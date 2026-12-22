@@ -292,7 +292,11 @@ private struct MeshProperties:View {
                             }
                         }
                         Button("Rename") { prompt("Rename vertex group",groups[k].name,k) }
-                        Button("Delete",role:.destructive) { row = k; deleting = "vertex group" }
+                        if groups[k].material == nil {
+                            Button("Delete",role:.destructive) { row = k; deleting = "vertex group" }
+                        } else {
+                            Text("Delete this slot in Materials")
+                        }
                     } label: { Image(systemName:"ellipsis").frame(width:44,height:44) }
                 }
             }
@@ -304,7 +308,12 @@ private struct MeshProperties:View {
         let hits = Set(item.indices.filter { edit.selection.contains(edit.topology.points[$0]) }.map { $0-item.indices.lowerBound })
         var list = groups
         if remove { list[k].corners.subtract(hits) } else { list[k].corners.formUnion(hits) }
-        update { $0.vertexGroups = list }
+        if list[k].material != nil {
+            edit.releaseIdle()
+            doc.changeScene { $0.mesh.updateSlot(index,list[k]) }
+            edit.topology = EditTopology(doc.mesh)
+            edit.retargetIfModeling()
+        } else { update { $0.vertexGroups = list } }
     }
 }
 

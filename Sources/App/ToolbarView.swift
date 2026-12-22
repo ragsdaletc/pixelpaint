@@ -37,6 +37,11 @@ struct ToolbarView: View {
             .disabled(drawing)
             Divider().frame(height: 28)
             if modeling == .paint {
+                Picker("Paint layout",selection:$doc.layout) {
+                    Text("Model").tag(ViewLayout.model)
+                    Text("Split").tag(ViewLayout.split)
+                    Text("UV").tag(ViewLayout.uv)
+                }.pickerStyle(.segmented).frame(width:178)
                 ScrollView(.horizontal, showsIndicators: false) { paintControls }
                     .scrollBounceBehavior(.basedOnSize)
                 ToggleIcon(on: doc.showLayers, systemImage: "square.3.stack.3d", label: "Layers") {

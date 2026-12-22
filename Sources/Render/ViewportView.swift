@@ -476,7 +476,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         if editor?.uvEditor?.inspection == .checker && doc.viewMode == .lit { frame.params.y = 4 }
         if doc.display3D == .orientation { frame.params.y = 3 }
         if doc.display3D == .solid { frame.params.y = 1 }
-        if doc.display3D == .xray { frame.params.y = 2; frame.params.z = doc.xrayOpacity }
+        if doc.display3D == .xray || doc.display3D == .wire { frame.params.y = 2; frame.params.z = doc.xrayOpacity }
         enc.setRenderPipelineState(pipeline)
         enc.setDepthStencilState(pipeline === xrayPipeline ? overlayDepth : depthState)
         enc.setCullMode(.none)
@@ -590,8 +590,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             return
         }
         updateOverride()
-        if doc.display3D != .wire {
-            encodeMesh(enc, pipeline: doc.display3D == .xray ? xrayPipeline : mainPipeline,
+        if doc.display3D != .wire || doc.xrayOpacity > 0 {
+            encodeMesh(enc, pipeline: (doc.display3D == .xray || doc.display3D == .wire) ? xrayPipeline : mainPipeline,
                        override: editor == nil && doc.display3D == .material ? overrideTexture : nil)
         }
         if doc.showGrid { encodeGrid(enc) }

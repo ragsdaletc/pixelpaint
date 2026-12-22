@@ -54,6 +54,13 @@ struct CurveDraft {
             item.id = old.id
             item.name = old.name
             item.materialSlots = old.materialSlots
+            item.vertexGroups = old.vertexGroups?.map { group in
+                var copy = group
+                if group.material != nil && group.corners.count == old.indices.count && !old.indices.isEmpty {
+                    copy.corners = Set(0..<item.indices.count)
+                } else { copy.corners = group.corners.filter { $0 < item.indices.count } }
+                return copy
+            }
             item.excludeFromExport = old.excludeFromExport
             item.selectionLocked = old.selectionLocked
             item.axisLocks = old.axisLocks

@@ -497,7 +497,7 @@ final class UVSheetView: UIView {
             }
         }
         if edit.doc.showUVWire {
-            UIColor(edit.doc.uvWireColor).withAlphaComponent(CGFloat(edit.doc.uvWireOpacity)).setStroke()
+            UIColor(edit.doc.wireColor).withAlphaComponent(CGFloat(edit.doc.wireOpacity)).setStroke()
             plain.stroke()
         }
         UIColor.systemRed.setStroke()
