@@ -171,10 +171,11 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         addGestureRecognizer(pan)
         addGestureRecognizer(pinch)
 
-        // One-finger double-tap reframes (on empty space in the 3D view).
+        // Double tap a surface to frame its owner, or empty space for the scene.
         let fitTap = UITapGestureRecognizer(target: self, action: #selector(handleFitTap(_:)))
         fitTap.numberOfTapsRequired = 2
         fitTap.numberOfTouchesRequired = 1
+        fitTap.delegate = self
         fitTap.allowedTouchTypes = fingers
         addGestureRecognizer(fitTap)
 
@@ -223,8 +224,16 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     @objc private func handleFitTap(_ g: UITapGestureRecognizer) {
         guard !cameraLocked else { return }
-        let hits = pick(at: g.location(in: self))
-        guard hits == nil else { return }
+        let point = g.location(in:self)
+        if let e = editor {
+            guard !dial.frame.contains(point), e.drawing == nil else { return }
+            if let i = pathHit(point,e) { e.focusObject(i); return }
+        }
+        if let hit = pick(at:point) {
+            let mesh = result(picking:true)?.mesh ?? editor?.preview ?? doc.mesh
+            if mesh.objects.indices.contains(hit.objectIndex) { frameObject(mesh.objects[hit.objectIndex].id) }
+            return
+        }
         if isPreview { frameModel() } else { doc.requestFrame() }
     }
 
@@ -283,10 +292,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         guard !isPreview || editor != nil, editor?.busy != true,
               redo ? doc.canRedo : doc.canUndo else { return }
         if let uv = editor?.uvEditor { uv.history(redo); return }
-        let picking = doc.undo.isSelection(redo: redo)
-        editor?.releaseIdle()
-        if redo { doc.performRedo() } else { doc.performUndo() }
-        if !picking { editor?.rebuildScene() }
+        if let editor { editor.modelHistory(redo) }
+        else if redo { doc.performRedo() } else { doc.performUndo() }
         pickValid = false
         setNeedsDisplay()
     }
@@ -297,6 +304,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     // MARK: Camera
 
+    private var multiTouchPan = false
     private var axisProjection = AxisProjection()
     private var cameraLocked: Bool { editor?.cameraLocked == true }
     private var usesParallelProjection: Bool {
@@ -324,6 +332,26 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         }
         let proj = perspective(fovY: fovY, aspect: w / h, near: distance * 0.01, far: distance * 100)
         return proj * lookAt(eye: eye, center: target, up: SIMD3<Float>(0, 1, 0))
+    }
+
+    private func frameObject(_ id:UUID) {
+        guard !cameraLocked else { return }
+        let mesh = evaluated?.mesh ?? editor?.preview ?? doc.mesh
+        guard let i = mesh.objects.firstIndex(where:{ $0.id == id }) else { return }
+        let ids:Set<Int> = mesh.objects[i].group ? mesh.branch([i]) : [i]
+        var lo = SIMD3<Float>(repeating:.infinity), hi = -lo
+        for k in ids where editor?.visible(k) != false {
+            for v in mesh.vertices[mesh.objects[k].vertices] {
+                lo = simd_min(lo,v.position)
+                hi = simd_max(hi,v.position)
+            }
+        }
+        guard lo.x.isFinite else { return }
+        target = (lo+hi)*0.5
+        let radius = max(0.001,simd_length(hi-lo)*0.5)
+        let aspect = Float(max(bounds.width,1)/max(bounds.height,1))
+        distance = radius*1.1/sin(atan(tan(fovY*0.5)*min(1,aspect)))
+        cameraChanged()
     }
 
     private func frameModel() {
@@ -361,7 +389,12 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     @objc private func handlePan(_ g: UIPanGestureRecognizer) {
         guard g.state == .began || g.state == .changed else { return }
         // UIKit keeps translation continuous when the touch count changes.
-        if g.numberOfTouches == 1 { handleOrbit(g); return }
+        if g.state == .began { multiTouchPan = false }
+        if g.numberOfTouches >= 2 { multiTouchPan = true }
+        if g.numberOfTouches == 1 {
+            if !multiTouchPan { handleOrbit(g) }
+            return
+        }
         guard g.numberOfTouches == 2 else { return }
         let t = g.translation(in: self)
         if let s = movingStencil {
@@ -372,7 +405,6 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             return
         }
         guard !cameraLocked, t != .zero else { g.setTranslation(.zero, in: self); return }
-        axisProjection.moved()
         let worldPerPoint = 2 * distance * tan(fovY * 0.5) / Float(max(bounds.height, 1))
         let b = basis
         target -= b.right * Float(t.x) * worldPerPoint
@@ -394,7 +426,6 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             return
         }
         guard !cameraLocked, g.scale != 1 else { g.scale = 1; return }
-        axisProjection.moved()
         distance = max(1e-3, distance / Float(max(g.scale, 0.01)))
         g.scale = 1
         cameraChanged()
@@ -455,7 +486,11 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         enc.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
         for sub in mesh.submeshes where sub.indexCount > 0
             && !doc.hiddenMaterials.contains(sub.materialIndex) {
-            let owner = editor == nil ? 0 : (mesh.owner(sub) ?? 0)
+            let owner = mesh.owner(sub) ?? 0
+            let bare = sub.materialIndex == Submesh.unassigned
+            var surface = frame
+            if bare && frame.params.y == 0 { surface.params.y = 1 }
+            enc.setFragmentBytes(&surface,length:MemoryLayout<FrameUniforms>.stride,index:1)
             if let editor, !editor.visible(owner) { continue }
             let ranges = doc.faceVisibility.visibleRanges(sub, in: mesh)
             if let override, sub.materialIndex == overrideMaterial {
@@ -468,7 +503,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
                 enc.setRenderPipelineState(pipeline)
                 continue
             }
-            guard let m = doc.materials.indices.contains(sub.materialIndex) ? doc.materials[sub.materialIndex] : editor?.wallMaterial else { continue }
+            guard let m = bare ? doc.materials.first : (doc.materials.indices.contains(sub.materialIndex) ? doc.materials[sub.materialIndex] : editor?.wallMaterial) else { continue }
             var mu = MaterialUniforms(material: m, index: sub.materialIndex, viewMode: doc.viewMode)
             mu.view.z = Float(owner)
             enc.setFragmentBytes(&mu, length: MemoryLayout<MaterialUniforms>.stride, index: 2)
@@ -502,6 +537,10 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         }
         if doc.orthographic { axisProjection.moved() }
         if let editor {
+            if let request = editor.focusRequest {
+                editor.focusRequest = nil
+                frameObject(request)
+            }
             positionDial()
             dial.refresh(basis)
             editor.cameraAxis = -basis.forward
@@ -565,15 +604,22 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         var frame = FrameUniforms(viewProj:viewProjection(),cameraPos:SIMD4(eye,1),lightDir:.zero,params:.zero)
         var tint = SIMD4<Float>(0.53,0.56,0.6,Float(doc.gridOpacity))
         let unit = powf(10, floorf(log10(distance/4)))
-        let x = (target.x/unit).rounded()*unit
-        let z = (target.z/unit).rounded()*unit
+        let (a,b) = AxisProjection.gridAxes(forward:basis.forward,parallel:usesParallelProjection)
+        let x = (target[a]/unit).rounded()*unit
+        let z = (target[b]/unit).rounded()*unit
+        func point(_ x:Float,_ z:Float)->SIMD4<Float> {
+            var p = SIMD4<Float>(0,0,0,1)
+            p[a] = x
+            p[b] = z
+            return p
+        }
         var grid: [SIMD4<Float>] = []
         for n in -30...30 {
             let d = Float(n)*unit, width = 30*unit
-            grid.append(SIMD4(x+d,0,z-width,1))
-            grid.append(SIMD4(x+d,0,z+width,1))
-            grid.append(SIMD4(x-width,0,z+d,1))
-            grid.append(SIMD4(x+width,0,z+d,1))
+            grid.append(point(x+d,z-width))
+            grid.append(point(x+d,z+width))
+            grid.append(point(x-width,z+d))
+            grid.append(point(x+width,z+d))
         }
         let buffer = GPU.shared.device.makeBuffer(bytes: grid, length: grid.count*16, options: .storageModeShared)
         guard let buffer else { return }
@@ -593,7 +639,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         enc.setFragmentBytes(&tint, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
         enc.setDepthStencilState(wireDepth)
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
-        for mi in doc.materials.indices where !doc.hiddenMaterials.contains(mi) {
+        for mi in Array(doc.materials.indices)+[Submesh.unassigned] where !doc.hiddenMaterials.contains(mi) {
             let w = doc.wireframe3D(for: mi)
             guard let buf = w.buffer, w.count > 0 else { continue }
             enc.setVertexBuffer(buf, offset: 0, index: 0)
@@ -994,6 +1040,9 @@ extension ViewportView: UIPencilInteractionDelegate {
 extension ViewportView {
     func configureEditor(_ model: ModelEdit) {
         editor = model
+        for case let tap as UITapGestureRecognizer in gestureRecognizers ?? [] where tap.numberOfTapsRequired == 2 {
+            tap.allowedTouchTypes = [NSNumber(value:UITouch.TouchType.direct.rawValue),NSNumber(value:UITouch.TouchType.pencil.rawValue)]
+        }
         let hold = UILongPressGestureRecognizer(target:self,action:#selector(handleHold(_:)))
         hold.minimumPressDuration = 0.45
         hold.allowedTouchTypes = [NSNumber(value:UITouch.TouchType.direct.rawValue)]
@@ -1264,7 +1313,7 @@ extension ViewportView {
         }
     }
 
-    private func selectElement(_ p: CGPoint, _ e: ModelEdit) {
+    private func pathHit(_ p:CGPoint,_ e:ModelEdit)->Int? {
         if e.uvEditor == nil {
             let vp = viewProjection()
             var closest: Int?
@@ -1284,14 +1333,19 @@ extension ViewportView {
                     }
                 }
             }
-            if let closest {
-                if e.mode == .object { e.tapSelection(closest) } else { e.beginCurve(index: closest) }
-                return
-            }
+            return closest
+        }
+        return nil
+    }
+
+    private func selectElement(_ p: CGPoint, _ e: ModelEdit) {
+        if let closest = pathHit(p,e) {
+            if e.mode == .object { e.tapSelection(closest) } else { e.beginCurve(index: closest) }
+            return
         }
         guard let hit = pick(at: p) else { if let uv = e.uvEditor { uv.tap(nil) } else { e.tapSelection(nil) }; return }
         if doc.mesh.objects.indices.contains(hit.objectIndex), doc.mesh.objects[hit.objectIndex].selectionLocked == true { return }
-        if let uv = e.uvEditor, hit.material != uv.chart.material { doc.activeMaterial = hit.material; uv.reload() }
+        if let uv = e.uvEditor, hit.material != uv.chart.material { uv.showMaterial(hit.material) }
         if e.mode == .object { e.tapSelection(hit.objectIndex); return }
         if doc.mesh.objects.indices.contains(hit.objectIndex), doc.mesh.objects[hit.objectIndex].liveCurve == true, e.uvEditor == nil {
             e.beginCurve(index:hit.objectIndex)

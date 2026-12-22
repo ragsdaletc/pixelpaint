@@ -21,9 +21,8 @@ struct UVProperties:View {
                             Button {
                                 selected = item.id
                                 let slots = doc.mesh.submeshes.filter { item.indices.contains($0.indexStart) }.map(\.materialIndex)
-                                if !slots.contains(doc.activeMaterial),let first = slots.first {
-                                    doc.activeMaterial = first
-                                    edit.reload()
+                                if !slots.contains(edit.chart.material),let first = slots.first {
+                                    edit.showMaterial(first)
                                 }
                                 let faces = Set(edit.visibleTriangles.filter { item.indices.contains(3*$0) }.map { edit.chart.topo.faceID[$0] })
                                 edit.choose(faces,mode:.face)

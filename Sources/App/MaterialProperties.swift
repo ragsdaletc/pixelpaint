@@ -138,6 +138,9 @@ struct MaterialProperties:View {
     @ViewBuilder private func slots(_ i:Int) -> some View {
         let slots = doc.mesh.slots(i).filter { doc.materials.indices.contains($0) }
         VStack(alignment:.leading,spacing:2) {
+            if doc.mesh.submeshes.contains(where: { doc.mesh.objects[i].indices.contains($0.indexStart) && $0.materialIndex == Submesh.unassigned }) {
+                Label(slots.isEmpty ? "No material assigned" : "Unassigned faces",systemImage:"cube").foregroundStyle(.secondary)
+            }
             ForEach(slots,id:\.self) { s in
                 HStack {
                     Button { doc.activeMaterial = s } label: {

@@ -38,7 +38,7 @@ final class UVEditor: ObservableObject {
         let m = ModelEdit(doc)
         m.mode = .face
         model = m
-        let c = UVChart(doc.mesh,material:doc.activeMaterial,topo:m.topology)
+        let c = UVChart(doc.mesh,material:Self.sheet(doc,doc.activeMaterial),topo:m.topology)
         chart = c
         uv = c.coordinates
         m.uvEditor = self
@@ -75,13 +75,24 @@ final class UVEditor: ObservableObject {
         model.objectWillChange.send()
     }
 
-    func reload() {
+    private static func sheet(_ doc:PaintDocument,_ preferred:Int) -> Int {
+        if doc.mesh.submeshes.contains(where:{ $0.materialIndex == preferred }) { return preferred }
+        return doc.mesh.submeshes.contains(where:{ $0.materialIndex == Submesh.unassigned }) ? Submesh.unassigned : doc.activeMaterial
+    }
+
+    func showMaterial(_ index:Int) {
+        if doc.materials.indices.contains(index) { doc.activeMaterial = index }
+        reload(preferred:index)
+    }
+
+    func reload(preferred:Int? = nil) {
         revision = doc.geometryRevision
         modifierPreview = nil
         liveCorners = nil
         model.rebuildScene()
         visibilityRevision = -1
-        chart = UVChart(doc.mesh,material:doc.activeMaterial,topo:model.topology)
+        let slot = preferred ?? (chart.material == Submesh.unassigned ? Submesh.unassigned : doc.activeMaterial)
+        chart = UVChart(doc.mesh,material:Self.sheet(doc,slot),topo:model.topology)
         uv = chart.coordinates
         select([])
     }

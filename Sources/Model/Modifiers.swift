@@ -4,6 +4,7 @@ import Metal
 
 struct MeshModifier: Codable, Identifiable, Equatable {
     enum Kind: String, Codable, CaseIterable {
+        case curve = "Curve", simple = "Simple Deform"
         case boolean = "Boolean"
         case remesh = "Remesh"
         case decimate = "Decimate"
@@ -29,6 +30,9 @@ struct MeshModifier: Codable, Identifiable, Equatable {
     var angle: Float = 360
     var radial = false
     var arrayPath: CurvePath?
+    var fitPath:Bool?
+    var groupName:String?
+    var style:DeformStyle?
     var pathObjectID: UUID?
     var arrayControls: [SIMD3<Float>]?
     var alignPath: Bool?
@@ -44,6 +48,8 @@ struct MeshModifier: Codable, Identifiable, Equatable {
 
     init(kind: Kind) {
         self.kind = kind
+        if kind == .curve { distance = 0 }
+        if kind == .simple { angle = 45; distance = 0.5 }
         if kind == .solidify { distance = 0.05; profile = 0 }
         if kind == .bevel { distance = 0.02; angle = 30 }
         if kind == .mirror { distance = 0 }
@@ -54,6 +60,7 @@ struct MeshModifier: Codable, Identifiable, Equatable {
               angle.isFinite, profile.isFinite else { throw ModelingError.invalid("Invalid modifier parameters.") }
         let direction = item.rotation.act(TransformGizmo.axes[axis])
         switch kind {
+        case .curve, .simple: return try input.deformed(self)
         case .boolean, .decimate, .remesh: return try input.solidEdit(self,operand:operand)
         case .subdivision:
             let levels = exporting ? exportLevel : segments
@@ -188,14 +195,19 @@ extension MeshData {
             part.objects[0].origin = center
             let limit = applying.map { $0.through+1 } ?? stack.count
             for var modifier in stack.prefix(limit) where modifier.enabled {
-                if modifier.kind == .array, modifier.usePath == true, let id = modifier.pathObjectID {
-                    if let source = objects.first(where: { $0.id == id && $0.liveCurve == true }),
+                if modifier.kind == .curve || (modifier.kind == .array && modifier.usePath == true) {
+                    let id = modifier.pathObjectID
+                    if let source = objects.first(where: { $0.id == id && $0.id != item.id && $0.liveCurve == true }),
                        let recipe = source.curveRecipe {
                         let local = recipe.spatial ?? recipe.path.points.map { recipe.path.world($0) }
                         let transform = source.transform ?? ObjectTransform(matrix_identity_float3x3,.zero)
                         modifier.arrayPath = recipe.path
                         modifier.arrayControls = local.map { transform.linear * $0 + transform.offset }
                     } else {
+                        if modifier.kind == .curve {
+                            if applying != nil { throw ModelingError.invalid("Choose a live curve before applying.") }
+                            continue
+                        }
                         modifier.pathObjectID = nil
                     }
                 }

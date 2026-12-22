@@ -135,7 +135,7 @@ extension ModelEdit {
             return sub.materialIndex
         }
         if let i = draft.index, let slot = doc.mesh.objects[i].curveMaterial { return slot }
-        return doc.activeMaterial
+        return Submesh.unassigned
     }
 
     func refreshCurve() {
@@ -202,9 +202,9 @@ extension ModelEdit {
                         if let saved = mesh.objects[owner].curveMaterial, state.materials.indices.contains(saved) {
                             material = saved
                         } else {
-                            material = state.newMaterial(d.preset?.rawValue ?? (d.recipe.lathe ? "Lathe" : "Curve"))
+                            material = Submesh.unassigned
                         }
-                        state.active = material
+                        if material != Submesh.unassigned { state.active = material }
                         mesh.materialNames = state.mesh.materialNames
                         let range = mesh.objects[owner].indices
                         for j in mesh.submeshes.indices where range.contains(mesh.submeshes[j].indexStart) {
@@ -232,7 +232,7 @@ extension ModelEdit {
             recipe.bevel = true
             let draft = CurveDraft(recipe: recipe, index: index,
                                    transform: object.transform ?? ObjectTransform(matrix_identity_float3x3,.zero))
-            guard let mesh = try? draft.scene(doc.mesh, material:doc.activeMaterial) else {
+            guard let mesh = try? draft.scene(doc.mesh, material:slot(draft)) else {
                 doc.flash("Check the bevel settings before converting.")
                 return
             }

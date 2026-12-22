@@ -133,7 +133,7 @@ struct SceneState {
     }
 
     mutating func add(_ shape: PrimitiveShape, size: Float, segments: Int, options: ShapeOptions = ShapeOptions()) {
-        let slot = newMaterial(shape.rawValue)
+        let slot = Submesh.unassigned
         appendPrimitive(shape, size: size, segments: segments, options: options, slot: slot)
     }
 
@@ -202,6 +202,7 @@ struct SceneState {
         for k in mesh.submeshes.indices where range.contains(mesh.submeshes[k].indexStart) {
             mesh.submeshes[k].materialIndex = slot
         }
+        if mesh.objects[i].liveCurve == true { mesh.objects[i].curveMaterial = slot }
         active = slot
     }
 }

@@ -143,7 +143,7 @@ extension ModelEdit {
     func addCurve(_ part: MeshData) {
         guard action == nil, let item = part.objects.first else { return }
         sceneChange { state in
-            let slot = state.newMaterial(item.name)
+            let slot = Submesh.unassigned
             var object = item
             object.origin = .zero
             state.mesh.appendItem(object,from:part,material:slot)

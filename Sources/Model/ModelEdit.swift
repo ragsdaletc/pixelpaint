@@ -289,6 +289,7 @@ final class ModelEdit: ObservableObject {
         if doc.undo.isSelection(redo: redo) {
             endSurface(false)
             if redo { doc.performRedo() } else { doc.performUndo() }
+            if !selection.isEmpty { beginSurface(tool) }
             return
         }
         let step = doc.undo.surfaceStep(redo:redo)
@@ -439,6 +440,12 @@ final class ModelEdit: ObservableObject {
         set { doc.faceVisibility = newValue }
     }
     @Published var cameraLocked = false
+    var focusRequest:UUID?
+    func focusObject(_ index:Int) {
+        guard !cameraLocked, doc.mesh.objects.indices.contains(index), visible(index) else { return }
+        focusRequest = doc.mesh.objects[index].id
+        doc.requestRedraw()
+    }
     @Published var expandedObjects = false
     @Published var mode = MeshMode.object
     @Published var mergeTarget = MergeTarget.center
@@ -455,7 +462,7 @@ final class ModelEdit: ObservableObject {
         init(_ editor: ModelEdit) {
             mode = editor.mode
             uvMode = editor.uvEditor?.mode
-            material = editor.doc.activeMaterial
+            material = editor.uvEditor?.chart.material ?? editor.doc.activeMaterial
             ids = editor.regionSelection
             order = uvMode == nil ? editor.selectionOrder : []
         }
@@ -464,10 +471,7 @@ final class ModelEdit: ObservableObject {
     func restoreSelection(_ state: SelectionState) {
         releaseIdle()
         if let uv = uvEditor, let mode = state.uvMode {
-            if doc.activeMaterial != state.material {
-                doc.activeMaterial = state.material
-                uv.reload()
-            }
+            if uv.chart.material != state.material { uv.showMaterial(state.material) }
             uv.mode = mode
             uv.select(state.ids)
         } else {
@@ -853,6 +857,43 @@ extension ModelEdit {
         var revision: Int
     }
 
+    // Preserve the active transform across history. Object indices can shift
+    // after undoing hierarchy changes, so retarget by persistent identity.
+    func modelHistory(_ redo:Bool) {
+        guard !busy, redo ? doc.canRedo : doc.canUndo else { return }
+        let picking = doc.undo.isSelection(redo:redo)
+        let old = doc.mesh, oldMode = mode
+        let op = action, mask = axes, snap = step
+        let order = selectionOrder
+        let isolation = isolated
+        releaseIdle()
+        if redo { doc.performRedo() } else { doc.performUndo() }
+        if !picking {
+            rebuildScene()
+            let mesh = doc.mesh
+            if mesh.objects.contains(where: { $0.id == isolation }) { isolated = isolation }
+            if oldMode == .object {
+                selectionOrder = []
+                let ids = order.compactMap { i -> Int? in
+                    guard old.objects.indices.contains(i) else { return nil }
+                    return mesh.objects.firstIndex { $0.id == old.objects[i].id }
+                }
+                selection = Set(ids)
+                selectionOrder = ids
+            } else if old.indices == mesh.indices && old.quads == mesh.quads &&
+                        old.objects.map({ $0.id }) == mesh.objects.map({ $0.id }) {
+                selection = Set(order)
+                selectionOrder = order
+                retainVisibleSelection()
+            }
+        }
+        if let op, !selection.isEmpty {
+            start(op)
+            axes = mask
+            step = snap
+        }
+    }
+
     func rebuildScene() {
         creation = nil
         topology = EditTopology(doc.mesh)
@@ -892,7 +933,7 @@ extension ModelEdit {
               action == nil, mode == .object, size.isFinite, size > 0 else { return }
         var next = SceneState(doc)
         next.mesh = current.base
-        next.appendPrimitive(current.shape, size: size, segments: segments, options: options, slot: current.slot)
+        next.appendPrimitive(current.shape, size: size, segments: segments, options: options, slot: Submesh.unassigned)
         next.mesh.objects[next.mesh.objects.count - 1].id = id
         guard next.mesh.validScene(), next.mesh.validQuads() else { return }
         doc.installScene(next)

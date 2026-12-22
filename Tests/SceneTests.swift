@@ -24,12 +24,12 @@ final class SceneTests: XCTestCase {
         }
     }
 
-    func testNewMaterialAndIndependentTransform() throws {
+    func testUnassignedPrimitiveAndIndependentTransform() throws {
         let doc = PaintDocument()
         let edit = ModelEdit(doc)
         let original = doc.mesh.vertices.map { $0.position }
         edit.addPrimitive(.cube, size: 1, segments: 12)
-        XCTAssertEqual(doc.materials.count, 2)
+        XCTAssertEqual(doc.materials.count, 1)
         XCTAssertEqual(doc.mesh.objects.count, 2)
         XCTAssertEqual(edit.selection, [1])
         let p = doc.mesh.vertices[original.count].position
@@ -66,7 +66,7 @@ final class SceneTests: XCTestCase {
         XCTAssertFalse(edit.visible(0))
         let back = try ProjectFile.decode(doc.projectData())
         XCTAssertEqual(back.mesh.objects, doc.mesh.objects)
-        XCTAssertEqual(back.materials.count, 2)
+        XCTAssertEqual(back.materials.count, 1)
         edit.sceneChange { $0.duplicate(2) }
         XCTAssertEqual(doc.mesh.objects.count,6)
         XCTAssertEqual(doc.mesh.objects[3].parent,doc.mesh.objects[5].id)
@@ -74,7 +74,7 @@ final class SceneTests: XCTestCase {
         XCTAssertNil(doc.mesh.objects[1].parent)
         edit.sceneChange { $0.remove(0) }
         XCTAssertTrue(doc.mesh.validScene())
-        XCTAssertEqual(doc.mesh.submeshes.first?.materialIndex,1)
+        XCTAssertEqual(doc.mesh.submeshes.first?.materialIndex,Submesh.unassigned)
         edit.sceneChange { $0.assign(0,slot: 0) }
         XCTAssertEqual(doc.mesh.submeshes.first?.materialIndex,0)
     }

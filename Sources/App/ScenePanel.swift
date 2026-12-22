@@ -256,6 +256,7 @@ struct ScenePanel: View {
                     .lineLimit(1).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
             }.disabled(!edit.visible(i))
+                .simultaneousGesture(TapGesture(count:2).onEnded { edit.focusObject(i) })
             Button {
                 edit.sceneChange { $0.mesh.objects[i].hidden.toggle() }
             } label: {

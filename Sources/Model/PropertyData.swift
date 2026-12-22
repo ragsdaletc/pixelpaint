@@ -50,7 +50,7 @@ extension MeshData {
             result.append(sub.materialIndex)
         }
         if let slot = item.curveMaterial, !result.contains(slot) { result.append(slot) }
-        return result
+        return result.filter { $0 != Submesh.unassigned }
     }
 
     func materialUsers(_ index:Int) -> [Int] {
@@ -96,6 +96,7 @@ extension SceneState {
     mutating func removeMaterial(_ slot:Int, replacingWith replacement:Int) {
         guard materials.indices.contains(slot), materials.indices.contains(replacement), slot != replacement else { return }
         func shifted(_ old:Int) -> Int {
+            if old == Submesh.unassigned { return old }
             let value = old == slot ? replacement : old
             return value > slot ? value-1 : value
         }

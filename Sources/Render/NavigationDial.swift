@@ -17,6 +17,12 @@ struct AxisProjection {
         temporary = !orthographic
     }
 
+    static func gridAxes(forward:SIMD3<Float>, parallel:Bool) -> (Int,Int) {
+        if parallel && abs(forward.x) > 0.9999 { return (2,1) }
+        if parallel && abs(forward.z) > 0.9999 { return (0,1) }
+        return (0,2)
+    }
+
     mutating func moved() { temporary = false }
 
     func usesParallelProjection(orthographic: Bool) -> Bool {

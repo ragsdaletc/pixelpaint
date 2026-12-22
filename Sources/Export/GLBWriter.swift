@@ -142,6 +142,16 @@ enum GLBWriter {
             primitives.append(["attributes": attributes,
                                "indices": accessors.count - 1, "material": mi])
         }
+        // glTF primitives with no material use the viewer's default surface.
+        var bare = [UInt32]()
+        for sub in mesh.submeshes where sub.materialIndex == Submesh.unassigned {
+            bare.append(contentsOf:mesh.indices[sub.indexStart..<(sub.indexStart+sub.indexCount)])
+        }
+        if !bare.isEmpty {
+            accessors.append(["bufferView":addView(bare.withUnsafeBytes { Data($0) },target:34963),
+                              "componentType":5125,"count":bare.count,"type":"SCALAR"])
+            primitives.append(["attributes":attributes,"indices":accessors.count-1])
+        }
         align4()
 
         var root: [String: Any] = [

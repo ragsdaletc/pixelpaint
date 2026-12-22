@@ -13,6 +13,9 @@ struct Vertex {
 }
 
 struct Submesh {
+    // Reserved picking value, exactly representable even in half precision.
+    // Never use it to index the document's texture stacks.
+    static let unassigned = 65504
     var indexStart: Int
     var indexCount: Int
     var materialIndex: Int

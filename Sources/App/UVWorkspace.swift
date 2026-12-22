@@ -62,7 +62,7 @@ struct UVWorkspace: View {
         .onDisappear { edit.model.discardSelectionHistory() }
         .preferredColorScheme(.dark)
         .onChange(of:doc.faceVisibility.revision) { _,_ in edit.select(edit.selected) }
-        .onChange(of:doc.activeMaterial) { _,m in if m != edit.chart.material { edit.reload() } }
+        .onChange(of:doc.activeMaterial) { _,m in if m != edit.chart.material { edit.reload(preferred:m) } }
         .onChange(of:doc.viewMode) { _,_ in edit.inspection = .texture }
         .onChange(of:doc.meshRevision) { _,_ in edit.reload() }
         .onChange(of:doc.geometryRevision) { _,revision in
@@ -169,7 +169,7 @@ struct UVWorkspace: View {
                     Button { edit.choose(Set(edit.visibleCorners.map(edit.key)).subtracting([-1])) } label: { label("All","square.dashed") }
                     Button { edit.choose([]) } label: { label("Clear","xmark") }
                     Text("\(edit.selected.count) selected").font(.caption2).foregroundStyle(.secondary)
-                    Text(doc.activeMaterialObject.name).font(.caption2).lineLimit(1).foregroundStyle(.secondary)
+                    Text(edit.chart.material == Submesh.unassigned ? "Unassigned" : doc.activeMaterialObject.name).font(.caption2).lineLimit(1).foregroundStyle(.secondary)
                 }.frame(width:72).padding(5)
                  .background(.regularMaterial,in:RoundedRectangle(cornerRadius:16))
             }.frame(width:82).scrollBounceBehavior(.basedOnSize)
@@ -419,6 +419,7 @@ final class UVSheetView: UIView {
         UIColor(white:0.18,alpha:1).setFill()
         UIRectFill(sheet)
         switch edit.inspection {
+        case .texture where edit.chart.material == Submesh.unassigned: break
         case .texture:
             let channel = edit.doc.viewMode.channel
             let fill = edit.doc.activeMaterialObject.fillValue(channel)

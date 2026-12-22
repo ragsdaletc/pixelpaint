@@ -87,7 +87,7 @@ struct ModifierPanel: View {
                     } label: { Image(systemName:"ellipsis").frame(width:40,height:44) }
                 }
                 if expanded == item.id {
-                    ModifierSettings(item: item, preview: { edit.previewModifier(index, $0) }, editPath:{ edit.beginArrayPath(index,item) }, sources:doc.mesh.objects.filter { !$0.group && $0.id != doc.mesh.objects[index].id }) { changed in
+                    ModifierSettings(item: item, preview: { edit.previewModifier(index, $0) }, editPath:{ edit.beginArrayPath(index,item) }, groups:doc.mesh.objects[index].vertexGroups ?? [], sources:doc.mesh.objects.filter { !$0.group && $0.id != doc.mesh.objects[index].id }) { changed in
                         edit.changeModifiers(index) { list in
                             if let k = list.firstIndex(where: { $0.id == changed.id }) { list[k] = changed }
                         }
@@ -102,8 +102,37 @@ private struct ModifierSettings: View {
     let item: MeshModifier
     let preview: (MeshModifier?) -> Void
     let editPath: () -> Void
+    let groups:[PointGroup]
     let sources: [SceneItem]
     let commit: (MeshModifier) -> Void
+
+    @ViewBuilder private var deformationControls:some View {
+        Toggle("Reverse axis",isOn:field(\.flipSide))
+        if item.kind == .curve {
+            Picker("Curve Object",selection:field(\.pathObjectID)) {
+                Text("Choose a curve").tag(UUID?.none)
+                ForEach(sources.filter { $0.liveCurve == true },id:\.id) { source in
+                    Text(source.name).tag(Optional(source.id))
+                }
+            }
+            Toggle("Stretch to Fit",isOn:Binding(get:{ item.fitPath != false },set:{ field(\.fitPath).wrappedValue = $0 }))
+            number("Offset",\.distance,-1000...1000)
+        } else {
+            Picker("Mode",selection:Binding(get:{ item.style ?? .bend },set:{ field(\.style).wrappedValue = $0 })) {
+                ForEach(DeformStyle.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+            }
+            if item.style == .taper || item.style == .stretch {
+                number("Factor",\.distance,item.style == .stretch ? -0.99...10 : -2...2)
+            } else { number("Angle",\.angle,-720...720) }
+        }
+        if !groups.isEmpty || item.groupName != nil {
+            Picker("Vertex Group",selection:field(\.groupName)) {
+                Text("All vertices").tag(String?.none)
+                ForEach(groups,id:\.name) { Text($0.name).tag(Optional($0.name)) }
+            }
+        }
+        Text("Add loop cuts along the chosen axis for smoother bends.").font(.caption).foregroundStyle(.secondary)
+    }
 
     private var pattern: Binding<Int> {
         Binding(get:{ item.usePath == true ? 2 : (item.radial ? 1 : 0) },set:{ choice in
@@ -143,14 +172,18 @@ private struct ModifierSettings: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            if item.kind == .mirror || item.kind == .array {
+            if item.kind == .mirror || item.kind == .array || item.kind == .simple || item.kind == .curve {
             Picker("Axis",selection:field(\.axis)) {
                 Text("X").tag(0)
                 Text("Y").tag(1)
                 Text("Z").tag(2)
             }.pickerStyle(.segmented)
             }
+            if item.kind == .curve || item.kind == .simple {
+                deformationControls
+            }
             switch item.kind {
+            case .curve,.simple: EmptyView()
             case .remesh:
                 Stepper("Voxels  \(item.resolution ?? 24)",value:Binding(get:{ item.resolution ?? 24 },set:{ field(\.resolution).wrappedValue = $0 }),in:8...64,step:4)
                 Stepper("Smooth  \(item.smoothingPasses ?? 1)",value:Binding(get:{ item.smoothingPasses ?? 1 },set:{ field(\.smoothingPasses).wrappedValue = $0 }),in:0...4)

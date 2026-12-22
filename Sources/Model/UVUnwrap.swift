@@ -127,7 +127,7 @@ extension UVEditor {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.processing = false
-                guard self.doc.geometryRevision == revision, self.doc.activeMaterial == source.material else { return }
+                guard self.doc.geometryRevision == revision, self.chart.material == source.material else { return }
                 self.action { try result.get() }
             }
         }
