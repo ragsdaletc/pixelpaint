@@ -90,11 +90,11 @@ struct CompactRing: View {
         item.run()
     }
 
-    private func target(_ point: CGPoint) -> RingButton? {
+    func target(_ point: CGPoint) -> RingButton? {
         let p = RadialLayout.localCenter(windowPoint:point,overlayFrameInWindow:CGRect(origin:offset,size:.zero))
-        switch layout.ringHit(p, dual: !modes.isEmpty) {
-        case .outer(let i): return items[i]
-        case .mode(let i): return modes[i]
+        switch layout.ringHit(p, modeCount: modes.count) {
+        case .outer(let i) where items.indices.contains(i): return items[i]
+        case .mode(let i) where modes.indices.contains(i): return modes[i]
         default: return nil
         }
     }
