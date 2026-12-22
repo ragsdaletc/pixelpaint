@@ -1,6 +1,35 @@
 #include "../Nodes/SurfaceMath.h"
 #include "../Nodes/SurfaceGradient.h"
 
+// Read exactly the same texel as the UV evaluator. Explicit texture slots
+// avoid non-uniform sampler indexing on simulator and older Metal devices.
+static float4 surfaceTexel(texture2d<float> image,float2 uv) {
+    uint2 size = uint2(image.get_width(),image.get_height());
+    return image.read(min(uint2(saturate(uv)*float2(size)),size-1));
+}
+
+static float4 surfaceRead(array<texture2d<float>,16> images,int slot,float2 uv) {
+    switch (slot) {
+        case 0: return surfaceTexel(images[0],uv);
+        case 1: return surfaceTexel(images[1],uv);
+        case 2: return surfaceTexel(images[2],uv);
+        case 3: return surfaceTexel(images[3],uv);
+        case 4: return surfaceTexel(images[4],uv);
+        case 5: return surfaceTexel(images[5],uv);
+        case 6: return surfaceTexel(images[6],uv);
+        case 7: return surfaceTexel(images[7],uv);
+        case 8: return surfaceTexel(images[8],uv);
+        case 9: return surfaceTexel(images[9],uv);
+        case 10: return surfaceTexel(images[10],uv);
+        case 11: return surfaceTexel(images[11],uv);
+        case 12: return surfaceTexel(images[12],uv);
+        case 13: return surfaceTexel(images[13],uv);
+        case 14: return surfaceTexel(images[14],uv);
+        case 15: return surfaceTexel(images[15],uv);
+        default: return float4(0);
+    }
+}
+
 // Op indices follow SurfaceProgram.Op. All operands refer to earlier registers.
 // UV inputs remain nearest-sampled textures, even inside a live surface branch.
 static float4 evalSurface(MeshOut in, constant float4 *frame, device const float4 *code,
@@ -17,7 +46,7 @@ static float4 evalSurface(MeshOut in, constant float4 *frame, device const float
         float f = v.x, g = p[4].x, h = p[5].x, j = p[6].x;
         switch (op) {
             case 0: break;
-            case 1: v = images[x].sample(pixelSampler,in.uv,level(0)); break;
+            case 1: v = surfaceRead(images,x,in.uv); break;
             case 2: {
                 float4 pos = float4(in.worldPos,1);
                 v = float4(saturate(float3(dot(pos,frame[1]),dot(pos,frame[2]),dot(pos,frame[3]))),0);
@@ -61,10 +90,10 @@ static float4 evalSurface(MeshOut in, constant float4 *frame, device const float
             }
             case 17: {
                 b = saturate(b);
-                float3 src = (sub & 1) && b.a > 0 ? b.rgb/b.a : b.rgb;
+                float3 src = (sub & 1) && b.a > 0 ? b.rgb/max(b.a,1e-8f) : b.rgb;
                 float k = cfg.y*saturate(c.x);
                 float alpha = k*b.a;
-                float3 dst = a.a > 0 ? a.rgb/a.a : float3(0);
+                float3 dst = a.rgb/max(a.a,1e-8f);
                 float3 blended = blendColor(x,dst,src,cfg.z > 0);
                 if (sub & 2) v = float4(mix(a.rgb,(x == 1 ? src : blended)*a.a,alpha),a.a);
                 else if (x == 1) v = mix(a,float4(src*b.a,b.a),b.a > 0 ? k : 0.0f);

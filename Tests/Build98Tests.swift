@@ -146,6 +146,19 @@ final class Build98Tests:XCTestCase {
         let program = SurfaceProgram()
         try program.compose(material,[layer.id:s])
         let pixels = try render(program,material:material)
+        XCTAssertEqual(program.textures.count,1)
+        if pixels[0] == 0 {
+            for i in stride(from:0,to:program.code.count,by:8) {
+                print("Material step",i/8,program.code[i],program.code[i+1],program.code[i+3])
+            }
+        }
+        for target in [grad,blend] {
+            let preview = SurfaceProgram()
+            try preview.inspect(s,NodeInspect(layer:layer.id,node:target))
+            let values = try render(preview)
+            XCTAssertEqual(Int(values[0]),24,accuracy:1,"Stage \(target == grad ? "gradient" : "blend") \(values)")
+            XCTAssertEqual(Int(values[3]),151,accuracy:1)
+        }
         XCTAssertEqual(Int(pixels[0]),24,accuracy:1)
         XCTAssertEqual(Int(pixels[3]),151,accuracy:1)
         XCTAssertEqual(pixels[4],0)
