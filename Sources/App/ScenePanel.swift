@@ -61,7 +61,7 @@ struct ScenePanel: View {
             }
         }
         .onChange(of:edit.propertyObject,initial:true) { _,i in
-            if let i { lastObject = items[i].id }
+            if let i, items.indices.contains(i) { lastObject = items[i].id }
         }
     }
 
@@ -100,8 +100,8 @@ struct ScenePanel: View {
             }
             ScrollView {
                 LazyVStack(spacing:2) {
-                    ForEach(order,id:\.self) { i in
-                        if items.indices.contains(i) { row(i) }
+                    ForEach(order.map { items[$0] }) { item in
+                        if let i = items.firstIndex(where:{ $0.id == item.id }) { row(i) }
                     }
                 }
             }.disabled(edit.busy || edit.drawing != nil)
@@ -144,6 +144,7 @@ struct ScenePanel: View {
             }
             if edit.mode == .object, edit.selection.count == 1, let i = edit.selection.first,
                items.indices.contains(i) {
+                let target = items[i]
                 let values = edit.objectDetails(i)
                 Text(items[i].name).lineLimit(1).foregroundStyle(.secondary)
                 Grid(horizontalSpacing: 5, verticalSpacing: 12) {
@@ -191,14 +192,14 @@ struct ScenePanel: View {
                     }.frame(minHeight:44)
                 }
                 DisclosureGroup("Visibility") {
-                    Toggle("Selectable in viewport",isOn:Binding(get:{ items[i].selectionLocked != true },set:{ value in
-                        doc.changeScene { $0.mesh.objects[i].selectionLocked = !value }
+                    Toggle("Selectable in viewport",isOn:Binding(get:{ target.selectionLocked != true },set:{ value in
+                        if let k = items.firstIndex(where:{ $0.id == target.id }) { doc.changeScene { $0.mesh.objects[k].selectionLocked = !value } }
                     }))
-                    Toggle("Include in export",isOn:Binding(get:{ items[i].excludeFromExport != true },set:{ value in
-                        doc.changeScene { $0.mesh.objects[i].excludeFromExport = !value }
+                    Toggle("Include in export",isOn:Binding(get:{ target.excludeFromExport != true },set:{ value in
+                        if let k = items.firstIndex(where:{ $0.id == target.id }) { doc.changeScene { $0.mesh.objects[k].excludeFromExport = !value } }
                     }))
-                    Toggle("Visible",isOn:Binding(get:{ !items[i].hidden },set:{ value in
-                        doc.changeScene { $0.mesh.objects[i].hidden = !value }
+                    Toggle("Visible",isOn:Binding(get:{ !target.hidden },set:{ value in
+                        if let k = items.firstIndex(where:{ $0.id == target.id }) { doc.changeScene { $0.mesh.objects[k].hidden = !value } }
                     }))
                 }
             } else {
@@ -273,8 +274,12 @@ struct ScenePanel: View {
 
     @ViewBuilder private func parentOptions(_ i:Int) -> some View {
         Button("None") { doc.changeScene { $0.parent(i,to:nil) } }
-        ForEach(items.indices.filter { !doc.mesh.branch([i]).contains($0) },id:\.self) { j in
-            Button(items[j].name) { doc.changeScene { $0.parent(i,to:j) } }
+        ForEach(items.indices.filter { !doc.mesh.branch([i]).contains($0) }.map { items[$0] }) { candidate in
+            Button(candidate.name) {
+                if let j = items.firstIndex(where:{ $0.id == candidate.id }), items.indices.contains(i) {
+                    doc.changeScene { $0.parent(i,to:j) }
+                }
+            }
         }
     }
 
@@ -284,8 +289,7 @@ struct ScenePanel: View {
             let old = items.count
             let index = doc.mesh.branch([i]).sorted().firstIndex(of: i) ?? 0
             edit.sceneChange { $0.duplicate(i) }
-            edit.selection = [old+index]
-            doc.requestFrame()
+            if items.indices.contains(old+index) { edit.selection = [old+index] }
         }
         Button("Isolate", systemImage: "scope") { edit.select(nil); edit.isolated = item.id }
         Menu("Parent") { parentOptions(i) }

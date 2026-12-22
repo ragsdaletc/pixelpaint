@@ -62,6 +62,7 @@ struct UVWorkspace: View {
         .onDisappear { edit.model.discardSelectionHistory() }
         .preferredColorScheme(.dark)
         .onChange(of:doc.faceVisibility.revision) { _,_ in edit.select(edit.selected) }
+        .onChange(of:doc.hiddenMaterials) { _,_ in edit.reload() }
         .onChange(of:doc.activeMaterial) { _,m in if m != edit.chart.material { edit.reload(preferred:m) } }
         .onChange(of:doc.viewMode) { _,_ in edit.inspection = .texture }
         .onChange(of:doc.meshRevision) { _,_ in edit.reload() }
@@ -95,8 +96,7 @@ struct UVWorkspace: View {
         if let method = UVProjection(rawValue:action.rawValue) { edit.project(method); return }
         switch action {
         case .all,.invert:
-            let ids = Set(edit.visibleCorners.map(edit.key)).subtracting([-1])
-            edit.choose(action == .all ? ids : ids.subtracting(edit.selected))
+            edit.selectAllVisible(invert:action == .invert)
         case .clear: edit.choose([])
         case .multi: edit.additive.toggle()
         case .fit: edit.fit += 1
@@ -166,7 +166,7 @@ struct UVWorkspace: View {
                     } label: { label("Seams","scissors") }
                     editingTools
                     Button { edit.fit += 1 } label: { label("Fit","viewfinder") }
-                    Button { edit.choose(Set(edit.visibleCorners.map(edit.key)).subtracting([-1])) } label: { label("All","square.dashed") }
+                    Button { edit.selectAllVisible() } label: { label("All","square.dashed") }
                     Button { edit.choose([]) } label: { label("Clear","xmark") }
                     Text("\(edit.selected.count) selected").font(.caption2).foregroundStyle(.secondary)
                     Text(edit.chart.material == Submesh.unassigned ? "Unassigned" : doc.activeMaterialObject.name).font(.caption2).lineLimit(1).foregroundStyle(.secondary)

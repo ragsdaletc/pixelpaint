@@ -30,6 +30,17 @@ struct MeshBuilder {
     var selected = Set<Int>()
     var walls: [Int:[[P]]] = [:]
     var wallSlot: Int
+    var capLayer = [Int:Int]()
+    var rimWalls = [Int:[[Int]]]()
+    // Only this operation may create zero-area walls. The two ends remain
+    // independent until the user moves or scales the freshly selected end.
+    mutating func coincidentWall(_ a:P,_ b:P,object:Int,start:Int,end:Int,layer:Int) {
+        let item = source.objects[object]
+        let x = item.rimLayers?[start-item.indices.lowerBound] ?? 0
+        let y = item.rimLayers?[end-item.indices.lowerBound] ?? 0
+        walls[object,default:[]].append([a,b,b,a])
+        rimWalls[object,default:[]].append([x,y,layer,x,layer,layer])
+    }
     init(_ mesh: MeshData, slot: Int) {
         source = mesh
         vertices = mesh.vertices
@@ -140,6 +151,21 @@ struct MeshBuilder {
             }
             if item.indices.count != out.indices.count-t0 || !removed.isEmpty {
                 item.remapCornerData(after:remap,start:t0,mesh:out)
+            }
+            if let wallTags = rimWalls[object] {
+                var tags = item.rimLayers ?? [:]
+                for t in item.indices.lowerBound/3..<item.indices.upperBound/3 {
+                    if let layer = capLayer[t], let dest = remap[t] {
+                        for k in 0..<3 { tags[3*dest+k-t0] = layer }
+                    }
+                }
+                for (n,row) in wallTags.enumerated() {
+                    for (k,layer) in row.enumerated() where layer != 0 { tags[start-t0+n*6+k] = layer }
+                }
+                item.rimLayers = tags
+                if let material = source.submeshes.first(where:{ item.indices.contains($0.indexStart) })?.materialIndex {
+                    out.submeshes[out.submeshes.count-1].materialIndex = material
+                }
             }
             item.vertices = v0..<out.vertices.count
             item.indices = t0..<out.indices.count

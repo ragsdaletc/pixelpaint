@@ -57,9 +57,20 @@ final class NodeAdjustTests: XCTestCase {
         XCTAssertEqual(NodeParams.extraData(for: node(.snapToPalette), inputs: inputs), active)
     }
 
+    func testTransformCropsWithinColorOutput() throws {
+        let bytes = try adjustColor(.transform, ["cropLeft":.float(0.25),"cropBottom":.float(0.25),
+            "offset":.vector([1,0,0])], source:[1,1,1,1])
+        for y in 0..<4 {
+            for x in 0..<4 {
+                let start = 4*(4*y+x)
+                XCTAssertEqual(Array(bytes[start..<start+4]),[UInt8](repeating:x == 1 || y == 3 ? 0 : 255,count:4))
+            }
+        }
+    }
+
     func testTransformHasScaleXY() {
         XCTAssertEqual(NodeKind.transform.spec.params.map { $0.name },
-                       ["offset", "rotation", "scaleX", "scaleY", "tile"])
+                       ["offset", "rotation", "scaleX", "scaleY", "tile", "cropLeft", "cropRight", "cropTop", "cropBottom"])
         for name in ["scaleX", "scaleY"] {
             let p = NodeKind.transform.spec.params.first { $0.name == name }
             XCTAssertEqual(p?.defaultValue, .float(1))

@@ -55,7 +55,7 @@ extension UVChart {
                 let a = topo.faceID[list[0]/3], b = topo.faceID[list[1]/3]
                 if directions[a] != directions[b] { cuts.insert(e) }
             }
-            let box = UVChart(mesh,material:material,topo:topo,seams:cuts,respectUV:false)
+            let box = UVChart(mesh,material:material,topo:topo,seams:cuts,respectUV:false,batches:batches)
             return try box.packed(values,margin:margin,normalize:true,fixed:[])
         }
         var minUV = values[first], maxUV = minUV

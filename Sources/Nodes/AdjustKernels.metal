@@ -150,7 +150,10 @@ kernel void node_transform(NODE_ARGS) {
     float2 r = float2(ca * d.x + sa * d.y, -sa * d.x + ca * d.y) / s;
     float2 src = r + size * 0.5 - p.f[0].xy;
     int2 q = adjustWrap(int2(floor(src)), nodeSize(p), nodeInt(p, 0) != 0);
-    nodeWrite(out0, gid, nodeInAt(in0, q));
+    float2 uv = (float2(q) + 0.5) / size;
+    bool inside = uv.x >= p.f[4].x && uv.x < 1.0 - p.f[5].x &&
+                  uv.y >= p.f[6].x && uv.y < 1.0 - p.f[7].x;
+    nodeWrite(out0, gid, inside ? nodeInAt(in0, q) : float4(0.0));
 }
 
 /// Shifts each texel by (Direction - 0.5) * 2 * amount, rounded to whole texels, clamped.

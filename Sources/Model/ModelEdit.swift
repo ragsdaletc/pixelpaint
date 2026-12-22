@@ -10,6 +10,7 @@ enum MeshAction: String, CaseIterable { case move = "Move", rotate = "Rotate", s
 struct EditTopology {
     struct Side: Hashable {
         let a, b: SIMD3<Float>
+        let fromLayer, toLayer:Int
     }
     let corner: [Int]
     let points: [Int]
@@ -36,15 +37,24 @@ struct EditTopology {
         func next(_ i: Int) -> Int { i % 3 == 2 ? i - 2 : i + 1 }
         // An overlapping duplicate must never weld to its source, even at an open seam.
         let boundaries = Set(mesh.objects.map { $0.indices.lowerBound })
+        var layers = [Int:Int]()
+        for item in mesh.objects {
+            if let tags = item.rimLayers {
+                for (k,layer) in tags where k >= 0 && k < item.indices.count {
+                    layers[item.indices.lowerBound+k] = layer
+                }
+            }
+        }
         for i in ids.indices {
             if boundaries.contains(i) { open.removeAll(keepingCapacity: true) }
             let a = ids[i], b = ids[next(i)]
             let p = mesh.vertices[a].position, q = mesh.vertices[b].position
-            if p == q { continue }
-            if let other = open.removeValue(forKey: Side(a: q, b: p)) {
+            let x = layers[i] ?? 0, y = layers[next(i)] ?? 0
+            if p == q && x == y { continue }
+            if let other = open.removeValue(forKey: Side(a:q,b:p,fromLayer:y,toLayer:x)) {
                 join(a, other.y)
                 join(b, other.x)
-            } else { open[Side(a: p, b: q)] = SIMD2(a,b) }
+            } else { open[Side(a:p,b:q,fromLayer:x,toLayer:y)] = SIMD2(a,b) }
         }
         let canonical = mesh.vertices.indices.map(root)
         corner = canonical
@@ -399,6 +409,24 @@ final class ModelEdit: ObservableObject {
             issue = r.notice
         } catch ModelingError.invalid(let message) { issue = message }
         catch { issue = "Cannot preview this selection." }
+    }
+
+    func extrudeInPlace() {
+        guard surfaceTool == .extrude else { return }
+        // Finish any prior distance adjustment. The new rim is its own undo entry.
+        let separate = individual
+        endSurface(false)
+        do {
+            let output = try topology.extrude(doc.mesh,mode:mode,selected:selection,distance:0,
+                                              axis:nil,individual:separate,slot:Submesh.unassigned)
+            doc.changeScene { $0.mesh = output.mesh }
+            topology = EditTopology(doc.mesh)
+            mode = output.mode
+            selection = output.selection
+            armed = true
+            start(.scale)
+        } catch ModelingError.invalid(let reason) { doc.flash(reason); beginSurface(.extrude) }
+        catch { doc.flash("Unable to extrude this selection."); beginSurface(.extrude) }
     }
 
     func refreshSurface() { update(value, snap: false) }

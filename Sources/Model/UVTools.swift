@@ -41,7 +41,7 @@ extension UVEditor {
         var part = Set<Int>()
         if mode == .edge {
             cuts.formUnion(selected)
-            let divided = UVChart(doc.mesh,material:chart.material,topo:model.topology,seams:cuts)
+            let divided = UVChart(doc.mesh,material:chart.material,topo:model.topology,seams:cuts,batches:chart.batches)
             guard let edge = selected.min(), let side = chart.pairs[edge].last else { return }
             let group = divided.island[side/3]
             part = Set(chart.corners.filter { divided.island[$0/3] == group })

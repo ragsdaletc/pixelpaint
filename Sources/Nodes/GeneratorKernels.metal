@@ -433,8 +433,8 @@ kernel void node_splatter(NODE_ARGS) {
 
 // MARK: - UV mapping
 
-/// Slots (spec order): f[0].xy scale, f[1].xy offset, f[2].x rotation (degrees), f[3..6].x crop
-/// left/right/top/bottom, f[7].xy polar center; i: 0 edge (none, repeat, clamp, mirror), 1 polar,
+/// Slots (spec order): f[0].xy scale, f[1].xy offset, f[2].x rotation (degrees), f[4..7].x legacy crop
+/// left/right/top/bottom, f[3].xy polar center; i: 0 edge (none, repeat, clamp, mirror), 1 polar,
 /// 2 polar repeat. Mirrors NodeMath.uvMap. Reads the raw Coords (texel units stay texels).
 kernel void node_uvMapping(NODE_ARGS) {
     NODE_GUARD
@@ -442,11 +442,11 @@ kernel void node_uvMapping(NODE_ARGS) {
     float2 c = nodeCoords(in0, nodeConnected(p, 0), gid, nodeSize(p)).xy;
     // Crop and polar work on UV fractions: texel input is divided by the texture size first.
     float2 cn = texel ? c / float2(max(nodeSize(p), uint2(1))) : c;
-    bool inside = cn.x >= p.f[3].x && cn.x <= 1.0 - p.f[4].x && cn.y >= p.f[5].x && cn.y <= 1.0 - p.f[6].x;
+    bool inside = cn.x >= p.f[4].x && cn.x <= 1.0 - p.f[5].x && cn.y >= p.f[6].x && cn.y <= 1.0 - p.f[7].x;
     if (nodeInt(p, 1) != 0) {
         c = cn;
         texel = false;
-        float2 d = c - p.f[7].xy;
+        float2 d = c - p.f[3].xy;
         d.x *= float(p.info.x) / float(max(p.info.y, 1u));
         float t = (atan2(d.y, d.x) / (2.0 * M_PI_F) + 0.5) * float(max(nodeInt(p, 2), 1));
         c = float2(t - floor(t), length(d));

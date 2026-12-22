@@ -25,7 +25,7 @@ extension GraphNode {
         case .checker: return "Count X and Count Y set the number of squares along each axis. Connect Coords to move or rotate the grid."
         case .stripes: return "Count sets the number of bands, Width sets the bright fraction of each band and Angle turns the pattern."
         case .splatter: return "Connect a mask to Pattern to scatter copies. Layout controls placement, Scale sets stamp size and Jitter adds variation."
-        case .uvMapping: return "Scale, rotate or offset Coords before sampling a texture. Crop trims the sides. Polar wraps the pattern around a center."
+        case .uvMapping: return "Scale, rotate or offset Coords before sampling a texture. Polar wraps the pattern around a center."
         case .math:
             switch value("op") {
             case .option("lerp"): return "Mixes numbers. Factor 0 gives A, 1 gives B and 0.5 gives their average. Use Mix in Color mode (formerly Color Lerp) to preserve color."
@@ -59,7 +59,7 @@ extension GraphNode {
         case .invert: return "Reverses the color channels, exchanging light and dark."
         case .hsvAdjust: return "Hue shifts colors around the wheel. Saturation changes their intensity and Value adjusts brightness."
         case .threshold: return "Turns Value into a black and white mask. Raise Threshold to keep only brighter areas."
-        case .transform: return "Offset moves the image. Scale X and Y stretch it independently. Tile wraps sampling at the edges."
+        case .transform: return "Offset moves the image. Scale X and Y stretch it independently. Tile wraps sampling at the edges. Crop clears the edges of the source before it moves, scales or repeats."
         case .warp: return "Direction varies displacement across the image. Amount sets the distance and Angle turns the displacement."
         case .blur: return "Radius increases the area averaged around each pixel, softening detail."
         case .directionalBlur: return "Angle sets the direction of the streaks. Radius sets their length. Tile wraps the blur at the edges."

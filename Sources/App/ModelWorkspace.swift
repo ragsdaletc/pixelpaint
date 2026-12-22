@@ -217,7 +217,6 @@ struct ModelWorkspace: View {
             let index = doc.mesh.branch([i]).sorted().firstIndex(of:i) ?? 0
             edit.sceneChange { $0.duplicate(i) }
             if doc.mesh.objects.indices.contains(old+index) { edit.selection = [old+index] }
-            doc.requestFrame()
         case .group:
             let ids = edit.selection
             edit.sceneChange { $0.group(ids) }
@@ -422,6 +421,8 @@ struct ModelWorkspace: View {
                     Stepper("Cuts  \(edit.cutCount)", value: surfaceSetting(\.cutCount), in: 1...16)
                 }
                 if edit.surfaceTool == .extrude {
+                Button("Extrude in Place") { edit.extrudeInPlace() }
+                    .buttonStyle(.bordered).frame(minHeight:44)
                 Picker("Direction", selection: surfaceSetting(\.surfaceAxis)) {
                     Text("Normal").tag(-1)
                     Text("X").tag(0)

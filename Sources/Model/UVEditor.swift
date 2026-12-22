@@ -38,7 +38,7 @@ final class UVEditor: ObservableObject {
         let m = ModelEdit(doc)
         m.mode = .face
         model = m
-        let c = UVChart(doc.mesh,material:Self.sheet(doc,doc.activeMaterial),topo:m.topology)
+        let c = Self.objectChart(doc,preferred:doc.activeMaterial,topology:m.topology)
         chart = c
         uv = c.coordinates
         m.uvEditor = self
@@ -75,9 +75,25 @@ final class UVEditor: ObservableObject {
         model.objectWillChange.send()
     }
 
-    private static func sheet(_ doc:PaintDocument,_ preferred:Int) -> Int {
-        if doc.mesh.submeshes.contains(where:{ $0.materialIndex == preferred }) { return preferred }
-        return doc.mesh.submeshes.contains(where:{ $0.materialIndex == Submesh.unassigned }) ? Submesh.unassigned : doc.activeMaterial
+    private static func objectChart(_ doc:PaintDocument,preferred:Int,topology:EditTopology) -> UVChart {
+        let mesh = doc.mesh
+        let visible = mesh.submeshes.filter { batch in
+            guard !doc.hiddenMaterials.contains(batch.materialIndex), let owner = mesh.owner(batch) else { return false }
+            return !mesh.objects[owner].hidden && !mesh.ancestors(owner).contains { mesh.objects[$0].hidden }
+        }
+        let slot = visible.contains { $0.materialIndex == preferred } ? preferred :
+            (visible.first?.materialIndex ?? doc.activeMaterial)
+        let owners = Set(visible.filter { $0.materialIndex == slot }.compactMap { mesh.owner($0) })
+        let starts = Set(visible.filter { batch in
+            guard let i = mesh.owner(batch) else { return false }
+            return owners.contains(i)
+        }.map { $0.indexStart })
+        return UVChart(mesh,material:slot,topo:topology,batches:starts)
+    }
+
+    func selectAllVisible(invert:Bool = false) {
+        let ids = Set(visibleCorners.map(key)).subtracting([-1])
+        choose(invert ? ids.subtracting(selected) : ids)
     }
 
     func showMaterial(_ index:Int) {
@@ -92,7 +108,7 @@ final class UVEditor: ObservableObject {
         model.rebuildScene()
         visibilityRevision = -1
         let slot = preferred ?? (chart.material == Submesh.unassigned ? Submesh.unassigned : doc.activeMaterial)
-        chart = UVChart(doc.mesh,material:Self.sheet(doc,slot),topo:model.topology)
+        chart = Self.objectChart(doc,preferred:slot,topology:model.topology)
         uv = chart.coordinates
         select([])
     }
@@ -113,7 +129,7 @@ final class UVEditor: ObservableObject {
             sheetCorners = chart.corners
         } else {
             sheetCorners = []
-            for sub in chart.mesh.submeshes where sub.materialIndex == chart.material {
+            for sub in chart.mesh.submeshes where chart.batches?.contains(sub.indexStart) == true {
                 for range in visibility.visibleRanges(sub, in: chart.mesh) {
                     sheetCorners.append(contentsOf: range)
                 }

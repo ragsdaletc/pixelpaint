@@ -40,6 +40,10 @@ struct GraphNode: Codable, Identifiable, Equatable {
 
     var spec: NodeSpec {
         switch kind {
+        case .uvMapping where params["_legacyCrop"] == .bool(true):
+            let base = kind.spec
+            return NodeSpec(kind:kind,label:base.label,category:base.category,inputs:base.inputs,
+                            outputs:base.outputs+[SocketSpec("Cropped",.value)],params:base.params)
         case .colorLerp:
             let base = kind.spec
             let type = mixType
@@ -307,7 +311,13 @@ extension NodeGraph {
         for (k, v) in raw {
             if let id = UUID(uuidString: k) { imgs[id] = v }
         }
-        self.init(nodes: kept, links: keptLinks, images: imgs)
+        // Preserve the old mask only for projects that actually use the wire.
+        let legacy = Set(keptLinks.filter { $0.fromSocket == "Cropped" }.map { $0.from })
+        var restored = kept
+        for i in restored.indices where restored[i].kind == .uvMapping {
+            restored[i].params["_legacyCrop"] = legacy.contains(restored[i].id) ? .bool(true) : nil
+        }
+        self.init(nodes: restored, links: keptLinks, images: imgs)
     }
 
     func encode(to encoder: Encoder) throws {

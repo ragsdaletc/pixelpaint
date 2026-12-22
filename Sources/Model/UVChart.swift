@@ -25,6 +25,9 @@ struct UVChart {
     let mesh: MeshData
     let topo: EditTopology
     let material: Int
+    // Editor charts can span several material batches on the same object.
+    // Background operations such as UV map swaps still request a single slot.
+    let batches:Set<Int>?
     let triangles: [Int]
     let corners: [Int]
     let pairs: [[Int]]
@@ -32,11 +35,12 @@ struct UVChart {
     let island: [Int]
     let coordinates: [UVPoint]
 
-    init(_ mesh: MeshData, material: Int, topo: EditTopology, seams: Set<Int>? = nil, respectUV: Bool = true) {
+    init(_ mesh: MeshData, material: Int, topo: EditTopology, seams: Set<Int>? = nil, respectUV: Bool = true, batches:Set<Int>? = nil) {
         self.mesh = mesh
         self.material = material
         self.topo = topo
-        let tris = mesh.submeshes.filter { $0.materialIndex == material }.flatMap {
+        self.batches = batches
+        let tris = mesh.submeshes.filter { batches?.contains($0.indexStart) ?? ($0.materialIndex == material) }.flatMap {
             Array($0.indexStart/3..<($0.indexStart+$0.indexCount)/3)
         }
         triangles = tris
@@ -76,6 +80,11 @@ struct UVChart {
         }
         vertex = uv.indices.map { nodes.find($0) }
         island = topo.faceID.indices.map { charts.find($0) }
+    }
+
+    func includes(triangle:Int) -> Bool {
+        guard let batch = mesh.submeshes.first(where:{ $0.indexStart <= triangle*3 && triangle*3 < $0.indexStart+$0.indexCount }) else { return false }
+        return batches?.contains(batch.indexStart) ?? (batch.materialIndex == material)
     }
 
     func position(_ i: Int) -> SIMD3<Float> { mesh.vertices[topo.points[i]].position }

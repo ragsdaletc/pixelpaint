@@ -8,7 +8,7 @@ struct MaterialProperties:View {
     @State private var setup = false
     @State private var action = ""
     @State private var title = ""
-    @State private var target:Int?
+    @State private var target:UUID?
     @State private var replacing:Int?
     @State private var expanded = true
     @State private var visibility = false
@@ -77,7 +77,7 @@ struct MaterialProperties:View {
 
     private var trimmed:String { title.trimmingCharacters(in:.whitespacesAndNewlines) }
     private func prompt(_ operation:String, _ initial:String, owner:Int? = nil) {
-        target = owner
+        target = owner.flatMap { doc.mesh.objects.indices.contains($0) ? doc.mesh.objects[$0].id : nil }
         title = initial
         action = operation
     }
@@ -87,9 +87,11 @@ struct MaterialProperties:View {
         Button("Rename Material") { prompt("Rename Material",doc.activeMaterialObject.name) }
         Button("Duplicate Material") { prompt("Duplicate Material",doc.activeMaterialObject.name+" copy") }
         Menu("Make Single User") {
-            ForEach(users,id:\.self) { i in
-                Button(doc.mesh.objects[i].name) {
-                    prompt("Make Single User",doc.activeMaterialObject.name+" · "+doc.mesh.objects[i].name,owner:i)
+            ForEach(users.map { doc.mesh.objects[$0] }) { item in
+                Button(item.name) {
+                    if let i = doc.mesh.objects.firstIndex(where:{ $0.id == item.id }) {
+                        prompt("Make Single User",doc.activeMaterialObject.name+" · "+item.name,owner:i)
+                    }
                 }
             }
         }.disabled(users.count < 2)
@@ -124,7 +126,7 @@ struct MaterialProperties:View {
                 state.mesh.materialNames = state.materials.map(\.name)
                 state.mesh.materialNames[old] = name
             case "Make Single User":
-                if let i = target { state.detachMaterial(i,name:name) }
+                if let i = state.mesh.objects.firstIndex(where:{ $0.id == target }) { state.detachMaterial(i,name:name) }
             default:
                 state.createMaterial(name,copying:operation == "Duplicate Material" ? old : nil)
                 if let i = owner {
@@ -136,9 +138,10 @@ struct MaterialProperties:View {
     }
 
     @ViewBuilder private func slots(_ i:Int) -> some View {
+        let item = doc.mesh.objects[i]
         let slots = doc.mesh.slots(i).filter { doc.materials.indices.contains($0) }
         VStack(alignment:.leading,spacing:2) {
-            if doc.mesh.submeshes.contains(where: { doc.mesh.objects[i].indices.contains($0.indexStart) && $0.materialIndex == Submesh.unassigned }) {
+            if doc.mesh.submeshes.contains(where: { item.indices.contains($0.indexStart) && $0.materialIndex == Submesh.unassigned }) {
                 Label(slots.isEmpty ? "No material assigned" : "Unassigned faces",systemImage:"cube").foregroundStyle(.secondary)
             }
             ForEach(slots,id:\.self) { s in
@@ -152,7 +155,7 @@ struct MaterialProperties:View {
                         Button("Move down") { move(i,slots,s,1) }.disabled(slots.last == s)
                         Button("Remove unused slot") {
                             change { $0.mesh.objects[i].materialSlots = slots.filter { $0 != s } }
-                        }.disabled(doc.mesh.submeshes.contains { doc.mesh.objects[i].indices.contains($0.indexStart) && $0.materialIndex == s } || doc.mesh.objects[i].curveMaterial == s)
+                        }.disabled(doc.mesh.submeshes.contains { item.indices.contains($0.indexStart) && $0.materialIndex == s } || item.curveMaterial == s)
                     } label: { Image(systemName:"ellipsis").frame(width:44,height:44) }
                 }
             }

@@ -103,7 +103,7 @@ extension UVChart {
     }
 
     func unwrapped(pins: Set<Int>, margin: UVPoint = UVPoint(repeating:0.01)) throws -> [UVPoint] {
-        let flat = UVChart(mesh,material:material,topo:topo,respectUV:false)
+        let flat = UVChart(mesh,material:material,topo:topo,respectUV:false,batches:batches)
         let charts = flat.groups.sorted { $0.key < $1.key }
         var result = coordinates
         for entry in charts {

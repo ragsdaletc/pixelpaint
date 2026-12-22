@@ -9,9 +9,12 @@ extension EditTopology {
                  axis: Int?, individual: Bool, slot: Int) throws -> MeshResult {
         var builder = MeshBuilder(mesh,slot: slot)
         let map = sideMap()
+        guard !selected.isEmpty else { throw ModelingError.invalid("Select faces or edges first.") }
+        var layer = (mesh.objects.compactMap { $0.rimLayers?.values.max() }.max() ?? 0) + 1
         var shared = false
         func point(_ i: Int) -> SIMD3<Float> { mesh.vertices[points[i]].position }
         func direction(_ n: SIMD3<Float>) throws -> SIMD3<Float> {
+            if distance == 0 { return .zero }
             if let axis { return TransformGizmo.axes[axis] * distance }
             guard simd_length_squared(n) > 1e-20 else { throw ModelingError.invalid("Choose an axis for this selection.") }
             return simd_normalize(n) * distance
@@ -35,7 +38,8 @@ extension EditTopology {
                 let i = map[edge][0], j = Self.next(i)
                 let a = point(i), b = point(j)
                 let da = try direction(normals[points[i]]!), db = try direction(normals[points[j]]!)
-                try builder.surface([b,a,a+da,b+db],object: owner(i))
+                if distance == 0 { builder.coincidentWall(b,a,object:try owner(i),start:j,end:i,layer:layer) }
+                else { try builder.surface([b,a,a+da,b+db],object: owner(i)) }
             }
             var result = try builder.build(selectOuterEdges: true)
             if shared { result.notice = "Shared edges will have more than two faces." }
@@ -45,10 +49,12 @@ extension EditTopology {
         for region in regions(selected,individual: individual,map: map) {
             let n = region.reduce(SIMD3<Float>.zero) { $0 + normal($1,in: mesh) }
             let delta = try direction(n)
+            defer { layer += 1 }
             var moved: [UInt32:UInt32] = [:]
             var walls = 0
             for f in region {
                 for t in triangleIDs(f) {
+                    if distance == 0 { builder.capLayer[t] = layer }
                     for i in t*3..<(t*3+3) {
                         let old = mesh.indices[i]
                         if moved[old] == nil {
@@ -63,7 +69,8 @@ extension EditTopology {
                     let adjacent = map[sides[i]]
                     if !individual && adjacent.contains(where: { $0 != i && selected.contains(faceID[$0/3]) }) { continue }
                     let a = point(i), b = point(Self.next(i))
-                    try builder.surface([a,b,b+delta,a+delta],object: owner(i))
+                    if distance == 0 { builder.coincidentWall(a,b,object:try owner(i),start:i,end:Self.next(i),layer:layer) }
+                    else { try builder.surface([a,b,b+delta,a+delta],object: owner(i)) }
                     walls += 1
                 }
             }

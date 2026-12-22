@@ -283,15 +283,13 @@ enum NodeCatalog {
                 ParamSpec(name: name, label: label, defaultValue: def, range: range, options: [],
                           clamp: true, visibleWhen: VisibleWhen(param: "polar", values: ["true"]))
             }
-            return s("UV mapping", .generators, [coords], [vec("Coords"), v("Cropped")],
+            return s("UV mapping", .generators, [coords], [vec("Coords")],
                      [ParamSpec(name: "scale", label: "Scale", defaultValue: .vector(SIMD3<Float>(1, 1, 0)),
                                 range: nil, options: [], clamp: false),
                       p("offset", "Offset", .vector(SIMD3<Float>(0, 0, 0))),
                       ParamSpec(name: "rotation", label: "Rotation", defaultValue: .float(0), range: 0...360,
                                 options: [], clamp: false),
                       p("edge", "Edge", .option("none"), options: edgeModes),
-                      f("cropLeft", "Crop left", 0, 0...1), f("cropRight", "Crop right", 0, 0...1),
-                      f("cropTop", "Crop top", 0, 0...1), f("cropBottom", "Crop bottom", 0, 0...1),
                       p("polar", "Polar", .bool(false)),
                       polarOnly("polarCenter", "Polar center", .vector(SIMD3<Float>(0.5, 0.5, 0)), nil),
                       polarOnly("polarRepeat", "Polar repeat", .int(1), 1...64)])
@@ -351,7 +349,9 @@ enum NodeCatalog {
             return s("Transform", .adjust, [col("Color")], [col("Color")],
                      [p("offset", "Offset", .vector(SIMD3<Float>(0, 0, 0))), f("rotation", "Rotation", 0, 0...360),
                       f("scaleX", "Scale X", 1, 0.1...8), f("scaleY", "Scale Y", 1, 0.1...8),
-                      p("tile", "Tile", .bool(true))])
+                      p("tile", "Tile", .bool(true)),
+                      f("cropLeft", "Crop left", 0, 0...1), f("cropRight", "Crop right", 0, 0...1),
+                      f("cropTop", "Crop top", 0, 0...1), f("cropBottom", "Crop bottom", 0, 0...1)])
         case .warp:
             return s("Warp", .adjust, [col("Color"), SocketSpec("Direction", .vector, default: SIMD4<Float>(0.5, 0.5, 0.5, 0), editable: false)],
                      [col("Color")],

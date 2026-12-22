@@ -203,7 +203,7 @@ extension ModelEdit {
 
 extension SceneItem {
     mutating func remapCornerData(after triangles:[Int:Int],start:Int,mesh:MeshData) {
-        guard otherUVs != nil || vertexGroups != nil || uvMarks != nil else { return }
+        guard otherUVs != nil || vertexGroups != nil || uvMarks != nil || rimLayers != nil else { return }
         let count = mesh.indices.count-start
         let base = indices.lowerBound
         func remap(_ k:Int)->Int? {
@@ -214,6 +214,11 @@ extension SceneItem {
         func marks(_ m:UVMarks?) -> UVMarks? {
             guard let m else { return nil }
             return UVMarks(count:count,cuts:Set(m.cuts.compactMap(remap)),pins:Set(m.pins.compactMap(remap)))
+        }
+        if let tags = rimLayers {
+            var kept = [Int:Int]()
+            for (k,v) in tags { if let dest = remap(k) { kept[dest] = v } }
+            rimLayers = kept.isEmpty ? nil : kept
         }
         uvMarks = marks(uvMarks)
         vertexGroups = vertexGroups?.map { PointGroup(name:$0.name,corners:Set($0.corners.compactMap(remap))) }
@@ -237,6 +242,11 @@ extension SceneItem {
             let cuts = m.cuts.map { k in faces.contains(base+k/3) ? k-k%3+2-k%3 : k }
             return UVMarks(count:m.count,cuts:Set(cuts),pins:Set(m.pins.map(shifted)))
         }
+        if let tags = rimLayers {
+            var kept = [Int:Int]()
+            for (k,v) in tags { kept[shifted(k)] = v }
+            rimLayers = kept
+        }
         uvMarks = marks(uvMarks)
         vertexGroups = vertexGroups?.map { PointGroup(name:$0.name,corners:Set($0.corners.map(shifted))) }
         otherUVs = otherUVs?.map { m in
@@ -252,11 +262,13 @@ extension SceneItem {
     mutating func combineCornerData(_ parts:[SceneItem],mesh:MeshData) {
         var groups = [String:Set<Int>]()
         var offset = 0
+        var tags = [Int:Int]()
         var sharp = Set<Int>()
         let count = parts.reduce(0) { $0+$1.indices.count }
         var active = UVMarks(count:count)
         var names = [String]()
         for part in parts {
+            for (k,v) in part.rimLayers ?? [:] { tags[k+offset] = v }
             for group in part.vertexGroups ?? [] {
                 groups[group.name,default:[]].formUnion(group.corners.map { $0+offset })
             }
@@ -266,6 +278,7 @@ extension SceneItem {
             active.cuts.formUnion((part.uvMarks?.cuts ?? []).map { $0+offset })
             offset += part.indices.count
         }
+        rimLayers = tags.isEmpty ? nil : tags
         sharpSides = sharp.isEmpty ? nil : sharp
         uvMarks = active.pins.isEmpty && active.cuts.isEmpty ? nil : active
         vertexGroups = groups.isEmpty ? nil : groups.keys.sorted().map { PointGroup(name:$0,corners:groups[$0] ?? []) }

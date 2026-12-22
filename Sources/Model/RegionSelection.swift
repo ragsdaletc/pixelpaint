@@ -74,7 +74,7 @@ extension ModelEdit {
         var result = Set<Int>(), seen = Set<Int>()
         let uv = uvEditor
         visibleTriangles { t, owner, material in
-            if let uv, material != uv.chart.material { return }
+            if let uv, !uv.chart.includes(triangle:t) { return }
             let start = t*3
             if mode == .object || mode == .face {
                 let id = uv?.key(start) ?? (mode == .object ? owner : topo.faceID[t])

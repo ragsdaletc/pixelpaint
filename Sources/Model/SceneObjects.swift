@@ -18,6 +18,8 @@ struct SceneItem: Codable, Identifiable, Equatable {
     var axisLocks: [String:Set<Int>]?
     /// Object-local triangle sides, independent of UV cuts and split vertex IDs.
     var sharpSides: Set<Int>?
+    // Local corners on a coincident extruded rim need distinct weld identities.
+    var rimLayers:[Int:Int]?
     var liveCurve: Bool?
     var curveMaterial: Int?
     var curveRecipe: CurveSurface?
@@ -149,16 +151,11 @@ struct SceneState {
         let source = mesh
         let ids = source.branch([i]).sorted()
         let fresh = Dictionary(uniqueKeysWithValues: ids.map { (source.objects[$0].id, UUID()) })
-        let b = source.bounds()
-        let offset = SIMD3<Float>(max(0.01,(b.max.x-b.min.x)*0.2),0,0)
         for j in ids {
             var item = source.objects[j]
-            if item.liveCurve == true {
-                let linear = item.transform?.linear ?? matrix_identity_float3x3
-                item.transform = ObjectTransform(linear,(item.transform?.offset ?? .zero)+offset)
-            } else { item.transform = nil }
             if var stack = item.modifiers {
                 for k in stack.indices {
+                    if let linked = stack[k].operandID, let copy = fresh[linked] { stack[k].operandID = copy }
                     if let linked = stack[k].pathObjectID, let copy = fresh[linked] { stack[k].pathObjectID = copy }
                 }
                 item.modifiers = stack
@@ -166,7 +163,7 @@ struct SceneState {
             item.id = fresh[item.id]!
             if let parent = item.parent { item.parent = fresh[parent] ?? parent }
             if j == i { item.name += " copy"; item.hidden = false }
-            mesh.appendItem(item, from: source, offset: offset)
+            mesh.appendItem(item, from: source)
         }
     }
 
@@ -179,6 +176,17 @@ struct SceneState {
         mesh.quads = []
         mesh.submeshes = []
         for var item in source.objects where item.id != source.objects[i].id {
+            if var stack = item.modifiers {
+                for k in stack.indices {
+                    if stack[k].operandID == source.objects[i].id { stack[k].operandID = nil }
+                    if stack[k].pathObjectID == source.objects[i].id {
+                        stack[k].pathObjectID = nil
+                        stack[k].enabled = false
+                        stack[k].exportEnabled = false
+                    }
+                }
+                item.modifiers = stack
+            }
             if item.parent == source.objects[i].id { item.parent = source.objects[i].parent }
             mesh.appendItem(item, from: source)
         }

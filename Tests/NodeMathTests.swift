@@ -90,9 +90,8 @@ final class NodeMathTests: XCTestCase {
         let spec = NodeKind.uvMapping.spec
         XCTAssertEqual(spec.category, .generators)
         XCTAssertEqual(spec.inputs.map(\.name), ["Coords"])
-        XCTAssertEqual(spec.outputs.map(\.name), ["Coords", "Cropped"])
-        XCTAssertEqual(spec.params.map(\.name), ["scale", "offset", "rotation", "edge", "cropLeft", "cropRight",
-                                                 "cropTop", "cropBottom", "polar", "polarCenter", "polarRepeat"])
+        XCTAssertEqual(spec.outputs.map(\.name), ["Coords"])
+        XCTAssertEqual(spec.params.map(\.name), ["scale", "offset", "rotation", "edge", "polar", "polarCenter", "polarRepeat"])
     }
 
     // MARK: - Math, Vector math, Value
