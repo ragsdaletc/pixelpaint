@@ -159,7 +159,14 @@ enum ProjectFile {
                      }), processedMask: n.processedMask.map(addImage))
         }
 
-        let mesh = preset == nil ? doc.mesh : MeshData.sampleCube()
+        var mesh = preset == nil ? doc.mesh : MeshData.sampleCube()
+        if preset == nil {
+            doc.currentEditor?.saveWorkspace()
+            for i in mesh.objects.indices {
+                let id = mesh.objects[i].id
+                mesh.objects[i].components = doc.session.memory[id]
+            }
+        }
         var floats: [Float] = []
         floats.reserveCapacity(mesh.vertices.count * 8)
         for v in mesh.vertices {

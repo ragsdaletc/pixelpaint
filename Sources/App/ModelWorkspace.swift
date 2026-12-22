@@ -44,7 +44,7 @@ struct ModelWorkspace: View {
     init(doc: PaintDocument, ribbon: ToolbarView) {
         self.ribbon = ribbon
         self.doc = doc
-        _edit = StateObject(wrappedValue: ModelEdit(doc))
+        _edit = StateObject(wrappedValue: ModelEdit(doc, restoring:true))
     }
 
     var body: some View {
@@ -60,9 +60,15 @@ struct ModelWorkspace: View {
                 } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {
+                        Picker("Mode",selection:Binding(get:{ edit.mode != .object },set:{ _ in switchMode() })) {
+                            Text("Object").tag(false)
+                            Text("Edit").tag(true)
+                        }.pickerStyle(.segmented).frame(width:145).disabled(!canSwitch)
+                        if edit.mode != .object {
                         Picker("Selection", selection: Binding(get: { edit.mode }, set: changeMode)) {
-                            ForEach(MeshMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                        }.pickerStyle(.segmented).frame(width: 280)
+                            ForEach(MeshMode.allCases.dropFirst(), id: \.self) { Text($0.rawValue).tag($0) }
+                        }.pickerStyle(.segmented).frame(width: 205)
+                        }
                         Picker("Selection method", selection: Binding(get: { edit.regionTool }, set: { method in
                             edit.releaseIdle()
                             edit.armed = false
@@ -118,7 +124,7 @@ struct ModelWorkspace: View {
         .overlay {
             EditingRing(doc:doc,page:ringPage,change:{ page in
                 if let mode = MeshMode(rawValue:page.title) { changeMode(mode) }
-            },enabled:ringEnabled,active:ringActive,perform:ringPerform)
+            },enabled:ringEnabled,active:ringActive,perform:ringPerform,switchMode:switchMode,canSwitch:canSwitch)
         }
         .onChange(of: doc.faceVisibility.showHidden) { _, showing in
             if !showing { edit.retainVisibleSelection() }
@@ -127,6 +133,7 @@ struct ModelWorkspace: View {
         .onChange(of: edit.armed && edit.action == nil) { _, ready in
             if ready { edit.retarget() }
         }
+        .onAppear { doc.currentEditor = edit }
         .onDisappear { edit.discardSelectionHistory() }
         .preferredColorScheme(.dark)
 
@@ -141,19 +148,16 @@ struct ModelWorkspace: View {
         }
     }
 
-    private func changeMode(_ mode: MeshMode) {
-        if mode == .vertex, let i = edit.selectedCurve {
-            doc.closeRadial()
-            edit.beginCurve(index:i)
-            return
-        }
-        edit.beginSelection()
-        defer { edit.endSelection() }
-        edit.releaseIdle()
-        edit.select(nil)
-        edit.knife = false
-        edit.mode = mode
+    private var canSwitch:Bool {
+        !edit.busy && (edit.mode != .object || edit.selectedCurve != nil || !edit.editableIDs.isEmpty)
     }
+
+    private func switchMode() {
+        if edit.mode == .object, let i = edit.selectedCurve { edit.beginCurve(index:i) }
+        else { edit.switchEditing() }
+    }
+
+    private func changeMode(_ mode: MeshMode) { edit.changeComponents(mode) }
 
     private func ringEnabled(_ action: RingAction) -> Bool {
         let count = edit.selection.count
@@ -274,7 +278,7 @@ struct ModelWorkspace: View {
                 if !edit.faceVisibility.isEmpty {
                     tool("Unhide all", "eye", true) { edit.unhideAllFaces() }
                 }
-                if edit.mode != .vertex {
+                if edit.mode == .edge || edit.mode == .face {
                     Menu {
                         ForEach(NormalEdit.allCases.filter { ($0 == .sharp || $0 == .soften) == (edit.mode == .edge) }, id: \.self) { op in
                             Button(op.rawValue) { edit.performMesh { try edit.shade(op) } }

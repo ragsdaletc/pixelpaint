@@ -91,7 +91,7 @@ struct ScenePanel: View {
                     }.disabled(edit.mode != .object || edit.selection.isEmpty)
                 } label: {
                     Image(systemName:"plus").frame(width:44,height:44).contentShape(Rectangle())
-                }.disabled(edit.busy || edit.drawing != nil).accessibilityLabel("Add to scene")
+                }.disabled(edit.mode != .object || edit.busy || edit.drawing != nil).accessibilityLabel("Add to scene")
                 Button("Close", systemImage: "xmark") { edit.expandedObjects = false }
                     .labelStyle(.iconOnly).frame(width: 36,height: 40)
             }
@@ -241,7 +241,7 @@ struct ScenePanel: View {
 
     private func row(_ i: Int) -> some View {
         let item = items[i]
-        let selected = edit.mode == .object && edit.selection.contains(i)
+        let selected = edit.mode == .object ? edit.selection.contains(i) : edit.canEdit(i)
         return HStack(spacing: 2) {
             if items.contains(where: { $0.parent == item.id }) {
                 Button {
@@ -257,16 +257,17 @@ struct ScenePanel: View {
                 Label(item.name, systemImage: item.group ? "folder" : (item.liveCurve == true ? "scribble" : "cube"))
                     .lineLimit(1).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
-            }.disabled(!edit.visible(i))
+            }.disabled(edit.mode != .object || !edit.visible(i) || item.selectionLocked == true)
                 .simultaneousGesture(TapGesture(count:2).onEnded { edit.focusObject(i) })
             Button {
-                edit.sceneChange { $0.mesh.objects[i].hidden.toggle() }
+                if edit.mode == .object { edit.sceneChange { $0.mesh.objects[i].hidden.toggle() } }
+                else { doc.changeScene { $0.mesh.objects[i].hidden.toggle() } }
             } label: {
                 Image(systemName: edit.visible(i) ? "eye" : "eye.slash").frame(width: 40,height: 44)
             }.disabled(edit.isolated != nil).accessibilityLabel("Toggle visibility")
             Menu { actions(i, item) } label: {
                 Image(systemName: "ellipsis").frame(width: 40,height: 44).contentShape(Rectangle())
-            }
+            }.disabled(edit.mode != .object)
         }
         .buttonStyle(.plain)
         .padding(.leading, CGFloat(min(4,doc.mesh.ancestors(i).count))*12)

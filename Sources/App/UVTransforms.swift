@@ -2,10 +2,12 @@ import SwiftUI
 import simd
 
 enum UVTransform: String, CaseIterable {
-    case select = "Select", brush = "Brush", move = "Move", rotate = "Rotate", scale = "Scale"
+    case select = "Select", box = "Box", lasso = "Lasso", brush = "Brush", move = "Move", rotate = "Rotate", scale = "Scale"
     var icon: String {
         switch self {
         case .select: return "cursorarrow"
+        case .box: return "rectangle"
+        case .lasso: return "lasso"
         case .brush: return "paintbrush"
         case .move: return "arrow.up.and.down.and.arrow.left.and.right"
         case .rotate: return "rotate.right"
@@ -25,7 +27,7 @@ extension UVEditor {
         for i in affected {
             let v = source[i]-center
             switch transformTool {
-            case .select,.brush: return
+            case .select,.box,.lasso,.brush: return
             case .move: result[i] += amount
             case .scale: result[i] = center + v*amount
             case .rotate:

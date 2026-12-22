@@ -63,7 +63,7 @@ final class NodeAdjustTests: XCTestCase {
         for y in 0..<4 {
             for x in 0..<4 {
                 let start = 4*(4*y+x)
-                XCTAssertEqual(Array(bytes[start..<start+4]),[UInt8](repeating:x == 1 || y == 3 ? 0 : 255,count:4))
+                XCTAssertEqual(Array(bytes[start..<start+4]),x == 1 || y == 3 ? [0,0,0,255] : [255,255,255,255])
             }
         }
     }

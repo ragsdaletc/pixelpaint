@@ -36,6 +36,8 @@ enum PressureMode: String, CaseIterable, Identifiable {
 
 /// Shared state for the open model: mesh, materials, tool settings, undo.
 final class PaintDocument: ObservableObject {
+    var session = SelectionSession()
+    weak var currentEditor: ModelEdit?
     @Published private(set) var mesh = MeshData()
     @Published private(set) var materials: [PaintMaterial] = []
     @Published var activeMaterial = 0
@@ -315,6 +317,9 @@ final class PaintDocument: ObservableObject {
         if mesh.indices.isEmpty { showGrid = true }
         mesh.computeTangents()
         faceVisibility = FaceVisibility()
+        currentEditor = nil
+        session = SelectionSession()
+        for item in mesh.objects { session.memory[item.id] = item.components }
         self.mesh = mesh
         var mats: [PaintMaterial]
         var skippedNormal = false

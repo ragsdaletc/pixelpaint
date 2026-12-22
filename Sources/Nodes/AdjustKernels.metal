@@ -153,7 +153,7 @@ kernel void node_transform(NODE_ARGS) {
     float2 uv = (float2(q) + 0.5) / size;
     bool inside = uv.x >= p.f[4].x && uv.x < 1.0 - p.f[5].x &&
                   uv.y >= p.f[6].x && uv.y < 1.0 - p.f[7].x;
-    nodeWrite(out0, gid, inside ? nodeInAt(in0, q) : float4(0.0));
+    nodeWrite(out0, gid, inside ? nodeInAt(in0, q) : float4(0,0,0,1));
 }
 
 /// Shifts each texel by (Direction - 0.5) * 2 * amount, rounded to whole texels, clamped.

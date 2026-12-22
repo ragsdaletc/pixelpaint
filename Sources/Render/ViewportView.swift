@@ -1267,7 +1267,6 @@ extension ViewportView {
             if next != e.regionSelection { e.regionSelection = next }
         } else if toggle {
             if hits.isEmpty { selectElement(CGPoint(x: box.midX, y: box.midY),e) }
-            else if e.selectionOp == .replace && e.uvEditor == nil { e.selection.formSymmetricDifference(hits) }
             else { e.regionSelection = e.selectionOp.combine(e.regionSelection,hits) }
         } else { e.regionSelection = e.selectionOp.combine(e.regionSelection,hits) }
     }
@@ -1343,11 +1342,12 @@ extension ViewportView {
     }
 
     private func selectElement(_ p: CGPoint, _ e: ModelEdit) {
-        if let closest = pathHit(p,e) {
+        if e.mode == .object, let closest = pathHit(p,e) {
             if e.mode == .object { e.tapSelection(closest) } else { e.beginCurve(index: closest) }
             return
         }
         guard let hit = pick(at: p) else { if let uv = e.uvEditor { uv.tap(nil) } else { e.tapSelection(nil) }; return }
+        guard e.canEdit(hit.objectIndex) else { return }
         if doc.mesh.objects.indices.contains(hit.objectIndex), doc.mesh.objects[hit.objectIndex].selectionLocked == true { return }
         if e.mode == .object { e.tapSelection(hit.objectIndex); return }
         if doc.mesh.objects.indices.contains(hit.objectIndex), doc.mesh.objects[hit.objectIndex].liveCurve == true, e.uvEditor == nil {
@@ -1409,7 +1409,7 @@ extension ViewportView {
             enc.drawPrimitives(type: .lineStrip, vertexStart: item.vertices.lowerBound, vertexCount: item.vertices.count)
         }
         for (index,sub) in mesh.submeshes.enumerated() where !doc.hiddenMaterials.contains(sub.materialIndex) {
-            guard let owner = mesh.owner(sub), e.visible(owner) else { continue }
+            guard let owner = mesh.owner(sub), e.visible(owner), e.canEdit(owner) else { continue }
             guard doc.display3D == .wire || doc.modelWire(editing:true) || selected.contains(owner) else { continue }
             let ranges = (evaluated?.topology ?? e.displayTopology).wireRanges
             guard ranges.indices.contains(index) else { continue }
@@ -1469,7 +1469,7 @@ extension ViewportView {
         if e.uvEditor == nil {
             var sharp = [SIMD4<Float>]()
             for (owner,item) in cage.objects.enumerated() {
-                guard let marks = item.sharpSides, e.visible(owner) else { continue }
+                guard let marks = item.sharpSides, e.visible(owner), e.canEdit(owner) else { continue }
                 for offset in marks where (0..<item.indices.count).contains(offset) {
                     let side = item.indices.lowerBound + offset
                     if e.faceVisibility.contains(side, in: item) { continue }

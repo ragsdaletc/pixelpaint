@@ -3,22 +3,19 @@ import simd
 @testable import PixelPaint
 
 final class ObjectDetailsTests: XCTestCase {
-    func testHierarchyReplacesSelectionAndDoesNotToggle() {
+    func testHierarchyTogglesOnlyInObjectMode() {
         let doc = PaintDocument()
         let edit = ModelEdit(doc)
         edit.addPrimitive(.cube, size: 1, segments: 12)
         edit.select(0)
         XCTAssertEqual(edit.selection, [0,1])
         edit.selectHierarchyItem(0)
-        edit.selectHierarchyItem(0)
-        XCTAssertEqual(edit.selection, [0])
+        XCTAssertEqual(edit.selection, [1])
         edit.mode = .edge
         edit.selection = [3,4]
         edit.selectHierarchyItem(1)
-        XCTAssertEqual(edit.mode, .object)
-        XCTAssertEqual(edit.selection, [1])
-        edit.select(0)
-        XCTAssertEqual(edit.selection, [0,1])
+        XCTAssertEqual(edit.mode, .edge)
+        XCTAssertEqual(edit.selection, [3,4])
     }
 
     func testNewPrimitiveAndAdjustmentsStayAtWorldOrigin() throws {

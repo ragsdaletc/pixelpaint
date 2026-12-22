@@ -3,10 +3,10 @@ import simd
 
 enum RegionTool: String, CaseIterable { case tap = "Tap", box = "Box", brush = "Brush", lasso = "Lasso" }
 enum SelectionOp: String, CaseIterable {
-    case replace = "Replace", add = "Add", subtract = "Subtract"
+    case toggle = "Toggle", add = "Add", subtract = "Subtract"
     func combine(_ old: Set<Int>, _ hits: Set<Int>) -> Set<Int> {
         switch self {
-        case .replace: return hits
+        case .toggle: return old.symmetricDifference(hits)
         case .add: return old.union(hits)
         case .subtract: return old.subtracting(hits)
         }
@@ -47,8 +47,7 @@ extension ModelEdit {
     }
 
     func tapSelection(_ id: Int?) {
-        if selectionOp == .replace { select(id) }
-        else if let id { selection = selectionOp.combine(selection,[id]) }
+        selection = id.map { selectionOp.combine(selection,[$0]) } ?? []
     }
 
     var selectionMesh: MeshData { mode == .object && !showBaseForHiddenFaces ? doc.paintMesh : doc.mesh }
@@ -56,7 +55,7 @@ extension ModelEdit {
     func visibleTriangles(_ visit: (Int, Int, Int) -> Void) {
         let mesh = selectionMesh
         for sub in mesh.submeshes where !doc.hiddenMaterials.contains(sub.materialIndex) {
-            guard let owner = mesh.owner(sub), visible(owner), mesh.objects[owner].selectionLocked != true else { continue }
+            guard let owner = mesh.owner(sub), visible(owner), canEdit(owner), mesh.objects[owner].selectionLocked != true else { continue }
             if mode != .object && mesh.objects[owner].liveCurve == true { continue }
             for t in stride(from: sub.indexStart, to: sub.indexStart+sub.indexCount, by: 3) {
                 if faceVisibility.contains(t, in: mesh.objects[owner]) { continue }

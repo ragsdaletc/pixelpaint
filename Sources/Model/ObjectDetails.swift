@@ -52,12 +52,11 @@ extension ModelEdit {
     }
 
     func selectHierarchyItem(_ i: Int) {
-        guard !busy, doc.mesh.objects.indices.contains(i), visible(i) else { return }
+        guard mode == .object, !busy, doc.mesh.objects.indices.contains(i), visible(i), doc.mesh.objects[i].selectionLocked != true else { return }
         beginSelection()
         defer { endSelection() }
         releaseIdle()
-        mode = .object
-        selection = [i]
+        tapSelection(i)
     }
 }
 

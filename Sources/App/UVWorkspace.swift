@@ -24,7 +24,7 @@ struct UVWorkspace: View {
                 ribbon.fixedSize(horizontal: true,vertical:false)
                 ScrollView(.horizontal,showsIndicators:false) {
                     HStack(spacing:4) {
-                        Picker("Selection",selection:Binding(get: { edit.mode }, set: { edit.choose([], mode: $0) })) {
+                        Picker("Selection",selection:Binding(get: { edit.mode }, set: { edit.changeComponents($0) })) {
                             ForEach(UVSelection.allCases,id: \.self) { Text($0.rawValue).tag($0) }
                         }.pickerStyle(.segmented).frame(width:280)
                         SelectionHeader(edit:edit.model)
@@ -50,15 +50,16 @@ struct UVWorkspace: View {
         }
         .overlay {
             EditingRing(doc:doc,page:ringPage,change:{ page in
-                if let mode = UVSelection(rawValue:page.title) { edit.choose([], mode: mode) }
+                if let mode = UVSelection(rawValue:page.title) { edit.changeComponents(mode) }
             },enabled:ringEnabled,active:{ action in
-                action.rawValue == edit.transformTool.rawValue || (action == .multi && edit.additive)
+                action.rawValue == edit.transformTool.rawValue
             },perform:ringPerform)
         }
         .allowsHitTesting(!edit.processing)
         .overlay {
             if edit.processing { ProgressView("Updating UVs…").padding().background(.regularMaterial,in:RoundedRectangle(cornerRadius:16)) }
         }
+        .onAppear { doc.currentEditor = edit.model }
         .onDisappear { edit.model.discardSelectionHistory() }
         .preferredColorScheme(.dark)
         .onChange(of:doc.faceVisibility.revision) { _,_ in edit.select(edit.selected) }
@@ -98,7 +99,6 @@ struct UVWorkspace: View {
         case .all,.invert:
             edit.selectAllVisible(invert:action == .invert)
         case .clear: edit.choose([])
-        case .multi: edit.additive.toggle()
         case .fit: edit.fit += 1
         case .pin: edit.commit(pins:edit.chart.pinned.union(edit.affected))
         case .unpin: edit.commit(pins:edit.chart.pinned.subtracting(edit.affected))
@@ -139,7 +139,7 @@ struct UVWorkspace: View {
                             Button(tool.rawValue,systemImage:tool.icon) { edit.transformTool = tool }
                         }
                     } label: { label(edit.transformTool.rawValue,edit.transformTool.icon) }
-                    if edit.transformTool != .select && edit.transformTool != .brush {
+                    if [UVTransform.move,.rotate,.scale].contains(edit.transformTool) {
                         Button { precision = true } label: { label("Precision","slider.horizontal.3") }.disabled(edit.affected.isEmpty)
                             .popover(isPresented:$precision) { UVPrecision(edit:edit) }
                     }
@@ -155,7 +155,7 @@ struct UVWorkspace: View {
                     } label: { label(edit.inspection.rawValue,"eye") }
                     Menu {
                         if edit.mode != .edge {
-                            Button("Switch to Edge mode") { edit.choose([], mode: .edge); edit.transformTool = .select }
+                            Button("Switch to Edge mode") { edit.changeComponents(.edge); edit.transformTool = .select }
                         } else {
                             Button("Mark seam") { edit.commit(seams:edit.chart.markedEdges.union(edit.selected)) }.disabled(edit.selected.isEmpty)
                             Button("Clear seam") { edit.commit(seams:edit.chart.markedEdges.subtracting(edit.selected)) }.disabled(edit.selected.isEmpty)
@@ -218,6 +218,7 @@ private struct UVSheet: UIViewRepresentable {
 
 final class UVSheetView: UIView {
     let edit: UVEditor
+    private var region:RegionStroke?
     private var brushPoint: CGPoint?
     private var brushBefore = Set<Int>()
     private var brushed = Set<Int>()
@@ -304,6 +305,33 @@ final class UVSheetView: UIView {
     }
     @objc private func historyTap(_ g: UITapGestureRecognizer) { edit.history(g.numberOfTouchesRequired == 3) }
     @objc private func adjust(_ g: UIPanGestureRecognizer) {
+        if edit.transformTool == .box || edit.transformTool == .lasso || region != nil {
+            let p = g.location(in:self)
+            let d = g.translation(in:self)
+            if g.state == .began {
+                region = RegionStroke(tool:edit.model.regionTool,radius:0,points:[CGPoint(x:p.x-d.x,y:p.y-d.y)])
+            }
+            region?.points.append(p)
+            if g.state == .ended, let region {
+                let path = region.path
+                let hits = Set(edit.visibleCorners.compactMap { i -> Int? in
+                    let id = edit.key(i)
+                    guard id >= 0 else { return nil }
+                    let a = point(i), b = point(EditTopology.next(i))
+                    switch edit.mode {
+                    case .vertex: return path.contains(a) ? id : nil
+                    case .edge: return path.contains(CGPoint(x:(a.x+b.x)/2,y:(a.y+b.y)/2)) ? id : nil
+                    case .face,.island:
+                        let c = point(EditTopology.next(EditTopology.next(i)))
+                        return path.contains(CGPoint(x:(a.x+b.x+c.x)/3,y:(a.y+b.y+c.y)/3)) ? id : nil
+                    }
+                })
+                edit.choose(edit.model.selectionOp.combine(edit.selected,hits))
+            }
+            if g.state == .ended || g.state == .cancelled || g.state == .failed { region = nil }
+            setNeedsDisplay()
+            return
+        }
         if edit.transformTool == .brush || brushPoint != nil {
             let p = g.location(in:self)
             let delta = g.translation(in:self)
@@ -337,7 +365,7 @@ final class UVSheetView: UIView {
         case .move: edit.transform(by:UVPoint(Float(delta.x/size),Float(delta.y/size)))
         case .rotate: edit.transform(by:UVPoint(Float(delta.x-delta.y)*0.5,0))
         case .scale: edit.transform(by:UVPoint(repeating:expf(Float(delta.x-delta.y)/180)))
-        case .select,.brush: break
+        case .select,.box,.lasso,.brush: break
         }
         if g.state == .ended { edit.commit(edit.uv) }
         if g.state == .cancelled || g.state == .failed { edit.cancelPreview() }
@@ -394,7 +422,8 @@ final class UVSheetView: UIView {
         defer { edit.model.endSelection() }
         let p = g.location(in:self)
         if edit.transformTool == .brush {
-            edit.select(edit.model.selectionOp.combine(edit.selected,brushHits(from:p,to:p)))
+            let hits = brushHits(from:p,to:p)
+            edit.select(hits.isEmpty ? [] : edit.model.selectionOp.combine(edit.selected,hits))
             return
         }
         if edit.mode == .face || edit.mode == .island {
@@ -489,6 +518,10 @@ final class UVSheetView: UIView {
             let ring = UIBezierPath(ovalIn:CGRect(origin:point(i),size:.zero).insetBy(dx:-6,dy:-6))
             ring.lineWidth = 2
             ring.stroke()
+        }
+        if let region {
+            UIColor.systemOrange.setStroke()
+            UIBezierPath(cgPath:region.path).stroke()
         }
         if let p = brushPoint {
             let r = edit.model.brushRadius

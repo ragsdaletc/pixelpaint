@@ -8,6 +8,7 @@ struct SceneItem: Codable, Identifiable, Equatable {
     var hidden = false
     var vertices: Range<Int>
     var indices: Range<Int>
+    var components: ComponentMemory?
     var uvMarks: UVMarks?
     var uvName: String?
     var otherUVs: [StoredUV]?

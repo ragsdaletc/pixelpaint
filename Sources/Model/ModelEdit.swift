@@ -502,6 +502,8 @@ final class ModelEdit: ObservableObject {
         doc.requestRedraw()
     }
     @Published var expandedObjects = false
+    var scope: Set<UUID>?
+    var objectOrder = [UUID]()
     @Published var mode = MeshMode.object
     @Published var mergeTarget = MergeTarget.center
     @Published var mergeDistance: Float = 0.001
@@ -509,12 +511,16 @@ final class ModelEdit: ObservableObject {
 
     struct SelectionState: Equatable {
         let mode: MeshMode
+        let scope: Set<UUID>?
+        let objects: [UUID]
         let uvMode: UVSelection?
         let material: Int
         let ids: Set<Int>
         let order: [Int]
 
         init(_ editor: ModelEdit) {
+            scope = editor.scope
+            objects = editor.objectOrder
             mode = editor.mode
             uvMode = editor.uvEditor?.mode
             material = editor.uvEditor?.chart.material ?? editor.doc.activeMaterial
@@ -525,6 +531,8 @@ final class ModelEdit: ObservableObject {
 
     func restoreSelection(_ state: SelectionState) {
         releaseIdle()
+        scope = state.scope
+        objectOrder = state.objects
         if let uv = uvEditor, let mode = state.uvMode {
             if uv.chart.material != state.material { uv.showMaterial(state.material) }
             uv.mode = mode
@@ -576,7 +584,7 @@ final class ModelEdit: ObservableObject {
     private(set) var pivot = SIMD3<Float>.zero
     @Published var knife = false
     @Published var regionTool = RegionTool.tap
-    @Published var selectionOp = SelectionOp.replace
+    @Published var selectionOp = SelectionOp.toggle
     @Published var brushRadius: CGFloat = 32
     enum Display: String, CaseIterable {
         case orientation = "Face orientation", material = "Material preview", solid = "Solid", wire = "Wireframe", xray = "X-ray"
@@ -743,12 +751,27 @@ final class ModelEdit: ObservableObject {
         }
     }
 
-    init(_ doc: PaintDocument) {
+    init(_ doc: PaintDocument, restoring:Bool = false) {
         self.doc = doc
         topology = EditTopology(doc.mesh)
         if doc.mesh.indices.isEmpty { expandedObjects = true }
         let b = doc.mesh.bounds()
         span = max(0.001, simd_length(b.max-b.min) / 2)
+        if restoring {
+            selectionOp = doc.session.operation
+            if let ids = doc.session.scope {
+                scope = ids
+                objectOrder = doc.session.objects
+                loadComponents()
+            } else { restoreObjects(doc.session.objects) }
+        }
+    }
+
+    func restoreObjects(_ ids:[UUID]) {
+        let items = doc.mesh.objects
+        let order = ids.compactMap { id in items.firstIndex { $0.id == id } }
+        selection = Set(order)
+        selectionOrder = order
     }
 
     func select(_ id: Int?) {

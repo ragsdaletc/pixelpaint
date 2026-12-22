@@ -64,7 +64,6 @@ enum RingAction: String, CaseIterable {
     case split = "Split"
     case project = "Project"
     case fit = "Fit"
-    case multi = "Multiple"
     case cube = "Cube"
     case plane = "Plane"
     case cylinder = "Cylinder"
@@ -147,7 +146,6 @@ enum RingAction: String, CaseIterable {
         case .split: return "arrow.triangle.branch"
         case .project: return "cube"
         case .fit: return "viewfinder"
-        case .multi: return "plus.square"
         case .cube: return "cube"
         case .plane: return "square"
         case .cylinder: return "cylinder"
@@ -167,7 +165,7 @@ enum RingSet: String, CaseIterable {
     static let model: [Self] = [.object,.vertex,.edge,.face]
     static let uv: [Self] = [.island,.uvVertex,.uvEdge,.uvFace]
     var isUV: Bool { Self.uv.contains(self) }
-    var modes: [Self] { isUV ? Self.uv : Self.model }
+    var modes: [Self] { isUV ? Self.uv : (self == .object ? [] : [.vertex,.edge,.face]) }
     var title: String {
         switch self {
         case .object: return "Object"
@@ -191,10 +189,10 @@ enum RingSet: String, CaseIterable {
         switch self {
         case .object: return [.gizmo,.add,.duplicate,.join,.origin,.isolate,.group,.selection]
         case .vertex: return [.gizmo,.merge,.slide,.grow,.shrink,.linked,.box,.selection]
-        case .edge: return [.gizmo,.extrude,.bevel,.loop,.cut,.slide,.sharp,.ring]
+        case .edge: return [.gizmo,.extrude,.bevel,.loop,.cut,.slide,.sharp,.selection]
         case .face: return [.gizmo,.extrude,.inset,.knife,.subdivide,.separate,.linked,.selection]
         case .island: return [.move,.rotate,.scale,.pack,.unwrap,.pin,.unpin,.selection]
-        case .uvVertex: return [.move,.rotate,.scale,.alignU,.alignV,.straighten,.pin,.unpin]
+        case .uvVertex: return [.move,.rotate,.scale,.alignU,.alignV,.straighten,.pin,.selection]
         case .uvEdge: return [.move,.rotate,.scale,.mark,.unmark,.stitch,.split,.selection]
         case .uvFace: return [.move,.rotate,.scale,.project,.unwrap,.split,.pin,.selection]
         }
@@ -203,9 +201,9 @@ enum RingSet: String, CaseIterable {
     func children(_ action: RingAction) -> [RingAction] {
         switch action {
         case .selection:
-            if isUV { return [.select,.brush,.multi,.all,.clear,.invert,.fit] + (self == .uvEdge ? [.seams] : []) }
+            if isUV { return [.select,.box,.brush,.lasso,.all,.clear,.invert,self == .uvEdge ? .seams : .fit] }
             if self == .object { return [.tap,.box,.brush,.lasso,.all,.clear,.invert] }
-            return [.box,.lasso,.brush,.all,.invert,.grow,.shrink,.linked]
+            return [.tap,.box,.lasso,.brush,.all,.clear,.invert,.linked]
         case .add: return [.cube,.plane,.cylinder,.cone,.sphere,.torus,.curve,.lathe]
         case .project: return [.view,.cube,.cylinder,.sphere]
         default: return []
@@ -215,14 +213,14 @@ enum RingSet: String, CaseIterable {
     var choices: [RingAction] {
         var extras: [RingAction] = [.selection,.all,.clear,.invert]
         if isUV {
-            extras += [.select,.brush,.multi,.fit,.pack,.unwrap,.pin,.unpin,.alignU,.alignV,.stretchU,.stretchV,.straighten,.project]
+            extras += [.select,.box,.brush,.lasso,.fit,.pack,.unwrap,.pin,.unpin,.alignU,.alignV,.stretchU,.stretchV,.straighten,.project]
             extras += [.alignment,.flipU,.flipV,.left90,.right90,.spaceU,.spaceV,.square]
             if self == .uvFace { extras += [.follow] }
             if self == .uvEdge { extras += [.seams] }
         } else {
             extras += [.tap,.box,.brush,.lasso,.byMaterial]
             if self != .object { extras += [.grow,.shrink,.linked] }
-            if self == .edge { extras += [.sharpEdges,.seamEdges,.boundary,.soften,.dissolve,.bridge,.fill,.subdivide] }
+            if self == .edge { extras += [.ring,.sharpEdges,.seamEdges,.boundary,.soften,.dissolve,.bridge,.fill,.subdivide] }
             if self == .face { extras += [.triangulate,.quad,.byNormal] }
         }
         return RingAction.allCases.filter { defaults.contains($0) || extras.contains($0) }
@@ -249,6 +247,8 @@ struct EditingRing: View {
     let enabled: (RingAction) -> Bool
     let active: (RingAction) -> Bool
     let perform: (RingAction) -> Void
+    var switchMode: (() -> Void)? = nil
+    var canSwitch = true
     @State private var submenu: RingAction?
 
     private func button(_ action: RingAction) -> RingButton {
@@ -274,9 +274,11 @@ struct EditingRing: View {
                     }
                 }
                 CompactRing(input:doc.ringInput,layout:layout,offset:frame.origin,items:actions.map(button),modes:modes,
-                            center:RingButton(title:submenu == nil ? page.title : "Back",
-                                              icon:submenu == nil ? "rectangle.dashed" : "chevron.left") {
-                    submenu = submenu == nil ? .selection : nil
+                            center:RingButton(title:submenu != nil ? "Back" : page.isUV ? "Close" : page == .object ? "Edit Mode" : "Object Mode",
+                                              icon:submenu != nil ? "chevron.left" : page.isUV ? "xmark" : page == .object ? "pencil" : "cube",
+                                              enabled:submenu != nil || canSwitch) {
+                    if submenu != nil { submenu = nil }
+                    else { doc.closeRadial(); switchMode?() }
                 },dismiss:doc.closeRadial)
             }
         }

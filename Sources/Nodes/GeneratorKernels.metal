@@ -463,8 +463,7 @@ kernel void node_uvMapping(NODE_ARGS) {
             c = 1.0 - fabs(fmod(fmod(c, 2.0) + 2.0, 2.0) - 1.0);
         }
     }
-    nodeWrite(out0, gid, float4(c, 0.0, 1.0));
-    nodeWrite(out1, gid, nodeValueOut(inside ? 1.0 : 0.0));
+    nodeWrite(out0, gid, nodeInt(p, 3) != 0 ? nodeValueOut(inside ? 1.0 : 0.0) : float4(c, 0.0, 1.0));
 }
 
 // Two staggered lattices form a periodic hex grid. Wrap cell IDs as well as geometry.

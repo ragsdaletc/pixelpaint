@@ -7,7 +7,8 @@ import simd
 extension NodeParams {
     static func packGenerator(_ node: GraphNode) -> NodeParams {
         var p = packGeneric(node)
-        if node.kind == .uvMapping, node.params["_legacyCrop"] == .bool(true) {
+        if node.kind == .uvMapping, node.params["_maskOnly"] == .bool(true) {
+            p.setInt(3,1)
             for (i,key) in ["cropLeft","cropRight","cropTop","cropBottom"].enumerated() {
                 if case .float(let f) = node.value(key) { p.f[4+i].x = f }
             }

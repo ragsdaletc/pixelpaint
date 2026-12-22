@@ -141,8 +141,12 @@ final class Build96Tests:XCTestCase {
         graph.links.append(NodeLink(from:id,fromSocket:"Cropped",to:target,toSocket:"A"))
         let read = try JSONDecoder().decode(NodeGraph.self,from:JSONEncoder().encode(graph))
         let node = try XCTUnwrap(read.node(id))
-        XCTAssertEqual(node.spec.outputs.map(\.name),["Coords","Cropped"])
-        XCTAssertEqual(NodeParams.pack(node).f[5].x,0.25)
+        XCTAssertEqual(node.spec.outputs.map(\.name),["Coords"])
+        let link = try XCTUnwrap(read.links.first)
+        XCTAssertEqual(link.fromSocket,"Value")
+        let mask = try XCTUnwrap(read.node(link.from))
+        XCTAssertEqual(mask.spec.outputs.map(\.name),["Value"])
+        XCTAssertEqual(NodeParams.pack(mask).f[5].x,0.25)
         XCTAssertEqual(NodeKind.uvMapping.spec.outputs.map(\.name),["Coords"])
     }
 }

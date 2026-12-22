@@ -162,7 +162,7 @@ struct CompactRing: View {
                 }.padding(4).frame(width:modes.isEmpty ? 88 : 60,height:modes.isEmpty ? 88 : 60)
                     .foregroundStyle(.orange).background(Color(white:0.14),in:Circle())
                     .overlay(Circle().stroke(.white.opacity(0.18))).contentShape(Circle())
-            }.buttonStyle(.plain).accessibilityLabel(center.title).position(layout.center)
+            }.buttonStyle(.plain).disabled(!center.enabled).opacity(center.enabled ? 1 : 0.4).accessibilityLabel(center.title).position(layout.center)
         }
         .onReceive(input.events) { track($0) }
         .onContinuousHover { phase in

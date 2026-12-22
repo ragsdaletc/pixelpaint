@@ -39,7 +39,10 @@ struct ContentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            let ribbon = ToolbarView(doc: doc, importMode: $importMode, onSaveProject: saveProject, modeling: $modeling)
+            let ribbon = ToolbarView(doc: doc, importMode: $importMode, onSaveProject: saveProject, modeling: Binding(get: { modeling }, set: { next in
+                doc.currentEditor?.saveWorkspace()
+                modeling = next
+            }))
             if modeling == .uv {
                 UVWorkspace(doc: doc, ribbon: ribbon)
             } else if modeling == .model {

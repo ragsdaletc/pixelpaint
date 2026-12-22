@@ -15,12 +15,8 @@ final class UVEditor: ObservableObject {
     @Published var chart: UVChart
     @Published var mode = UVSelection.face { didSet { select([]) } }
     @Published private(set) var selected = Set<Int>()
-    var additive: Bool {
-        get { model.selectionOp == .add }
-        set { model.selectionOp = newValue ? .add : .replace }
-    }
     @Published var transformTool = UVTransform.select {
-        didSet { model.regionTool = transformTool == .brush ? .brush : .tap }
+        didSet { model.regionTool = RegionTool(rawValue:transformTool.rawValue) ?? .tap }
     }
     @Published var margin = 2
     @Published var equalDensity = true
@@ -42,6 +38,16 @@ final class UVEditor: ObservableObject {
         chart = c
         uv = c.coordinates
         m.uvEditor = self
+        m.selectionOp = doc.session.operation
+        if let ids = doc.session.scope {
+            m.scope = ids
+            m.objectOrder = doc.session.objects
+            m.loadComponents()
+            let saved = m.selection
+            let type = m.mode
+            mode = UVSelection(rawValue:type.rawValue) ?? .face
+            select(type == .vertex ? Set(visibleCorners.filter { saved.contains(c.topo.points[$0]) }.map { c.vertex[$0] }) : saved)
+        }
     }
 
     // Per-corner preview keeps both sides of a split independent without rebuilding
@@ -86,6 +92,7 @@ final class UVEditor: ObservableObject {
         let owners = Set(visible.filter { $0.materialIndex == slot }.compactMap { mesh.owner($0) })
         let starts = Set(visible.filter { batch in
             guard let i = mesh.owner(batch) else { return false }
+            if let scope = doc.session.scope { return scope.contains(mesh.objects[i].id) }
             return owners.contains(i)
         }.map { $0.indexStart })
         return UVChart(mesh,material:slot,topo:topology,batches:starts)
@@ -202,7 +209,7 @@ final class UVEditor: ObservableObject {
     }
 
     func tap(_ corner: Int?) {
-        guard let corner else { if model.selectionOp == .replace { select([]) }; return }
+        guard let corner else { select([]); return }
         let id = key(corner)
         if id < 0 { return }
         select(model.selectionOp.combine(selected,[id]))

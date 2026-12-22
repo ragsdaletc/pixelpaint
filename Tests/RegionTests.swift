@@ -16,7 +16,7 @@ final class RegionTests: XCTestCase {
         XCTAssertTrue(box.path.contains(CGPoint(x: 10,y: 12)))
         XCTAssertEqual(SelectionOp.add.combine([1],[2]), [1,2])
         XCTAssertEqual(SelectionOp.subtract.combine([1,2],[1]), [2])
-        XCTAssertEqual(SelectionOp.replace.combine([1],[2]), [2])
+        XCTAssertEqual(SelectionOp.toggle.combine([1,2],[2,3]), [1,3])
     }
 }
 

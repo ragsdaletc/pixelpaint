@@ -40,10 +40,10 @@ struct GraphNode: Codable, Identifiable, Equatable {
 
     var spec: NodeSpec {
         switch kind {
-        case .uvMapping where params["_legacyCrop"] == .bool(true):
+        case .uvMapping where params["_maskOnly"] == .bool(true):
             let base = kind.spec
-            return NodeSpec(kind:kind,label:base.label,category:base.category,inputs:base.inputs,
-                            outputs:base.outputs+[SocketSpec("Cropped",.value)],params:base.params)
+            return NodeSpec(kind:kind,label:"Legacy crop mask",category:base.category,inputs:base.inputs,
+                            outputs:[SocketSpec("Value",.value)],params:[])
         case .colorLerp:
             let base = kind.spec
             let type = mixType
@@ -305,7 +305,7 @@ extension NodeGraph {
         }
         let ids = Set(kept.map { $0.id })
         let allLinks = try c.decode([NodeLink].self, forKey: .links)
-        let keptLinks = allLinks.filter { ids.contains($0.from) && ids.contains($0.to) }
+        var keptLinks = allLinks.filter { ids.contains($0.from) && ids.contains($0.to) }
         var imgs: [UUID: Data] = [:]
         let raw = try c.decodeIfPresent([String: Data].self, forKey: .images) ?? [:]
         for (k, v) in raw {
@@ -315,7 +315,25 @@ extension NodeGraph {
         let legacy = Set(keptLinks.filter { $0.fromSocket == "Cropped" }.map { $0.from })
         var restored = kept
         for i in restored.indices where restored[i].kind == .uvMapping {
-            restored[i].params["_legacyCrop"] = legacy.contains(restored[i].id) ? .bool(true) : nil
+            restored[i].params["_legacyCrop"] = nil
+            let id = restored[i].id
+            guard legacy.contains(id) else { continue }
+            var mask = restored[i]
+            mask.id = UUID()
+            mask.position.y += 240
+            mask.params["_maskOnly"] = .bool(true)
+            mask.split = []
+            mask.exposed = []
+            restored.append(mask)
+            for k in keptLinks.indices where keptLinks[k].from == id && keptLinks[k].fromSocket == "Cropped" {
+                keptLinks[k].from = mask.id
+                keptLinks[k].fromSocket = "Value"
+            }
+            keptLinks += keptLinks.filter { $0.to == id && $0.toSocket.hasPrefix("Coords") }.map {
+                var link = $0
+                link.to = mask.id
+                return link
+            }
         }
         self.init(nodes: restored, links: keptLinks, images: imgs)
     }
