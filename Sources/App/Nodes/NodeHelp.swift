@@ -6,9 +6,9 @@ extension GraphNode {
         case .paint, .paintMask: return "" // These sources have dedicated instructions.
         case .materialFill: return "Set constant channel values. Roughness softens reflections, Metallic changes how the surface reflects light, and AO darkens sheltered areas."
         case .uv: return "Connect to Coords to place a pattern using the mesh’s UV layout."
-        case .position: return "Use the surface’s 3D coordinates to place patterns across UV seams."
+        case .position: return isSurfaceInput ? "Local X, Y and Z run from 0 to 1 across each object. Model preview separates overlapping UVs. UV preview and texture export share pixels." : "Use the surface’s 3D coordinates to place patterns across UV seams."
         case .texel: return "X and Y count texture pixels. Use these coordinates for patterns with an exact pixel size."
-        case .normal: return "The vector points away from the surface. Split its components to mask faces by direction."
+        case .normal: return isSurfaceInput ? "Object-space direction, −1 to 1. Z points up. Preview maps zero to middle gray. Overlapping UVs share pixels in texture exports." : "The vector points away from the surface. Split its components to mask faces by direction."
         case .curvature: return "Use changes in surface direction to isolate ridges or recesses with Levels."
         case .ambientOcclusion: return "Sheltered areas are darker. Invert the result to mask dirt in crevices."
         case .islandID: return "Each UV island gets a constant value. Use it to vary a pattern between islands."

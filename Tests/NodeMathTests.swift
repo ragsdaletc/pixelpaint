@@ -141,7 +141,7 @@ final class NodeMathTests: XCTestCase {
         for (op, expected) in [("rotate", true), ("scale", true), ("subtract", true), ("divide", true),
                                ("dot", false), ("cross", false), ("distance", false)] {
             var g = NodeGraph.empty()
-            let pos = g.add(.position, at: .zero)
+            let pos = g.add(.position, at: .zero, legacy:true)
             let m = g.add(.vectorMath, at: .zero)
             let i = try XCTUnwrap(g.nodes.firstIndex { $0.id == m })
             g.nodes[i].params = ["op": .option(op)]

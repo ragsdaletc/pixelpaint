@@ -12,6 +12,7 @@ final class PositionMap {
     /// UV island id per texel (-1 = no triangle). Triangles sharing a UV point are one island.
     private(set) var islands: [Int32]
     /// Approximate world-space size of one texel.
+    let owners: [Int32]
     let texelWorldSize: Float
 
     private let cellSize: Float
@@ -22,6 +23,7 @@ final class PositionMap {
         self.width = width
         self.height = height
         let n = width * height
+        var owner = [Int32](repeating: -1,count:n)
         var pos = [SIMD3<Float>](repeating: .zero, count: n)
         var nor = [SIMD3<Float>](repeating: .zero, count: n)
         var cov = [Bool](repeating: false, count: n)
@@ -66,6 +68,7 @@ final class PositionMap {
         let W = Float(width), H = Float(height)
 
         for sub in mesh.submeshes where sub.materialIndex == materialIndex {
+            let object = Int32(mesh.owner(sub) ?? -1)
             var t = sub.indexStart
             let end = sub.indexStart + sub.indexCount
             while t + 2 < end {
@@ -103,6 +106,7 @@ final class PositionMap {
                         let i = y * width + x
                         if !cov[i] { coveredCount += 1 }
                         cov[i] = true
+                        owner[i] = object
                         isl[i] = island
                         pos[i] = a.position * w0 + b.position * w1 + c.position * w2
                         let nn = a.normal * w0 + b.normal * w1 + c.normal * w2
@@ -128,6 +132,7 @@ final class PositionMap {
                             outPos[i] = pos[j]
                             outNor[i] = nor[j]
                             outCov[i] = true
+                            owner[i] = owner[j]
                             outIsl[i] = isl[j]
                             break search
                         }
@@ -136,6 +141,7 @@ final class PositionMap {
             }
         }
 
+        owners = owner
         positions = outPos
         normals = outNor
         covered = outCov

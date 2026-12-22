@@ -304,6 +304,7 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         }
         guard let inspect = doc.inspectedNodeTexture(), inspect.material == material,
               (inspect.texture.device as AnyObject) === (GPU.shared.device as AnyObject) else { return nil }
+        if let pin = doc.nodeInspect, doc.nodes.normalPreview(pin) { return (inspect.texture,3) }
         return (inspect.texture, inspect.type.gpuIndex)
     }
 

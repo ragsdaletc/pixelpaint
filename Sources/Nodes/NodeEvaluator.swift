@@ -78,6 +78,15 @@ final class NodeEvaluator {
     private var converted: [SocketKey: MTLTexture] = [:]
     private var coverageScratch: [UUID: MTLTexture] = [:]
     private var structure: Structure?
+    func surfaceGraph() -> SurfaceGraph? {
+        guard let g = lastGraph else { return nil }
+        let flat = EvaluationGraph(graph:g,owner:[:],outputAlias:lastAlias,splitOutputs:lastSplits)
+        return SurfaceGraph(flat) { ref in
+            guard let index = g.node(ref.node)?.spec.outputs.firstIndex(where:{ $0.name == ref.socket }) else { return nil }
+            return self.results[SocketKey(node:ref.node,socket:index)]
+        }
+    }
+
     private var lastGraph: NodeGraph?
     /// `outputAlias` of the expanded graph last evaluated (for `resultTexture(for:)`).
     private var lastAlias: [OutputRef: OutputRef] = [:]
@@ -273,7 +282,7 @@ final class NodeEvaluator {
         var params = NodeParams.pack(node)
         params.info.x = UInt32(width)
         params.info.y = UInt32(height)
-        let extra = Array(NodeParams.extraData(for: node, inputs: inputs).prefix(256))
+        let extra = node.isSurfaceInput ? (inputs.maps?.frames ?? []) : Array(NodeParams.extraData(for: node, inputs: inputs).prefix(256))
         params.setInt(NodeParams.extraCountSlot, Int32(extra.count))
 
         var ins: [MTLTexture] = []
@@ -404,7 +413,7 @@ final class NodeEvaluator {
             var result = false
             switch n.kind {
             case .position, .texel:
-                result = true
+                result = !n.isSurfaceInput
             case .transform, .warp:
                 if let first = n.spec.inputs.first, let l = graph.link(into: id, socket: first.name) {
                     result = visit(l.from)
@@ -531,7 +540,12 @@ final class NodeEvaluator {
         bytes.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 0) }
         if let extra {
             let data = extra.isEmpty ? [SIMD4<Float>.zero] : extra
-            data.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 1) }
+            data.withUnsafeBytes {
+                if $0.count > 4096 {
+                    let buffer = pipe.device.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared)
+                    enc.setBuffer(buffer,offset:0,index:1)
+                } else { enc.setBytes($0.baseAddress!, length: $0.count, index: 1) }
+            }
         }
         let gw = grid?.0 ?? region.map { Int($0.width) } ?? width
         let gh = grid?.1 ?? region.map { Int($0.height) } ?? height
@@ -685,7 +699,7 @@ final class NodeEvaluator {
         guard let tex = thumbTextures[node.id], let buf = thumbBuffers[node.id] else { return }
         var p = NodeParams()
         p.info = SIMD4<UInt32>(UInt32(s), UInt32(s), 0, 0)
-        p.setInt(0, type.gpuIndex)
+        p.setInt(0, node.isSurfaceInput && node.kind == .normal ? 3 : type.gpuIndex)
         dispatch(pipe, textures: [src, tex], params: p, extra: nil, commands: commands, grid: (s, s))
         guard let blit = commands.makeBlitCommandEncoder() else { return }
         copy(tex, to: buf, bytesPerPixel: 4, blit: blit)

@@ -448,7 +448,7 @@ final class PaintDocument: ObservableObject {
 
     /// Drops every cached model map (curvature, AO, ...) so the next request re-bakes.
     func rebakeModelMaps() {
-        for m in materials { m.invalidateModelMaps() }
+        for m in materials { m.positionMap = nil; m.invalidateModelMaps() }
     }
 
     /// UV wireframe as a line list (pairs of UV points) for a material.

@@ -459,6 +459,10 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         }
     }
 
+    private var surfaceFrames = [UUID:SurfaceFrame]()
+    private var surfaceRevision = -1
+    private let noSurface = SurfaceProgram()
+
     private func encodeMesh(_ enc: MTLRenderCommandEncoder, pipeline: MTLRenderPipelineState,
                             override: MTLTexture? = nil) {
         let evaluated = result(picking: pipeline === pickPipeline)
@@ -484,6 +488,11 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         enc.setVertexBuffer(live ?? vb, offset: 0, index: 0)
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
         enc.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+        if surfaceRevision != doc.geometryRevision {
+            surfaceFrames.removeAll()
+            surfaceRevision = doc.geometryRevision
+        }
+        var programs = [Int:SurfaceProgram]()
         for sub in mesh.submeshes where sub.indexCount > 0
             && !doc.hiddenMaterials.contains(sub.materialIndex) {
             let owner = mesh.owner(sub) ?? 0
@@ -493,6 +502,23 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             enc.setFragmentBytes(&surface,length:MemoryLayout<FrameUniforms>.stride,index:1)
             if let editor, !editor.visible(owner) { continue }
             let ranges = doc.faceVisibility.visibleRanges(sub, in: mesh)
+            if pipeline !== pickPipeline {
+                let slot = sub.materialIndex
+                let inspecting = override != nil && slot == overrideMaterial
+                if programs[slot] == nil {
+                    if doc.materials.indices.contains(slot), surface.params.y == 0, !inspecting || isPreview {
+                        let pin = inspecting ? doc.nodeInspect : nil
+                        programs[slot] = doc.nodes.surfaceProgram(doc.materials[slot],inspect:pin) ?? noSurface
+                    } else { programs[slot] = noSurface }
+                }
+                if let program = programs[slot], program !== noSurface, mesh.objects.indices.contains(owner) {
+                    let item = mesh.objects[owner]
+                    let stable = editor?.preview == nil && evaluated == nil
+                    let basis = (stable ? surfaceFrames[item.id] : nil) ?? SurfaceFrame(mesh,item)
+                    if stable { surfaceFrames[item.id] = basis }
+                    program.bind(enc,frame:basis)
+                } else { noSurface.bind(enc,frame:nil) }
+            }
             if let override, sub.materialIndex == overrideMaterial {
                 enc.setRenderPipelineState(overridePipeline)
                 enc.setFragmentTexture(override, index: 0)

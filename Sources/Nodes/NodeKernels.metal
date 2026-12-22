@@ -3,6 +3,7 @@
 // AdjustKernels.metal.
 #include "NodeCommon.h"
 #include "../Render/BlendCommon.h"
+#include "SurfaceMath.h"
 
 // MARK: - Coordinates and model inputs
 
@@ -13,7 +14,13 @@ kernel void node_uv(NODE_ARGS) {
 
 kernel void node_position(NODE_ARGS) {
     NODE_GUARD
-    nodeWrite(out0, gid, float4(nodeIn(position, gid).xyz, 0.0));
+    float4 v = nodeIn(position, gid);
+    int k = (int(v.w)-1)*6;
+    if (k >= 0 && k+5 < NODE_EXTRA_COUNT(p)) {
+        v.w = 1;
+        v.xyz = saturate(float3(dot(v,extra[k]),dot(v,extra[k+1]),dot(v,extra[k+2])));
+    }
+    nodeWrite(out0, gid, float4(v.xyz, 0.0));
 }
 
 /// Integer pixel coordinates.
@@ -24,7 +31,13 @@ kernel void node_texel(NODE_ARGS) {
 
 kernel void node_normal(NODE_ARGS) {
     NODE_GUARD
-    nodeWrite(out0, gid, float4(nodeIn(normal, gid).xyz, 0.0));
+    float3 v = nodeIn(normal,gid).xyz;
+    int k = (int(nodeIn(position,gid).w)-1)*6;
+    if (k >= 0 && k+5 < NODE_EXTRA_COUNT(p)) {
+        v = float3(dot(v,extra[k+3].xyz),dot(v,extra[k+4].xyz),dot(v,extra[k+5].xyz));
+        v /= max(length(v),1e-12f);
+    }
+    nodeWrite(out0, gid, float4(v,0));
 }
 
 kernel void node_curvature(NODE_ARGS) {
@@ -98,34 +111,6 @@ kernel void node_color(NODE_ARGS) {
 // MARK: - Math
 
 /// Ops in NodeCatalog.mathOps order.
-static float mathOp(int op, float a, float b, float factor) {
-    switch (op) {
-        case 0: return a + b;
-        case 1: return a - b;
-        case 2: return a * b;
-        case 3: return b == 0.0 ? 0.0 : a / b;
-        case 4: return min(a, b);
-        case 5: return max(a, b);
-        case 6: return pow(max(a, 0.0), b);
-        case 7: return abs(a);
-        case 8: return floor(a);
-        case 9: return b == 0.0 ? 0.0 : a - b * floor(a / b);    // modulo (result has b's sign)
-        case 10: return a >= b ? 1.0 : 0.0;                      // step: 1 where A >= B
-        case 11: {                                               // smoothstep: A from 0 to B
-            if (b <= 0.0) { return a >= b ? 1.0 : 0.0; }
-            float t = clamp(a / b, 0.0, 1.0);
-            return t * t * (3.0 - 2.0 * t);
-        }
-        case 12: return sin(a);                                  // radians
-        case 13: return cos(a);                                  // radians
-        case 14: return a - floor(a);                            // fraction
-        case 15: return mix(a, b, factor);                       // lerp
-        case 16: return a > 0.0 ? 1.0 : (a < 0.0 ? -1.0 : 0.0); // sign
-        case 17: return -a;                                      // negate
-        default: return a;
-    }
-}
-
 /// Unconnected inputs are bound to their typed-in constants, so B (in1) and Factor (in2) are
 /// read always. Factor is used by lerp only.
 kernel void node_math(NODE_ARGS) {
@@ -147,36 +132,9 @@ kernel void node_vectorMath(NODE_ARGS) {
     float3 a = nodeInVector(in0, gid);
     float3 b = nodeInVector(in1, gid);
     float amount = nodeInValue(in2, gid);
-    float3 v = a;
-    float s = 0.0;
-    switch (op) {
-        case 0: v = a + b; s = length(v); break;
-        case 1: v = a - b; s = length(v); break;
-        case 2: v = a * b; s = length(v); break;
-        case 3: v = float3(b.x == 0.0 ? 0.0 : a.x / b.x,
-                           b.y == 0.0 ? 0.0 : a.y / b.y,
-                           b.z == 0.0 ? 0.0 : a.z / b.z);
-                s = length(v); break;
-        case 4: s = dot(a, b); v = float3(s); break;
-        case 5: v = cross(a, b); s = length(v); break;
-        case 6: s = length(a); v = float3(s); break;
-        case 7: s = distance(a, b); v = float3(s); break;
-        case 8: {
-            float len = length(a);
-            v = len > 1e-8 ? a / len : float3(0.0);
-            s = length(v);
-            break;
-        }
-        case 9: v = a * amount; s = length(v); break;
-        case 10: {
-            float r = amount * (M_PI_F / 180.0);
-            float sn = sin(r), cs = cos(r);
-            v = float3(cs * a.x - sn * a.y, sn * a.x + cs * a.y, a.z);
-            s = length(v);
-            break;
-        }
-        default: break;
-    }
+    float4 result = surfaceVector(op,a,b,amount);
+    float3 v = result.xyz;
+    float s = result.w;
     nodeWrite(out0, gid, float4(v, 0.0));
     nodeWrite(out1, gid, nodeValueOut(s));
 }
@@ -253,29 +211,12 @@ kernel void node_blend(NODE_ARGS) {
     float4 a = nodeInColor(in0, gid);
     float4 b = nodeInColor(in1, gid);
     float f = p.f[0].x * nodeInValue(in2, gid);
-    float k = clamp(f, 0.0, 1.0) * clamp(b.a, 0.0, 1.0);
-    float aa = clamp(a.a, 0.0, 1.0);
-    float3 blended = blendColor(p.i[0].y, clamp(a.rgb, 0.0, 1.0), clamp(b.rgb, 0.0, 1.0), true);
-    float3 cs = mix(b.rgb, blended, aa);
-    float alpha = k + aa * (1.0 - k);
-    float3 rgb = alpha > 1e-5 ? (cs * k + a.rgb * aa * (1.0 - k)) / alpha : float3(0.0);
-    nodeWrite(out0, gid, float4(rgb, alpha));
+    nodeWrite(out0, gid, surfaceBlend(p.i[0].y,a,b,f));
 }
 
 // MARK: - Socket type conversion
 
 /// Mirrors SocketConvert.convert. Types: 0 value, 1 vector, 2 color. i[0].x from, i[0].y to.
-static float4 convertSocket(float4 v, int from, int to) {
-    if (from == to) { return v; }
-    if (from == 0) { return float4(v.x, v.x, v.x, 1.0); }               // value -> vector / color
-    if (to == 0) {
-        if (from == 2) { return nodeValueOut(0.2126 * v.x + 0.7152 * v.y + 0.0722 * v.z); }
-        return nodeValueOut((v.x + v.y + v.z) / 3.0);                     // vector -> value
-    }
-    if (from == 2) { return float4(v.xyz, 0.0); }                         // color -> vector
-    return float4(v.xyz, 1.0);                                            // vector -> color
-}
-
 kernel void node_convert(NODE_ARGS) {
     NODE_GUARD
     nodeWrite(out0, gid, convertSocket(nodeIn(in0, gid), p.i[0].x, p.i[0].y));
@@ -344,6 +285,7 @@ kernel void node_thumbnail(texture2d<float, access::read> src [[texture(0)]],
     float4 c;
     int type = p.i[0].x;
     if (type == 0) { c = float4(float3(clamp(v.x, 0.0, 1.0)), 1.0); }
+    else if (type == 3) { c = float4(v.xyz*0.5+0.5,1); }
     else if (type == 1) { c = float4(clamp(v.xyz, 0.0, 1.0), 1.0); }
     else { c = clamp(v, 0.0, 1.0); }
     nodeWrite(dst, gid, float4(c.rgb * c.a, c.a));

@@ -46,6 +46,8 @@ static float4 channelValue(texture2d<float> tex, float2 uv, float4 fill) {
     return float4(fill.rgb * (1.0 - t.a) + t.rgb, 1.0);
 }
 
+#include "SurfaceShader.h"
+
 fragment float4 mesh_fragment(MeshOut in [[stage_in]],
                               bool front [[front_facing]],
                               texture2d<float> baseTex [[texture(0)]],
@@ -57,6 +59,9 @@ fragment float4 mesh_fragment(MeshOut in [[stage_in]],
                               texture2d<float> aoTex [[texture(6)]],
                               texture2d<float> heightTex [[texture(7)]],
                               constant FrameUniforms& frame [[buffer(1)]],
+                              constant float4 *surfaceFrame [[buffer(3)]],
+                              device const float4 *surfaceCode [[buffer(4)]],
+                              array<texture2d<float>,16> surfaceImages [[texture(8)]],
                               constant MaterialUniforms& mat [[buffer(2)]]) {
     if (frame.params.y > 3.5) {
         float2 cell = floor(in.uv * 16.0);
@@ -77,6 +82,17 @@ fragment float4 mesh_fragment(MeshOut in [[stage_in]],
     float ao = channelValue(aoTex, in.uv, float4(mat.scalars.w)).r;
     float height = channelValue(heightTex, in.uv, float4(mat.params.x)).r;
     float3 emissiveS = channelValue(emissiveTex, in.uv, mat.emissiveFill).rgb;
+    if (surfaceFrame[0].x > 0) {
+        float4 channel[7];
+        for (int k=0;k<7;++k) channel[k] = float4(-1);
+        evalSurface(in,surfaceFrame,surfaceCode,surfaceImages,channel);
+        if (channel[0].a >= 0) baseS = channel[0].rgb+mat.baseFill.rgb*(1-channel[0].a);
+        if (channel[1].a >= 0) rough = channel[1].r+mat.scalars.x*(1-channel[1].a);
+        if (channel[2].a >= 0) metal = channel[2].r+mat.scalars.y*(1-channel[2].a);
+        if (channel[3].a >= 0) opacity = channel[3].r+mat.scalars.z*(1-channel[3].a);
+        if (channel[5].a >= 0) emissiveS = channel[5].rgb+mat.emissiveFill.rgb*(1-channel[5].a);
+        if (channel[6].a >= 0) ao = channel[6].r+mat.scalars.w*(1-channel[6].a);
+    }
     float3 nTex = normalTex.sample(pixelSampler, in.uv).xyz;
 
     if ((mode == 0 || mode == 1) && opacity < mat.view.y) { discard_fragment(); }
@@ -152,6 +168,7 @@ static float3 inspectColor(texture2d<float> tex, float2 uv, int type) {
     uint2 q = min(uint2(clamp(uv, 0.0, 1.0) * float2(size)), size - uint2(1));
     float4 v = tex.read(q);
     if (type == 0) { return float3(clamp(v.x, 0.0, 1.0)); }
+    if (type == 3) { return v.xyz*0.5+0.5; }
     if (type == 1) { return clamp(v.xyz, 0.0, 1.0); }
     return mix(float3(0.2), clamp(v.rgb, 0.0, 1.0), clamp(v.a, 0.0, 1.0));
 }
@@ -159,7 +176,14 @@ static float3 inspectColor(texture2d<float> tex, float2 uv, int type) {
 // frame.params.x: the node output's type.
 fragment float4 mesh_override_fragment(MeshOut in [[stage_in]],
                                        texture2d<float> tex [[texture(0)]],
-                                       constant FrameUniforms& frame [[buffer(1)]]) {
+                                       constant float4 *surfaceFrame [[buffer(3)]],
+                              device const float4 *surfaceCode [[buffer(4)]],
+                              array<texture2d<float>,16> surfaceImages [[texture(8)]],
+                              constant FrameUniforms& frame [[buffer(1)]]) {
+    if (surfaceFrame[0].x > 0) {
+        float4 channel[7];
+        return evalSurface(in,surfaceFrame,surfaceCode,surfaceImages,channel);
+    }
     return float4(inspectColor(tex, in.uv, int(frame.params.x + 0.5)), 1.0);
 }
 

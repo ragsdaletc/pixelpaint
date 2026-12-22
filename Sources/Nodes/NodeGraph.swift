@@ -193,10 +193,12 @@ struct NodeGraph: Codable, Equatable {
     func node(_ id: UUID) -> GraphNode? { nodes.first { $0.id == id } }
 
     @discardableResult
-    mutating func add(_ kind: NodeKind, at position: SIMD2<Float>) -> UUID {
+    mutating func add(_ kind: NodeKind, at position: SIMD2<Float>, legacy: Bool = false) -> UUID {
         if kind.isPaintSource, let existing = nodes.first(where: { $0.kind == kind }) { return existing.id }
         if kind == .output, let existing = outputNode { return existing.id }
-        let n = GraphNode(id: UUID(), kind: kind, position: position, params: [:], exposed: [])
+        var n = GraphNode(id: UUID(), kind: kind, position: position, params: [:], exposed: [])
+        // Unmarked nodes (including saved graphs and presets) keep their original units.
+        if !legacy && (kind == .position || kind == .normal) { n.params["_surface"] = .bool(true) }
         nodes.append(n)
         return n.id
     }

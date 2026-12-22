@@ -297,6 +297,41 @@ final class NodeLayerManager {
     private(set) var openLayer: UUID?
 
     private weak var doc: PaintDocument?
+    private var surfaces = [UUID:SurfaceGraph]()
+    private var surfaceWarnings = Set<String>()
+
+    func normalPreview(_ inspect:NodeInspect)->Bool {
+        guard let s = surfaces[inspect.layer], let ref = s.inspected(inspect) else { return false }
+        return s.graph.node(ref.node)?.kind == .normal
+    }
+
+    func surfaceProgram(_ material:PaintMaterial,inspect:NodeInspect?) -> SurfaceProgram? {
+        guard !surfaces.isEmpty else { return nil }
+        let program = SurfaceProgram()
+        do {
+            if let inspect {
+                guard let s = surfaces[inspect.layer] else { return nil }
+                try program.inspect(s,inspect)
+            } else {
+                let graphs = surfaces.filter { material.layers.find($0.key)?.nodeGraph != nil }
+                guard !graphs.isEmpty else { return nil }
+                try program.compose(material,graphs)
+            }
+            return program.code.isEmpty ? nil : program
+        } catch {
+            let reason:String
+            switch error {
+            case SurfaceProgram.Failure.unsupported(let name): reason = name
+            case SurfaceProgram.Failure.capacity: reason = "Surface graph limit"
+            default: reason = "Missing input"
+            }
+            if surfaceWarnings.insert(reason).inserted {
+                doc?.flash(reason + " uses the UV fallback. Overlapping faces share pixels.")
+            }
+            return nil
+        }
+    }
+
     private var evaluators: [UUID: (material: Int, evaluator: NodeEvaluator)] = [:]
     /// Layers whose results are on the way back from the GPU: token and material.
     /// A readback whose token no longer matches (resize, reset) is dropped.
@@ -443,6 +478,8 @@ final class NodeLayerManager {
         for m in doc?.materials ?? [] { m.livePaint.removeAll() }
         failedLayers.removeAll()
         schedule.reset()
+        surfaces = [:]
+        surfaceWarnings = []
         evaluators = [:]
         busy = [:]
         lastShape = [:]
@@ -617,6 +654,7 @@ final class NodeLayerManager {
 
     /// Forgets evaluators (and their GPU buffers) and per-layer state of deleted layers.
     func prune(keeping ids: Set<UUID>) {
+        surfaces = surfaces.filter { ids.contains($0.key) }
         evaluators = evaluators.filter { ids.contains($0.key) }
         lastConnected = lastConnected.filter { ids.contains($0.key) }
         lastShape = lastShape.filter { ids.contains($0.key) }
@@ -878,6 +916,7 @@ final class NodeLayerManager {
             if !NodeGPU.isAvailable { failedLayers.insert(id) }
             return
         }
+        surfaces[id] = sameDevice ? ev.surfaceGraph() : nil
         failedLayers.remove(id)
         lastUsed[id] = ProcessInfo.processInfo.systemUptime
         let token = beginEvaluation(id, material: i)
