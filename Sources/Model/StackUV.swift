@@ -65,7 +65,7 @@ extension UVEditor {
         let ids = Set(affected.map { chart.island[$0/3] })
         let visible = Set(visibleCorners)
         guard ids.count > 1,let key = lastIsland.flatMap({ ids.contains($0) ? $0 : nil }) ?? ids.min(),
-              let base = groups[key],visible.isSuperset(of:base),let reference = IslandShape(chart,base,uv) else {
+              let base = groups[key],affected.isSuperset(of:base),visible.isSuperset(of:base),let reference = IslandShape(chart,base,uv) else {
             doc.flash("Select at least two complete UV islands.")
             return
         }

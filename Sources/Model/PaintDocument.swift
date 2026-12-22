@@ -1385,6 +1385,7 @@ extension PaintDocument {
         // Retain only the UV inputs and graph plan while the new bake is pending.
         nodes.reset(keepingSurfaces:true)
         mesh = state.mesh
+        if let id = paintObject,!mesh.objects.contains(where:{ $0.id == id }) { paintObject = nil }
         for i in state.materials.indices where state.mesh.materialNames.indices.contains(i) { state.materials[i].name = state.mesh.materialNames[i] }
         materials = state.materials
         activeMaterial = state.active

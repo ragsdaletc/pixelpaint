@@ -62,12 +62,12 @@ struct UVPrecision:View {
         return HStack {
             Text(edit.transformTool == .rotate ? "Degrees" : (axis == 0 ? "U" : "V"))
             Spacer()
-            NumberField(value:binding,range:nil,clamp:false) {
+            NumberField(value:binding,range:scale ? 0.0001...10000 : -10000...10000,clamp:true) {
                 if edit.liveCorners != nil && edit.uv != edit.chart.coordinates { edit.commit(edit.uv) }
                 else { edit.cancelPreview() }
                 delta = .zero
             }
-        }
+        }.disabled(edit.affected.isEmpty)
     }
     var body:some View {
         VStack(spacing:8) {

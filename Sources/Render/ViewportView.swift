@@ -623,9 +623,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         let selected = e.selectedObjects
         for sub in mesh.submeshes where !doc.hiddenMaterials.contains(sub.materialIndex) {
             guard let i = mesh.owner(sub),e.visible(i) else { continue }
-            var key:Float = selected.contains(i) ? Float(i+1) : 0
-            if key == 0 && doc.display3D == .wire { continue }
-            if e.selectionOrder.last == i { key = -key }
+            guard var key = outlineKey(i,selected:selected,active:e.selectionOrder.last,display:doc.display3D) else { continue }
             enc.setFragmentBytes(&key,length:4,index:0)
             for range in doc.faceVisibility.visibleRanges(sub,in:mesh) where !range.isEmpty {
                 enc.drawIndexedPrimitives(type:.triangle,indexCount:range.count,indexType:.uint32,indexBuffer:ib,indexBufferOffset:4*range.lowerBound)
@@ -1765,4 +1763,10 @@ extension ViewportView {
         if g.state == .ended { handleDrag = nil; curveDragStart = nil; curveStroke = false }
         setNeedsDisplay()
     }
+}
+
+// A zero writes depth for an occluder. Skipping it exposes objects behind it.
+func outlineKey(_ i:Int,selected:Set<Int>,active:Int?,display:ModelEdit.Display)->Float? {
+    guard selected.contains(i) else { return display == .wire ? nil : 0 }
+    return Float(i+1) * (i == active ? -1 : 1)
 }

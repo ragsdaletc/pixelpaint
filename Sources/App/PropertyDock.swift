@@ -135,7 +135,7 @@ struct MaterialSelector:View {
     var body:some View {
         Menu {
             ForEach(doc.materials.indices,id:\.self) { i in
-                Button { doc.activeMaterial = i } label: {
+                Button { doc.paintObject = nil; doc.activeMaterial = i } label: {
                     if doc.activeMaterial == i { Label(doc.materials[i].name,systemImage:"checkmark") }
                     else { Text(doc.materials[i].name) }
                 }

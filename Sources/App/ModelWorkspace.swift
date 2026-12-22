@@ -134,6 +134,9 @@ struct ModelWorkspace: View {
             if ready { edit.retarget() }
         }
         .onAppear { doc.currentEditor = edit }
+        .onChange(of:doc.geometryRevision) { _,revision in
+            if let creation = edit.creation,creation.revision != revision { edit.creation = nil }
+        }
         .onDisappear { edit.discardSelectionHistory() }
         .preferredColorScheme(.dark)
 
