@@ -60,14 +60,14 @@ struct ModelWorkspace: View {
                 } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {
-                        Picker("Mode",selection:Binding(get:{ edit.mode != .object },set:{ _ in switchMode() })) {
+                        Picker("Mode",selection:Binding(get:{ edit.mode != .object },set:{ value in if value != (edit.mode != .object) { switchMode() } })) {
                             Text("Object").tag(false)
                             Text("Edit").tag(true)
                         }.pickerStyle(.segmented).frame(width:145).disabled(!canSwitch)
                         if edit.mode != .object {
-                        Picker("Selection", selection: Binding(get: { edit.mode }, set: changeMode)) {
-                            ForEach(MeshMode.allCases.dropFirst(), id: \.self) { Text($0.rawValue).tag($0) }
-                        }.pickerStyle(.segmented).frame(width: 205)
+                            Picker("Selection", selection: Binding(get: { edit.mode }, set: changeMode)) {
+                                ForEach(MeshMode.allCases.dropFirst(), id: \.self) { Text($0.rawValue).tag($0) }
+                            }.pickerStyle(.segmented).frame(width: 205).disabled(edit.busy)
                         }
                         Picker("Selection method", selection: Binding(get: { edit.regionTool }, set: { method in
                             edit.releaseIdle()

@@ -769,7 +769,7 @@ final class ModelEdit: ObservableObject {
 
     func restoreObjects(_ ids:[UUID]) {
         let items = doc.mesh.objects
-        let order = ids.compactMap { id in items.firstIndex { $0.id == id } }
+        let order = ids.compactMap { id in items.firstIndex { $0.id == id } }.filter { visible($0) }
         selection = Set(order)
         selectionOrder = order
     }

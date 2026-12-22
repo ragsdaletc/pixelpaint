@@ -8,7 +8,9 @@ struct UVProperties:View {
     @State private var selected:UUID?
     private var object:Int? {
         if let i = doc.mesh.objects.firstIndex(where:{ $0.id == selected }) { return i }
-        return edit.model.propertyObject ?? doc.mesh.materialUsers(doc.activeMaterial).first
+        if let i = edit.model.propertyObject { return i }
+        if edit.model.scope != nil { return doc.mesh.objects.indices.first(where:edit.model.canEdit) }
+        return doc.mesh.materialUsers(doc.activeMaterial).first
     }
     var body:some View {
         PropertyDock("uv",tabs:[.uv,.data,.material]) {
@@ -36,17 +38,18 @@ struct UVProperties:View {
                             Button {
                                 selected = item.id
                                 let slots = doc.mesh.submeshes.filter { item.indices.contains($0.indexStart) }.map(\.materialIndex)
-                                if !slots.contains(edit.chart.material),let first = slots.first {
+                                if edit.model.scope == nil, !slots.contains(edit.chart.material),let first = slots.first {
                                     edit.showMaterial(first)
                                 }
                                 let faces = Set(edit.visibleTriangles.filter { item.indices.contains(3*$0) }.map { edit.chart.topo.faceID[$0] })
-                                edit.choose(faces,mode:.face)
+                                let before = edit.mode == .face ? edit.selected : []
+                                edit.choose(edit.model.selectionOp.combine(before,faces),mode:.face)
                             } label: {
                                 Label(item.name,systemImage:item.group ? "folder" : "cube")
                                     .frame(maxWidth:.infinity,minHeight:40,alignment:.leading)
                                     .padding(.leading,CGFloat(doc.mesh.ancestors(i).count)*12+8)
                                     .background(object == i ? Color.orange.opacity(0.3) : Color.clear,in:RoundedRectangle(cornerRadius:8))
-                            }.disabled(item.group || item.isPath || !edit.model.visible(i))
+                            }.disabled(item.group || item.isPath || !edit.model.visible(i) || !edit.model.canEdit(i) || item.selectionLocked == true)
                                 .simultaneousGesture(TapGesture(count:2).onEnded { edit.model.focusObject(i) })
                         }
                     }
@@ -88,7 +91,7 @@ struct ObjectDataPanel:View {
     @ObservedObject var edit:ModelEdit
     let index:Int?
     var body:some View {
-        if let i = index, doc.mesh.objects.indices.contains(i), !doc.mesh.objects[i].group {
+        if let i = index, edit.canEdit(i), !doc.mesh.objects[i].group {
             ScrollView {
                 let item = doc.mesh.objects[i]
                 VStack(alignment:.leading,spacing:12) {

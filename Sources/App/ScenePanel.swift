@@ -17,7 +17,8 @@ struct ScenePanel: View {
     @State private var lastObject:UUID?
     private var inspected:Int? {
         if let i = edit.propertyObject { return i }
-        return edit.mode == .object ? nil : items.firstIndex { $0.id == lastObject }
+        guard edit.mode != .object else { return nil }
+        return items.indices.first { items[$0].id == lastObject && edit.canEdit($0) } ?? items.indices.first(where:edit.canEdit)
     }
     @State private var collapsed: Set<UUID> = []
     @State private var rename: UUID?
@@ -260,8 +261,7 @@ struct ScenePanel: View {
             }.disabled(edit.mode != .object || !edit.visible(i) || item.selectionLocked == true)
                 .simultaneousGesture(TapGesture(count:2).onEnded { edit.focusObject(i) })
             Button {
-                if edit.mode == .object { edit.sceneChange { $0.mesh.objects[i].hidden.toggle() } }
-                else { doc.changeScene { $0.mesh.objects[i].hidden.toggle() } }
+                edit.toggleVisibility(i)
             } label: {
                 Image(systemName: edit.visible(i) ? "eye" : "eye.slash").frame(width: 40,height: 44)
             }.disabled(edit.isolated != nil).accessibilityLabel("Toggle visibility")

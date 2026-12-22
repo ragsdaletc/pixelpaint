@@ -30,7 +30,7 @@ extension ModelEdit {
     }
 
     func rememberComponents() {
-        guard mode != .object, let scope else { return }
+        guard mode != .object, let scope, topology.points.count == doc.mesh.indices.count else { return }
         for item in doc.mesh.objects where scope.contains(item.id) {
             var seen = Set<Int>()
             let corners = item.indices.compactMap { i -> Int? in
@@ -69,8 +69,8 @@ extension ModelEdit {
         let type = active.flatMap { doc.session.memory[$0] }.flatMap { MeshMode(rawValue:$0.mode) } ?? .vertex
         mode = type == .object ? .vertex : type
         var result = Set<Int>()
-        for item in items where scope?.contains(item.id) == true {
-            guard let saved = doc.session.memory[item.id], saved.count == item.indices.count,
+        for (index,item) in items.enumerated() where scope?.contains(item.id) == true {
+            guard visible(index), let saved = doc.session.memory[item.id], saved.count == item.indices.count,
                   let source = MeshMode(rawValue:saved.mode), source != .object else { continue }
             let ids = Set(saved.corners.compactMap { local -> Int? in
                 guard (0..<saved.count).contains(local) else { return nil }
@@ -81,6 +81,21 @@ extension ModelEdit {
         }
         selection = result
         retainVisibleSelection()
+    }
+
+    func toggleVisibility(_ index:Int) {
+        guard !busy, doc.mesh.objects.indices.contains(index) else { return }
+        releaseIdle()
+        doc.changeScene { $0.mesh.objects[index].hidden.toggle() }
+        let items = doc.mesh.objects
+        if mode == .object { selection = selection.filter { visible($0) } }
+        else {
+            var kept = selection
+            for (i,item) in items.enumerated() where !visible(i) && canEdit(i) {
+                for corner in item.indices { kept.remove(component(corner,mode)) }
+            }
+            selection = kept
+        }
     }
 
     func switchEditing() {

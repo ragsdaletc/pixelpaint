@@ -85,14 +85,16 @@ final class UVEditor: ObservableObject {
         let mesh = doc.mesh
         let visible = mesh.submeshes.filter { batch in
             guard !doc.hiddenMaterials.contains(batch.materialIndex), let owner = mesh.owner(batch) else { return false }
-            return !mesh.objects[owner].hidden && !mesh.ancestors(owner).contains { mesh.objects[$0].hidden }
+            let item = mesh.objects[owner]
+            if let scope = doc.session.scope, !scope.contains(item.id) { return false }
+            return item.selectionLocked != true && !item.hidden && !mesh.ancestors(owner).contains { mesh.objects[$0].hidden }
         }
         let slot = visible.contains { $0.materialIndex == preferred } ? preferred :
             (visible.first?.materialIndex ?? doc.activeMaterial)
         let owners = Set(visible.filter { $0.materialIndex == slot }.compactMap { mesh.owner($0) })
         let starts = Set(visible.filter { batch in
             guard let i = mesh.owner(batch) else { return false }
-            if let scope = doc.session.scope { return scope.contains(mesh.objects[i].id) }
+            if doc.session.scope != nil { return true }
             return owners.contains(i)
         }.map { $0.indexStart })
         return UVChart(mesh,material:slot,topo:topology,batches:starts)

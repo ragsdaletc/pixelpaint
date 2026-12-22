@@ -188,6 +188,7 @@ extension ModelEdit {
     }
 
     func groupSelection(_ index:Int, group:PointGroup, remove:Bool) {
+        guard canEdit(index), visible(index), !busy else { return }
         let item = doc.mesh.objects[index]
         let vertices = Set(group.corners.compactMap { k -> Int? in
             guard k >= 0, k < item.indices.count else { return nil }
@@ -195,6 +196,12 @@ extension ModelEdit {
         })
         releaseIdle()
         changingSelection {
+            if mode == .object {
+                if selection.isEmpty { selection = [index] }
+                guard editableIDs.contains(item.id) else { return }
+                switchEditing()
+            }
+            guard canEdit(index) else { return }
             if mode != .vertex { mode = .vertex; selection = [] }
             selection = remove ? selection.subtracting(vertices) : selection.union(vertices)
         }
