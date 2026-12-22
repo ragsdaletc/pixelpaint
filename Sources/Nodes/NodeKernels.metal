@@ -4,6 +4,7 @@
 #include "NodeCommon.h"
 #include "../Render/BlendCommon.h"
 #include "SurfaceMath.h"
+#include "GeometryFields.h"
 
 // MARK: - Coordinates and model inputs
 
@@ -40,14 +41,28 @@ kernel void node_normal(NODE_ARGS) {
     nodeWrite(out0, gid, float4(v,0));
 }
 
-kernel void node_curvature(NODE_ARGS) {
+kernel void node_curvature(NODE_ARGS, device const float4 *scene [[buffer(2)]]) {
     NODE_GUARD
-    nodeWrite(out0, gid, nodeValueOut(nodeIn(scalar, gid).r));
+    if (p.f[15].x <= 0) {
+        nodeWrite(out0,gid,nodeValueOut(nodeIn(scalar,gid).r));
+        return;
+    }
+    float4 pos = nodeIn(position,gid);
+    float3 fields = geometryBend(scene,int(pos.w)-1,pos.xyz*p.f[15].x,p.f[0].x,p.f[1].x,p.f[2].x);
+    if (NODE_PAIR_BASE(p) == 0) {
+        nodeWrite(out0,gid,nodeValueOut(fields.x));
+        nodeWrite(out1,gid,nodeValueOut(fields.y));
+    } else { nodeWrite(out0,gid,nodeValueOut(fields.z)); }
 }
 
-kernel void node_ambientOcclusion(NODE_ARGS) {
+kernel void node_ambientOcclusion(NODE_ARGS, device const float4 *scene [[buffer(2)]]) {
     NODE_GUARD
-    nodeWrite(out0, gid, nodeValueOut(nodeIn(scalar, gid).g));
+    float v = nodeIn(scalar,gid).g;
+    if (p.f[15].x > 0) {
+        float4 pos = nodeIn(position,gid);
+        v = pos.w > 0 ? geometryAO(scene,pos.xyz*p.f[15].x,nodeIn(normal,gid).xyz,p.f[0].x,p.f[1].x) : 1;
+    }
+    nodeWrite(out0,gid,nodeValueOut(v));
 }
 
 kernel void node_islandID(NODE_ARGS) {

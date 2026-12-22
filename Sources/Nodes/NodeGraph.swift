@@ -40,6 +40,11 @@ struct GraphNode: Codable, Identifiable, Equatable {
 
     var spec: NodeSpec {
         switch kind {
+        case .curvature, .ambientOcclusion:
+            let base = kind.spec
+            if isSurfaceInput { return base }
+            return NodeSpec(kind:kind,label:base.label,category:base.category,inputs:[],
+                            outputs:Array(base.outputs.prefix(1)),params:[])
         case .uvMapping where params["_maskOnly"] == .bool(true):
             let base = kind.spec
             return NodeSpec(kind:kind,label:"Legacy crop mask",category:base.category,inputs:base.inputs,
@@ -198,7 +203,7 @@ struct NodeGraph: Codable, Equatable {
         if kind == .output, let existing = outputNode { return existing.id }
         var n = GraphNode(id: UUID(), kind: kind, position: position, params: [:], exposed: [])
         // Unmarked nodes (including saved graphs and presets) keep their original units.
-        if !legacy && (kind == .position || kind == .normal) { n.params["_surface"] = .bool(true) }
+        if !legacy && (kind == .position || kind == .normal || kind.requiresAnalysis) { n.params["_surface"] = .bool(true) }
         nodes.append(n)
         return n.id
     }

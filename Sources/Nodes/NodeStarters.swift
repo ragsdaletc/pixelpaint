@@ -20,6 +20,7 @@ enum NodeStarters {
             for name in exposed { keys.insert(id.uuidString + "/" + name) }
             graph.nodes.append(GraphNode(id: id, kind: kind, position: SIMD2<Float>(x, y),
                                          params: params, exposed: keys))
+            if kind.requiresAnalysis { graph.nodes[graph.nodes.count-1].params["_surface"] = .bool(true) }
             return id
         }
 

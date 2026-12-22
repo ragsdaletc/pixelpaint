@@ -171,8 +171,12 @@ enum NodeCatalog {
         case .position: return s("Position", .inputs, [], [vec("Vector")])
         case .texel: return s("Texel", .inputs, [], [vec("Vector")])
         case .normal: return s("Normal", .inputs, [], [vec("Vector")])
-        case .curvature: return s("Curvature", .inputs, [], [v("Value")])
-        case .ambientOcclusion: return s("Ambient occlusion", .inputs, [], [v("Value")])
+        case .curvature:
+            return s("Curvature", .inputs, [], [v("Value"),v("Convex"),v("Concave")],
+                     [f("radius","Radius (%)",2,0.1...20),f("intensity","Intensity",1,0...4),f("contrast","Contrast",1,0.1...4)])
+        case .ambientOcclusion:
+            return s("Ambient occlusion", .inputs, [], [v("Value")],
+                     [f("strength","Strength",1,0...3),f("contrast","Contrast",1,0.1...4)])
         case .islandID: return s("Island ID", .inputs, [], [v("Value")])
         case .layerInput:
             return s("Layer input", .inputs, [], layerChannels + [v("Mask")],

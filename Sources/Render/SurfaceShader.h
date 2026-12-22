@@ -1,4 +1,5 @@
 #include "../Nodes/SurfaceMath.h"
+#include "../Nodes/GeometryFields.h"
 #include "../Nodes/SurfaceGradient.h"
 
 // Read exactly the same texel as the UV evaluator. Explicit texture slots
@@ -33,7 +34,7 @@ static float4 surfaceRead(array<texture2d<float>,16> images,int slot,float2 uv) 
 // Op indices follow SurfaceProgram.Op. All operands refer to earlier registers.
 // UV inputs remain nearest-sampled textures, even inside a live surface branch.
 static float4 evalSurface(MeshOut in, constant float4 *frame, device const float4 *code,
-                          array<texture2d<float>,16> images, thread float4 *channels) {
+                          array<texture2d<float>,16> images, device const float4 *scene, thread float4 *channels) {
     float4 reg[64];
     reg[0] = 0;
     for (int i=0; i<int(frame[0].x); ++i) {
@@ -114,6 +115,12 @@ static float4 evalSurface(MeshOut in, constant float4 *frame, device const float
                 v = float4(floor(saturate(a.rgb)*m+0.5)/m,a.a);
                 break;
             }
+            case 23: {
+                float3 fields = geometryBend(scene,int(frame[0].y),in.worldPos,f,g,h);
+                v = surfaceValue(fields[sub]);
+                break;
+            }
+            case 24: v = surfaceValue(geometryAO(scene,in.worldPos,in.normal,f,g)); break;
             case 19: {
                 if (x == 3) return float4(a.xyz*0.5+0.5,1);
                 if (x == 2) return float4(mix(float3(0.2),saturate(a.rgb),saturate(a.a)),1);

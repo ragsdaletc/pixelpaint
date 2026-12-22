@@ -14,6 +14,7 @@ struct ModelMapData {
     var ao: [Float]
     var island: [Float]
     var covered: [Bool]
+    var unit:Float = 1
     var owners: [Int32] = []
     var frames: [SIMD4<Float>] = []
 
@@ -41,7 +42,7 @@ struct ModelMapData {
         }
         return ModelMapData(width: pm.width, height: pm.height, positionTexels: pos,
                             normals: pm.normals, curvature: curvature, ao: ao,
-                            island: isl, covered: pm.covered, owners: pm.owners,
+                            island: isl, covered: pm.covered, unit:tws, owners: pm.owners,
                             frames: mesh.objects.flatMap { SurfaceFrame(mesh,$0,unit:tws).rows })
     }
 
@@ -66,10 +67,12 @@ final class ModelMaps {
     let position: MTLTexture
     let normal: MTLTexture
     let scalar: MTLTexture
+    let unit:Float
     let frames: [SIMD4<Float>]
 
     init?(data: ModelMapData) {
         guard let gpu = NodeGPU.shared else { return nil }
+        unit = data.unit
         frames = data.frames
         let w = data.width, h = data.height
         let n = w * h

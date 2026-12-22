@@ -297,6 +297,7 @@ final class NodeLayerManager {
     private(set) var openLayer: UUID?
 
     private weak var doc: PaintDocument?
+    private(set) var sceneAnalysis = AnalysisCache()
     private var surfaces = [UUID:SurfaceGraph]()
     private var surfaceWarnings = Set<String>()
 
@@ -317,6 +318,7 @@ final class NodeLayerManager {
                 guard !graphs.isEmpty else { return nil }
                 try program.compose(material,graphs)
             }
+            if !program.analysisKinds.isEmpty && sceneAnalysis.failed { return nil }
             return program.code.isEmpty ? nil : program
         } catch {
             let reason:String
@@ -478,7 +480,7 @@ final class NodeLayerManager {
         for m in doc?.materials ?? [] { m.livePaint.removeAll() }
         failedLayers.removeAll()
         schedule.reset()
-        if !keepingSurfaces { surfaces = [:]; surfaceWarnings = [] }
+        if !keepingSurfaces { surfaces = [:]; surfaceWarnings = []; sceneAnalysis = AnalysisCache() }
         evaluators = [:]
         busy = [:]
         lastShape = [:]
@@ -710,7 +712,27 @@ final class NodeLayerManager {
                 schedule.markAll(material: i, in: m.layers)
             }
             guard schedule.hasPending(material: i) else { continue }
-            guard case .ready(let modelMaps) = mapState(doc, i, m) else { continue }
+            let mapsState = mapState(doc,i,m)
+            if sameDevice, let source = doc.generated?.vertices ?? doc.vertexBuffer {
+                let ids = schedule.pending(material:i,in:m.layers)
+                var kinds = Set<NodeKind>()
+                for id in ids {
+                    guard let graph = m.layers.find(id)?.nodeGraph else { continue }
+                    for n in graph.flattenedNodes() where n.kind.requiresAnalysis && n.isSurfaceInput {
+                        kinds.insert(n.kind)
+                    }
+                }
+                if !kinds.isEmpty {
+                    let ready = sceneAnalysis.request(doc.paintMesh,source:source,kinds:kinds) { [weak doc] in
+                        doc?.requestRedraw()
+                    }
+                    guard ready else { continue }
+                    if sceneAnalysis.failed, surfaceWarnings.insert("analysis").inserted {
+                        doc.flash("Geometry cache unavailable. Using UV maps.")
+                    }
+                }
+            }
+            guard case .ready(let modelMaps) = mapsState else { continue }
             let batch = schedule.take(material: i, in: m.layers, now: now,
                                       strokeInProgress: doc.strokeInProgress, busy: busyLayers,
                                       open: openLayer)
@@ -861,6 +883,7 @@ final class NodeLayerManager {
         ev.previewSocket = open ? previewSockets[id] : nil
 
         var inputs = NodeInputs()
+        if sameDevice { inputs.analysis = sceneAnalysis.buffer }
         if let mm = modelMaps, mm.width == m.width, mm.height == m.height { inputs.maps = mm }
         inputs.palette = Self.paletteColors(doc.activePalette?.colors ?? [])
         inputs.images = imageTextures(graph, gpu: gpu)

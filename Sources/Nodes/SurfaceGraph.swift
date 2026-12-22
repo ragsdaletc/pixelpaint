@@ -4,7 +4,7 @@ import Foundation
 
 extension GraphNode {
     var isSurfaceInput:Bool {
-        (kind == .position || kind == .normal) && params["_surface"] == .bool(true)
+        (kind == .position || kind == .normal || kind.requiresAnalysis) && params["_surface"] == .bool(true)
     }
 }
 
@@ -83,8 +83,9 @@ final class SurfaceProgram {
     enum Failure:Error { case unsupported(String), capacity, unavailable }
     enum Op:Int {
         case literal, sample, position, normal, convert, component, combine, math, vector,
-             mix, blend, range, clamp, gradient, invert, levels, ramp, layer, store, inspect, hsv, threshold, posterize
+             mix, blend, range, clamp, gradient, invert, levels, ramp, layer, store, inspect, hsv, threshold, posterize, curvature, ao
     }
+    private(set) var analysisKinds = Set<NodeKind>()
     private(set) var code = [V]()
     private(set) var textures = [MTLTexture]()
     private var memo = [UUID:[OutputRef:Int]]()
@@ -146,6 +147,8 @@ final class SurfaceProgram {
         switch node.kind {
         case .position: op = .position
         case .normal: op = .normal
+        case .curvature: op = .curvature; analysisKinds.insert(.curvature)
+        case .ambientOcclusion: op = .ao; analysisKinds.insert(.ambientOcclusion)
         case .splitVector,.splitColor: op = .component
         case .combineVector,.combineColor: op = .combine
         case .math: op = .math
@@ -250,8 +253,11 @@ final class SurfaceProgram {
 
     private var storage:MTLBuffer?
 
-    func bind(_ enc:MTLRenderCommandEncoder,frame:SurfaceFrame?,empty:MTLTexture) {
+    func bind(_ enc:MTLRenderCommandEncoder,frame:SurfaceFrame?,empty:MTLTexture,scene:MTLBuffer? = nil,owner:Int = 0) {
         var header = [V](repeating:.zero,count:7)
+        if let scene { enc.setFragmentBuffer(scene,offset:0,index:5) }
+        else { enc.setFragmentBytes(&header[0],length:16,index:5) }
+        header[0].y = Float(owner)
         if let frame, count > 0 {
             if storage == nil {
                 storage = words().withUnsafeBytes { GPU.shared.device.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared) }

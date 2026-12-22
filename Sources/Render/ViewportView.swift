@@ -462,6 +462,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private var surfaceFrames = [UUID:SurfaceFrame]()
     private weak var surfaceBuffer:MTLBuffer?
     private let noSurface = SurfaceProgram()
+    private let draftAnalysis = AnalysisCache()
 
     private func encodeMesh(_ enc: MTLRenderCommandEncoder, pipeline: MTLRenderPipelineState,
                             override: MTLTexture? = nil) {
@@ -515,7 +516,14 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
                     let item = mesh.objects[owner]
                     let basis = surfaceFrames[item.id] ?? SurfaceFrame(mesh,item)
                     surfaceFrames[item.id] = basis
-                    program.bind(enc,frame:basis,empty:Compositor.shared.transparent)
+                    var scene = doc.nodes.sceneAnalysis.buffer
+                    if !program.analysisKinds.isEmpty, vb !== (doc.generated?.vertices ?? doc.vertexBuffer) {
+                        _ = draftAnalysis.request(mesh,source:vb,kinds:program.analysisKinds) { [weak self] in
+                            self?.doc.requestRedraw()
+                        }
+                        scene = draftAnalysis.buffer ?? scene
+                    }
+                    program.bind(enc,frame:basis,empty:Compositor.shared.transparent,scene:scene,owner:owner)
                 } else { noSurface.bind(enc,frame:nil,empty:Compositor.shared.transparent) }
             }
             if let override, sub.materialIndex == overrideMaterial {

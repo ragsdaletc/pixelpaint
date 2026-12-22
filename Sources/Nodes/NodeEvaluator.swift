@@ -11,6 +11,7 @@ struct NodeInputs {
     var paintMask: MTLTexture?
     var corrections: MTLTexture?
     var maskInverted = false
+    var analysis: MTLBuffer?
     var maps: ModelMaps?
     /// A layer's own channel textures (straight-alpha rgba8), or nil if it doesn't exist.
     var layer: (UUID) -> [Channel: MTLTexture]?
@@ -282,7 +283,7 @@ final class NodeEvaluator {
         var params = NodeParams.pack(node)
         params.info.x = UInt32(width)
         params.info.y = UInt32(height)
-        let extra = node.isSurfaceInput ? (inputs.maps?.frames ?? []) : Array(NodeParams.extraData(for: node, inputs: inputs).prefix(256))
+        let extra = node.isSurfaceInput && !node.kind.requiresAnalysis ? (inputs.maps?.frames ?? []) : Array(NodeParams.extraData(for: node, inputs: inputs).prefix(256))
         params.setInt(NodeParams.extraCountSlot, Int32(extra.count))
 
         var ins: [MTLTexture] = []
@@ -316,6 +317,8 @@ final class NodeEvaluator {
         }
         if Self.coordsAreTexels(node, graph: graph, texelNodes: texelNodes) { mask |= Self.texelCoordsBit }
         params.info.z = mask
+        let scene = node.isSurfaceInput && node.kind.requiresAnalysis ? inputs.analysis : nil
+        if scene != nil { params.f[15].x = inputs.maps?.unit ?? 1 }
 
         guard let maps = mapTextures(inputs, gpu: gpu), let dummy = dummyTexture(gpu) else { return }
         let isLayer = node.kind == .layerInput || node.kind == .everythingBelow
@@ -344,7 +347,7 @@ final class NodeEvaluator {
                 bound[1] = c1
             }
             let textures = bound + [o0 ?? dummy, o1 ?? dummy] + maps
-            dispatch(pipe, textures: textures, params: p, extra: extra, commands: commands)
+            dispatch(pipe, textures: textures, params: p, extra: extra, commands: commands, scene:scene)
             if let o0 { results[k0] = o0 }
             if let o1 { results[k1] = o1 }
         }
@@ -527,9 +530,14 @@ final class NodeEvaluator {
 
     private func dispatch(_ pipe: MTLComputePipelineState, textures: [MTLTexture], params: NodeParams,
                           extra: [SIMD4<Float>]?, commands: MTLCommandBuffer,
-                          grid: (Int, Int)? = nil) {
+                          grid: (Int, Int)? = nil, scene:MTLBuffer? = nil) {
         guard let enc = commands.makeComputeCommandEncoder() else { return }
         enc.setComputePipelineState(pipe)
+        if let scene { enc.setBuffer(scene,offset:0,index:2) }
+        else {
+            var zero = SIMD4<Float>.zero
+            enc.setBytes(&zero,length:16,index:2)
+        }
         for (i, t) in textures.enumerated() { enc.setTexture(t, index: i) }
         var p = params
         if let r = region {
