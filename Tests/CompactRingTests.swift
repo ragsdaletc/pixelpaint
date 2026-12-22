@@ -138,15 +138,17 @@ extension CompactRingTests {
             let modes = page.modes
             let outer = RadialLayout(center:.zero,count:page.defaults.count,bounds:.zero,radius:102,slot:46)
             let inner = RadialLayout(center:outer.center,count:modes.count,bounds:.zero,radius:54,slot:44)
+            let centers = modes.isEmpty ? outer.slotCenters : inner.slotCenters
             for degree in 0..<360 {
-                let angle = (Double(degree)+0.5)*Double.pi/180
+                // Avoid exact half-sector ties (22.5° for eight buttons).
+                let angle = (Double(degree)+0.25)*Double.pi/180
                 let p = CGPoint(x:54*cos(angle),y:54*sin(angle))
-                let nearest = inner.slotCenters.indices.min { a,b in
-                    let x = inner.slotCenters[a], y = inner.slotCenters[b]
+                let nearest = centers.indices.min { a,b in
+                    let x = centers[a], y = centers[b]
                     return hypot(p.x-x.x,p.y-x.y) < hypot(p.x-y.x,p.y-y.y)
                 }
-                let outerIndex = Int(((Double(degree)+90.5)/45).rounded()) % 8
-                let expected = nearest.map { RadialLayout.RingHit.mode($0) } ?? .outer(outerIndex)
+                guard let nearest else { return XCTFail("Missing wheel buttons") }
+                let expected:RadialLayout.RingHit = modes.isEmpty ? .outer(nearest) : .mode(nearest)
                 XCTAssertEqual(outer.ringHit(p,modeCount:modes.count),expected)
             }
         }
