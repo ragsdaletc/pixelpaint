@@ -1373,7 +1373,8 @@ extension PaintDocument {
 
 extension PaintDocument {
     func installScene(_ state: SceneState) {
-        nodes.reset()
+        // Retain only the UV inputs and graph plan while the new bake is pending.
+        nodes.reset(keepingSurfaces:true)
         mesh = state.mesh
         for i in state.materials.indices where state.mesh.materialNames.indices.contains(i) { state.materials[i].name = state.mesh.materialNames[i] }
         materials = state.materials

@@ -83,7 +83,7 @@ final class SurfaceProgram {
     enum Failure:Error { case unsupported(String), capacity, unavailable }
     enum Op:Int {
         case literal, sample, position, normal, convert, component, combine, math, vector,
-             mix, blend, range, clamp, gradient, invert, levels, ramp, layer, store, inspect
+             mix, blend, range, clamp, gradient, invert, levels, ramp, layer, store, inspect, hsv, threshold, posterize
     }
     private(set) var code = [V]()
     private(set) var textures = [MTLTexture]()
@@ -158,6 +158,9 @@ final class SurfaceProgram {
         case .invert: op = .invert
         case .levels: op = .levels
         case .colorRamp: op = .ramp
+        case .hsvAdjust: op = .hsv
+        case .threshold: op = .threshold
+        case .posterize: op = .posterize
         default: throw Failure.unsupported(node.spec.label)
         }
         var args = [Int]()
@@ -201,18 +204,23 @@ final class SurfaceProgram {
         }
     }
 
-    private func stack(_ tree:[LayerNode],_ m:PaintMaterial,_ graphs:[UUID:SurfaceGraph],_ i:Int,_ ch:Channel)throws -> Int? {
-        var dst:Int?
+    private func stack(_ tree:[LayerNode],_ m:PaintMaterial,_ graphs:[UUID:SurfaceGraph],_ i:Int,_ ch:Channel,
+                       baseLayer:Int? = nil,opacity:Float = 1,outer:Int? = nil)throws -> Int? {
+        var dst = baseLayer
         for layer in tree.reversed() where layer.visible && layer.enabledChannels.contains(ch) {
             let cb = layer.blend(for:ch)
-            let alpha = layer.opacity * cb.opacity
+            let alpha = layer.opacity * cb.opacity * opacity
             guard alpha > 0 else { continue }
             let id = layer.id
             let s = graphs[id]
             let live = m.livePaint[id]
             let src:Int
             if layer.isGroup {
-                guard cb.mode != .passthrough else { throw Failure.unsupported("Pass-through group") }
+                if cb.mode == .passthrough {
+                    let inherited = try layer.resolvedMask.map { try sample($0.gpuTexture()) } ?? outer
+                    dst = try stack(layer.children,m,graphs,i,ch,baseLayer:dst,opacity:alpha,outer:inherited)
+                    continue
+                }
                 guard let group = try stack(layer.children,m,graphs,i,ch) else { continue }
                 src = group
             } else if layer.adjustment != nil { throw Failure.unsupported("Adjustment layer") }
@@ -221,11 +229,12 @@ final class SurfaceProgram {
             } else if let t = live?.channels[ch] ?? layer.displayImage(ch)?.gpuTexture() {
                 src = try sample(t)
             } else { continue }
-            let mask:Int
+            var mask:Int
             if let s,let link = s.output(7), s.drives(7) || (!layer.hasPaintSource && s.drives(i)) {
                 mask = try input(s,id,link,.value)
             } else if let t = live?.mask ?? layer.resolvedMask?.gpuTexture() { mask = try sample(t) }
             else { mask = try constant(V(repeating:1)) }
+            if let outer { mask = try emit(.math,[mask,outer],V(2,0,0,0)) }
             let base = try dst ?? constant(.zero)
             let flags = (layer.isGroup ? 1 : 0) + (layer.adjustsStack ? 2 : 0)
             dst = try emit(.layer,[base,src,mask],V(Float(cb.mode.rawValue),alpha,ch.isColor ? 1 : 0,Float(flags)))
@@ -239,12 +248,16 @@ final class SurfaceProgram {
         return result + ramps
     }
 
+    private var storage:MTLBuffer?
+
     func bind(_ enc:MTLRenderCommandEncoder,frame:SurfaceFrame?) {
         let empty = Compositor.shared.transparent
         var header = [V](repeating:.zero,count:7)
         if let frame, count > 0 {
-            let buffer = words().withUnsafeBytes { GPU.shared.device.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared) }
-            if let buffer {
+            if storage == nil {
+                storage = words().withUnsafeBytes { GPU.shared.device.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared) }
+            }
+            if let buffer = storage {
                 header[0].x = Float(count)
                 header.replaceSubrange(1...6,with:frame.rows)
                 enc.setFragmentBuffer(buffer,offset:0,index:4)

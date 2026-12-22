@@ -72,6 +72,19 @@ static float4 evalSurface(MeshOut in, constant float4 *frame, device const float
                 break;
             }
             case 18: channels[x] = a; break;
+            case 20: {
+                float3 hsv = rgb2hsvB(saturate(a.rgb));
+                hsv.x = fract(hsv.x+f);
+                hsv.yz = saturate(hsv.yz*float2(g,h));
+                v = float4(hsv2rgbB(hsv),a.a);
+                break;
+            }
+            case 21: v = surfaceValue(a.x >= f ? 1.0 : 0.0); break;
+            case 22: {
+                float m = float(max(x,2)-1);
+                v = float4(floor(saturate(a.rgb)*m+0.5)/m,a.a);
+                break;
+            }
             case 19: {
                 if (x == 3) return float4(a.xyz*0.5+0.5,1);
                 if (x == 2) return float4(mix(float3(0.2),saturate(a.rgb),saturate(a.a)),1);

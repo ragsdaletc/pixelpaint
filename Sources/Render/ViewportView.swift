@@ -460,7 +460,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     }
 
     private var surfaceFrames = [UUID:SurfaceFrame]()
-    private var surfaceRevision = -1
+    private weak var surfaceBuffer:MTLBuffer?
     private let noSurface = SurfaceProgram()
 
     private func encodeMesh(_ enc: MTLRenderCommandEncoder, pipeline: MTLRenderPipelineState,
@@ -488,9 +488,9 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         enc.setVertexBuffer(live ?? vb, offset: 0, index: 0)
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
         enc.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
-        if surfaceRevision != doc.geometryRevision {
+        if surfaceBuffer !== vb {
             surfaceFrames.removeAll()
-            surfaceRevision = doc.geometryRevision
+            surfaceBuffer = vb
         }
         var programs = [Int:SurfaceProgram]()
         for sub in mesh.submeshes where sub.indexCount > 0
@@ -513,9 +513,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
                 }
                 if let program = programs[slot], program !== noSurface, mesh.objects.indices.contains(owner) {
                     let item = mesh.objects[owner]
-                    let stable = editor?.preview == nil && evaluated == nil
-                    let basis = (stable ? surfaceFrames[item.id] : nil) ?? SurfaceFrame(mesh,item)
-                    if stable { surfaceFrames[item.id] = basis }
+                    let basis = surfaceFrames[item.id] ?? SurfaceFrame(mesh,item)
+                    surfaceFrames[item.id] = basis
                     program.bind(enc,frame:basis)
                 } else { noSurface.bind(enc,frame:nil) }
             }

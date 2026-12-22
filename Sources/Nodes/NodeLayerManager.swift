@@ -473,13 +473,12 @@ final class NodeLayerManager {
 
     /// A new model or project: forget everything. Nothing re-evaluates until a source changes
     /// (a project opens showing its saved results).
-    func reset() {
+    func reset(keepingSurfaces:Bool = false) {
         epoch += 1
         for m in doc?.materials ?? [] { m.livePaint.removeAll() }
         failedLayers.removeAll()
         schedule.reset()
-        surfaces = [:]
-        surfaceWarnings = []
+        if !keepingSurfaces { surfaces = [:]; surfaceWarnings = [] }
         evaluators = [:]
         busy = [:]
         lastShape = [:]
@@ -766,6 +765,12 @@ final class NodeLayerManager {
                     }
                 }
                 graphs[id] = NodeSchedule.GraphStamp(g)
+                if seen[i]?.graphs[id] != graphs[id] {
+                    if g.flattenedNodes().contains(where: { $0.isSurfaceInput }) {
+                        // The saved UV composite alone cannot restore per-fragment shading.
+                        if seen[i]?.graphs[id] == nil { schedule.mark(material:i,layer:id,NodeSchedule.Dirt(full:true)) }
+                    } else { surfaces[id] = nil }
+                }
                 reads[id] = NodeDependencies.directReads(of: id, in: tree)
             }
             if let old = seen[i] {
@@ -800,6 +805,12 @@ final class NodeLayerManager {
         }
         for i in Array(seen.keys) where i >= doc.materials.count { seen[i] = nil }
         prune(keeping: everyID)
+        surfaces = surfaces.filter { id,_ in
+            doc.materials.contains { m in
+                guard let graph = m.layers.find(id)?.nodeGraph else { return false }
+                return id == openLayer || graph.paintID == nil || graph.needsProcessing
+            }
+        }
     }
 
     /// Snap to palette nodes set to the active palette (live).
