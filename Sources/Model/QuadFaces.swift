@@ -23,8 +23,8 @@ extension MeshData {
     func validQuads() -> Bool {
         if quads.isEmpty { return true }
         var slots = [Int](repeating: -1, count: indices.count/3)
-        for (i,sub) in submeshes.enumerated() {
-            for t in sub.indexStart/3..<(sub.indexStart+sub.indexCount)/3 { slots[t] = i }
+        for sub in submeshes {
+            for t in sub.indexStart/3..<(sub.indexStart+sub.indexCount)/3 { slots[t] = sub.materialIndex }
         }
         var seen = Set<Int>()
         for pair in quads {

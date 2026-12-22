@@ -12,7 +12,8 @@ struct ScenePanel: View {
         let axis: Int
     }
     @State private var curveDefaults = false
-    @State private var showingStack = false
+    var paint: () -> Void = {}
+    @State private var origin = false
     @State private var collapsed: Set<UUID> = []
     @State private var rename: UUID?
     @State private var title = ""
@@ -38,6 +39,25 @@ struct ScenePanel: View {
     }
 
     var body: some View {
+        PropertyDock("model",tabs:[.object,.modifiers,.data,.material]) {
+            hierarchy.padding(.horizontal,10)
+        } lower: { tab in
+            switch tab {
+            case .modifiers:
+                if let i = selectedMesh {
+                    ModifierPanel(edit:edit,doc:doc,index:i).id(items[i].id).disabled(edit.busy || edit.drawing != nil)
+                } else { Text("Select a mesh in Object mode.").foregroundStyle(.secondary) }
+            case .data:
+                ObjectDataPanel(doc:doc,edit:edit,index:edit.propertyObject)
+            case .material:
+                MaterialProperties(doc:doc,edit:edit,object:edit.propertyObject,paint:paint)
+                    .disabled(edit.busy || edit.drawing != nil)
+            default: ScrollView { details }.disabled(edit.busy || edit.drawing != nil)
+            }
+        }
+    }
+
+    private var hierarchy:some View {
         VStack(spacing: 6) {
             HStack {
                 Text("Objects").font(.headline)
@@ -70,29 +90,14 @@ struct ScenePanel: View {
             if edit.isolated != nil {
                 Button("Exit isolation") { edit.releaseIdle(); edit.isolated = nil; edit.select(nil) }.disabled(edit.busy)
             }
-            if showingStack, let i = selectedMesh {
-                Button("Back to objects") { showingStack = false }.frame(minHeight: 44)
-                ModifierPanel(edit: edit, doc: doc, index: i).id(items[i].id).disabled(edit.busy || edit.drawing != nil)
-            } else {
-                GeometryReader { area in
-                    VStack(spacing: 0) {
-                        ScrollView {
-                            LazyVStack(spacing: 2) {
-                                ForEach(order, id: \.self) { i in
-                                    if items.indices.contains(i) { row(i) }
-                                }
-                            }
-                        }.frame(height: max(0, area.size.height / 2 - 24))
-                        Divider()
-                        ScrollView {
-                            details.padding(.top, 8)
-                        }
+            ScrollView {
+                LazyVStack(spacing:2) {
+                    ForEach(order,id:\.self) { i in
+                        if items.indices.contains(i) { row(i) }
                     }
                 }
-                .disabled(edit.busy || edit.drawing != nil)
-            }
+            }.disabled(edit.busy || edit.drawing != nil)
         }
-        .padding(12).frame(width: Self.panelWidth).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
         .sheet(isPresented: $curveDefaults) { CurveDefaultsPanel() }
         .alert("Rename", isPresented: Binding(get: { rename != nil }, set: { if !$0 { rename = nil } })) {
             TextField("Name", text: $title)
@@ -118,7 +123,7 @@ struct ScenePanel: View {
     private var details: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Details").font(.headline)
+                Text("Transform").font(.subheadline.bold())
                 Spacer()
                 if edit.mode == .object && !edit.selection.isEmpty {
                     Menu {
@@ -145,15 +150,20 @@ struct ScenePanel: View {
                     components(items[i].id, .scale, "Scale", values.scale, "")
                 }.font(.caption.monospacedDigit())
                 Divider().padding(.top, 6)
-                if items[i].liveCurve == true {
-                    HStack {
-                        Button("Edit points") { edit.beginCurve(index:i) }
-                        Spacer()
-                        Button(items[i].isPath ? "Sweep to mesh" : "Convert to mesh") { edit.convertCurve() }
+                if !items[i].group {
+                    ObjectDimensions(edit:edit,doc:doc,index:i).id(items[i].id)
+                    Button("Set origin…") { origin = true }.frame(minHeight:44)
+                        .popover(isPresented:$origin) { OriginPanel(edit:edit) }
+                }
+                DisclosureGroup("Relations") {
+                    Menu("Parent · " + (items.first(where:{ $0.id == items[i].parent })?.name ?? "None")) {
+                        parentOptions(i)
                     }.frame(minHeight:44)
-                } else if !items[i].group {
-                    Button("Modifiers (\(items[i].modifiers?.count ?? 0))") { showingStack = true }
-                        .frame(minHeight:44)
+                }
+                DisclosureGroup("Visibility") {
+                    Toggle("Visible",isOn:Binding(get:{ !items[i].hidden },set:{ value in
+                        doc.changeScene { $0.mesh.objects[i].hidden = !value }
+                    }))
                 }
             } else {
                 Text("Select one object to view its transforms.").foregroundStyle(.secondary)
@@ -223,6 +233,13 @@ struct ScenePanel: View {
         .background(selected ? (edit.selectionOrder.last == i ? Color.orange.opacity(0.65) : Color.orange.opacity(0.27)) : Color.clear, in: RoundedRectangle(cornerRadius: 10))
     }
 
+    @ViewBuilder private func parentOptions(_ i:Int) -> some View {
+        Button("None") { doc.changeScene { $0.parent(i,to:nil) } }
+        ForEach(items.indices.filter { !doc.mesh.branch([i]).contains($0) },id:\.self) { j in
+            Button(items[j].name) { doc.changeScene { $0.parent(i,to:j) } }
+        }
+    }
+
     @ViewBuilder private func actions(_ i: Int, _ item: SceneItem) -> some View {
         Button("Rename", systemImage: "pencil") { title = item.name; rename = item.id }
         Button("Duplicate", systemImage: "plus.square.on.square") {
@@ -233,31 +250,7 @@ struct ScenePanel: View {
             doc.requestFrame()
         }
         Button("Isolate", systemImage: "scope") { edit.select(nil); edit.isolated = item.id }
-        Menu("Parent") {
-            Button("None") { edit.sceneChange { $0.parent(i, to: nil) } }
-            ForEach(items.indices.filter { !doc.mesh.branch([i]).contains($0) }, id: \.self) { j in
-                Button(items[j].name) { edit.sceneChange { $0.parent(i, to: j) } }
-            }
-        }
-        if !item.group && !item.isPath {
-            Menu("Assign material") {
-                Button("New blank material") {
-                    edit.sceneChange { state in
-                        let slot = state.newMaterial(item.name)
-                        state.assign(i, slot: slot)
-                    }
-                }
-                ForEach(doc.materials.indices, id: \.self) { slot in
-                    Button {
-                        edit.sceneChange { $0.assign(i, slot: slot) }
-                    } label: {
-                        if doc.mesh.submeshes.contains(where: { item.indices.contains($0.indexStart) && $0.materialIndex == slot }) {
-                            Label(doc.materials[slot].name, systemImage: "checkmark")
-                        } else { Text(doc.materials[slot].name) }
-                    }
-                }
-            }
-        }
+        Menu("Parent") { parentOptions(i) }
         Button("Delete", role: .destructive) { deleting = item.id }
     }
 }

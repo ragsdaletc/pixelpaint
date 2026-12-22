@@ -16,7 +16,6 @@ struct ToolbarView: View {
         return bar
     }
     @State private var showExport = false
-    @State private var showTextureSetup = false
     @State private var showPalette = false
 
     static let textureSizes = [16, 32, 64, 128, 256, 512, 1024, 2048]
@@ -29,7 +28,6 @@ struct ToolbarView: View {
     var body: some View {
         HStack(spacing: 6) {
             fileMenu.disabled(drawing)
-            materialMenu.disabled(drawing)
             WorkspaceViewMenu(doc:doc,workspace:modeling)
             HStack(spacing: 0) {
                 workspace("Model", .model)
@@ -254,40 +252,6 @@ struct ToolbarView: View {
         }
     }
 
-    private var materialMenu: some View {
-        Menu {
-            Section("Paint on") {
-                ForEach(doc.materials.indices, id: \.self) { i in
-                    Button {
-                        doc.activeMaterial = i
-                    } label: {
-                        if i == doc.activeMaterial {
-                            Label(doc.materials[i].name, systemImage: "checkmark")
-                        } else {
-                            Text(doc.materials[i].name)
-                        }
-                    }
-                }
-            }
-            Section("Show") {
-                ForEach(doc.materials.indices, id: \.self) { i in
-                    Toggle(doc.materials[i].name, isOn: Binding(
-                        get: { !doc.hiddenMaterials.contains(i) },
-                        set: { doc.setMaterialHidden(i, !$0) }))
-                }
-                Button("Isolate current material", systemImage: "scope") { doc.isolateActiveMaterial() }
-                Button("Show all", systemImage: "eye") { doc.showAllMaterials() }
-            }
-            Section {
-                Button("Texture setup…", systemImage: "square.resize") { showTextureSetup = true }
-            }
-        } label: {
-            Text("Material").frame(width: 78, height: 44).contentShape(Rectangle())
-        }
-        .sheet(isPresented: $showTextureSetup) {
-            TextureSetupSheet(doc: doc)
-        }
-    }
 
 
 }

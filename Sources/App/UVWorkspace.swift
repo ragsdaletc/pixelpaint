@@ -6,6 +6,7 @@ struct UVWorkspace: View {
     @ObservedObject var doc: PaintDocument
     let ribbon: ToolbarView
     @StateObject var edit: UVEditor
+    @AppStorage("properties.uv.open") private var panel = false
     @State private var packing = false
     @State private var alignment = false
     @State private var precision = false
@@ -29,8 +30,11 @@ struct UVWorkspace: View {
                         SelectionHeader(edit:edit.model)
                     }
                 }.scrollBounceBehavior(.basedOnSize)
+                ToggleIcon(on:panel,systemImage:"square.stack.3d.up",label:"Properties") { panel.toggle() }
+                    .padding(.trailing,8)
             }
             Divider()
+            HStack(spacing:0) {
             GeometryReader { geo in
                 let width = max(1,geo.size.width-20)
                 let left = width * split
@@ -40,6 +44,8 @@ struct UVWorkspace: View {
                     ModelViewport(edit:edit.model).frame(width:width-left).clipped()
                 }
                 toolRail.padding(10)
+            }
+            if panel { UVProperties(doc:doc,edit:edit,paint:{ doc.showLayers = true; ribbon.modeling = .paint }) }
             }
         }
         .overlay {

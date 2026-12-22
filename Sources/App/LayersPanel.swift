@@ -5,7 +5,6 @@ import QuartzCore
 /// actions), the pinned Base row, action buttons, and the selected layer's settings.
 struct LayersPanel: View {
     @ObservedObject var doc: PaintDocument
-    @State private var properties = false
     @State private var renamingID: UUID?
     @State private var smartLibrary = false
     @State private var pickingNodePreset = false
@@ -43,29 +42,9 @@ struct LayersPanel: View {
         let rows = m.layers.flattened()
         let channel = doc.viewMode.thumbnailChannel
         VStack(spacing: 0) {
-            HStack {
-                Button { properties.toggle() } label: {
-                    Label(properties ? "Layers" : "Properties",
-                          systemImage: properties ? "chevron.left" : "slider.horizontal.3")
-                }
-                .disabled(!properties && !m.baseSelected && m.activeLayer == nil)
-                Spacer()
-                Text(properties ? (m.baseSelected ? "Base" : m.activeLayer?.name ?? "") : m.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            MaterialSelector(doc:doc)
             Divider()
-
-            if properties {
-                ScrollView {
-                    if m.baseSelected {
-                        BaseSettings(doc: doc).padding(12)
-                    } else if let layer = m.activeLayer {
-                        LayerSettings(doc: doc, layer: layer, locked: m.layers.isLocked(layer.id))
-                            .id(layer.id).padding(12)
-                    }
-                }
-            } else {
+            Group {
                 let lifted = lift.map { LayerDrop.excluded(rows: Self.dropRows(rows), dragged: $0.id) }
                 let boundary = slotBoundary(rows)
                 ScrollView {
@@ -595,7 +574,7 @@ private struct BaseRow: View {
     }
 }
 
-private struct LayerSettings: View {
+struct LayerSettings: View {
     @ObservedObject var doc: PaintDocument
     let layer: LayerNode
     /// Locked itself or by a group it's in: the settings are read-only.

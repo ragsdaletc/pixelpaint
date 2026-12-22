@@ -1370,6 +1370,7 @@ extension PaintDocument {
     func installScene(_ state: SceneState) {
         nodes.reset()
         mesh = state.mesh
+        for i in state.materials.indices where state.mesh.materialNames.indices.contains(i) { state.materials[i].name = state.mesh.materialNames[i] }
         materials = state.materials
         activeMaterial = state.active
         hiddenMaterials = state.hidden

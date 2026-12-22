@@ -51,8 +51,7 @@ struct ContentView: View {
                 CanvasArea(doc: doc)
                 if doc.showLayers {
                     Divider()
-                    LayersPanel(doc: doc)
-                        .frame(width: 300)
+                    PaintProperties(doc:doc)
                 }
             }
             }

@@ -16,7 +16,7 @@ struct ModelViewport: View {
                 }
                 .accessibilityLabel(edit.cameraLocked ? "Unlock camera" : "Lock camera")
                 .padding(.top, 136)
-                .padding(.trailing, 50 + (edit.expandedObjects ? ScenePanel.panelWidth + 10 : 0))
+                .padding(.trailing, 50)
             }
     }
 }
@@ -79,6 +79,7 @@ struct ModelWorkspace: View {
                 }
             }.disabled(edit.busy)
             Divider()
+            HStack(spacing:0) {
             GeometryReader { geo in
                 ZStack {
                     ModelViewport(edit: edit)
@@ -89,10 +90,6 @@ struct ModelWorkspace: View {
                                 .padding(.leading, 96).padding(.bottom, 26)
                                 .allowsHitTesting(false)
                         }
-                    if edit.expandedObjects {
-                        ScenePanel(edit: edit, doc: doc)
-                            .padding(10).frame(maxWidth: .infinity, alignment: .trailing)
-                    }
                     if let draft = edit.drawing {
                         CurveTools(edit:edit,draft:draft)
                             .padding(10).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
@@ -108,10 +105,14 @@ struct ModelWorkspace: View {
                     }
                     if let action = edit.action {
                         controls(action)
-                            .position(x: max(140,min(geo.size.width-140,geo.size.width-(edit.expandedObjects ? 494 : 158)+offset.width+dragging.width)),
+                            .position(x: max(140,min(geo.size.width-140,geo.size.width-158+offset.width+dragging.width)),
                                       y: max(192,min(geo.size.height-192,geo.size.height/2+offset.height+dragging.height)))
                     }
                 }
+            }
+            if edit.expandedObjects {
+                ScenePanel(edit:edit,doc:doc,paint:{ doc.showLayers = true; ribbon.modeling = .paint })
+            }
             }
         }
         .overlay {
