@@ -107,6 +107,9 @@ extension MeshData {
             result.indices += ids
         }
         if modifier.kind == .remesh {
+            // Projection walks each object's corner range. The original cage's
+            // ranges no longer describe the voxel surface.
+            result.collapseCopies()
             let unwrapped = AutoUV.generate(result,textureSize:2048)
             result.vertices = unwrapped.vertices
             result.indices = unwrapped.indices
