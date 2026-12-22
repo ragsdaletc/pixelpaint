@@ -56,7 +56,7 @@ struct WorkspaceViewMenu: View {
             ColorPicker("WIRE OVERLAYS",selection:$doc.wireColor,supportsOpacity:false)
                 .font(.caption.bold()).foregroundStyle(.secondary).frame(height:44)
             HStack(spacing:20) {
-                Toggle("3D model",isOn:Binding(get:{ doc.modelWire(editing:workspace != .paint) },set:{ doc.show3DWire = $0 }))
+                Toggle("3D model",isOn:Binding(get:{ doc.modelWire(editing:workspace == .uv || (workspace == .model && doc.currentEditor?.mode != .object)) },set:{ doc.show3DWire = $0 }))
                 Toggle("UV",isOn:$doc.showUVWire).fixedSize()
             }.frame(height:44)
             opacity("Line opacity",$doc.wireOpacity)

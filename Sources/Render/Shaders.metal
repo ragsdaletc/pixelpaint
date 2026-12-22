@@ -503,3 +503,26 @@ vertex UVOut stencil_vertex(uint vid [[vertex_id]], constant UVUniforms& u [[buf
     o.position = float4(p.x / u.viewSize.x * 2.0 - 1.0, 1.0 - p.y / u.viewSize.y * 2.0, 0.0, 1.0);
     return o;
 }
+
+fragment float selection_id(MeshOut in [[stage_in]], constant float &key [[buffer(0)]]) {
+    return key;
+}
+vertex float4 outline_vertex(uint vid [[vertex_id]]) {
+    return float4(vid == 1 ? 3.0 : -1.0, vid == 2 ? 3.0 : -1.0, 0, 1);
+}
+fragment float4 selection_outline(float4 pixel [[position]],texture2d<float,access::read> mask [[texture(0)]],
+                                   constant float &radius [[buffer(0)]]) {
+    uint2 p = uint2(pixel.xy);
+    float key = mask.read(p).r;
+    if (key == 0) discard_fragment();
+    int2 end = int2(mask.get_width(),mask.get_height())-1;
+    int r = int(radius);
+    for (int i=0;i<4;i++) {
+        int shift = (i&1) ? r : -r;
+        int2 q = int2(p) + ((i<2) ? int2(shift,0) : int2(0,shift));
+        if (mask.read(uint2(clamp(q,int2(0),end))).r != key)
+            return key < 0 ? float4(1,0.72,0.18,1) : float4(1,0.28,0.035,1);
+    }
+    discard_fragment();
+    return 0;
+}

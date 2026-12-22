@@ -39,6 +39,10 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     /// What the override holds: 0 value, 1 vector, 2 color (`SocketType.gpuIndex`).
     var overrideType: Int32 = 0
     private let overridePipeline: MTLRenderPipelineState
+    private lazy var idPipeline = GPU.shared.makePipeline(vertex:"mesh_vertex",fragment:"selection_id",colorFormats:[.r32Float],depth:.depth32Float)
+    private lazy var outlinePipeline = GPU.shared.makePipeline(vertex:"outline_vertex",fragment:"selection_outline",colorFormats:[.bgra8Unorm],depth:.depth32Float,blending:true)
+    private var outlineMask:MTLTexture?
+    private var outlineDepth:MTLTexture?
     private let mainPipeline: MTLRenderPipelineState
     private let xrayPipeline: MTLRenderPipelineState
     private let pickPipeline: MTLRenderPipelineState
@@ -178,6 +182,11 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         fitTap.delegate = self
         fitTap.allowedTouchTypes = fingers
         addGestureRecognizer(fitTap)
+        let paintTap = UITapGestureRecognizer(target:self,action:#selector(selectPaintTarget(_:)))
+        paintTap.allowedTouchTypes = fingers
+        paintTap.require(toFail:fitTap)
+        paintTap.cancelsTouchesInView = false
+        addGestureRecognizer(paintTap)
 
 
         let undoTap = UITapGestureRecognizer(target: self, action: #selector(handleUndoTap))
@@ -220,6 +229,23 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private var movingStencil: Stencil? {
         guard !isPreview, doc.stencilEditing, doc.stencilVisible, let s = doc.stencil else { return nil }
         return s
+    }
+
+    @objc private func selectPaintTarget(_ gesture:UITapGestureRecognizer) {
+        guard editor == nil,!isPreview,movingStencil == nil,!doc.strokeInProgress,doc.editingNodeLayer == nil,
+              let hit = pick(at:gesture.location(in:self)) else { return }
+        let mesh = result(picking:true)?.mesh ?? doc.mesh
+        guard mesh.objects.indices.contains(hit.objectIndex) else { return }
+        let item = mesh.objects[hit.objectIndex]
+        guard item.selectionLocked != true else { return }
+        guard doc.materials.indices.contains(hit.material) else {
+            doc.flash("Assign a material to this face before painting.")
+            return
+        }
+        doc.paintObject = item.id
+        doc.activeMaterial = hit.material
+        doc.requestUVFit()
+        doc.flash(item.name+" · "+doc.activeMaterialObject.name)
     }
 
     @objc private func handleFitTap(_ g: UITapGestureRecognizer) {
@@ -560,6 +586,55 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         }
     }
 
+    private func objectMask(_ commands:MTLCommandBuffer,_ target:MTLTexture)->MTLTexture? {
+        guard let e = editor,e.mode == .object,!e.selection.isEmpty else {
+            outlineMask = nil
+            outlineDepth = nil
+            return nil
+        }
+        let generated = evaluated
+        let mesh = generated?.mesh ?? e.preview ?? doc.mesh
+        guard let vb = generated?.vertices ?? e.buffer ?? doc.vertexBuffer,
+              let ib = generated?.indices ?? e.surfaceIndices ?? doc.indexBuffer else { return nil }
+        let w = target.width, h = target.height
+        if outlineMask?.width != w || outlineMask?.height != h {
+            let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.r32Float,width:w,height:h,mipmapped:false)
+            desc.storageMode = .private
+            desc.usage = [.shaderRead,.renderTarget]
+            outlineMask = GPU.shared.device.makeTexture(descriptor:desc)
+            outlineDepth = makeTarget(.depth32Float,w,h,shared:false)
+        }
+        guard let mask = outlineMask,let depth = outlineDepth else { return nil }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = mask
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor = MTLClearColorMake(0,0,0,0)
+        pass.colorAttachments[0].storeAction = .store
+        pass.depthAttachment.texture = depth
+        pass.depthAttachment.loadAction = .clear
+        pass.depthAttachment.clearDepth = 1
+        pass.depthAttachment.storeAction = .dontCare
+        guard let enc = commands.makeRenderCommandEncoder(descriptor:pass) else { return nil }
+        var frame = FrameUniforms(viewProj:viewProjection(),cameraPos:.zero,lightDir:.zero,params:.zero)
+        enc.setRenderPipelineState(idPipeline)
+        enc.setDepthStencilState(depthState)
+        enc.setVertexBuffer(vb,offset:0,index:0)
+        enc.setVertexBytes(&frame,length:MemoryLayout<FrameUniforms>.stride,index:1)
+        let selected = e.selectedObjects
+        for sub in mesh.submeshes where !doc.hiddenMaterials.contains(sub.materialIndex) {
+            guard let i = mesh.owner(sub),e.visible(i) else { continue }
+            var key:Float = selected.contains(i) ? Float(i+1) : 0
+            if key == 0 && doc.display3D == .wire { continue }
+            if e.selectionOrder.last == i { key = -key }
+            enc.setFragmentBytes(&key,length:4,index:0)
+            for range in doc.faceVisibility.visibleRanges(sub,in:mesh) where !range.isEmpty {
+                enc.drawIndexedPrimitives(type:.triangle,indexCount:range.count,indexType:.uint32,indexBuffer:ib,indexBufferOffset:4*range.lowerBound)
+            }
+        }
+        enc.endEncoding()
+        return mask
+    }
+
     func draw(in view: MTKView) {
         if !isPreview { doc.viewportSize = bounds.size }
         if doc.meshRevision != seenMeshRevision || doc.frameRequest != seenFrameRequest {
@@ -585,6 +660,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
               let drawable = currentDrawable,
               let commands = GPU.shared.queue.makeCommandBuffer() else { return }
         doc.prepareFrame(commands)
+        let mask = objectMask(commands,drawable.texture)
         guard let enc = commands.makeRenderCommandEncoder(descriptor: pass) else {
             commands.commit()
             return
@@ -598,6 +674,14 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         if !isPreview && doc.display3D != .wire && !doc.hoverPreview.isEmpty { encodeHover(enc) }
         if let editor { encodeEdit(enc, editor) }
         else if doc.show3DWire || doc.display3D == .wire { encodeWireframe(enc) }
+        if let mask {
+            enc.setRenderPipelineState(outlinePipeline)
+            enc.setDepthStencilState(overlayDepth)
+            enc.setFragmentTexture(mask,index:0)
+            var radius = Float(max(1,contentScaleFactor))
+            enc.setFragmentBytes(&radius,length:4,index:0)
+            enc.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)
+        }
         if !isPreview, doc.stencilVisible, let s = doc.stencil, let tex = s.texture { encodeStencil(enc, s, tex) }
         enc.endEncoding()
         #if !targetEnvironment(simulator)
@@ -1443,12 +1527,12 @@ extension ViewportView {
         }
         for (index,sub) in mesh.submeshes.enumerated() where !doc.hiddenMaterials.contains(sub.materialIndex) {
             guard let owner = mesh.owner(sub), e.visible(owner), e.canEdit(owner) else { continue }
-            guard doc.display3D == .wire || doc.modelWire(editing:true) || selected.contains(owner) else { continue }
+            guard doc.display3D == .wire || doc.modelWire(editing:e.mode != .object) else { continue }
             let ranges = (evaluated?.topology ?? e.displayTopology).wireRanges
             guard ranges.indices.contains(index) else { continue }
             let range = ranges[index]
             guard !range.isEmpty, let ib = evaluated?.wires ?? e.wireIndexBuffer(), let vb = evaluated?.vertices ?? e.buffer ?? doc.vertexBuffer else { continue }
-            var tint = tintFor(owner)
+            var tint = doc.wireRGBA
             if e.faceVisibility.applies(mesh.objects[owner]) {
                 let topo = evaluated?.topology ?? e.displayTopology
                 var lines = [SIMD4<Float>]()

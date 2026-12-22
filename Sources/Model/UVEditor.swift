@@ -191,12 +191,16 @@ final class UVEditor: ObservableObject {
     }
 
     var activeFace: Int?
+    var lastIsland:Int?
+    @Published var angleStep:Float = 0
 
     func select(_ ids: Set<Int>) {
         let added = ids.subtracting(selected)
         if mode == .face, let face = added.min() { activeFace = face }
         else if mode != .face || !ids.contains(activeFace ?? -1) { activeFace = nil }
         let hits = visibleCorners.filter { ids.contains(key($0)) }
+        if let corner = hits.first(where:{ added.contains(key($0)) }) { lastIsland = chart.island[corner/3] }
+        else if hits.isEmpty { lastIsland = nil }
         selected = Set(hits.map(key))
         updateOverlay(hits: hits)
         var roots = Set(hits.map { chart.vertex[$0] })

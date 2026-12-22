@@ -44,6 +44,10 @@ struct UVWorkspace: View {
                     ModelViewport(edit:edit.model).frame(width:width-left).clipped()
                 }
                 toolRail.padding(10)
+                if precision && [UVTransform.move,.scale,.rotate].contains(edit.transformTool) {
+                    UVPrecision(edit:edit,open:$precision).id(edit.transformTool)
+                        .position(x:max(138,geo.size.width-150),y:geo.size.height/2)
+                }
             }
             if panel { UVProperties(doc:doc,edit:edit,paint:{ doc.showLayers = true; ribbon.modeling = .paint }) }
             }
@@ -140,8 +144,8 @@ struct UVWorkspace: View {
                         }
                     } label: { label(edit.transformTool.rawValue,edit.transformTool.icon) }
                     if [UVTransform.move,.rotate,.scale].contains(edit.transformTool) {
-                        Button { precision = true } label: { label("Precision","slider.horizontal.3") }.disabled(edit.affected.isEmpty)
-                            .popover(isPresented:$precision) { UVPrecision(edit:edit) }
+                        Button { precision.toggle() } label: { label("Precision","slider.horizontal.3") }.disabled(edit.affected.isEmpty)
+
                     }
                     Menu {
                         Picker("Display",selection:$edit.inspection) {
@@ -363,7 +367,10 @@ final class UVSheetView: UIView {
         let delta = g.translation(in:self)
         switch edit.transformTool {
         case .move: edit.transform(by:UVPoint(Float(delta.x/size),Float(delta.y/size)))
-        case .rotate: edit.transform(by:UVPoint(Float(delta.x-delta.y)*0.5,0))
+        case .rotate:
+            let angle = Float(delta.x-delta.y)*0.5
+            let snap = edit.angleStep
+            edit.transform(by:UVPoint(snap > 0 ? (angle/snap).rounded()*snap : angle,0))
         case .scale: edit.transform(by:UVPoint(repeating:expf(Float(delta.x-delta.y)/180)))
         case .select,.box,.lasso,.brush: break
         }
@@ -534,6 +541,7 @@ final class UVSheetView: UIView {
 }
 
 private struct UVAlignmentPanel: View {
+    @State private var mirror = false
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var edit: UVEditor
     var body: some View {
@@ -549,6 +557,10 @@ private struct UVAlignmentPanel: View {
             axis("Rotate","−90°","+90°") { edit.arrange(.quarterTurn($0 == 0 ? -1 : 1)) }
             axis("Distribute") { edit.arrange(.distribute($0)) }
             Divider()
+            HStack {
+                Button("Stack") { edit.stackMatching(mirror:mirror) }
+                Toggle("Allow mirroring",isOn:$mirror).font(.subheadline)
+            }
             Button("Straighten") { edit.align(nil) }
             Button("Square Selection") { edit.arrange(.square) }
             Button("Follow Active Quads") { edit.arrange(.follow) }.disabled(edit.mode != .face)

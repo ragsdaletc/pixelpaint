@@ -38,35 +38,59 @@ extension UVEditor {
     }
 }
 
-struct UVPrecision: View {
-    @ObservedObject var edit: UVEditor
-    @Environment(\.dismiss) private var dismiss
-    @State private var x: Float = 0
-    @State private var y: Float = 0
-    @State private var uniform = true
-    private var amount: UVPoint { UVPoint(x,edit.transformTool == .scale && uniform ? x : y) }
-    var body: some View {
-        VStack(spacing:14) {
-            Text(edit.transformTool.rawValue).bold()
+struct UVPrecision:View {
+    @ObservedObject var edit:UVEditor
+    @Binding var open:Bool
+    @State private var pixels = false
+    @State private var linked = true
+    @State private var delta = UVPoint.zero
+    @State private var offset = CGSize.zero
+    @GestureState private var drag = CGSize.zero
+    private var scale:Bool { edit.transformTool == .scale }
+    private var move:Bool { edit.transformTool == .move }
+    private var resolution:UVPoint {
+        let m = edit.doc.materials.indices.contains(edit.chart.material) ? edit.doc.materials[edit.chart.material] : edit.doc.activeMaterialObject
+        return UVPoint(Float(m.width),Float(m.height))
+    }
+    private func field(_ axis:Int)->some View {
+        let unit:Float = move && pixels ? resolution[axis] : 1
+        let binding = Binding<Float>(get:{ delta[axis]*unit+(scale ? 1 : 0) },set:{ value in
+            delta[axis] = (value-(scale ? 1 : 0))/unit
+            if scale && linked { delta = UVPoint(repeating:delta[axis]) }
+            edit.transform(by:scale ? delta+UVPoint(repeating:1) : delta)
+        })
+        return HStack {
+            Text(edit.transformTool == .rotate ? "Degrees" : (axis == 0 ? "U" : "V"))
+            Spacer()
+            NumberField(value:binding,range:nil,clamp:false) {
+                if edit.liveCorners != nil && edit.uv != edit.chart.coordinates { edit.commit(edit.uv) }
+                else { edit.cancelPreview() }
+                delta = .zero
+            }
+        }
+    }
+    var body:some View {
+        VStack(spacing:8) {
             HStack {
-                Text(edit.transformTool == .rotate ? "Degrees" : "U")
-                NumberField(value:$x,range:-10000...10000,clamp:true)
+                Label(edit.transformTool.rawValue,systemImage:"line.3.horizontal").bold()
+                    .frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
+                    .gesture(DragGesture(coordinateSpace:.global).updating($drag) { g,d,_ in d = g.translation }
+                        .onEnded { g in offset.width += g.translation.width; offset.height += g.translation.height })
+                Button { open = false } label: { Image(systemName:"xmark.circle.fill").frame(width:44,height:44) }
             }
-            if edit.transformTool == .scale { Toggle("Uniform",isOn:$uniform) }
-            if edit.transformTool == .move || (edit.transformTool == .scale && !uniform) {
-                HStack {
-                    Text("V")
-                    NumberField(value:$y,range:-10000...10000,clamp:true)
-                }
+            if move {
+                Picker("Units",selection:$pixels) { Text("UV").tag(false); Text("Pixels").tag(true) }.pickerStyle(.segmented)
             }
-            Button("Transform") {
-                edit.transform(by:amount)
-                edit.commit(edit.uv)
-                dismiss()
-            }.buttonStyle(.borderedProminent)
-        }.padding().frame(width:240)
-            .onChange(of:amount) { _,v in edit.transform(by:v) }
-            .onDisappear { if edit.liveCorners != nil { edit.cancelPreview() } }
-            .onAppear { if edit.transformTool == .scale { x = 1; y = 1 } }
+            if scale { Toggle("Proportional",isOn:$linked) }
+            field(0)
+            if move || (scale && !linked) { field(1) }
+            if edit.transformTool == .rotate {
+                Picker("Snap",selection:$edit.angleStep) {
+                    Text("Free").tag(Float(0))
+                    ForEach([5,15,45,90],id:\.self) { n in Text("\(n)°").tag(Float(n)) }
+                }.pickerStyle(.segmented)
+            }
+        }.padding(12).frame(width:260).background(.regularMaterial,in:RoundedRectangle(cornerRadius:15))
+            .offset(x:offset.width+drag.width,y:offset.height+drag.height)
     }
 }

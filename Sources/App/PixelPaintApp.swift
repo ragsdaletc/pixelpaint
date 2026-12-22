@@ -122,7 +122,7 @@ struct ContentView: View {
         }
         .overlay { FloatingPanelOverlay(doc: doc) }
         .overlay { if modeling == .paint { RadialMenuOverlay(doc: doc) } }
-        .onChange(of:modeling) { _,_ in doc.closeRadial() }
+        .onChange(of:modeling) { _,_ in doc.paintObject = nil; doc.closeRadial() }
         .onChange(of:doc.editingNodeLayer) { _,_ in doc.closeRadial() }
         .overlay {
             if let id = doc.editingNodeLayer {
