@@ -64,7 +64,7 @@ extension ModelEdit {
 extension ModelEdit {
     /// Absolute values in the Details panel use the same Z-up axes as the gizmo.
     func setDetail(_ id: UUID, _ action: MeshAction, axis: Int, value: Float, uniform: Bool = false) {
-        guard mode == .object, !busy, drawing == nil, selection.count == 1,
+        guard mode == .object, !busy, drawing == nil, selection.count == 1, !lockedAxes(action).contains(axis),
               let index = selection.first, doc.mesh.objects.indices.contains(index),
               doc.mesh.objects[index].id == id, (0...2).contains(axis),
               value.isFinite, abs(value) <= 1_000_000 else { return }
@@ -94,7 +94,9 @@ extension ModelEdit {
             let linear = item.transform?.linear ?? matrix_identity_float3x3
             var factors = SIMD3<Float>(repeating: 1)
             factors[[0,2,1][axis]] = value / details.scale[axis]
-            if uniform { factors = SIMD3(repeating:value/details.scale[axis]) }
+            if uniform {
+                for k in 0..<3 where !lockedAxes(.scale).contains(k) { factors[[0,2,1][k]] = value/details.scale[axis] }
+            }
             matrix = linear * simd_float3x3(diagonal: factors) * linear.inverse
         }
         let normals = matrix.inverse.transpose

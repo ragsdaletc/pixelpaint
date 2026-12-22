@@ -128,7 +128,8 @@ struct MaterialProperties:View {
             default:
                 state.createMaterial(name,copying:operation == "Duplicate Material" ? old : nil)
                 if let i = owner {
-                    state.mesh.objects[i].materialSlots = state.mesh.slots(i)+[state.active]
+                    let attached = state.mesh.slots(i)+[state.active]
+                    state.mesh.objects[i].materialSlots = attached
                 }
             }
         }

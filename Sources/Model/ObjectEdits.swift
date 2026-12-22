@@ -62,6 +62,7 @@ extension ModelEdit {
             out.objects.removeLast()
         }
         var joined = mesh.objects[base]
+        joined.combineCornerData(selection.sorted().map { mesh.objects[$0] },mesh:mesh)
         joined.vertices = v..<out.vertices.count
         joined.indices = t..<out.indices.count
         joined.transform = nil

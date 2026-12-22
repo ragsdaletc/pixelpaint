@@ -22,6 +22,7 @@ struct MeshModifier: Codable, Identifiable, Equatable {
     var hideTool: Bool?
     var id = UUID()
     var enabled = true
+    var exportEnabled:Bool?
     var axis = 0
     var distance: Float = 1.25
     var count = 2
@@ -122,6 +123,10 @@ extension MeshData {
 
     mutating func collapseCopies() {
         var item = objects[0]
+        let copies = objects.count
+        if copies > 1 {
+            item.combineCornerData(objects,mesh:self)
+        }
         item.vertices = vertices.indices
         item.indices = indices.indices
         objects = [item]
@@ -130,6 +135,21 @@ extension MeshData {
     // Each evaluation starts from the saved cage. Applying a prefix bakes only that
     // object's prefix and keeps every later modifier attached to the new cage.
     func evaluated(exporting: Bool = false, applying: (index: Int, through: Int)? = nil) throws -> MeshData {
+        if exporting {
+            var copy = self
+            for i in objects.indices {
+                copy.objects[i].modifiers = objects[i].modifiers?.map { original in
+                    var modifier = original
+                    modifier.enabled = original.exportEnabled ?? original.enabled
+                    return modifier
+                }
+            }
+            return try copy.evaluateStack(exporting:true,applying:nil)
+        }
+        return try evaluateStack(exporting:false,applying:applying)
+    }
+
+    private func evaluateStack(exporting:Bool, applying:(index:Int,through:Int)?) throws -> MeshData {
         guard applying != nil || hasModifiers else { return self }
         var out = MeshData()
         out.materialNames = materialNames

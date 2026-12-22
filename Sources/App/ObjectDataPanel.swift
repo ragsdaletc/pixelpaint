@@ -62,8 +62,8 @@ struct UVProperties:View {
                 }
             }
         }
-        .onChange(of:doc.geometryRevision) { _,_ in
-            if edit.chart.triangles != doc.mesh.submeshes.filter({ $0.materialIndex == doc.activeMaterial }).flatMap({ Array($0.indexStart/3..<($0.indexStart+$0.indexCount)/3) }) { edit.reload() }
+        .onChange(of:edit.selected) { _,_ in
+            if let i = edit.model.propertyObject { selected = doc.mesh.objects[i].id }
         }
     }
 }

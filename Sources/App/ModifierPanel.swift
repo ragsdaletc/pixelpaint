@@ -37,6 +37,15 @@ struct ModifierPanel: View {
                 VStack(spacing: 8) {
                     ForEach(stack) { item in
                         card(item)
+                            .dropDestination(for:String.self) { keys,_ in
+                                guard let key = keys.first,let a = stack.firstIndex(where:{$0.id.uuidString == key}),
+                                      let b = stack.firstIndex(where:{$0.id == item.id}),a != b else { return false }
+                                edit.changeModifiers(index) { list in
+                                    let moving = list.remove(at:a)
+                                    list.insert(moving,at:b)
+                                }
+                                return true
+                            }
                     }
                 }
             }
@@ -48,7 +57,10 @@ struct ModifierPanel: View {
     @ViewBuilder private func card(_ item: MeshModifier) -> some View {
         if let i = stack.firstIndex(where: { $0.id == item.id }) {
             VStack {
-                HStack {
+                HStack(spacing:3) {
+                    Image(systemName:"line.3.horizontal").foregroundStyle(.secondary)
+                        .frame(width:28,height:44).draggable(item.id.uuidString)
+                        .accessibilityLabel("Drag to reorder")
                     Button {
                         expanded = expanded == item.id ? nil : item.id
                     } label: {
@@ -59,6 +71,8 @@ struct ModifierPanel: View {
                         Image(systemName: item.enabled ? "eye" : "eye.slash").frame(width: 40,height: 44)
                     }.accessibilityLabel(item.enabled ? "Disable" : "Enable")
                     Menu {
+                        Toggle("Include in export",isOn:Binding(get:{ item.exportEnabled ?? item.enabled },
+                            set:{ on in edit.changeModifiers(index) { $0[i].exportEnabled = on } }))
                         Button("Move up") { edit.changeModifiers(index) { $0.swapAt(i,i-1) } }.disabled(i == 0)
                         Button("Move down") { edit.changeModifiers(index) { $0.swapAt(i,i+1) } }.disabled(i+1 == stack.count)
                         Button("Duplicate") {

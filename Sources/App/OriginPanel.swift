@@ -23,6 +23,11 @@ struct OriginPanel: View {
                     Button("Max") { point[i] = high[i] }
                 }.frame(height: 44)
             }
+            HStack {
+                Button("Geometry") { point = display(edit.targetCenter(edit.objectTargets(edit.selectedObjects))) }
+                Button("Bounds") { point = (low+high)/2 }
+                Button("World") { point = .zero }
+            }
             Button("Set origin") {
                 edit.setOrigin(SIMD3(point.x,point.z,-point.y))
                 dismiss()

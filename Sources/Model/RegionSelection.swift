@@ -56,7 +56,7 @@ extension ModelEdit {
     func visibleTriangles(_ visit: (Int, Int, Int) -> Void) {
         let mesh = selectionMesh
         for sub in mesh.submeshes where !doc.hiddenMaterials.contains(sub.materialIndex) {
-            guard let owner = mesh.owner(sub), visible(owner) else { continue }
+            guard let owner = mesh.owner(sub), visible(owner), mesh.objects[owner].selectionLocked != true else { continue }
             if mode != .object && mesh.objects[owner].liveCurve == true { continue }
             for t in stride(from: sub.indexStart, to: sub.indexStart+sub.indexCount, by: 3) {
                 if faceVisibility.contains(t, in: mesh.objects[owner]) { continue }

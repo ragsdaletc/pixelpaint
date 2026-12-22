@@ -70,7 +70,7 @@ struct PropertyDock<Upper:View,Lower:View>:View {
                             .onTapGesture { focus = focus == 1 ? 0 : 1 }.accessibilityLabel("Maximize upper panel or restore")
                         Capsule().fill(.secondary).frame(width:52,height:4).frame(maxWidth:.infinity,minHeight:32)
                             .contentShape(Rectangle())
-                            .onTapGesture(count:2) { focus = focus == 0 ? 2 : 0 }
+                            .onTapGesture(count:2) { focus = focus == 0 ? (split > 0.5 ? 1 : 2) : 0 }
                             .gesture(DragGesture(coordinateSpace:.global).updating($dy) { v,y,_ in y = v.translation.height }
                                 .onEnded { v in
                                     focus = 0

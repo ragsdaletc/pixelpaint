@@ -14,6 +14,11 @@ struct ScenePanel: View {
     @State private var curveDefaults = false
     var paint: () -> Void = {}
     @State private var origin = false
+    @State private var lastObject:UUID?
+    private var inspected:Int? {
+        if let i = edit.propertyObject { return i }
+        return edit.mode == .object ? nil : items.firstIndex { $0.id == lastObject }
+    }
     @State private var collapsed: Set<UUID> = []
     @State private var rename: UUID?
     @State private var title = ""
@@ -48,12 +53,15 @@ struct ScenePanel: View {
                     ModifierPanel(edit:edit,doc:doc,index:i).id(items[i].id).disabled(edit.busy || edit.drawing != nil)
                 } else { Text("Select a mesh in Object mode.").foregroundStyle(.secondary) }
             case .data:
-                ObjectDataPanel(doc:doc,edit:edit,index:edit.propertyObject)
+                ObjectDataPanel(doc:doc,edit:edit,index:inspected)
             case .material:
-                MaterialProperties(doc:doc,edit:edit,object:edit.propertyObject,paint:paint)
+                MaterialProperties(doc:doc,edit:edit,object:inspected,paint:paint)
                     .disabled(edit.busy || edit.drawing != nil)
             default: ScrollView { details }.disabled(edit.busy || edit.drawing != nil)
             }
+        }
+        .onChange(of:edit.propertyObject,initial:true) { _,i in
+            if let i { lastObject = items[i].id }
         }
     }
 
@@ -149,6 +157,28 @@ struct ScenePanel: View {
                     components(items[i].id, .rotate, "Rotation", values.degrees, "°")
                     components(items[i].id, .scale, "Scale", values.scale, "")
                 }.font(.caption.monospacedDigit())
+                DisclosureGroup("Axis locks") {
+                    ForEach([MeshAction.move,.rotate,.scale],id:\.self) { op in
+                        HStack {
+                            Text(op.rawValue)
+                            Spacer()
+                            ForEach(0..<3,id:\.self) { axis in
+                                let locked = items[i].axisLocks?[op.rawValue]?.contains(axis) == true
+                                Button {
+                                    edit.releaseIdle()
+                                    var locks = items[i].axisLocks ?? [:]
+                                    if locked { locks[op.rawValue]?.remove(axis) }
+                                    else { locks[op.rawValue,default:[]].insert(axis) }
+                                    doc.changeScene { $0.mesh.objects[i].axisLocks = locks }
+                                    edit.retarget()
+                                } label: {
+                                    Label(["X","Y","Z"][axis],systemImage:locked ? "lock.fill" : "lock.open")
+                                        .font(.caption).frame(width:46,height:44)
+                                }.foregroundStyle(locked ? Color.orange : Color.secondary)
+                            }
+                        }
+                    }
+                }
                 Divider().padding(.top, 6)
                 if !items[i].group {
                     ObjectDimensions(edit:edit,doc:doc,index:i).id(items[i].id)
@@ -161,6 +191,12 @@ struct ScenePanel: View {
                     }.frame(minHeight:44)
                 }
                 DisclosureGroup("Visibility") {
+                    Toggle("Selectable in viewport",isOn:Binding(get:{ items[i].selectionLocked != true },set:{ value in
+                        doc.changeScene { $0.mesh.objects[i].selectionLocked = !value }
+                    }))
+                    Toggle("Include in export",isOn:Binding(get:{ items[i].excludeFromExport != true },set:{ value in
+                        doc.changeScene { $0.mesh.objects[i].excludeFromExport = !value }
+                    }))
                     Toggle("Visible",isOn:Binding(get:{ !items[i].hidden },set:{ value in
                         doc.changeScene { $0.mesh.objects[i].hidden = !value }
                     }))
@@ -187,6 +223,7 @@ struct ScenePanel: View {
                         .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
                 }
                 .buttonStyle(.plain)
+                .disabled(edit.lockedAxes(action).contains(axis))
                 .accessibilityLabel(name + " " + ["X","Y","Z"][axis])
                 .popover(isPresented: Binding(get: { field == key }, set: { if !$0 { field = nil } })) {
                     NumberKeypad(entry: $entry, integer: false) {

@@ -65,6 +65,9 @@ struct UVWorkspace: View {
         .onChange(of:doc.activeMaterial) { _,m in if m != edit.chart.material { edit.reload() } }
         .onChange(of:doc.viewMode) { _,_ in edit.inspection = .texture }
         .onChange(of:doc.meshRevision) { _,_ in edit.reload() }
+        .onChange(of:doc.geometryRevision) { _,revision in
+            if edit.revision != revision { edit.reload() }
+        }
     }
 
     private var ringPage: RingSet {

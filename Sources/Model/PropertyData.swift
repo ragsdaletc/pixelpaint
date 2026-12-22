@@ -134,6 +134,14 @@ extension SceneState {
     mutating func assignFaces(_ faces:Set<Int>, topology:EditTopology, slot:Int) {
         guard !faces.isEmpty, materials.indices.contains(slot) else { return }
         var result = [Submesh]()
+        let starts = Set(mesh.objects.map { $0.indices.lowerBound })
+        func emit(_ start:Int,_ end:Int,_ slot:Int) {
+            if let last = result.last, !starts.contains(start), last.materialIndex == slot,
+               last.indexStart+last.indexCount == start {
+                let k = result.count-1
+                result[k].indexCount += end-start
+            } else { result.append(Submesh(indexStart:start,indexCount:end-start,materialIndex:slot)) }
+        }
         for sub in mesh.submeshes {
             var start = sub.indexStart
             let end = start+sub.indexCount
@@ -141,12 +149,12 @@ extension SceneState {
             for corner in stride(from:start,to:end,by:3) {
                 let next = faces.contains(topology.faceID[corner/3]) ? slot : sub.materialIndex
                 if next != current {
-                    if corner > start { result.append(Submesh(indexStart:start,indexCount:corner-start,materialIndex:current)) }
+                    if corner > start { emit(start,corner,current) }
                     start = corner
                     current = next
                 }
             }
-            if end > start { result.append(Submesh(indexStart:start,indexCount:end-start,materialIndex:current)) }
+            if end > start { emit(start,end,current) }
         }
         mesh.submeshes = result
         active = slot
@@ -188,6 +196,92 @@ extension ModelEdit {
         changingSelection {
             if mode != .vertex { mode = .vertex; selection = [] }
             selection = remove ? selection.subtracting(vertices) : selection.union(vertices)
+        }
+    }
+}
+
+extension SceneItem {
+    mutating func remapCornerData(after triangles:[Int:Int],start:Int,mesh:MeshData) {
+        guard otherUVs != nil || vertexGroups != nil || uvMarks != nil else { return }
+        let count = mesh.indices.count-start
+        let base = indices.lowerBound
+        func remap(_ k:Int)->Int? {
+            guard k >= 0, k < indices.count, let t = triangles[(base+k)/3] else { return nil }
+            let dest = 3*t+k%3-start
+            return dest >= 0 && dest < count ? dest : nil
+        }
+        func marks(_ m:UVMarks?) -> UVMarks? {
+            guard let m else { return nil }
+            return UVMarks(count:count,cuts:Set(m.cuts.compactMap(remap)),pins:Set(m.pins.compactMap(remap)))
+        }
+        uvMarks = marks(uvMarks)
+        vertexGroups = vertexGroups?.map { PointGroup(name:$0.name,corners:Set($0.corners.compactMap(remap))) }
+        otherUVs = otherUVs?.map { old in
+            var values = mesh.indices[start...].map { mesh.vertices[Int($0)].uv }
+            for k in old.coordinates.indices {
+                if let dest = remap(k) { values[dest] = old.coordinates[k] }
+            }
+            return StoredUV(name:old.name,coordinates:values,marks:marks(old.marks))
+        }
+    }
+
+    mutating func flipCornerData(_ faces:Set<Int>) {
+        let base = indices.lowerBound/3
+        func shifted(_ k:Int)->Int {
+            guard faces.contains(base+k/3), k%3 != 0 else { return k }
+            return k%3 == 1 ? k+1 : k-1
+        }
+        func marks(_ original:UVMarks?) -> UVMarks? {
+            guard let m = original else { return nil }
+            let cuts = m.cuts.map { k in faces.contains(base+k/3) ? k-k%3+2-k%3 : k }
+            return UVMarks(count:m.count,cuts:Set(cuts),pins:Set(m.pins.map(shifted)))
+        }
+        uvMarks = marks(uvMarks)
+        vertexGroups = vertexGroups?.map { PointGroup(name:$0.name,corners:Set($0.corners.map(shifted))) }
+        otherUVs = otherUVs?.map { m in
+            var copy = m
+            copy.marks = marks(m.marks)
+            for k in m.coordinates.indices where k%3 == 1 && k+1 < m.coordinates.count && shifted(k) != k {
+                copy.coordinates.swapAt(k,k+1)
+            }
+            return copy
+        }
+    }
+
+    mutating func combineCornerData(_ parts:[SceneItem],mesh:MeshData) {
+        var groups = [String:Set<Int>]()
+        var offset = 0
+        var sharp = Set<Int>()
+        let count = parts.reduce(0) { $0+$1.indices.count }
+        var active = UVMarks(count:count)
+        var names = [String]()
+        for part in parts {
+            for group in part.vertexGroups ?? [] {
+                groups[group.name,default:[]].formUnion(group.corners.map { $0+offset })
+            }
+            for map in part.otherUVs ?? [] where !names.contains(map.name) { names.append(map.name) }
+            sharp.formUnion((part.sharpSides ?? []).map { $0+offset })
+            active.pins.formUnion((part.uvMarks?.pins ?? []).map { $0+offset })
+            active.cuts.formUnion((part.uvMarks?.cuts ?? []).map { $0+offset })
+            offset += part.indices.count
+        }
+        sharpSides = sharp.isEmpty ? nil : sharp
+        uvMarks = active.pins.isEmpty && active.cuts.isEmpty ? nil : active
+        vertexGroups = groups.isEmpty ? nil : groups.keys.sorted().map { PointGroup(name:$0,corners:groups[$0] ?? []) }
+        otherUVs = names.isEmpty ? nil : names.map { name in
+            var coords = [UVPoint]()
+            var marks = UVMarks(count:count)
+            for part in parts {
+                if let map = part.otherUVs?.first(where:{ $0.name == name }), map.coordinates.count == part.indices.count {
+                    let start = coords.count
+                    marks.pins.formUnion((map.marks?.pins ?? []).map { $0+start })
+                    marks.cuts.formUnion((map.marks?.cuts ?? []).map { $0+start })
+                    coords += map.coordinates
+                } else {
+                    coords += mesh.indices[part.indices].map { mesh.vertices[Int($0)].uv }
+                }
+            }
+            return StoredUV(name:name,coordinates:coords,marks:marks)
         }
     }
 }

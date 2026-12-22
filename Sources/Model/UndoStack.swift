@@ -63,6 +63,10 @@ final class UndoStack {
                 case .structure(let snap): visit(snap.layers)
                 case .scene(let state, _):
                     bytes += state.mesh.vertices.count * MemoryLayout<Vertex>.stride + state.mesh.indices.count * 4
+                    for item in state.mesh.objects {
+                        for map in item.otherUVs ?? [] { bytes += map.coordinates.count * MemoryLayout<UVPoint>.stride }
+                        for group in item.vertexGroups ?? [] { bytes += group.corners.count * MemoryLayout<Int>.stride }
+                    }
                     for mat in state.materials { visit(mat.layers) }
                 case .geometry(let vertices): bytes += vertices.count * MemoryLayout<Vertex>.stride
                 case .visibility(let state, let step, _):

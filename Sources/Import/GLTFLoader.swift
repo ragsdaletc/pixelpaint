@@ -144,6 +144,7 @@ private final class GLTFReader {
     private var imported: [ImportedMaterial] = []
     private var slotForMaterial: [Int: Int] = [:]
     private var anyUV = false
+    private var extraUV = [[UVPoint]]()
 
     init(root: GLTFRoot, bin: Data?, sidecars: [String: Data]) {
         self.root = root
@@ -165,8 +166,15 @@ private final class GLTFReader {
             }
             for r in roots { try visit(r, matrix_identity_float4x4, depth: 0) }
         }
-        return MeshData.assemble(vertices: vertices, perMaterial: perMaterial, names: names, hasUVs: anyUV,
-                                 imported: imported)
+        var mesh = MeshData.assemble(vertices:vertices,perMaterial:perMaterial,names:names,hasUVs:anyUV,imported:imported)
+        if !extraUV.isEmpty && !mesh.indices.isEmpty {
+            mesh.ensureScene("Model")
+            mesh.objects[0].otherUVs = extraUV.indices.map { j in
+                let points = mesh.indices.map { extraUV[j][Int($0)] }
+                return StoredUV(name:"UVMap \(j+2)",coordinates:points,marks:nil)
+            }
+        }
+        return mesh
     }
 
     /// Texture images and base values of a glTF material. Missing images are skipped.
@@ -285,6 +293,17 @@ private final class GLTFReader {
                 vertices.append(Vertex(position: SIMD3(wp.x, wp.y, wp.z), normal: n, uv: tex))
             }
 
+            var j = 0
+            while j < 15, let accessor = prim.attributes["TEXCOORD_\(j+1)"] {
+                let data = try floats(accessor)
+                guard data.comps == 2, data.values.count == count*2 else { throw ImportError.invalid("Invalid UV map.") }
+                if j == extraUV.count { extraUV.append(vertices.prefix(Int(base)).map(\.uv)) }
+                for k in 0..<count { extraUV[j].append(UVPoint(data.values[2*k],data.values[2*k+1])) }
+                j += 1
+            }
+            for missing in j..<extraUV.count {
+                extraUV[missing].append(contentsOf:vertices.suffix(count).map(\.uv))
+            }
             let s = slot(for: prim.material)
             if let ia = prim.indices {
                 let idx = try uints(ia)

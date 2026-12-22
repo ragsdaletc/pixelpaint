@@ -43,6 +43,11 @@ extension UVChart {
             result.vertices.removeAll(keepingCapacity:true)
             for (o,item) in mesh.objects.enumerated() {
                 let start = result.vertices.count
+                if item.isPath {
+                    result.vertices.append(contentsOf:mesh.vertices[item.vertices])
+                    result.objects[o].vertices = start..<result.vertices.count
+                    continue
+                }
                 var remap = [Variant:UInt32]()
                 for i in item.indices {
                     let old = mesh.indices[i]

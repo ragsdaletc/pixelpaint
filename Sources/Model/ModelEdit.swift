@@ -734,6 +734,15 @@ final class ModelEdit: ObservableObject {
         retarget()
     }
 
+    func lockedAxes(_ op:MeshAction) -> Set<Int> {
+        guard mode == .object else { return [] }
+        return selection.reduce(into:Set<Int>()) { result,i in
+            if doc.mesh.objects.indices.contains(i),let locked = doc.mesh.objects[i].axisLocks?[op.rawValue] {
+                result.formUnion(locked)
+            }
+        }
+    }
+
     func start(_ op: MeshAction) {
         creation = nil
         guard !selection.isEmpty, action == nil else { return }
@@ -782,7 +791,15 @@ final class ModelEdit: ObservableObject {
             movement = (dragDirection ?? frame.act(defaultDirection)) * value
         }
         if value == neutral && staged == nil { preview = nil; buffer = nil; return }
-        let mesh = topology.transform(staged ?? doc.mesh, targets: targets, action: action, axes: axes,
+        let locks = lockedAxes(action)
+        var allowed = axes.subtracting(locks)
+        if action == .rotate && !locks.isEmpty {
+            let requested = axes.count == 2 ? Set([0,1,2]).subtracting(axes) : axes
+            allowed = requested.subtracting(locks)
+            if allowed.count == 2 { allowed = [] }
+        }
+        guard !allowed.isEmpty else { preview = nil; buffer = nil; return }
+        let mesh = topology.transform(staged ?? doc.mesh, targets: targets, action: action, axes: allowed,
                                       value: value, viewAxis: viewAxis, translation: movement,
                                       frame: frame, rotateObjects: mode == .object ? selectedObjects : [], pivot: pivot)
         preview = mesh

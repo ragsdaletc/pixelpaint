@@ -138,6 +138,9 @@ struct MeshBuilder {
                 })
                 item.sharpSides = kept.isEmpty ? nil : kept
             }
+            if item.indices.count != out.indices.count-t0 || !removed.isEmpty {
+                item.remapCornerData(after:remap,start:t0,mesh:out)
+            }
             item.vertices = v0..<out.vertices.count
             item.indices = t0..<out.indices.count
             if !source.objects[object].group && item.group { throw ModelingError.invalid("Keep at least one face per object.") }

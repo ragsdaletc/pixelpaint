@@ -53,6 +53,10 @@ struct CurveDraft {
             let old = base.objects[index]
             item.id = old.id
             item.name = old.name
+            item.materialSlots = old.materialSlots
+            item.excludeFromExport = old.excludeFromExport
+            item.selectionLocked = old.selectionLocked
+            item.axisLocks = old.axisLocks
             item.transform = old.transform
             item.parent = old.parent
             item.orientation = old.orientation
@@ -130,6 +134,7 @@ extension ModelEdit {
         if let index = draft.index, let sub = doc.mesh.submeshes.first(where:{ doc.mesh.objects[index].indices.contains($0.indexStart) }) {
             return sub.materialIndex
         }
+        if let i = draft.index, let slot = doc.mesh.objects[i].curveMaterial { return slot }
         return doc.activeMaterial
     }
 

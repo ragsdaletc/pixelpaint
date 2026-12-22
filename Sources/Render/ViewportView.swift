@@ -1269,7 +1269,7 @@ extension ViewportView {
             let vp = viewProjection()
             var closest: Int?
             var distance: CGFloat = 12
-            for (i,item) in doc.mesh.objects.enumerated() where item.isPath && e.visible(i) {
+            for (i,item) in doc.mesh.objects.enumerated() where item.isPath && e.visible(i) && item.selectionLocked != true {
                 for v in item.vertices.dropFirst() {
                     let a = doc.mesh.vertices[v-1].position, b = doc.mesh.vertices[v].position
                     guard let u = screenPoint(a,vp), let w = screenPoint(b,vp) else { continue }
@@ -1290,6 +1290,7 @@ extension ViewportView {
             }
         }
         guard let hit = pick(at: p) else { if let uv = e.uvEditor { uv.tap(nil) } else { e.tapSelection(nil) }; return }
+        if doc.mesh.objects.indices.contains(hit.objectIndex), doc.mesh.objects[hit.objectIndex].selectionLocked == true { return }
         if let uv = e.uvEditor, hit.material != uv.chart.material { doc.activeMaterial = hit.material; uv.reload() }
         if e.mode == .object { e.tapSelection(hit.objectIndex); return }
         if doc.mesh.objects.indices.contains(hit.objectIndex), doc.mesh.objects[hit.objectIndex].liveCurve == true, e.uvEditor == nil {

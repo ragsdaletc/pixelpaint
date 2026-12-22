@@ -13,6 +13,9 @@ struct SceneItem: Codable, Identifiable, Equatable {
     var otherUVs: [StoredUV]?
     var vertexGroups: [PointGroup]?
     var materialSlots: [Int]?
+    var selectionLocked: Bool?
+    var excludeFromExport: Bool?
+    var axisLocks: [String:Set<Int>]?
     /// Object-local triangle sides, independent of UV cuts and split vertex IDs.
     var sharpSides: Set<Int>?
     var liveCurve: Bool?

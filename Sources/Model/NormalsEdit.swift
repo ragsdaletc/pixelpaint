@@ -117,6 +117,7 @@ extension ModelEdit {
                 }
             }
             result.mesh.objects[o].sharpSides = marks.isEmpty ? nil : marks
+            if !flip.isEmpty { result.mesh.objects[o].flipCornerData(flip) }
         }
         result.mode = mode
         result.selection = mode == .edge ? [] : selection

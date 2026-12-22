@@ -10,6 +10,7 @@ final class UVEditor: ObservableObject {
     var projectionView = matrix_identity_float4x4
     var projectionAspect: Float = 1
     let doc: PaintDocument
+    private(set) var revision:Int
     let model: ModelEdit
     @Published var chart: UVChart
     @Published var mode = UVSelection.face { didSet { select([]) } }
@@ -33,6 +34,7 @@ final class UVEditor: ObservableObject {
 
     init(_ doc: PaintDocument) {
         self.doc = doc
+        revision = doc.geometryRevision
         let m = ModelEdit(doc)
         m.mode = .face
         model = m
@@ -74,6 +76,7 @@ final class UVEditor: ObservableObject {
     }
 
     func reload() {
+        revision = doc.geometryRevision
         modifierPreview = nil
         liveCorners = nil
         model.rebuildScene()
