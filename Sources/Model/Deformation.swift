@@ -62,7 +62,7 @@ extension MeshData {
             selected = Set(vertices.indices.filter { positions.contains(vertices[$0].position) })
         }
         var lo = Float.infinity, hi = -Float.infinity
-        for i in vertices.indices where selected?.contains(i) != false {
+        for i in vertices.indices {
             let d = simd_dot(vertices[i].position-origin,axis)
             lo = min(d,lo)
             hi = max(d,hi)
@@ -75,13 +75,21 @@ extension MeshData {
             guard let recipe = m.arrayPath, let controls = m.arrayControls else { return self }
             path = try DeformPath(recipe,controls:controls)
         } else { path = nil }
+        // Keep the mesh's roll on a straight path. The curve's profile frame
+        // can start with a different up vector from the object's local axes.
+        var cosine:Float = 1, sine:Float = 0
+        if let first = path?.frames.first {
+            let initial = simd_quatf(from:axis,to:first.tangent).act(u)
+            cosine = simd_dot(initial,first.x)
+            sine = simd_dot(initial,first.y)
+        }
         let radians = m.angle * (.pi/180)
         func warp(_ p:V)->V {
             let delta = p-origin
             let d = simd_dot(delta,axis), x = simd_dot(delta,u), y = simd_dot(delta,v)
             if let path {
                 let s = (d-lo)*(m.fitPath == false ? 1 : path.length/span)
-                return path.sample(s+m.distance,x,y)
+                return path.sample(s+m.distance,x*cosine-y*sine,x*sine+y*cosine)
             }
             let t = (d-mid)/span
             switch m.style ?? .bend {
@@ -115,7 +123,6 @@ extension MeshData {
             let normal = simd_cross(da,db)
             if simd_length_squared(normal)>1e-12 { result.vertices[i].normal = simd_normalize(normal) }
         }
-        result.computeTangents()
         return result
     }
 }

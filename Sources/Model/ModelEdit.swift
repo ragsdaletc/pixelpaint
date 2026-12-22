@@ -373,7 +373,18 @@ final class ModelEdit: ObservableObject {
                 r = try topology.extrude(base.mesh, mode: mode, selected: selection, distance: value,
                                          axis: surfaceAxis < 0 ? nil : surfaceAxis, individual: individual, slot: base.materials.count)
             }
-            let mesh = r.mesh
+            var mesh = r.mesh
+            // New side faces of an unassigned mesh stay unassigned.
+            for j in mesh.submeshes.indices where mesh.submeshes[j].materialIndex == base.materials.count {
+                if let owner = mesh.owner(mesh.submeshes[j]), base.mesh.objects.indices.contains(owner) {
+                    let source = base.mesh.objects[owner]
+                    if !base.mesh.submeshes.contains(where: { source.indices.contains($0.indexStart) && $0.materialIndex != Submesh.unassigned }) {
+                        mesh.submeshes[j].materialIndex = Submesh.unassigned
+                    }
+                }
+            }
+            var output = r
+            output.mesh = mesh
             let device = GPU.shared.device
             guard let vb = device.makeBuffer(bytes: mesh.vertices, length: mesh.vertices.count * MemoryLayout<Vertex>.stride, options: .storageModeShared),
                   let ib = device.makeBuffer(bytes: mesh.indices, length: mesh.indices.count * 4, options: .storageModeShared) else {
@@ -383,7 +394,7 @@ final class ModelEdit: ObservableObject {
             surfaceIndices = ib
             buffer = vb
             preview = mesh
-            surfaceResult = r
+            surfaceResult = output
             surfaceTopology = EditTopology(mesh)
             issue = r.notice
         } catch ModelingError.invalid(let message) { issue = message }
@@ -558,8 +569,10 @@ final class ModelEdit: ObservableObject {
     func retarget() {
         guard armed, !busy else { return }
         let op = action ?? .move
+        let constraint = axes, increment = step, adjusting = action != nil
         releaseIdle()
         start(op)
+        if adjusting { axes = constraint; step = increment }
     }
 
     func switchSpace() {

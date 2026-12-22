@@ -813,6 +813,10 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
                 doc.flash("Line and rectangle work in the UV view.")
                 return
             }
+            if doc.tool.paints, pick(at:touch.location(in:self))?.material == Submesh.unassigned {
+                doc.flash("Assign a material in Model before painting this object.")
+                return
+            }
             if doc.tool.paints, let reason = doc.paintBlockReason() {
                 doc.flash(reason)
                 return

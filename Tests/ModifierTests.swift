@@ -112,7 +112,7 @@ extension ModifierTests {
         let result = try saved.mesh.evaluated()
         XCTAssertEqual(result.indices.count,doc.paintMesh.indices.count)
         XCTAssertEqual(result.objects.count,2)
-        XCTAssertEqual(result.submeshes.last?.materialIndex,1)
+        XCTAssertEqual(result.submeshes.last?.materialIndex,Submesh.unassigned)
         edit.changeModifiers(1,apply:0) { _ in }
         XCTAssertEqual(doc.mesh.indices.count,result.indices.count)
         XCTAssertNil(doc.mesh.objects[1].modifiers)

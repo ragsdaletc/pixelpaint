@@ -135,7 +135,18 @@ private struct MeshProperties:View {
                             titleVisibility:.visible,presenting:deleting) { kind in
             Button("Delete",role:.destructive) {
                 if kind == "vertex group",let k = row,groups.indices.contains(k) {
-                    update { $0.vertexGroups?.remove(at:k) }
+                    let deleted = groups[k].name
+                    update { object in
+                        object.vertexGroups?.remove(at:k)
+                        if var stack = object.modifiers {
+                            for i in stack.indices where stack[i].groupName == deleted {
+                                stack[i].enabled = false
+                                stack[i].exportEnabled = false
+                                stack[i].groupName = nil
+                            }
+                            object.modifiers = stack
+                        }
+                    }
                 } else if let k = row,maps.indices.contains(k) {
                     update { $0.otherUVs?.remove(at:k) }
                 } else if row == nil && !maps.isEmpty { activate(0,discard:true) }
@@ -176,7 +187,14 @@ private struct MeshProperties:View {
             if list.contains(where: { $0.name == title }) { doc.errorMessage = "Choose a different group name."; return }
             if let k = row, list.indices.contains(k) { list[k].name = title }
             else { list.append(PointGroup(name:title)) }
-            update { $0.vertexGroups = list }
+            let previous = row.flatMap { groups.indices.contains($0) ? groups[$0].name : nil }
+            update { object in
+                object.vertexGroups = list
+                if let previous, var stack = object.modifiers {
+                    for i in stack.indices where stack[i].groupName == previous { stack[i].groupName = title }
+                    object.modifiers = stack
+                }
+            }
         } else {
             var list = maps
             if title == (item.uvName ?? "UVMap") || list.contains(where: { $0.name == title }) {
