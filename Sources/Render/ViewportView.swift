@@ -515,8 +515,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
                     let item = mesh.objects[owner]
                     let basis = surfaceFrames[item.id] ?? SurfaceFrame(mesh,item)
                     surfaceFrames[item.id] = basis
-                    program.bind(enc,frame:basis)
-                } else { noSurface.bind(enc,frame:nil) }
+                    program.bind(enc,frame:basis,empty:Compositor.shared.transparent)
+                } else { noSurface.bind(enc,frame:nil,empty:Compositor.shared.transparent) }
             }
             if let override, sub.materialIndex == overrideMaterial {
                 enc.setRenderPipelineState(overridePipeline)

@@ -250,8 +250,7 @@ final class SurfaceProgram {
 
     private var storage:MTLBuffer?
 
-    func bind(_ enc:MTLRenderCommandEncoder,frame:SurfaceFrame?) {
-        let empty = Compositor.shared.transparent
+    func bind(_ enc:MTLRenderCommandEncoder,frame:SurfaceFrame?,empty:MTLTexture) {
         var header = [V](repeating:.zero,count:7)
         if let frame, count > 0 {
             if storage == nil {

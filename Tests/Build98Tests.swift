@@ -82,13 +82,14 @@ final class Build98Tests:XCTestCase {
         mesh.vertices.withUnsafeBytes { enc.setVertexBytes($0.baseAddress!,length:$0.count,index:0) }
         enc.setVertexBytes(&frame,length:MemoryLayout<FrameUniforms>.stride,index:1)
         enc.setFragmentBytes(&frame,length:MemoryLayout<FrameUniforms>.stride,index:1)
-        for i in 0..<8 { enc.setFragmentTexture(Compositor.shared.transparent,index:i) }
+        let empty = try XCTUnwrap(NodeGPU.shared?.constant(.zero))
+        for i in 0..<8 { enc.setFragmentTexture(empty,index:i) }
         if let material {
             var u = MaterialUniforms(material:material,index:0,viewMode:.baseColor)
             u.view.y = 0
             enc.setFragmentBytes(&u,length:MemoryLayout<MaterialUniforms>.stride,index:2)
         }
-        program.bind(enc,frame:SurfaceFrame(mesh,mesh.objects[0]))
+        program.bind(enc,frame:SurfaceFrame(mesh,mesh.objects[0]),empty:empty)
         enc.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:6)
         enc.endEncoding()
         let buffer = try XCTUnwrap(gpu.device.makeBuffer(length:4096,options:.storageModeShared))
