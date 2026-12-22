@@ -34,22 +34,38 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var importMode: ImportMode?
     @State private var projectDoc: ProjectDocument?
+    @State private var modeling = WorkspaceMode.paint
+    @State private var savedSerial = 0
     @State private var savingProject = false
 
     var body: some View {
         VStack(spacing: 0) {
-            ToolbarView(doc: doc, importMode: $importMode, onSaveProject: saveProject)
+            let ribbon = ToolbarView(doc: doc, importMode: $importMode, onSaveProject: saveProject, modeling: Binding(get: { modeling }, set: { next in
+                doc.currentEditor?.saveWorkspace()
+                modeling = next
+            }))
+            if modeling == .uv {
+                UVWorkspace(doc: doc, ribbon: ribbon)
+            } else if modeling == .model {
+                ModelWorkspace(doc: doc, ribbon: ribbon).id(doc.meshRevision)
+            } else {
+            ribbon
             Divider()
             HStack(spacing: 0) {
                 CanvasArea(doc: doc)
                 if doc.showLayers {
                     Divider()
-                    LayersPanel(doc: doc)
-                        .frame(width: 300)
+                    PaintProperties(doc:doc)
                 }
             }
+            }
         }
-        .background(KeyboardShortcuts(doc: doc))
+        .ignoresSafeArea(.container, edges: modeling == .paint ? [] : .bottom)
+        .onChange(of:doc.mesh.indices.isEmpty,initial:true) { _,empty in
+            if empty { modeling = .model }
+        }
+        .background(EndEditingOnTap())
+        .background { if modeling == .paint { KeyboardShortcuts(doc: doc) } }
         .fileImporter(isPresented: Binding(get: { importMode != nil }, set: { if !$0 { importMode = nil } }),
                       allowedContentTypes: importMode?.types ?? [.item],
                       allowsMultipleSelection: importMode == .model) { result in
@@ -60,8 +76,10 @@ struct ContentView: View {
                 guard let first = urls.first else { return }
                 switch mode {
                 case .model, .none:
+                    modeling = .paint
                     doc.importFiles(urls)
                 case .project:
+                    modeling = .paint
                     doc.openProject(url: first)
                 case .imageLayer(let ch):
                     let scoped = first.startAccessingSecurityScopedResource()
@@ -81,10 +99,17 @@ struct ContentView: View {
                                      contentType: .pixelPaintProject,
                                      defaultFilename: Exporter.safeName(doc.modelName.isEmpty ? "Project" : doc.modelName)) { result in
                 if case .failure(let error) = result { doc.errorMessage = error.localizedDescription }
-                else { doc.flash("Project saved.") }
+                else if case .success(let url) = result {
+                    doc.projectURL = url
+                    if doc.editSerial == savedSerial { doc.unsaved = false }
+                    doc.flash("Project saved.")
+                }
                 projectDoc = nil
             }
         )
+        .onReceive(Timer.publish(every:300,on:.main,in:.common).autoconnect()) { _ in
+            if scenePhase == .active && doc.unsaved && !doc.isLoading && !doc.strokeInProgress { doc.autosaveNow() }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { doc.autosaveNow() }
         }
@@ -96,7 +121,9 @@ struct ContentView: View {
             Text(doc.errorMessage ?? "")
         }
         .overlay { FloatingPanelOverlay(doc: doc) }
-        .overlay { RadialMenuOverlay(doc: doc) }
+        .overlay { if modeling == .paint { RadialMenuOverlay(doc: doc) } }
+        .onChange(of:modeling) { _,_ in doc.paintObject = nil; doc.closeRadial() }
+        .onChange(of:doc.editingNodeLayer) { _,_ in doc.closeRadial() }
         .overlay {
             if let id = doc.editingNodeLayer {
                 NodeWorkspace(doc: doc, layerID: id)
@@ -115,23 +142,63 @@ struct ContentView: View {
 }
 
 extension ContentView {
-    /// Encodes the project in the background, then asks where to save it.
-    func saveProject() {
+    func saveProject(_ saveAs:Bool) {
+        guard !doc.isLoading,!savingProject,!doc.strokeInProgress else { return }
+        savedSerial = doc.editSerial
+        let destination = saveAs ? nil : doc.projectURL
         let snap = ProjectFile.snapshot(doc)
         doc.isLoading = true
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try ProjectFile.encode(snap) }
+            let result = Result { () throws -> Data? in
+                let data = try ProjectFile.encode(snap)
+                guard let destination else { return data }
+                try ProjectFile.overwrite(data,at:destination)
+                return nil
+            }
             DispatchQueue.main.async {
                 doc.isLoading = false
                 switch result {
                 case .success(let data):
+                    guard let data else {
+                        if doc.editSerial == savedSerial { doc.unsaved = false }
+                        doc.flash("Project saved.")
+                        return
+                    }
                     projectDoc = ProjectDocument(data: data)
                     savingProject = true
                 case .failure(let error):
-                    doc.errorMessage = error.localizedDescription
+                    doc.errorMessage = error.localizedDescription + " Try Save As to choose another location."
                 }
             }
         }
+    }
+}
+
+struct WorkspaceDivider: View {
+    @Binding var fraction: CGFloat
+    let width: CGFloat
+    @GestureState private var dragging = false
+    @State private var start: CGFloat?
+
+    static func clamp(_ value: CGFloat) -> CGFloat { min(0.8,max(0.2,value)) }
+
+    var body: some View {
+        Image(systemName:"line.3.vertical").font(.caption)
+            .frame(width:20).frame(maxHeight:.infinity)
+            .background(Color.secondary.opacity(0.12)).contentShape(Rectangle())
+            .gesture(DragGesture(coordinateSpace:.global)
+                .onChanged { value in
+                    if start == nil { start = fraction }
+                    fraction = Self.clamp((start ?? fraction) + value.translation.width / width)
+                }
+                .updating($dragging) { _,active,_ in active = true }
+                .onEnded { _ in start = nil })
+            .onChange(of:dragging) { _,active in if !active { start = nil } }
+            .accessibilityLabel("Resize views")
+            .accessibilityValue("\(Int(fraction * 100)) percent left")
+            .accessibilityAdjustableAction { direction in
+                fraction = Self.clamp(fraction + (direction == .increment ? 0.05 : -0.05))
+            }
     }
 }
 
@@ -140,10 +207,15 @@ extension ContentView {
 struct CanvasArea: View {
     @ObservedObject var doc: PaintDocument
 
+    @State private var split: CGFloat = 0.5
+
     var body: some View {
-        HStack(spacing: 1) {
-            ViewportRepresentable(doc: doc)
-                .frame(maxWidth: doc.layout == .uv ? 0 : .infinity)
+        GeometryReader { geo in
+            let width = max(1, geo.size.width - (doc.layout == .split ? 20 : 0))
+            let left = doc.layout == .split ? width * split : (doc.layout == .uv ? 0 : width)
+            HStack(spacing: 0) {
+                ViewportRepresentable(doc: doc)
+                .frame(width:left)
                 .overlay(alignment: .topTrailing) {
                     if doc.layout != .uv {
                         SunGizmoView(doc: doc)
@@ -163,9 +235,31 @@ struct CanvasArea: View {
                             .padding()
                     }
                 }
-            UVPane(doc: doc)
+                .clipped()
+                if doc.layout == .split {
+                    WorkspaceDivider(fraction:$split,width:width)
+                }
+                UVRepresentable(doc:doc).frame(width:width-left).clipped()
+            }
         }
         .background(Color.black)
+        .overlay(alignment: .bottomTrailing) {
+            if doc.tool == .brush || doc.tool == .eraser {
+                let erase = doc.tool == .eraser
+                HStack(spacing: 6) {
+                    if !erase {
+                        Circle().fill(doc.displayedBrushColor).frame(width: 16, height: 16)
+                            .overlay(Circle().stroke(.white, lineWidth: 1))
+                    }
+                    Label(erase ? "Erase" : "Paint", systemImage: erase ? "eraser.fill" : "paintbrush.fill")
+                    if doc.paintingMask { Text("Mask") }
+                }
+                .font(.caption.bold()).foregroundStyle(.white)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(erase ? Color.red.opacity(0.9) : Color.black.opacity(0.8), in: Capsule())
+                .padding().allowsHitTesting(false)
+            }
+        }
         .overlay(alignment: .top) {
             if let message = doc.toast {
                 Text(message)
@@ -217,16 +311,6 @@ private struct KeyboardShortcuts: View {
         .opacity(0)
         .frame(width: 0, height: 0)
         .accessibilityHidden(true)
-    }
-}
-
-/// The UV canvas, collapsed when the layout shows only the model.
-private struct UVPane: View {
-    @ObservedObject var doc: PaintDocument
-
-    var body: some View {
-        UVRepresentable(doc: doc)
-            .frame(maxWidth: doc.layout == .model ? 0 : .infinity)
     }
 }
 

@@ -150,7 +150,10 @@ kernel void node_transform(NODE_ARGS) {
     float2 r = float2(ca * d.x + sa * d.y, -sa * d.x + ca * d.y) / s;
     float2 src = r + size * 0.5 - p.f[0].xy;
     int2 q = adjustWrap(int2(floor(src)), nodeSize(p), nodeInt(p, 0) != 0);
-    nodeWrite(out0, gid, nodeInAt(in0, q));
+    float2 uv = (float2(q) + 0.5) / size;
+    bool inside = uv.x >= p.f[4].x && uv.x < 1.0 - p.f[5].x &&
+                  uv.y >= p.f[6].x && uv.y < 1.0 - p.f[7].x;
+    nodeWrite(out0, gid, inside ? nodeInAt(in0, q) : float4(0,0,0,1));
 }
 
 /// Shifts each texel by (Direction - 0.5) * 2 * amount, rounded to whole texels, clamped.
@@ -212,21 +215,90 @@ kernel void node_edgeDetect(NODE_ARGS) {
 
 // MARK: - Image
 
-/// in0 Coords (UV when unconnected, 0...1), in1 the picture (own size), bit 1 of info.z set
-/// when it resolved. out0 color, out1 alpha. i[0].x = tile. Nearest, wrap or clamp.
+static float4 sampleProjected(texture2d<float, access::read> picture, float2 coord,
+                              constant NodeParams& p) {
+    float angle = p.f[2].x * M_PI_F / 180.0;
+    float2 v = coord - float2(p.f[3].x, p.f[4].x);
+    float2 rot = float2(cos(angle)*v.x + sin(angle)*v.y, cos(angle)*v.y - sin(angle)*v.x);
+    float2 uv = rot * float2(p.f[0].x, p.f[1].x) + 0.5;
+    int wrap = nodeInt(p, 1);
+    if (wrap == 0) uv = fract(uv);
+    if (wrap == 1) uv = 1.0 - abs(fract(uv * 0.5) * 2.0 - 1.0);
+    if (wrap == 3 && (any(uv < 0.0) || any(uv > 1.0))) return float4(0.0);
+    uint2 sz = uint2(picture.get_width(), picture.get_height());
+    return picture.read(min(uint2(saturate(uv) * float2(sz)), sz - 1u));
+}
+
 kernel void node_image(NODE_ARGS) {
     NODE_GUARD
-    if (!nodeConnected(p, 1)) {
-        nodeWrite(out0, gid, float4(0.0));
-        nodeWrite(out1, gid, nodeValueOut(0.0));
-        return;
+    float4 c = float4(0.0);
+    if (nodeConnected(p, 1)) {
+        int projection = nodeInt(p, 0);
+        if (projection == 0) {
+            float2 uv = nodeCoords(in0, nodeConnected(p, 0), gid, nodeSize(p)).xy;
+            if (nodeTexelCoords(p)) uv /= float2(max(nodeSize(p), uint2(1)));
+            c = sampleProjected(in1, uv - 0.5, p);
+        } else {
+            float3 q = (nodeIn(position, gid).xyz - p.f[15].xyz) / max(p.f[15].w, 1e-6);
+            float3 n = abs(nodeIn(normal, gid).xyz);
+            float2 front = float2(q.x, -q.y), side = float2(q.z, -q.y), top = q.xz;
+            if (projection == 4) projection = n.z >= max(n.x, n.y) ? 1 : (n.x >= n.y ? 2 : 3);
+            if (projection == 5) {
+                float3 w = pow(n, float3(clamp(p.f[5].x, 1.0, 16.0)));
+                w /= max(w.x + w.y + w.z, 1e-10);
+                c = w.x * sampleProjected(in1, side, p) + w.y * sampleProjected(in1, top, p)
+                    + w.z * sampleProjected(in1, front, p);
+            } else {
+                c = sampleProjected(in1, projection == 1 ? front : (projection == 2 ? side : top), p);
+            }
+        }
     }
-    float2 uv = nodeCoords(in0, nodeConnected(p, 0), gid, nodeSize(p)).xy;
-    if (nodeTexelCoords(p)) { uv /= float2(max(nodeSize(p), uint2(1))); }   // texels -> 0...1
-    float2 isz = float2(in1.get_width(), in1.get_height());
-    int2 q = int2(floor(uv * isz));
-    q = adjustWrap(q, uint2(in1.get_width(), in1.get_height()), nodeInt(p, 0) != 0);
-    float4 c = in1.read(uint2(q));
     nodeWrite(out0, gid, c);
     nodeWrite(out1, gid, nodeValueOut(c.a));
+}
+
+static float4 fillChannel(int slot, constant NodeParams& p) {
+    return slot == 0 || slot == 5 ? p.f[slot] : nodeValueOut(p.f[slot].x);
+}
+
+kernel void node_materialFill(NODE_ARGS) {
+    NODE_GUARD
+    int base = NODE_PAIR_BASE(p);
+    nodeWrite(out0, gid, fillChannel(base, p));
+    nodeWrite(out1, gid, fillChannel(base + 1, p));
+}
+
+// Alpha-weighted samples prevent transparent colors bleeding into opaque edges.
+kernel void node_directionalBlur(NODE_ARGS) {
+    NODE_GUARD
+    int r = clamp(nodeInt(p, 0), 0, 32);
+    float angle = p.f[0].x * (M_PI_F / 180.0);
+    float2 axis = float2(cos(angle), sin(angle));
+    float4 sum = float4(0.0);
+    // Sample behind the destination so a bright point trails along the chosen angle.
+    int end = nodeInt(p, 2) != 0 ? 0 : r;
+    for (int i = -r; i <= end; ++i) {
+        int2 q = int2(gid) + int2(round(axis * float(i)));
+        float4 c = nodeInAt(in0, adjustWrap(q, nodeSize(p), nodeInt(p, 1) != 0));
+        sum += float4(c.rgb * c.a, c.a);
+    }
+    float3 rgb = sum.a > 1e-6 ? sum.rgb / sum.a : float3(0.0);
+    nodeWrite(out0, gid, float4(rgb, sum.a / float(end + r + 1)));
+}
+
+// Grayscale dilation (positive) or erosion (negative) with a disk footprint.
+kernel void node_growShrink(NODE_ARGS) {
+    NODE_GUARD
+    int radius = clamp(nodeInt(p, 0), -8, 8);
+    int r = abs(radius);
+    float result = nodeIn(in0, gid).x;
+    for (int y = -r; y <= r; ++y) {
+        for (int x = -r; x <= r; ++x) {
+            if (x*x + y*y > r*r) continue;
+            int2 q = adjustWrap(int2(gid) + int2(x,y), nodeSize(p), nodeInt(p, 1) != 0);
+            float v = nodeInAt(in0, q).x;
+            result = radius < 0 ? min(result, v) : max(result, v);
+        }
+    }
+    nodeWrite(out0, gid, nodeValueOut(result));
 }

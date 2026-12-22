@@ -19,8 +19,14 @@ struct LayerSnapshot {
 }
 
 enum UndoRecord {
+    case visibility(FaceVisibility, SelectionStep, Bool)
+    case selection(SelectionStep, Bool)
+    case scene(SceneState, ModelEdit.SurfaceStep?)
+    case geometry([Vertex])
     case pixels([TileKey: TileData])
     case structure(LayerSnapshot)
+    // Sources stay immutable until a structural edit. Regenerate only the affected maps.
+    case mapping(Int, UUID, Channel?, TextureMapping?)
 }
 
 /// Undo for strokes (saved 32x32 tiles of the images they touched) and for layer
@@ -28,6 +34,56 @@ enum UndoRecord {
 final class UndoStack {
     static let tileSize = 32
     static let maxSteps = 200
+
+    // Bound retained pixel storage across both stacks. Count shared images once.
+    var byteBudget = 384 * 1024 * 1024
+    private func trim() {
+        var seen = Set<ObjectIdentifier>()
+        var bytes = 0
+        func count(_ image: PixelImage) {
+            if seen.insert(ObjectIdentifier(image)).inserted { bytes += image.pixels.count }
+        }
+        func visit(_ layers: [LayerNode]) {
+            for layer in layers {
+                layer.images.values.forEach(count)
+                layer.processed.values.forEach(count)
+                if let mask = layer.processedMask { count(mask) }
+                layer.mappingSource?.values.forEach(count)
+                layer.sources.values.forEach(count)
+                if let mask = layer.mask { count(mask) }
+                if let p = layer.procedural { count(p.generated); count(p.corrections) }
+                visit(layer.children)
+            }
+        }
+        func keep(_ records: inout [UndoRecord], minimum: Int) {
+            for i in records.indices.reversed() {
+                switch records[i] {
+                case .pixels(let tiles):
+                    for tile in tiles.values { bytes += tile.bytes.count; count(tile.image) }
+                case .structure(let snap): visit(snap.layers)
+                case .scene(let state, _):
+                    bytes += state.mesh.vertices.count * MemoryLayout<Vertex>.stride + state.mesh.indices.count * 4
+                    for item in state.mesh.objects {
+                        for map in item.otherUVs ?? [] { bytes += map.coordinates.count * MemoryLayout<UVPoint>.stride }
+                        for group in item.vertexGroups ?? [] { bytes += group.corners.count * MemoryLayout<Int>.stride }
+                    }
+                    for mat in state.materials { visit(mat.layers) }
+                case .geometry(let vertices): bytes += vertices.count * MemoryLayout<Vertex>.stride
+                case .visibility(let state, let step, _):
+                    bytes += state.estimatedBytes + step.estimatedBytes
+                case .selection(let step, _):
+                    bytes += step.estimatedBytes
+                case .mapping: break
+                }
+                if bytes > byteBudget {
+                    records.removeFirst(min(i + 1, records.count - minimum))
+                    break
+                }
+            }
+        }
+        if !undoRecords.isEmpty { keep(&undoRecords, minimum: 1) }
+        if !redoRecords.isEmpty { keep(&redoRecords, minimum: 1) }
+    }
 
     private var undoRecords: [UndoRecord] = []
     private var redoRecords: [UndoRecord] = []
@@ -66,23 +122,66 @@ final class UndoStack {
         append(.structure(snapshot))
     }
 
+    func pushMapping(material: Int, layer: LayerNode, channel: Channel?) {
+        let value: TextureMapping? = channel == nil ? layer.mapping : channel.flatMap { layer.overrides[$0] }
+        append(.mapping(material, layer.id, channel, value))
+    }
+
+    func pushSelection(_ editor: ModelEdit, from: ModelEdit.SelectionState, to: ModelEdit.SelectionState) {
+        append(.selection(SelectionStep(editor, from, to), false))
+    }
+
+    func pushVisibility(_ editor: ModelEdit, _ previous: FaceVisibility, _ before: ModelEdit.SelectionState) {
+        let selection = SelectionStep(editor, before, ModelEdit.SelectionState(editor))
+        append(.visibility(previous, selection, false))
+    }
+
+    func isSelection(redo: Bool) -> Bool {
+        if case .visibility = (redo ? redoRecords.last : undoRecords.last) { return true }
+        if case .selection = (redo ? redoRecords.last : undoRecords.last) { return true }
+        return false
+    }
+
+    func discardSelections(for editor: ModelEdit) {
+        func expired(_ record: UndoRecord) -> Bool {
+            guard case .selection(let step, _) = record else { return false }
+            return step.editor == nil || step.editor === editor
+        }
+        undoRecords.removeAll(where: expired)
+        redoRecords.removeAll(where: expired)
+    }
+
+    func pushScene(_ state: SceneState, surface: ModelEdit.SurfaceStep? = nil) {
+        append(.scene(state,surface))
+    }
+
+    func surfaceStep(redo: Bool) -> ModelEdit.SurfaceStep? {
+        guard case .scene(_,let step) = (redo ? redoRecords.last : undoRecords.last) else { return nil }
+        return step
+    }
+
+    func pushGeometry(_ vertices: [Vertex]) { append(.geometry(vertices)) }
+
     private func append(_ record: UndoRecord) {
         undoRecords.append(record)
         if undoRecords.count > Self.maxSteps { undoRecords.removeFirst() }
         redoRecords.removeAll()
+        trim()
     }
 
     // MARK: Undo / redo
 
-    func undo(_ materials: [PaintMaterial]) -> Bool {
+    func undo(_ doc: PaintDocument) -> Bool {
         guard let record = undoRecords.popLast() else { return false }
-        redoRecords.append(apply(record, materials))
+        redoRecords.append(apply(record, doc))
+        trim()
         return true
     }
 
-    func redo(_ materials: [PaintMaterial]) -> Bool {
+    func redo(_ doc: PaintDocument) -> Bool {
         guard let record = redoRecords.popLast() else { return false }
-        undoRecords.append(apply(record, materials))
+        undoRecords.append(apply(record, doc))
+        trim()
         return true
     }
 
@@ -94,8 +193,38 @@ final class UndoStack {
     }
 
     /// Restores a record and returns its opposite (for the other stack).
-    private func apply(_ record: UndoRecord, _ materials: [PaintMaterial]) -> UndoRecord {
+    private func apply(_ record: UndoRecord, _ doc: PaintDocument) -> UndoRecord {
+        let materials = doc.materials
         switch record {
+        case .visibility(let state, let step, let forward):
+            let inverse = doc.faceVisibility
+            doc.faceVisibility.restoreHidden(state)
+            step.editor?.restoreSelection(forward ? step.after : step.before)
+            return .visibility(inverse, step, !forward)
+        case .selection(let step, let forward):
+            step.editor?.restoreSelection(forward ? step.after : step.before)
+            return .selection(step, !forward)
+        case .scene(let state,let step):
+            let old = SceneState(doc)
+            doc.installScene(state)
+            return .scene(old,step)
+        case .geometry(let vertices):
+            let old = doc.mesh.vertices
+            doc.replaceGeometry(vertices)
+            return .geometry(old)
+        case .mapping(let index, let id, let channel, let value):
+            guard materials.indices.contains(index), var layer = materials[index].layers.find(id) else { return record }
+            let old: TextureMapping?
+            if let channel {
+                old = layer.overrides[channel]
+                layer.overrides[channel] = value
+            } else {
+                old = layer.mapping
+                layer.mapping = value ?? TextureMapping()
+            }
+            guard doc.refreshSources(&layer, channel: channel, material: index) else { return record }
+            materials[index].layers.update(id) { $0 = layer }
+            return .mapping(index, id, channel, old)
         case .pixels(let tiles):
             var opposite: [TileKey: TileData] = [:]
             for (key, data) in tiles {
@@ -142,5 +271,20 @@ final class UndoStack {
             image.pixels.replaceSubrange(dst..<(dst + r.w * 4), with: bytes[src..<(src + r.w * 4)])
         }
         image.markDirtyRect(r.x0, r.y0, r.x0 + r.w - 1, r.y0 + r.h - 1)
+    }
+}
+
+final class SelectionStep {
+    weak var editor: ModelEdit?
+    let before, after: ModelEdit.SelectionState
+
+    init(_ editor: ModelEdit, _ before: ModelEdit.SelectionState, _ after: ModelEdit.SelectionState) {
+        self.editor = editor
+        self.before = before
+        self.after = after
+    }
+
+    var estimatedBytes: Int {
+        (before.ids.count + after.ids.count) * 32 + (before.order.count + after.order.count) * 8
     }
 }

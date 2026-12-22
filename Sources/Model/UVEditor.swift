@@ -1,0 +1,229 @@
+import SwiftUI
+import simd
+import Metal
+
+enum UVSelection: String, CaseIterable {
+    case vertex = "Vertex", edge = "Edge", face = "Face", island = "Island"
+}
+
+final class UVEditor: ObservableObject {
+    var projectionView = matrix_identity_float4x4
+    var projectionAspect: Float = 1
+    let doc: PaintDocument
+    private(set) var revision:Int
+    let model: ModelEdit
+    @Published var chart: UVChart
+    @Published var mode = UVSelection.face { didSet { select([]) } }
+    @Published private(set) var selected = Set<Int>()
+    @Published var transformTool = UVTransform.select {
+        didSet { model.regionTool = RegionTool(rawValue:transformTool.rawValue) ?? .tap }
+    }
+    @Published var margin = 2
+    @Published var equalDensity = true
+    @Published var inspection = UVInspection.layout {
+        didSet { model.objectWillChange.send() }
+    }
+    @Published var processing = false
+    @Published var fit = 0
+    @Published var uv: [UVPoint]
+    private(set) var affected = Set<Int>()
+
+    init(_ doc: PaintDocument) {
+        self.doc = doc
+        revision = doc.geometryRevision
+        let m = ModelEdit(doc)
+        m.mode = .face
+        model = m
+        let c = Self.objectChart(doc,preferred:doc.activeMaterial,topology:m.topology)
+        chart = c
+        uv = c.coordinates
+        m.uvEditor = self
+        m.selectionOp = doc.session.operation
+        if let ids = doc.session.scope {
+            m.scope = ids
+            m.objectOrder = doc.session.objects
+            m.loadComponents()
+            let saved = m.selection
+            let type = m.mode
+            mode = UVSelection(rawValue:type.rawValue) ?? .face
+            select(type == .vertex ? Set(visibleCorners.filter { saved.contains(c.topo.points[$0]) }.map { c.vertex[$0] }) : saved)
+        }
+    }
+
+    // Per-corner preview keeps both sides of a split independent without rebuilding
+    // topology or invalidating the document's paint maps on every Pencil sample.
+    private(set) var modifierPreview: GeneratedMesh?
+    private(set) var liveCorners: MTLBuffer?
+    func preview(_ values: [UVPoint]) {
+        let mesh = chart.mesh
+        guard values.count == mesh.indices.count, !values.isEmpty,
+              let buffer = GPU.shared.device.makeBuffer(length:values.count*MemoryLayout<Vertex>.stride,options:.storageModeShared) else { return }
+        let dst = buffer.contents().bindMemory(to:Vertex.self,capacity:values.count)
+        for i in values.indices {
+            var v = mesh.vertices[Int(mesh.indices[i])]
+            v.uv = values[i]
+            dst[i] = v
+        }
+        modifierPreview = nil
+        if doc.generated != nil, !model.showBaseForHiddenFaces,
+           let updated = try? chart.updating(values, seams: chart.markedEdges, pins: chart.pinned) {
+            modifierPreview = try? GeneratedMesh(updated.evaluated())
+        }
+        liveCorners = buffer
+        uv = values
+        model.objectWillChange.send()
+    }
+
+    func cancelPreview() {
+        modifierPreview = nil
+        liveCorners = nil
+        uv = chart.coordinates
+        model.objectWillChange.send()
+    }
+
+    private static func objectChart(_ doc:PaintDocument,preferred:Int,topology:EditTopology) -> UVChart {
+        let mesh = doc.mesh
+        let visible = mesh.submeshes.filter { batch in
+            guard !doc.hiddenMaterials.contains(batch.materialIndex), let owner = mesh.owner(batch) else { return false }
+            let item = mesh.objects[owner]
+            if let scope = doc.session.scope, !scope.contains(item.id) { return false }
+            return item.selectionLocked != true && !item.hidden && !mesh.ancestors(owner).contains { mesh.objects[$0].hidden }
+        }
+        let slot = visible.contains { $0.materialIndex == preferred } ? preferred :
+            (visible.first?.materialIndex ?? doc.activeMaterial)
+        let owners = Set(visible.filter { $0.materialIndex == slot }.compactMap { mesh.owner($0) })
+        let starts = Set(visible.filter { batch in
+            guard let i = mesh.owner(batch) else { return false }
+            if doc.session.scope != nil { return true }
+            return owners.contains(i)
+        }.map { $0.indexStart })
+        return UVChart(mesh,material:slot,topo:topology,batches:starts)
+    }
+
+    func selectAllVisible(invert:Bool = false) {
+        let ids = Set(visibleCorners.map(key)).subtracting([-1])
+        choose(invert ? ids.subtracting(selected) : ids)
+    }
+
+    func showMaterial(_ index:Int) {
+        if doc.materials.indices.contains(index) { doc.activeMaterial = index }
+        reload(preferred:index)
+    }
+
+    func reload(preferred:Int? = nil) {
+        revision = doc.geometryRevision
+        modifierPreview = nil
+        liveCorners = nil
+        model.rebuildScene()
+        visibilityRevision = -1
+        let slot = preferred ?? (chart.material == Submesh.unassigned ? Submesh.unassigned : doc.activeMaterial)
+        chart = Self.objectChart(doc,preferred:slot,topology:model.topology)
+        uv = chart.coordinates
+        select([])
+    }
+
+    // Keep the full chart for topology and storage. Filter only the visible
+    // sheet, so a temporarily hidden face never creates a permanent seam.
+    private var visibilityRevision = -1
+    private var sheetTriangles = [Int]()
+    private var sheetCorners = [Int]()
+    private var sheetSeams = Set<Int>()
+
+    private func updateVisibility() {
+        let visibility = doc.faceVisibility
+        guard visibilityRevision != visibility.revision else { return }
+        visibilityRevision = visibility.revision
+        if visibility.isEmpty || visibility.showHidden {
+            sheetTriangles = chart.triangles
+            sheetCorners = chart.corners
+        } else {
+            sheetCorners = []
+            for sub in chart.mesh.submeshes where chart.batches?.contains(sub.indexStart) == true {
+                for range in visibility.visibleRanges(sub, in: chart.mesh) {
+                    sheetCorners.append(contentsOf: range)
+                }
+            }
+            sheetTriangles = sheetCorners.compactMap { $0 % 3 == 0 ? $0 / 3 : nil }
+        }
+        sheetSeams = chart.markedEdges.intersection(sheetCorners.map { chart.topo.sides[$0] })
+    }
+
+    var visibleTriangles: [Int] { updateVisibility(); return sheetTriangles }
+    var visibleCorners: [Int] { updateVisibility(); return sheetCorners }
+    var visibleSeams: Set<Int> { updateVisibility(); return sheetSeams }
+
+    func key(_ i: Int) -> Int {
+        switch mode {
+        case .vertex: return chart.vertex[i]
+        case .edge: return chart.topo.sides[i]
+        case .face: return chart.topo.faceID[i/3]
+        case .island: return chart.island[i/3]
+        }
+    }
+
+    func choose(_ ids: Set<Int>, mode newMode: UVSelection? = nil) {
+        model.changingSelection {
+            if let newMode { mode = newMode }
+            select(ids)
+        }
+    }
+
+    // Only the overlay is filtered. Picking still uses the full visible sheet.
+    // Expand a hit on either triangle of a quad to the complete editable face.
+    private(set) var overlayTriangles = [Int]()
+    private(set) var overlayVertices = [Int]()
+
+    private func updateOverlay(hits: [Int]) {
+        guard !hits.isEmpty else {
+            overlayTriangles = []
+            overlayVertices = []
+            return
+        }
+        let faces = Set(hits.map { chart.topo.faceID[$0 / 3] })
+        overlayTriangles = visibleTriangles.filter { faces.contains(chart.topo.faceID[$0]) }
+        var seen = Set<Int>()
+        overlayVertices = []
+        for t in overlayTriangles {
+            for i in (3*t)..<(3*t+3) where seen.insert(chart.vertex[i]).inserted {
+                overlayVertices.append(i)
+            }
+        }
+    }
+
+    var activeFace: Int?
+    var lastIsland:Int?
+    @Published var angleStep:Float = 0
+
+    func select(_ ids: Set<Int>) {
+        let added = ids.subtracting(selected)
+        if mode == .face, let face = added.min() { activeFace = face }
+        else if mode != .face || !ids.contains(activeFace ?? -1) { activeFace = nil }
+        let hits = visibleCorners.filter { ids.contains(key($0)) }
+        if let corner = hits.first(where:{ added.contains(key($0)) }) { lastIsland = chart.island[corner/3] }
+        else if hits.isEmpty { lastIsland = nil }
+        selected = Set(hits.map(key))
+        updateOverlay(hits: hits)
+        var roots = Set(hits.map { chart.vertex[$0] })
+        if mode == .edge { for i in hits { roots.insert(chart.vertex[EditTopology.next(i)]) } }
+        affected = Set(chart.corners.filter { roots.contains(chart.vertex[$0]) })
+        model.mode = mode == .vertex ? .vertex : (mode == .edge ? .edge : .face)
+        switch mode {
+        case .vertex: model.selection = Set(hits.map { chart.topo.points[$0] })
+        case .edge: model.selection = selected
+        case .face, .island: model.selection = Set(hits.map { chart.topo.faceID[$0/3] })
+        }
+    }
+
+    func tap(_ corner: Int?) {
+        guard let corner else { select([]); return }
+        let id = key(corner)
+        if id < 0 { return }
+        select(model.selectionOp.combine(selected,[id]))
+    }
+
+    func history(_ redo: Bool) {
+        let picking = doc.undo.isSelection(redo: redo)
+        if redo { doc.performRedo() } else { doc.performUndo() }
+        if !picking { reload() }
+    }
+}

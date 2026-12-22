@@ -57,9 +57,20 @@ final class NodeAdjustTests: XCTestCase {
         XCTAssertEqual(NodeParams.extraData(for: node(.snapToPalette), inputs: inputs), active)
     }
 
+    func testTransformCropsWithinColorOutput() throws {
+        let bytes = try adjustColor(.transform, ["cropLeft":.float(0.25),"cropBottom":.float(0.25),
+            "offset":.vector([1,0,0])], source:[1,1,1,1])
+        for y in 0..<4 {
+            for x in 0..<4 {
+                let start = 4*(4*y+x)
+                XCTAssertEqual(Array(bytes[start..<start+4]),x == 1 || y == 3 ? [0,0,0,255] : [255,255,255,255])
+            }
+        }
+    }
+
     func testTransformHasScaleXY() {
         XCTAssertEqual(NodeKind.transform.spec.params.map { $0.name },
-                       ["offset", "rotation", "scaleX", "scaleY", "tile"])
+                       ["offset", "rotation", "scaleX", "scaleY", "tile", "cropLeft", "cropRight", "cropTop", "cropBottom"])
         for name in ["scaleX", "scaleY"] {
             let p = NodeKind.transform.spec.params.first { $0.name == name }
             XCTAssertEqual(p?.defaultValue, .float(1))
@@ -437,5 +448,77 @@ final class NodeAdjustTests: XCTestCase {
             let expected: UInt8 = (x == 3 || x == 4) ? 255 : 0
             XCTAssertEqual(r[(2 * 8 + x) * 4], expected, "x=\(x)")
         }
+    }
+}
+
+extension NodeAdjustTests {
+    func testGrowShrinkAndDirectionalBlur() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        let gpu = try XCTUnwrap(NodeGPU.shared)
+        var px = [UInt8]()
+        for _ in 0..<8 {
+            for x in 0..<8 {
+                let v: UInt8 = x < 4 ? 0 : 255
+                px += [v, v, v, 255]
+            }
+        }
+        let texture = try px.withUnsafeBytes { raw in
+            try XCTUnwrap(gpu.makeTexture(width: 8, height: 8, format: .rgba8Unorm, bytes: raw, bytesPerRow: 32))
+        }
+        func row(_ kind: NodeKind, _ radius: Int, angle: Float = 0, tile: Bool = false, one: Bool = false) throws -> [UInt8] {
+            var g = Built()
+            let id = UUID()
+            let img = g.add(.image, ["image": .image(id)])
+            let filter = g.add(kind, ["radius": .int(radius), "tile": .bool(tile), "angle": .float(angle), "oneSided": .bool(one)])
+            let socket = kind == .growShrink ? "Value" : "Color"
+            try g.wire(img, "Color", filter, socket)
+            try g.wire(filter, socket, g.outputID, "Roughness")
+            let maps = try run(g.graph, inputs: NodeInputs(images: [id: texture]), size: 8)
+            let bytes = try XCTUnwrap(maps[.roughness])
+            return (0..<8).map { bytes[$0 * 4] }
+        }
+        XCTAssertEqual(try row(.growShrink, 1), [0,0,0,255,255,255,255,255])
+        XCTAssertEqual(try row(.growShrink, -1), [0,0,0,0,0,255,255,255])
+        XCTAssertEqual(try row(.growShrink, 1, tile: true).first, 255)
+        XCTAssertEqual(try row(.directionalBlur, 1), [0,0,0,85,170,255,255,255])
+        XCTAssertEqual(try row(.directionalBlur, 2, one: true), [0,0,0,0,85,170,255,255])
+        XCTAssertEqual(try row(.directionalBlur, 2, angle: 180, one: true), [0,0,85,170,255,255,255,255])
+        XCTAssertEqual(try row(.directionalBlur, 0, one: true), try row(.growShrink, 0))
+        XCTAssertEqual(try row(.directionalBlur, 1, angle: 90), try row(.growShrink, 0))
+    }
+}
+
+extension NodeAdjustTests {
+    func testMaterialFillChannels() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        var b = Built()
+        let source = b.add(.materialFill, ["color": .color(SIMD4<Float>(1,0,0,1)),
+            "roughness": .float(0.25), "metal": .float(1), "ao": .float(0.75)])
+        for (name, _) in LayerNode.socketChannels { try b.wire(source, name, b.outputID, name) }
+        let maps = try run(b.graph)
+        XCTAssertEqual(maps.count, 7)
+        XCTAssertEqual(maps[.baseColor]?.first, 255)
+        XCTAssertEqual(maps[.roughness]?.first, 64)
+        XCTAssertEqual(maps[.metallic]?.first, 255)
+        XCTAssertEqual(maps[.ao]?.first, 191)
+    }
+
+    func testImageRepeatMirrorAndClip() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        let (key, texture) = try gradientImage(size: 8)
+        func row(_ wrap: String) throws -> [UInt8] {
+            var b = Built()
+            let image = b.add(.image, ["image": .image(key), "wrap": .option(wrap), "tileU": .float(2)])
+            try b.wire(image, "Color", b.outputID, "Color")
+            let result = try run(b.graph, inputs: NodeInputs(images: [key: texture]), size: 8)
+            return try XCTUnwrap(result[.baseColor])
+        }
+        let repeated = try row("Repeat")
+        let mirrored = try row("Mirror")
+        XCTAssertEqual(repeated[0], repeated[16])
+        XCTAssertNotEqual(repeated[0], mirrored[0])
+        XCTAssertEqual(try row("Clip")[3], 0)
+        XCTAssertEqual(try row("Clip")[15], 255)
+        XCTAssertEqual(node(.image, ["tile": .bool(false)]).value("wrap"), .option("Clamp"))
     }
 }

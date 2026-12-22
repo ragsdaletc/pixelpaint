@@ -6,6 +6,7 @@ import QuartzCore
 struct LayersPanel: View {
     @ObservedObject var doc: PaintDocument
     @State private var renamingID: UUID?
+    @State private var smartLibrary = false
     @State private var pickingNodePreset = false
     /// The row swiped open to show Lock / Duplicate / Delete (one at a time).
     @State private var openRowID: UUID?
@@ -41,86 +42,62 @@ struct LayersPanel: View {
         let rows = m.layers.flattened()
         let channel = doc.viewMode.thumbnailChannel
         VStack(spacing: 0) {
-            HStack {
-                Text("Layers").font(.headline)
-                Spacer()
-                Text(m.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            MaterialSelector(doc:doc)
             Divider()
-
-            let lifted = lift.map { LayerDrop.excluded(rows: Self.dropRows(rows), dragged: $0.id) }
-            let boundary = slotBoundary(rows)
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
-                        swipeRow(row, m, channel)
-                            .opacity(lifted?.contains(i) == true ? 0.3 : 1)
-                            .overlay { groupHighlight(row.id) }
-                            .offset(y: boundary.map { i >= $0.index ? Self.slotGap : 0 } ?? 0)
-                            .animation(.easeOut(duration: 0.18), value: lift?.slot)
-                    }
-                    if rows.isEmpty {
-                        Text("No layers. Tap + to add one.")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .padding()
-                    }
-                }
-                .overlay(alignment: .topLeading) { slotIndicator(boundary) }
-                .background(
-                    LayerLiftHost(panelFrame: panelFrame,
-                                  canLift: { liftableRow($0) != nil },
-                                  onLift: { beginLift($0) },
-                                  onMove: { updateLift($0) },
-                                  onDrop: { endLift($0) },
-                                  onCancel: { cancelLift() })
-                )
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .overlay(alignment: .top) { liftedRow(rows, m, channel) }
-
-            BaseRow(doc: doc, channel: channel, selected: m.baseSelected)
-
-            Divider()
-            HStack(spacing: 22) {
-                Button { doc.addLayer() } label: { Image(systemName: "plus") }
-                Button { doc.addGroup() } label: { Image(systemName: "folder.badge.plus") }
-                Menu {
-                    Button("Fill layer (current brush)", systemImage: "drop.halffull") { doc.addFillLayer() }
-                    Button("Hue / saturation", systemImage: "paintpalette") { doc.addAdjustment(.hueSaturation) }
-                    Button("Levels", systemImage: "chart.bar") { doc.addAdjustment(.levels) }
-                    Button("Node layer\u{2026}", systemImage: "point.3.connected.trianglepath.dotted") {
-                        pickingNodePreset = true
-                    }
-                } label: {
-                    Image(systemName: "square.stack.3d.down.right")
-                }
-                Button { doc.duplicateActive() } label: { Image(systemName: "plus.square.on.square") }
-                    .disabled(m.activeLayer == nil || m.baseSelected)
-                Button(role: .destructive) { doc.deleteActive() } label: { Image(systemName: "trash") }
-                    .disabled(m.activeLayer == nil || m.baseSelected
-                              || m.activeLayerID.map { m.layers.isLocked($0) } == true)
-            }
-            .padding(.vertical, 10)
-
-            if m.baseSelected {
-                Divider()
+            Group {
+                let lifted = lift.map { LayerDrop.excluded(rows: Self.dropRows(rows), dragged: $0.id) }
+                let boundary = slotBoundary(rows)
                 ScrollView {
-                    BaseSettings(doc: doc).padding(12)
+                    LazyVStack(spacing: 0) {
+                        ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
+                            swipeRow(row, m, channel)
+                                .opacity(lifted?.contains(i) == true ? 0.3 : 1)
+                                .overlay { groupHighlight(row.id) }
+                                .offset(y: boundary.map { i >= $0.index ? Self.slotGap : 0 } ?? 0)
+                                .animation(.easeOut(duration: 0.18), value: lift?.slot)
+                        }
+                        if rows.isEmpty {
+                            Text("No layers. Tap + to add one.")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .padding()
+                        }
+                    }
+                    .overlay(alignment: .topLeading) { slotIndicator(boundary) }
+                    .background(
+                        LayerLiftHost(panelFrame: panelFrame,
+                                      canLift: { liftableRow($0) != nil },
+                                      onLift: { beginLift($0) },
+                                      onMove: { updateLift($0) },
+                                      onDrop: { endLift($0) },
+                                      onCancel: { cancelLift() })
+                    )
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: 420)
-            } else if let layer = m.activeLayer {
+                .overlay(alignment: .top) { liftedRow(rows, m, channel) }
+
+                BaseRow(doc: doc, channel: channel, selected: m.baseSelected)
+
                 Divider()
-                ScrollView {
-                    LayerSettings(doc: doc, layer: layer, editingMask: m.editingMask,
-                                  locked: m.layers.isLocked(layer.id))
-                        .padding(12)
+                HStack(spacing: 22) {
+                    Button { doc.addLayer() } label: { Image(systemName: "plus") }
+                    Button { doc.addGroup() } label: { Image(systemName: "folder.badge.plus") }
+                    Menu {
+                        Button("Smart materials…", systemImage: "square.stack.3d.up") { smartLibrary = true }
+                        Button("Graph presets…", systemImage: "point.3.connected.trianglepath.dotted") {
+                            pickingNodePreset = true
+                        }
+                    } label: {
+                        Image(systemName: "square.stack.3d.down.right")
+                    }
+                    Button { doc.duplicateActive() } label: { Image(systemName: "plus.square.on.square") }
+                        .disabled(m.activeLayer == nil || m.baseSelected)
+                    Button(role: .destructive) { doc.deleteActive() } label: { Image(systemName: "trash") }
+                        .disabled(m.activeLayer == nil || m.baseSelected
+                                  || m.activeLayerID.map { m.layers.isLocked($0) } == true)
                 }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: 420)
+                .padding(.vertical, 10)
+
             }
         }
         .background(Color(uiColor: .secondarySystemBackground))
@@ -130,6 +107,7 @@ struct LayersPanel: View {
                 .onChange(of: g.frame(in: .global)) { _, f in panelFrame = f }
         })
         .onChange(of: rows.map(\.node.id)) { _, _ in openRowID = nil }
+        .sheet(isPresented: $smartLibrary) { SmartMaterialLibrary(doc: doc) }
         .sheet(isPresented: $pickingNodePreset) {
             NodePresetPicker { preset in doc.addNodeLayer(from: preset) }
         }
@@ -287,20 +265,30 @@ struct LayersPanel: View {
     }
 }
 
+enum LayerRowMenu {
+    static func maskItems(hasMask: Bool, isGroup: Bool) -> [String] {
+        if isGroup { return [] }
+        return hasMask ? ["Invert mask", "Remove mask"] : ["Add white mask", "Add black mask"]
+    }
+}
+
 /// Thumbnail square for a row.
 private struct ThumbView: View {
     let node: LayerNode
     let channel: Channel
     var badge: LayerThumbnail.NodeBadge = .hidden
+    var mask: PixelImage? = nil
 
     var body: some View {
         let s = CGFloat(LayerThumbnail.size)
         ZStack {
-            if node.isGroup {
+            if let mask, let img = LayerThumbnail.image(mask, keyPrefix: "mask-\(node.id)") {
+                Image(uiImage: img).interpolation(.none).resizable()
+            } else if node.isGroup {
                 Image(systemName: "folder").foregroundStyle(.secondary)
             } else if node.isAdjustment {
                 Image(systemName: "slider.horizontal.3").foregroundStyle(.secondary)
-            } else if let fill = node.fillMaterial {
+            } else if let fill = node.fillMaterial, node.sources.isEmpty {
                 let c = fill.sourceColor(fill.channels.contains(channel) ? channel : (fill.channels.first ?? channel))
                 LayerThumbnail.swatch(SIMD4<Float>(Float(c.x), Float(c.y), Float(c.z), 255) / 255)
             } else {
@@ -352,6 +340,7 @@ private struct LayerRow: View {
     let locked: Bool
     @Binding var renamingID: UUID?
     @State private var draft = ""
+    @State private var savingSmart = false
     @State private var savingPreset = false
     @State private var presetName = ""
     @FocusState private var nameFocused: Bool
@@ -381,6 +370,29 @@ private struct LayerRow: View {
             }
             .buttonStyle(.plain)
             thumb
+                .overlay(outline(selected && !maskEditing))
+                .onTapGesture { doc.paintLayer(node.id) }
+            if let mask = node.resolvedMask ?? node.mask {
+                ThumbView(node: node, channel: channel, mask: mask)
+                    .overlay(outline(maskEditing))
+                    .overlay(alignment: .bottomTrailing) {
+                        if selected && doc.activeMaterialObject.maskView {
+                            Image(systemName: "eye.fill").font(.caption2)
+                                .foregroundStyle(.white).padding(2).background(.black, in: Circle())
+                        }
+                    }
+                    .overlay(alignment: .topLeading) {
+                        if node.procedural != nil {
+                            Image(systemName: "sparkles").font(.system(size: 9)).foregroundStyle(.white)
+                                .padding(2).background(Color.accentColor, in: Circle()).offset(x: -4, y: -4)
+                        }
+                    }
+                    .accessibilityLabel(node.procedural == nil ? "Mask" : "Procedural mask")
+                    .highPriorityGesture(
+                        TapGesture(count: 2).onEnded { doc.toggleMaskView(node.id) }
+                            .exclusively(before: TapGesture().onEnded { doc.paintMask(node.id) })
+                    )
+            }
             if renamingID == node.id {
                 TextField("Name", text: $draft)
                     .textFieldStyle(.roundedBorder)
@@ -416,21 +428,32 @@ private struct LayerRow: View {
                     .foregroundStyle(Color.primary)
                     .accessibilityLabel("Locked")
             }
-            if node.mask != nil {
-                Text("M")
-                    .font(.caption.bold())
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(maskEditing ? Color.accentColor : Color.gray.opacity(0.3),
-                                in: RoundedRectangle(cornerRadius: 4))
-                    .foregroundStyle(maskEditing ? Color.white : Color.primary)
-            }
+
         }
         .padding(.horizontal, 10)
         .frame(height: Self.height)
         .background(selected ? Color.accentColor.opacity(0.22) : Color.clear)
         .contentShape(Rectangle())
         .onTapGesture { doc.selectLayer(node.id) }
+        .alert("Save as smart material", isPresented: $savingSmart) {
+            TextField("Name", text: $presetName)
+            Button("Save") {
+                let title = presetName
+                let snapshot = ProjectFile.snapshot(doc, preset: node)
+                let document = doc
+                DispatchQueue.global(qos: .userInitiated).async {
+                    do {
+                        try SmartMaterial.save(snapshot, named: title)
+                        DispatchQueue.main.async { document.flash("Smart material saved.") }
+                    } catch {
+                        DispatchQueue.main.async { document.flash(error.localizedDescription) }
+                    }
+                }
+            }.disabled(presetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Saved on this iPad. Layer inputs outside the selection will be unassigned when applied.")
+        }
         .alert("Save as node preset", isPresented: $savingPreset) {
             TextField("Name", text: $presetName)
             Button("Save") {
@@ -445,21 +468,28 @@ private struct LayerRow: View {
     /// The row's actions, behind the "…" button (press-and-hold on a row now moves it, so
     /// these no longer live in a long-press context menu).
     @ViewBuilder private var menuItems: some View {
-        if node.isNodeLayer {
-            Button("Edit nodes", systemImage: "point.3.connected.trianglepath.dotted") {
+        Button("Save as smart material…", systemImage: "square.stack.3d.up") {
+            presetName = node.name
+            savingSmart = true
+        }
+        if node.hasGraph || node.isPaintLayer || node.isFill {
+            Button("Edit graph", systemImage: "point.3.connected.trianglepath.dotted") {
                 doc.openNodeWorkspace(node.id)
             }
             .disabled(locked)
-            Button("Save as node preset\u{2026}", systemImage: "square.and.arrow.down") {
-                presetName = node.name
-                savingPreset = true
-            }
         }
         if node.locked {
             Button("Unlock", systemImage: "lock.open") { doc.toggleLock(node.id) }
         } else {
             Button("Lock", systemImage: "lock") { doc.toggleLock(node.id) }
                 .disabled(locked) // locked by its group: unlock the group
+        }
+        if node.isPaintLayer {
+            Toggle("Lock transparent pixels", isOn: Binding(get: { node.lockAlpha }, set: { on in
+                doc.selectLayer(node.id)
+                doc.setLayerLockAlpha(on)
+            }))
+            .disabled(locked)
         }
         Button("Rename", systemImage: "pencil") { renamingID = node.id }
             .disabled(locked)
@@ -469,32 +499,22 @@ private struct LayerRow: View {
         Group {
             if node.isGroup {
                 Button("Ungroup", systemImage: "folder.badge.minus") { doc.ungroup(node.id) }
-            } else {
-                Button("Put in a group", systemImage: "folder") { doc.groupLayer(node.id) }
+
             }
-            if node.mask == nil {
-                Button("Add mask", systemImage: "circle.lefthalf.filled") {
+            ForEach(LayerRowMenu.maskItems(hasMask: node.mask != nil, isGroup: node.isGroup), id: \.self) { title in
+                Button(title) {
                     doc.selectLayer(node.id)
-                    doc.addMask()
-                }
-            } else {
-                Button("Remove mask", systemImage: "circle.slash") {
-                    doc.selectLayer(node.id)
-                    doc.removeMask()
-                }
-            }
-            if !node.isGroup && !node.isAdjustment {
-                Button("Outline layer", systemImage: "square.dashed") {
-                    doc.selectLayer(node.id)
-                    doc.outlineActiveLayer()
+                    switch title {
+                    case "Add white mask": doc.addMask(white: true)
+                    case "Add black mask": doc.addMask(white: false)
+                    case "Invert mask": doc.invertMask()
+                    case "Remove mask": doc.removeMask()
+                    default: break
+                    }
                 }
             }
         }
         .disabled(locked)
-        Button("Bake quick AO", systemImage: "circle.lefthalf.filled.inverse") {
-            doc.selectLayer(node.id)
-            doc.bakeQuickAO()
-        }
         Button("Delete", systemImage: "trash", role: .destructive) {
             doc.deleteLayer(node.id)
         }
@@ -503,12 +523,16 @@ private struct LayerRow: View {
 
     /// The thumbnail; double-tapping a node layer's opens its workspace.
     @ViewBuilder private var thumb: some View {
-        if node.isNodeLayer {
+        if node.isNodeLayer || node.isPaintLayer || node.isFill {
             ThumbView(node: node, channel: channel, badge: badge)
                 .highPriorityGesture(TapGesture(count: 2).onEnded { doc.openNodeWorkspace(node.id) })
         } else {
             ThumbView(node: node, channel: channel, badge: badge)
         }
+    }
+
+    private func outline(_ active: Bool) -> some View {
+        RoundedRectangle(cornerRadius: 3).stroke(active ? Color.accentColor : Color.clear, lineWidth: 2)
     }
 
     private func startRename() {
@@ -550,10 +574,9 @@ private struct BaseRow: View {
     }
 }
 
-private struct LayerSettings: View {
+struct LayerSettings: View {
     @ObservedObject var doc: PaintDocument
     let layer: LayerNode
-    let editingMask: Bool
     /// Locked itself or by a group it's in: the settings are read-only.
     let locked: Bool
 
@@ -580,8 +603,31 @@ private struct LayerSettings: View {
 
     private var settings: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if layer.isNodeLayer, let graph = layer.nodeGraph {
-                nodeControls(graph)
+            if layer.procedural != nil {
+                Text("Procedural mask").font(.headline)
+                Text("Output → Mask controls coverage. Paint black to hide or white to reveal. Clear corrections to follow the graph again.")
+                    .font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Button("Paint mask") { doc.paintMask(layer.id) }
+                    Button("View mask") { doc.toggleMaskView(layer.id) }
+                }.buttonStyle(.bordered)
+                Button("Clear painted corrections") { doc.clearMaskCorrections(layer.id) }
+                Button("Flatten mask") { doc.flattenMask(layer.id) }
+            }
+            if let graph = layer.nodeGraph {
+                nodeControls(graph, owner: layer)
+            } else if layer.isPaintLayer || layer.isFill {
+                Button("Edit graph", systemImage: "point.3.connected.trianglepath.dotted") { doc.openNodeWorkspace(layer.id) }
+                    .buttonStyle(.bordered)
+            } else if layer.isGroup {
+                ForEach(layer.parameterLayers) { child in
+                    if let graph = child.nodeGraph {
+                        DisclosureGroup(child.name) {
+                            nodeControls(graph, owner: child)
+                                .disabled(doc.activeMaterialObject.layers.isLocked(child.id))
+                        }
+                    }
+                }
             }
             HStack {
                 Text("Opacity")
@@ -593,18 +639,20 @@ private struct LayerSettings: View {
                    in: 0...1,
                    onEditingChanged: { editing in if editing { doc.beginLayerPropertyEdit() } })
 
-            ChannelChips(doc: doc, layer: layer)
-            Text(layer.isAdjustment ? "Tap a channel to choose what this adjusts."
-                                    : "Tap a channel to use it; press and hold to set its blend.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            if layer.isFill || !layer.sources.isEmpty {
+                SourceControls(doc: doc, layer: layer)
+            }
+            if layer.canMapTexture {
+                TextureMappingControls(doc: doc, layer: layer).id(layer.id)
+            }
+            ChannelProperties(doc: doc, layer: layer)
 
             if let fill = layer.fillMaterial {
                 FillLayerSettings(doc: doc, fill: fill)
             } else if let adj = layer.adjustment {
                 AdjustmentSettings(doc: doc, adjustment: adj)
                 Divider()
-                Text("The brush hides the adjustment; the eraser brings it back.")
+                Text("White reveals the adjustment. Black hides it.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 HStack {
@@ -612,24 +660,22 @@ private struct LayerSettings: View {
                     Button("Nowhere") { doc.setMaskEverywhere(show: false) }
                 }
                 .buttonStyle(.bordered)
-            } else if !layer.isGroup && !layer.isNodeLayer {
-                Toggle("Lock transparent pixels", isOn: Binding(get: { layer.lockAlpha },
-                                                                set: { doc.setLayerLockAlpha($0) }))
             }
 
-            if !layer.isFill && !layer.isAdjustment {
-                maskControls
+            if !layer.isGroup && layer.mask != nil {
+                Divider()
+                Button("Remove mask", role: .destructive) { doc.removeMask() }
             }
         }
     }
 
     /// "Edit nodes" and the exposed parameters, above opacity.
-    private func nodeControls(_ graph: NodeGraph) -> some View {
+    private func nodeControls(_ graph: NodeGraph, owner: LayerNode) -> some View {
         let m = doc.activeMaterialObject
-        let layerID = layer.id
+        let layerID = owner.id
         let d = doc
         return VStack(alignment: .leading, spacing: 10) {
-            Button("Edit nodes", systemImage: "point.3.connected.trianglepath.dotted") {
+            Button("Edit graph", systemImage: "point.3.connected.trianglepath.dotted") {
                 d.openNodeWorkspace(layerID)
             }
             .buttonStyle(.bordered)
@@ -650,21 +696,6 @@ private struct LayerSettings: View {
         .onDisappear { d.endExposedParamDrag() }
     }
 
-    @ViewBuilder
-    private var maskControls: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Divider()
-            if layer.mask != nil {
-                Toggle("Paint on mask", isOn: Binding(get: { editingMask }, set: { doc.setEditingMask($0) }))
-                Text("On the mask, the brush hides and the eraser reveals.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Button("Remove mask", role: .destructive) { doc.removeMask() }
-            } else {
-                Button("Add mask") { doc.addMask() }
-            }
-        }
-    }
 }
 
 private struct FillLayerSettings: View {
@@ -675,11 +706,8 @@ private struct FillLayerSettings: View {
         VStack(alignment: .leading, spacing: 10) {
             Divider()
             Text("Fill material").font(.subheadline)
-            Text(Channel.allCases.filter { fill.channels.contains($0) }.map(\.label).joined(separator: ", "))
-                .font(.caption)
-                .foregroundStyle(.secondary)
             Button("Use the current brush material", systemImage: "paintbrush") { doc.setFillFromBrush() }
-            Text("Paint to reveal this material; erase to hide it.")
+            Text("White reveals this material. Black hides it.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             HStack {

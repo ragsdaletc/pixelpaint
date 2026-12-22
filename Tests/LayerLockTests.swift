@@ -278,7 +278,7 @@ final class LayerLockTests: XCTestCase {
         d.setLayerOpacity(0.3)
         d.setChannelBlend(nil, ChannelBlend(mode: .multiply))
         d.setLayerChannel(.baseColor, false)
-        d.addMask()
+        d.addMask(white: true)
         let after = d.activeMaterialObject.layers[0]
         XCTAssertEqual(after.opacity, 1)
         XCTAssertTrue(after.channelBlend.isEmpty)
@@ -368,6 +368,6 @@ final class LayerLockTests: XCTestCase {
         let json = #"{"id":"\#(UUID().uuidString)","name":"L","isGroup":false,"children":[],"images":{},"visible":true,"opacity":1,"lockAlpha":false,"enabledChannels":["baseColor"],"isExpanded":true}"#
         let r = try JSONDecoder().decode(ProjectFile.LayerRec.self, from: Data(json.utf8))
         XCTAssertNil(r.locked)
-        XCTAssertEqual(ProjectFile.version, 4)
+        XCTAssertEqual(ProjectFile.version, 7)
     }
 }

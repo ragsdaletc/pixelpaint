@@ -23,6 +23,9 @@ enum AutoUV {
             else { dir[t] = n.z >= 0 ? 4 : 5 }
         }
 
+        // Keep both halves in the same projection chart when generating missing UVs.
+        for pair in mesh.quads { dir[pair.y] = dir[pair.x] }
+
         // 2. Charts: triangles sharing a corner position and the same direction.
         var parent = Array(0..<triCount)
         func find(_ i: Int) -> Int {
@@ -132,7 +135,31 @@ enum AutoUV {
             }
         }
         out.indices = newIndices
+        out.quads = mesh.quads.filter { out.diagonal($0) != nil }
         out.submeshes = mesh.submeshes
+        if !mesh.objects.isEmpty {
+            // Preserve local ranges and avoid welding vertices across separate objects.
+            let projected = out
+            out.vertices.removeAll(keepingCapacity:true)
+            for var item in mesh.objects {
+                let start = out.vertices.count
+                var remap = [UInt32:UInt32]()
+                if item.isPath { out.vertices.append(contentsOf:mesh.vertices[item.vertices]) }
+                for k in item.indices {
+                    let index = projected.indices[k]
+                    if let existing = remap[index] { out.indices[k] = existing }
+                    else {
+                        let fresh = UInt32(out.vertices.count)
+                        remap[index] = fresh
+                        out.indices[k] = fresh
+                        out.vertices.append(projected.vertices[Int(index)])
+                    }
+                }
+                item.vertices = start..<out.vertices.count
+                item.uvMarks = nil
+                out.objects.append(item)
+            }
+        }
         return out
     }
 

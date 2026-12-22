@@ -1,4 +1,5 @@
 import MetalKit
+import os.signpost
 import UIKit
 import simd
 
@@ -38,7 +39,12 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     /// What the override holds: 0 value, 1 vector, 2 color (`SocketType.gpuIndex`).
     var overrideType: Int32 = 0
     private let overridePipeline: MTLRenderPipelineState
+    private lazy var idPipeline = GPU.shared.makePipeline(vertex:"mesh_vertex",fragment:"selection_id",colorFormats:[.r32Float],depth:.depth32Float)
+    private lazy var outlinePipeline = GPU.shared.makePipeline(vertex:"outline_vertex",fragment:"selection_outline",colorFormats:[.bgra8Unorm],depth:.depth32Float,blending:true)
+    private var outlineMask:MTLTexture?
+    private var outlineDepth:MTLTexture?
     private let mainPipeline: MTLRenderPipelineState
+    private let xrayPipeline: MTLRenderPipelineState
     private let pickPipeline: MTLRenderPipelineState
     private let depthState: MTLDepthStencilState
     private let wirePipeline: MTLRenderPipelineState
@@ -58,12 +64,47 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private var pickUV: MTLTexture?
     private var pickPos: MTLTexture?
     private var pickDepth: MTLTexture?
+    var editor: ModelEdit?
+    private var geometryRevision = -1
+    private var gizmo: GizmoOverlay?
+    private let dial = NavigationDial()
+    private func positionDial() {
+        let target = NavigationDial.placement(width: bounds.width, trailingInset: 0)
+        if dial.frame != target { dial.frame = target }
+    }
+
+    private var draggingDial = false
+    private var curveDragStart: SIMD3<Float>?
+    private var curveStroke = false
+    private var curveLast = CGPoint.zero
+    private func result(picking: Bool) -> GeneratedMesh? {
+        if let editor { return editor.viewportResult(picking: picking) }
+        return doc.showBaseForHiddenFaces ? nil : doc.generated
+    }
+
+    private var evaluated: GeneratedMesh? { result(picking: false) }
+    private weak var pickedResult: GeneratedMesh?
+    private var pickGenerated = false
+    private var pickOrtho = false
+    private var knifeStart: CGPoint?
+    private var region: RegionStroke?
+    private var brushBefore = Set<Int>()
+    private var brushed = Set<Int>()
+    private let outline = CAShapeLayer()
+    private var handleDrag: TransformGizmo.Drag?
+    private var initialMovement = SIMD3<Float>.zero
+    private var initialDrag: Float = 0
+    private var pickVisibility = 0
+    private var pickIsolation: UUID?
     private var pickValid = false
     private var pickHidden: Set<Int> = []
 
     private var seenMeshRevision = -1
     private var seenFrameRequest = -1
     private var strokeActive = false
+    private static let paintLog = OSLog(subsystem: "PixelPaint", category: "Stroke")
+    private var pencilSample: TimeInterval?
+    private var presentedPreview = 0
     /// Where the current lone finger went down (window coordinates), so a hold opens the wheel there.
     private var fingerDown: CGPoint?
     private var lastPoint: CGPoint?
@@ -83,6 +124,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
                                         colorFormats: [.bgra8Unorm], depth: .depth32Float)
         overridePipeline = gpu.makePipeline(vertex: "mesh_vertex", fragment: "mesh_override_fragment",
                                             colorFormats: [.bgra8Unorm], depth: .depth32Float)
+        xrayPipeline = gpu.makePipeline(vertex: "mesh_vertex", fragment: "mesh_fragment",
+                                        colorFormats: [.bgra8Unorm], depth: .depth32Float, blending: true)
         pickPipeline = gpu.makePipeline(vertex: "mesh_vertex", fragment: "pick_fragment",
                                         colorFormats: [.rgba32Float, .rgba32Float], depth: .depth32Float)
         let dd = MTLDepthStencilDescriptor()
@@ -122,40 +165,46 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         doc.register(self)
 
         let fingers = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
-        let orbit = UIPanGestureRecognizer(target: self, action: #selector(handleOrbit(_:)))
-        orbit.maximumNumberOfTouches = 1
-        orbit.allowedTouchTypes = fingers
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
-        pan.minimumNumberOfTouches = 2
+        pan.maximumNumberOfTouches = 2
         pan.allowedTouchTypes = fingers
         pan.delegate = self
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
         pinch.allowedTouchTypes = fingers
         pinch.delegate = self
-        addGestureRecognizer(orbit)
         addGestureRecognizer(pan)
         addGestureRecognizer(pinch)
 
-        // One-finger double-tap reframes (on empty space in the 3D view).
+        // Double tap a surface to frame its owner, or empty space for the scene.
         let fitTap = UITapGestureRecognizer(target: self, action: #selector(handleFitTap(_:)))
         fitTap.numberOfTapsRequired = 2
         fitTap.numberOfTouchesRequired = 1
+        fitTap.delegate = self
         fitTap.allowedTouchTypes = fingers
         addGestureRecognizer(fitTap)
+        let paintTap = UITapGestureRecognizer(target:self,action:#selector(selectPaintTarget(_:)))
+        paintTap.allowedTouchTypes = fingers
+        paintTap.require(toFail:fitTap)
+        paintTap.cancelsTouchesInView = false
+        addGestureRecognizer(paintTap)
 
-        // The preview only looks: the rest belongs to the main 3D view.
-        if preview { return }
 
         let undoTap = UITapGestureRecognizer(target: self, action: #selector(handleUndoTap))
         undoTap.numberOfTouchesRequired = 2
         undoTap.allowedTouchTypes = fingers
         undoTap.delegate = self
+        undoTap.require(toFail: pinch)
+        undoTap.require(toFail: pan)
         let redoTap = UITapGestureRecognizer(target: self, action: #selector(handleRedoTap))
         redoTap.numberOfTouchesRequired = 3
         redoTap.allowedTouchTypes = fingers
         redoTap.delegate = self
+        undoTap.require(toFail: redoTap)
+        redoTap.require(toFail: pinch)
+        redoTap.require(toFail: pan)
         addGestureRecognizer(undoTap)
         addGestureRecognizer(redoTap)
+        if preview { return }
 
         let hover = UIHoverGestureRecognizer(target: self, action: #selector(handleHover(_:)))
         addGestureRecognizer(hover)
@@ -182,9 +231,35 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         return s
     }
 
+    @objc private func selectPaintTarget(_ gesture:UITapGestureRecognizer) {
+        guard editor == nil,!isPreview,movingStencil == nil,!doc.strokeInProgress,doc.editingNodeLayer == nil,
+              let hit = pick(at:gesture.location(in:self)) else { return }
+        let mesh = result(picking:true)?.mesh ?? doc.mesh
+        guard mesh.objects.indices.contains(hit.objectIndex) else { return }
+        let item = mesh.objects[hit.objectIndex]
+        guard item.selectionLocked != true else { return }
+        guard doc.materials.indices.contains(hit.material) else {
+            doc.flash("Assign a material to this face before painting.")
+            return
+        }
+        doc.paintObject = item.id
+        doc.activeMaterial = hit.material
+        doc.requestUVFit()
+        doc.flash(item.name+" · "+doc.activeMaterialObject.name)
+    }
+
     @objc private func handleFitTap(_ g: UITapGestureRecognizer) {
-        let hits = pick(at: g.location(in: self))
-        guard hits == nil else { return }
+        guard !cameraLocked else { return }
+        let point = g.location(in:self)
+        if let e = editor {
+            guard !dial.frame.contains(point), e.drawing == nil else { return }
+            if let i = pathHit(point,e) { e.focusObject(i); return }
+        }
+        if let hit = pick(at:point) {
+            let mesh = result(picking:true)?.mesh ?? editor?.preview ?? doc.mesh
+            if mesh.objects.indices.contains(hit.objectIndex) { frameObject(mesh.objects[hit.objectIndex].id) }
+            return
+        }
         if isPreview { frameModel() } else { doc.requestFrame() }
     }
 
@@ -222,19 +297,45 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     }
 
     @objc private func handleHold(_ g: UILongPressGestureRecognizer) {
-        guard g.state == .began, !strokeActive else { return }
-        doc.openRadial(at: RadialLayout.holdPoint(touchDown: fingerDown, recognized: overlayPoint(g.location(in: self)),
-                                                  slop: g.allowableMovement + 2))
+        guard !strokeActive, doc.editingNodeLayer == nil, editor?.busy != true, editor?.drawing == nil, editor?.uvEditor?.processing != true else { return }
+        let point = overlayPoint(g.location(in:self))
+        doc.ringInput.hold(g.state,point:point) {
+            doc.openRadial(at:RadialLayout.holdPoint(touchDown:fingerDown,recognized:point,slop:g.allowableMovement+2))
+        }
     }
 
-    @objc private func handleUndoTap() { doc.performUndo() }
-    @objc private func handleRedoTap() { doc.performRedo() }
+    @objc private func handleUndoTap() { history(redo: false) }
+    @objc private func handleRedoTap() { history(redo: true) }
+
+    private func history(redo: Bool) {
+        if let editor, editor.drawing != nil { editor.curveHistory(redo); setNeedsDisplay(); return }
+        if let editor, editor.surfaceTool != nil {
+            editor.surfaceHistory(redo:redo)
+            pickValid = false
+            setNeedsDisplay()
+            return
+        }
+        guard !isPreview || editor != nil, editor?.busy != true,
+              redo ? doc.canRedo : doc.canUndo else { return }
+        if let uv = editor?.uvEditor { uv.history(redo); return }
+        if let editor { editor.modelHistory(redo) }
+        else if redo { doc.performRedo() } else { doc.performUndo() }
+        pickValid = false
+        setNeedsDisplay()
+    }
 
     required init(coder: NSCoder) {
         fatalError("init(coder:) is not used")
     }
 
     // MARK: Camera
+
+    private var multiTouchPan = false
+    private var axisProjection = AxisProjection()
+    private var cameraLocked: Bool { editor?.cameraLocked == true }
+    private var usesParallelProjection: Bool {
+        axisProjection.usesParallelProjection(orthographic: doc.orthographic)
+    }
 
     private var eye: SIMD3<Float> {
         target + distance * SIMD3<Float>(cos(pitch) * sin(yaw), sin(pitch), cos(pitch) * cos(yaw))
@@ -250,12 +351,38 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     private func viewProjection() -> simd_float4x4 {
         let w = Float(max(drawableSize.width, 1)), h = Float(max(drawableSize.height, 1))
+        if usesParallelProjection {
+            let hWorld = 2 * distance * tan(fovY * 0.5)
+            let ortho = parallelProjection(height: hWorld, aspect: w/h, near: distance*0.01, far: distance*100)
+            return ortho * lookAt(eye: eye, center: target, up: SIMD3<Float>(0,1,0))
+        }
         let proj = perspective(fovY: fovY, aspect: w / h, near: distance * 0.01, far: distance * 100)
         return proj * lookAt(eye: eye, center: target, up: SIMD3<Float>(0, 1, 0))
     }
 
+    private func frameObject(_ id:UUID) {
+        guard !cameraLocked else { return }
+        let mesh = evaluated?.mesh ?? editor?.preview ?? doc.mesh
+        guard let i = mesh.objects.firstIndex(where:{ $0.id == id }) else { return }
+        let ids:Set<Int> = mesh.objects[i].group ? mesh.branch([i]) : [i]
+        var lo = SIMD3<Float>(repeating:.infinity), hi = -lo
+        for k in ids where editor?.visible(k) != false {
+            for v in mesh.vertices[mesh.objects[k].vertices] {
+                lo = simd_min(lo,v.position)
+                hi = simd_max(hi,v.position)
+            }
+        }
+        guard lo.x.isFinite else { return }
+        target = (lo+hi)*0.5
+        let radius = max(0.001,simd_length(hi-lo)*0.5)
+        let aspect = Float(max(bounds.width,1)/max(bounds.height,1))
+        distance = radius*1.1/sin(atan(tan(fovY*0.5)*min(1,aspect)))
+        cameraChanged()
+    }
+
     private func frameModel() {
-        let b = doc.mesh.bounds()
+        axisProjection.moved()
+        let b = (evaluated?.mesh ?? doc.mesh).bounds()
         target = (b.min + b.max) * 0.5
         let radius = max(simd_length(b.max - b.min) * 0.5, 1e-3)
         distance = radius / sin(fovY * 0.5) * 1.1
@@ -268,7 +395,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         setNeedsDisplay()
     }
 
-    @objc private func handleOrbit(_ g: UIPanGestureRecognizer) {
+    private func handleOrbit(_ g: UIPanGestureRecognizer) {
         let t = g.translation(in: self)
         if let s = movingStencil {
             s.origin.x += t.x
@@ -277,6 +404,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             setNeedsDisplay()
             return
         }
+        guard !cameraLocked, t != .zero else { g.setTranslation(.zero, in: self); return }
+        axisProjection.moved()
         yaw -= Float(t.x) * 0.008
         pitch = min(1.5, max(-1.5, pitch + Float(t.y) * 0.008))
         g.setTranslation(.zero, in: self)
@@ -284,6 +413,15 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     }
 
     @objc private func handlePan(_ g: UIPanGestureRecognizer) {
+        guard g.state == .began || g.state == .changed else { return }
+        // UIKit keeps translation continuous when the touch count changes.
+        if g.state == .began { multiTouchPan = false }
+        if g.numberOfTouches >= 2 { multiTouchPan = true }
+        if g.numberOfTouches == 1 {
+            if !multiTouchPan { handleOrbit(g) }
+            return
+        }
+        guard g.numberOfTouches == 2 else { return }
         let t = g.translation(in: self)
         if let s = movingStencil {
             s.origin.x += t.x
@@ -292,6 +430,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             setNeedsDisplay()
             return
         }
+        guard !cameraLocked, t != .zero else { g.setTranslation(.zero, in: self); return }
         let worldPerPoint = 2 * distance * tan(fovY * 0.5) / Float(max(bounds.height, 1))
         let b = basis
         target -= b.right * Float(t.x) * worldPerPoint
@@ -312,6 +451,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             setNeedsDisplay()
             return
         }
+        guard !cameraLocked, g.scale != 1 else { g.scale = 1; return }
         distance = max(1e-3, distance / Float(max(g.scale, 0.01)))
         g.scale = 1
         cameraChanged()
@@ -319,58 +459,112 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        true
+        // Keep pinch and pan simultaneous, but a recognized hold owns the menu drag.
+        !(gestureRecognizer is UILongPressGestureRecognizer || other is UILongPressGestureRecognizer)
     }
 
     // MARK: Rendering
 
     /// Outlines the texels the hovering Pencil would paint, on top of the lit model.
     private func encodeHover(_ enc: MTLRenderCommandEncoder) {
-        guard let vb = doc.vertexBuffer, let ib = doc.indexBuffer else { return }
+        guard let vb = evaluated?.vertices ?? editor?.buffer ?? doc.vertexBuffer, let ib = evaluated?.indices ?? doc.indexBuffer else { return }
         var frame = FrameUniforms(viewProj: viewProjection(), cameraPos: SIMD4(eye, 1),
                                   lightDir: .zero, params: .zero)
         enc.setRenderPipelineState(hoverPipeline)
         enc.setDepthStencilState(wireDepth)
         enc.setVertexBuffer(vb, offset: 0, index: 0)
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
-        for sub in doc.mesh.submeshes where sub.indexCount > 0 && !doc.hiddenMaterials.contains(sub.materialIndex) {
+        let mesh = evaluated?.mesh ?? doc.mesh
+        for sub in mesh.submeshes where sub.indexCount > 0 && !doc.hiddenMaterials.contains(sub.materialIndex) {
             guard let tex = doc.hoverPreview.texture(for: sub.materialIndex) else { continue }
             enc.setFragmentTexture(tex, index: 0)
-            enc.drawIndexedPrimitives(type: .triangle, indexCount: sub.indexCount, indexType: .uint32,
-                                      indexBuffer: ib, indexBufferOffset: sub.indexStart * 4)
+            for range in doc.faceVisibility.visibleRanges(sub, in: mesh) {
+                enc.drawIndexedPrimitives(type: .triangle, indexCount: range.count, indexType: .uint32,
+                                          indexBuffer: ib, indexBufferOffset: range.lowerBound * 4)
+            }
         }
     }
 
+    private var surfaceFrames = [UUID:SurfaceFrame]()
+    private weak var surfaceBuffer:MTLBuffer?
+    private let noSurface = SurfaceProgram()
+    private let draftAnalysis = AnalysisCache()
+
     private func encodeMesh(_ enc: MTLRenderCommandEncoder, pipeline: MTLRenderPipelineState,
                             override: MTLTexture? = nil) {
-        guard let vb = doc.vertexBuffer, let ib = doc.indexBuffer else { return }
+        let evaluated = result(picking: pipeline === pickPipeline)
+        let mesh = evaluated?.mesh ?? editor?.preview ?? doc.mesh
+        guard let vb = evaluated?.vertices ?? editor?.buffer ?? doc.vertexBuffer, let ib = evaluated?.indices ?? editor?.surfaceIndices ?? doc.indexBuffer else { return }
         let light = doc.lightDirection
         let typeIndex = Float(overrideType)
         var frame = FrameUniforms(viewProj: viewProjection(), cameraPos: SIMD4(eye, 1),
                                   lightDir: SIMD4(light, 0), params: SIMD4<Float>(typeIndex, 0, 0, 0))
+        if editor?.uvEditor?.inspection == .checker && doc.viewMode == .lit { frame.params.y = 4 }
+        if doc.display3D == .orientation { frame.params.y = 3 }
+        if doc.display3D == .solid { frame.params.y = 1 }
+        if doc.display3D == .xray || doc.display3D == .wire { frame.params.y = 2; frame.params.z = doc.xrayOpacity }
         enc.setRenderPipelineState(pipeline)
-        enc.setDepthStencilState(depthState)
+        enc.setDepthStencilState(pipeline === xrayPipeline ? overlayDepth : depthState)
         enc.setCullMode(.none)
         // Imported meshes (glTF, OBJ, FBX via ufbx right-handed) wind front faces
         // counter-clockwise; Metal's default is clockwise, which made the shader treat every
         // visible face as a back face, flip its normal, and light the model from the
         // opposite side of the light.
         enc.setFrontFacing(.counterClockwise)
-        enc.setVertexBuffer(vb, offset: 0, index: 0)
+        let live = evaluated == nil ? editor?.uvEditor?.liveCorners : nil
+        enc.setVertexBuffer(live ?? vb, offset: 0, index: 0)
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
         enc.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
-        for sub in doc.mesh.submeshes where sub.indexCount > 0 && sub.materialIndex < doc.materials.count
+        if surfaceBuffer !== vb {
+            surfaceFrames.removeAll()
+            surfaceBuffer = vb
+        }
+        var programs = [Int:SurfaceProgram]()
+        for sub in mesh.submeshes where sub.indexCount > 0
             && !doc.hiddenMaterials.contains(sub.materialIndex) {
+            let owner = mesh.owner(sub) ?? 0
+            let bare = sub.materialIndex == Submesh.unassigned
+            var surface = frame
+            if bare && frame.params.y == 0 { surface.params.y = 1 }
+            enc.setFragmentBytes(&surface,length:MemoryLayout<FrameUniforms>.stride,index:1)
+            if let editor, !editor.visible(owner) { continue }
+            let ranges = doc.faceVisibility.visibleRanges(sub, in: mesh)
+            if pipeline !== pickPipeline {
+                let slot = sub.materialIndex
+                let inspecting = override != nil && slot == overrideMaterial
+                if programs[slot] == nil {
+                    if doc.materials.indices.contains(slot), surface.params.y == 0, !inspecting || isPreview {
+                        let pin = inspecting ? doc.nodeInspect : nil
+                        programs[slot] = doc.nodes.surfaceProgram(doc.materials[slot],inspect:pin) ?? noSurface
+                    } else { programs[slot] = noSurface }
+                }
+                if let program = programs[slot], program !== noSurface, mesh.objects.indices.contains(owner) {
+                    let item = mesh.objects[owner]
+                    let basis = surfaceFrames[item.id] ?? SurfaceFrame(mesh,item)
+                    surfaceFrames[item.id] = basis
+                    var scene = doc.nodes.sceneAnalysis.buffer
+                    if !program.analysisKinds.isEmpty, vb !== (doc.generated?.vertices ?? doc.vertexBuffer) {
+                        _ = draftAnalysis.request(mesh,source:vb,kinds:program.analysisKinds) { [weak self] in
+                            self?.doc.requestRedraw()
+                        }
+                        scene = draftAnalysis.buffer ?? scene
+                    }
+                    program.bind(enc,frame:basis,empty:Compositor.shared.transparent,scene:scene,owner:owner)
+                } else { noSurface.bind(enc,frame:nil,empty:Compositor.shared.transparent) }
+            }
             if let override, sub.materialIndex == overrideMaterial {
                 enc.setRenderPipelineState(overridePipeline)
                 enc.setFragmentTexture(override, index: 0)
-                enc.drawIndexedPrimitives(type: .triangle, indexCount: sub.indexCount, indexType: .uint32,
-                                          indexBuffer: ib, indexBufferOffset: sub.indexStart * 4)
+                for range in ranges {
+                    enc.drawIndexedPrimitives(type: .triangle, indexCount: range.count, indexType: .uint32,
+                                              indexBuffer: ib, indexBufferOffset: range.lowerBound * 4)
+                }
                 enc.setRenderPipelineState(pipeline)
                 continue
             }
-            let m = doc.materials[sub.materialIndex]
+            guard let m = bare ? doc.materials.first : (doc.materials.indices.contains(sub.materialIndex) ? doc.materials[sub.materialIndex] : editor?.wallMaterial) else { continue }
             var mu = MaterialUniforms(material: m, index: sub.materialIndex, viewMode: doc.viewMode)
+            mu.view.z = Float(owner)
             enc.setFragmentBytes(&mu, length: MemoryLayout<MaterialUniforms>.stride, index: 2)
             let comp = Compositor.shared
             let order: [Channel] = [.baseColor, .roughness, .metallic, .opacity]
@@ -381,38 +575,135 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             enc.setFragmentTexture(m.existingComposite(.emissive) ?? comp.transparent, index: 5)
             enc.setFragmentTexture(m.existingComposite(.ao) ?? comp.transparent, index: 6)
             enc.setFragmentTexture(m.existingComposite(.height) ?? comp.transparent, index: 7)
-            enc.drawIndexedPrimitives(type: .triangle, indexCount: sub.indexCount, indexType: .uint32,
-                                      indexBuffer: ib, indexBufferOffset: sub.indexStart * 4)
+            for range in ranges {
+                if live != nil {
+                    enc.drawPrimitives(type: .triangle, vertexStart: range.lowerBound, vertexCount: range.count)
+                } else {
+                    enc.drawIndexedPrimitives(type: .triangle, indexCount: range.count, indexType: .uint32,
+                                              indexBuffer: ib, indexBufferOffset: range.lowerBound * 4)
+                }
+            }
         }
+    }
+
+    private func objectMask(_ commands:MTLCommandBuffer,_ target:MTLTexture)->MTLTexture? {
+        guard let e = editor,e.mode == .object,!e.selection.isEmpty else {
+            outlineMask = nil
+            outlineDepth = nil
+            return nil
+        }
+        let generated = evaluated
+        let mesh = generated?.mesh ?? e.preview ?? doc.mesh
+        guard let vb = generated?.vertices ?? e.buffer ?? doc.vertexBuffer,
+              let ib = generated?.indices ?? e.surfaceIndices ?? doc.indexBuffer else { return nil }
+        let w = target.width, h = target.height
+        if outlineMask?.width != w || outlineMask?.height != h {
+            let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.r32Float,width:w,height:h,mipmapped:false)
+            desc.storageMode = .private
+            desc.usage = [.shaderRead,.renderTarget]
+            outlineMask = GPU.shared.device.makeTexture(descriptor:desc)
+            outlineDepth = makeTarget(.depth32Float,w,h,shared:false)
+        }
+        guard let mask = outlineMask,let depth = outlineDepth else { return nil }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = mask
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor = MTLClearColorMake(0,0,0,0)
+        pass.colorAttachments[0].storeAction = .store
+        pass.depthAttachment.texture = depth
+        pass.depthAttachment.loadAction = .clear
+        pass.depthAttachment.clearDepth = 1
+        pass.depthAttachment.storeAction = .dontCare
+        guard let enc = commands.makeRenderCommandEncoder(descriptor:pass) else { return nil }
+        var frame = FrameUniforms(viewProj:viewProjection(),cameraPos:.zero,lightDir:.zero,params:.zero)
+        enc.setRenderPipelineState(idPipeline)
+        enc.setDepthStencilState(depthState)
+        enc.setVertexBuffer(vb,offset:0,index:0)
+        enc.setVertexBytes(&frame,length:MemoryLayout<FrameUniforms>.stride,index:1)
+        let selected = e.selectedObjects
+        for sub in mesh.submeshes where !doc.hiddenMaterials.contains(sub.materialIndex) {
+            guard let i = mesh.owner(sub),e.visible(i) else { continue }
+            guard var key = outlineKey(i,selected:selected,active:e.selectionOrder.last,display:doc.display3D) else { continue }
+            enc.setFragmentBytes(&key,length:4,index:0)
+            for range in doc.faceVisibility.visibleRanges(sub,in:mesh) where !range.isEmpty {
+                enc.drawIndexedPrimitives(type:.triangle,indexCount:range.count,indexType:.uint32,indexBuffer:ib,indexBufferOffset:4*range.lowerBound)
+            }
+        }
+        enc.endEncoding()
+        return mask
     }
 
     func draw(in view: MTKView) {
         if !isPreview { doc.viewportSize = bounds.size }
         if doc.meshRevision != seenMeshRevision || doc.frameRequest != seenFrameRequest {
+            let newMesh = doc.meshRevision != seenMeshRevision
             seenMeshRevision = doc.meshRevision
             seenFrameRequest = doc.frameRequest
-            frameModel()
+            if newMesh || !cameraLocked { frameModel() }
+        }
+        if doc.orthographic { axisProjection.moved() }
+        if let editor {
+            if let request = editor.focusRequest {
+                editor.focusRequest = nil
+                frameObject(request)
+            }
+            positionDial()
+            dial.refresh(basis)
+            editor.cameraAxis = -basis.forward
+            editor.uvEditor?.projectionView = viewProjection()
+            editor.uvEditor?.projectionAspect = Float(bounds.width/max(1,bounds.height))
+            refreshGizmo(editor)
         }
         guard let pass = currentRenderPassDescriptor,
               let drawable = currentDrawable,
               let commands = GPU.shared.queue.makeCommandBuffer() else { return }
         doc.prepareFrame(commands)
+        let mask = objectMask(commands,drawable.texture)
         guard let enc = commands.makeRenderCommandEncoder(descriptor: pass) else {
             commands.commit()
             return
         }
-        if isPreview { updateOverride() }
-        encodeMesh(enc, pipeline: mainPipeline, override: overrideTexture)
-        if !isPreview && !doc.hoverPreview.isEmpty { encodeHover(enc) }
-        if doc.show3DWire { encodeWireframe(enc) }
+        updateOverride()
+        if doc.display3D != .wire || doc.xrayOpacity > 0 {
+            encodeMesh(enc, pipeline: (doc.display3D == .xray || doc.display3D == .wire) ? xrayPipeline : mainPipeline,
+                       override: editor == nil && doc.display3D == .material ? overrideTexture : nil)
+        }
+        if doc.showGrid { encodeGrid(enc) }
+        if !isPreview && doc.display3D != .wire && !doc.hoverPreview.isEmpty { encodeHover(enc) }
+        if let editor { encodeEdit(enc, editor) }
+        else if doc.show3DWire || doc.display3D == .wire { encodeWireframe(enc) }
+        if let mask {
+            enc.setRenderPipelineState(outlinePipeline)
+            enc.setDepthStencilState(overlayDepth)
+            enc.setFragmentTexture(mask,index:0)
+            var radius = Float(max(1,contentScaleFactor))
+            enc.setFragmentBytes(&radius,length:4,index:0)
+            enc.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)
+        }
         if !isPreview, doc.stencilVisible, let s = doc.stencil, let tex = s.texture { encodeStencil(enc, s, tex) }
         enc.endEncoding()
+        #if !targetEnvironment(simulator)
+        if strokeActive, let sample = pencilSample, presentedPreview != doc.nodes.previewSerial {
+            presentedPreview = doc.nodes.previewSerial
+            pencilSample = nil
+            drawable.addPresentedHandler { frame in
+                os_signpost(.event, log: ViewportView.paintLog, name: "Processed stroke",
+                            "Latest sample to presentation %.2f ms", (frame.presentedTime - sample) * 1000)
+            }
+        }
+        #endif
         commands.present(drawable)
         commands.commit()
     }
 
     /// The preview follows the inspected node (only if it lives on this view's GPU).
     private func updateOverride() {
+        if !isPreview {
+            overrideMaterial = doc.activeMaterial
+            overrideTexture = doc.maskViewTexture(material: overrideMaterial)
+            overrideType = SocketType.value.gpuIndex
+            return
+        }
         guard let inspect = doc.inspectedNodeTexture(),
               (inspect.texture.device as AnyObject) === (GPU.shared.device as AnyObject) else {
             overrideTexture = nil
@@ -423,13 +714,47 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         overrideType = inspect.type.gpuIndex
     }
 
+    private func encodeGrid(_ enc: MTLRenderCommandEncoder) {
+        guard doc.gridOpacity > 0 else { return }
+        var frame = FrameUniforms(viewProj:viewProjection(),cameraPos:SIMD4(eye,1),lightDir:.zero,params:.zero)
+        var tint = SIMD4<Float>(0.53,0.56,0.6,Float(doc.gridOpacity))
+        let unit = powf(10, floorf(log10(distance/4)))
+        let (a,b) = AxisProjection.gridAxes(forward:basis.forward,parallel:usesParallelProjection)
+        let x = (target[a]/unit).rounded()*unit
+        let z = (target[b]/unit).rounded()*unit
+        func point(_ x:Float,_ z:Float)->SIMD4<Float> {
+            var p = SIMD4<Float>(0,0,0,1)
+            p[a] = x
+            p[b] = z
+            return p
+        }
+        var grid: [SIMD4<Float>] = []
+        for n in -30...30 {
+            let d = Float(n)*unit, width = 30*unit
+            grid.append(point(x+d,z-width))
+            grid.append(point(x+d,z+width))
+            grid.append(point(x-width,z+d))
+            grid.append(point(x+width,z+d))
+        }
+        let buffer = GPU.shared.device.makeBuffer(bytes: grid, length: grid.count*16, options: .storageModeShared)
+        guard let buffer else { return }
+        enc.setRenderPipelineState(wirePipeline)
+        enc.setDepthStencilState(wireDepth)
+        enc.setVertexBytes(&frame,length:MemoryLayout<FrameUniforms>.stride,index:1)
+        enc.setFragmentBytes(&tint,length:MemoryLayout<SIMD4<Float>>.stride,index:1)
+        enc.setVertexBuffer(buffer,offset:0,index:0)
+        enc.drawPrimitives(type:.line,vertexStart:0,vertexCount:grid.count)
+    }
+
     private func encodeWireframe(_ enc: MTLRenderCommandEncoder) {
         var frame = FrameUniforms(viewProj: viewProjection(), cameraPos: SIMD4(eye, 1),
                                   lightDir: .zero, params: .zero)
         enc.setRenderPipelineState(wirePipeline)
+        var tint = doc.wireRGBA
+        enc.setFragmentBytes(&tint, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
         enc.setDepthStencilState(wireDepth)
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
-        for mi in doc.materials.indices where !doc.hiddenMaterials.contains(mi) {
+        for mi in Array(doc.materials.indices)+[Submesh.unassigned] where !doc.hiddenMaterials.contains(mi) {
             let w = doc.wireframe3D(for: mi)
             guard let buf = w.buffer, w.count > 0 else { continue }
             enc.setVertexBuffer(buf, offset: 0, index: 0)
@@ -520,6 +845,26 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     }
 
     private func ensurePickBuffers() {
+        let current = result(picking: true)
+        if pickGenerated != (current != nil) || pickedResult !== current {
+            pickedResult = current
+            pickGenerated = current != nil
+            pickValid = false
+        }
+        let ortho = usesParallelProjection
+        if pickOrtho != ortho { pickOrtho = ortho; pickValid = false }
+        if pickVisibility != (doc.faceVisibility.revision) {
+            pickVisibility = doc.faceVisibility.revision
+            pickValid = false
+        }
+        if pickIsolation != editor?.isolated {
+            pickIsolation = editor?.isolated
+            pickValid = false
+        }
+        if geometryRevision != doc.geometryRevision {
+            geometryRevision = doc.geometryRevision
+            pickValid = false
+        }
         if pickHidden != doc.hiddenMaterials {
             pickHidden = doc.hiddenMaterials
             pickValid = false
@@ -565,19 +910,26 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         a.getBytes(&uvm, bytesPerRow: 16, from: region, mipmapLevel: 0)
         guard uvm.w > 0.5 else { return nil }
         b.getBytes(&wp, bytesPerRow: 16, from: region, mipmapLevel: 0)
-        return PickHit(material: Int(uvm.z.rounded()), uv: SIMD2(uvm.x, uvm.y), position: SIMD3(wp.x, wp.y, wp.z))
+        return PickHit(objectIndex: max(0, Int(wp.w)-1), material: Int(uvm.z.rounded()), uv: SIMD2(uvm.x, uvm.y), position: SIMD3(wp.x, wp.y, wp.z))
     }
 
     // MARK: Apple Pencil
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         if isPreview { return }
+        if EndEditingOnTap.dismissIfEditing(in: window) { return }
         noteFingerDown(touches, event)
         for touch in touches where touch.type == .pencil {
+            pencilSample = touch.timestamp
+            presentedPreview = doc.nodes.previewSerial
             doc.lastPencilPoint = touch.overlayLocation(from: self)
             clearHover()
             if doc.tool.uvOnly {
                 doc.flash("Line and rectangle work in the UV view.")
+                return
+            }
+            if doc.tool.paints, pick(at:touch.location(in:self))?.material == Submesh.unassigned {
+                doc.flash("Assign a material in Model before painting this object.")
                 return
             }
             if doc.tool.paints, let reason = doc.paintBlockReason() {
@@ -627,6 +979,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches where touch.type == .pencil && strokeActive {
+            pencilSample = touch.timestamp
             if doc.tool == .triangleFill {
                 let samples = event?.coalescedTouches(for: touch) ?? [touch]
                 for sample in samples { fillTriangleSegment(to: sample.location(in: self)) }
@@ -643,7 +996,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         if let last = lastFillSample, last.material == hit.material, last.uv == hit.uv { return }
         lastFillSample = (hit.material, hit.uv)
         let preferred = lastFillTriangle.flatMap { $0.material == hit.material ? $0.triangle : nil }
-        guard let t = TriangleFill.triangle(in: doc.mesh, material: hit.material, uv: hit.uv,
+        guard let t = TriangleFill.triangle(in: doc.paintMesh, material: hit.material, uv: hit.uv,
                                             position: hit.position, preferring: preferred) else { return }
         lastFillTriangle = (hit.material, t)
         guard trianglesFilled[hit.material, default: []].insert(t).inserted else { return }
@@ -670,6 +1023,10 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if strokeActive, doc.dynamics.stabilization > 0, doc.tool == .brush || doc.tool == .eraser,
+           let pencil = touches.first(where: { $0.type == .pencil }) {
+            process(pencil, nil, ending: true)
+        }
         finishStroke(touches)
     }
 
@@ -695,18 +1052,24 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         }
     }
 
-    private func process(_ touch: UITouch, _ event: UIEvent?) {
+    private func process(_ touch: UITouch, _ event: UIEvent?, ending: Bool = false) {
         let samples = event?.coalescedTouches(for: touch) ?? [touch]
         let cam = basis
         for sample in samples {
-            let p = sample.location(in: self)
+            let location = sample.location(in: self)
+            let active = doc.tool == .brush || doc.tool == .eraser
+            let point = doc.painter.sampler.smooth(SIMD2(Float(location.x), Float(location.y)),
+                amount: active ? doc.dynamics.stabilization : 0, ending: ending)
+            let p = active && doc.dynamics.stabilization > 0 ? CGPoint(x: CGFloat(point.x), y: CGFloat(point.y)) : location
             if #available(iOS 17.5, *), doc.barrelRoll, doc.brushShape == .square {
                 doc.painter.brushRotation = Float(sample.rollAngle)
             } else {
                 doc.painter.brushRotation = 0
             }
-            let pressure: Float = sample.maximumPossibleForce > 0
+            let force: Float = sample.maximumPossibleForce > 0
                 ? Float(sample.force / sample.maximumPossibleForce) : 1
+            let pressure = ending ? doc.painter.sampler.pressure : force
+            doc.painter.sampler.pressure = pressure
             if doc.tool == .eyedropper {
                 if let hit = pick(at: p), hit.material < doc.materials.count {
                     let m = doc.materials[hit.material]
@@ -724,7 +1087,14 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
                 let f = CGFloat(k) / CGFloat(steps)
                 let q = CGPoint(x: from.x + (p.x - from.x) * f, y: from.y + (p.y - from.y) * f)
                 if let hit = pick(at: q) {
-                    doc.painter.stampWorld(hit: hit, pressure: pressure, camera: cam)
+                    if doc.dynamics.spacing <= 0 || doc.painter.spaced(hit.position, pressure: pressure,
+                        unit: doc.positionMap(for: hit.material).texelWorldSize) {
+                        doc.painter.stampWorld(hit: hit, pressure: pressure, camera: cam) { position in
+                            guard let projected = self.screenPoint(position, self.viewProjection()),
+                                  self.bounds.contains(projected) else { return nil }
+                            return self.pick(at: projected)
+                        }
+                    }
                 }
             }
             lastPoint = p
@@ -747,6 +1117,7 @@ extension ViewportView: UIPencilInteractionDelegate {
     }
 
     private func handleTap() {
+        guard editor == nil, doc.editingNodeLayer == nil else { return }
         switch PencilActions.resolveTap(tapPreference(), current: doc.tool, previous: doc.previousTool) {
         case .setTool(let t): doc.tool = t
         case .openColor: doc.openPanel(.color, at: doc.lastPencilPoint)
@@ -766,11 +1137,8 @@ extension ViewportView: UIPencilInteractionDelegate {
 
     @available(iOS 17.5, *)
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
-        guard squeeze.phase == .ended, UIPencilInteraction.preferredSqueezeAction != .ignore else { return }
-        if doc.radialAt != nil {
-            doc.closeRadial()
-            return
-        }
+        guard doc.editingNodeLayer == nil, !strokeActive, editor?.busy != true,
+              editor?.drawing == nil, editor?.uvEditor?.processing != true else { return }
         // This interaction lives on the 3D view even when the Pencil is over the UV view or
         // the 3D view is collapsed, so only trust the hover pose when it is over this view.
         var hover: CGPoint?
@@ -779,6 +1147,626 @@ extension ViewportView: UIPencilInteractionDelegate {
             owner = view.overlaySpace.map { view.convert(view.bounds, to: $0) } ?? view.bounds
             if let pose = squeeze.hoverPose { hover = view.overlayPoint(pose.location) }
         }
-        doc.openRadial(at: RadialLayout.squeezePoint(hover: hover, ownerFrame: owner, lastPencil: doc.lastPencilPoint))
+        let point = RadialLayout.squeezePoint(hover:hover,ownerFrame:owner,lastPencil:doc.lastPencilPoint)
+        // Over the other pane, the overlay's own hover is newer than the
+        // last point recorded by the underlying (now covered) canvas.
+        let localPose = hover.flatMap { owner.contains($0) ? $0 : nil }
+        doc.ringInput.squeeze(squeeze,location:localPose,fallback:point,
+                              isOpen:doc.radialAt != nil,dismiss:doc.closeRadial) { doc.openRadial(at:$0) }
     }
+}
+
+extension ViewportView {
+    func configureEditor(_ model: ModelEdit) {
+        editor = model
+        for case let tap as UITapGestureRecognizer in gestureRecognizers ?? [] where tap.numberOfTapsRequired == 2 {
+            tap.allowedTouchTypes = [NSNumber(value:UITouch.TouchType.direct.rawValue),NSNumber(value:UITouch.TouchType.pencil.rawValue)]
+        }
+        let hold = UILongPressGestureRecognizer(target:self,action:#selector(handleHold(_:)))
+        hold.minimumPressDuration = 0.45
+        hold.allowedTouchTypes = [NSNumber(value:UITouch.TouchType.direct.rawValue)]
+        addGestureRecognizer(hold)
+        let pencil = UIPencilInteraction()
+        pencil.delegate = self
+        addInteraction(pencil)
+        addGestureRecognizer(UIHoverGestureRecognizer(target:self,action:#selector(editorHover(_:))))
+        let overlay = GizmoOverlay(frame: bounds)
+        overlay.backgroundColor = .clear
+        overlay.isOpaque = false
+        overlay.isUserInteractionEnabled = false
+        overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(overlay)
+        gizmo = overlay
+        dial.backgroundColor = .clear
+        dial.isUserInteractionEnabled = false
+        positionDial()
+        dial.autoresizingMask = [.flexibleLeftMargin,.flexibleBottomMargin]
+        addSubview(dial)
+        outline.fillColor = UIColor.systemOrange.withAlphaComponent(0.18).cgColor
+        outline.strokeColor = UIColor.systemOrange.cgColor
+        outline.lineWidth = 2
+        outline.actions = ["path": NSNull()]
+        overlay.layer.addSublayer(outline)
+        let tap = UITapGestureRecognizer(target: self, action: #selector(modelTap(_:)))
+        let drag = UIPanGestureRecognizer(target: self, action: #selector(modelDrag(_:)))
+        drag.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
+        for recognizer in [tap, drag] as [UIGestureRecognizer] { addGestureRecognizer(recognizer) }
+    }
+
+    @objc private func editorHover(_ g:UIHoverGestureRecognizer) {
+        if g.state == .changed || g.state == .began { doc.lastPencilPoint = overlayPoint(g.location(in:self)) }
+    }
+
+    private func refreshGizmo(_ e: ModelEdit) {
+        gizmo?.curvePoints = []
+        gizmo?.latheAxis = nil
+        if let draft = e.drawing {
+            let vp = viewProjection()
+            if draft.recipe.lathe {
+                let axis = draft.recipe.path.world([0,distance*0.7])
+                if let a = screenPoint(draft.world(-axis),vp), let b = screenPoint(draft.world(axis),vp) {
+                    gizmo?.latheAxis = (a,b)
+                }
+            }
+            gizmo?.curvePoints = draft.points.map { screenPoint($0,vp) }
+            gizmo?.selectedPoint = e.control
+            gizmo?.closed = draft.recipe.path.closed
+            gizmo?.layoutData = nil
+            if let i = e.control, draft.points.indices.contains(i), !draft.recipe.lathe {
+                let world = draft.points[i]
+                if let p = screenPoint(world,vp) {
+                    let depth = usesParallelProjection ? distance : simd_dot(world-eye,basis.forward)
+                    let units = 2*depth*tan(fovY*0.5)/Float(max(1,bounds.height))
+                    gizmo?.layoutData = TransformGizmo(center:[Float(p.x),Float(p.y)],right:basis.right,up:basis.up,units:units,moveOnly:true)
+                }
+            }
+            return
+        }
+        guard e.surfaceTool == nil, e.action != nil, let p = screenPoint(e.gizmoCenter, viewProjection()) else {
+            gizmo?.layoutData = nil
+            return
+        }
+        let depth = usesParallelProjection ? distance : simd_dot(e.gizmoCenter - eye, basis.forward)
+        let units = 2 * depth * tan(fovY * 0.5) / Float(max(1,bounds.height))
+        gizmo?.layoutData = TransformGizmo(center: SIMD2(Float(p.x),Float(p.y)), right: basis.right,
+                                            up: basis.up, units: units, frame: e.frame)
+    }
+
+    @objc private func modelDrag(_ g: UIPanGestureRecognizer) {
+        guard let e = editor else { return }
+        if g.state == .began { draggingDial = dial.frame.contains(g.location(in: self)) }
+        if draggingDial {
+            if g.state == .began || g.state == .changed { handleOrbit(g) }
+            return
+        }
+        if e.drawing != nil { dragCurve(g,e); return }
+        if e.knife && e.mode == .face && e.action == nil {
+            let point = g.location(in: self)
+            if g.state == .began {
+                let d = g.translation(in: self)
+                knifeStart = CGPoint(x: point.x-d.x, y: point.y-d.y)
+            }
+            guard let start = knifeStart else { return }
+            let line = UIBezierPath()
+            line.move(to: start)
+            line.addLine(to: point)
+            outline.path = line.cgPath
+            if g.state == .ended { cutStroke(start,point,e) }
+            if g.state == .ended || g.state == .cancelled || g.state == .failed {
+                outline.path = nil
+                knifeStart = nil
+            }
+            return
+        }
+        if e.regionTool != .tap && e.action == nil {
+            let point = g.location(in: self)
+            if g.state == .began {
+                e.beginSelection()
+                let d = g.translation(in: self)
+                if e.regionTool == .brush {
+                    brushBefore = e.regionSelection
+                    brushed.removeAll()
+                }
+                region = RegionStroke(tool: e.regionTool, radius: e.brushRadius,
+                                      points: [CGPoint(x: point.x-d.x, y: point.y-d.y)])
+            }
+            if e.regionTool == .brush, let last = region?.points.last {
+                outline.fillColor = UIColor.clear.cgColor
+                outline.path = RegionStroke(tool:.brush,radius:e.brushRadius,points:[point]).path
+                if g.state == .cancelled || g.state == .failed {
+                    e.regionSelection = brushBefore
+                } else {
+                    // Test only this segment. Keep the visible outline at the Pencil tip.
+                    let segment = RegionStroke(tool:.brush,radius:e.brushRadius,points:last == point ? [point] : [last,point])
+                    region = segment
+                    applyRegion(segment.path,e,liveBrush:true)
+                }
+                setNeedsDisplay()
+            } else {
+                outline.fillColor = UIColor.systemOrange.withAlphaComponent(0.18).cgColor
+                region?.points.append(point)
+                outline.path = region?.path
+                if g.state == .ended, let path = outline.path { applyRegion(path, e) }
+            }
+            if g.state == .ended || g.state == .cancelled || g.state == .failed {
+                e.endSelection(cancelled: g.state != .ended)
+                outline.path = nil
+                region = nil
+                brushed.removeAll()
+                brushBefore.removeAll()
+            }
+            return
+        }
+        guard e.action != nil, e.surfaceTool?.immediate != true else { return }
+        defer {
+            if g.state == .ended || g.state == .cancelled || g.state == .failed {
+                e.endAdjustment(cancelled: g.state != .ended)
+                handleDrag = nil
+            }
+        }
+        let d = g.translation(in: self)
+        if g.state == .began {
+            let p = g.location(in: self)
+            let start = SIMD2<Float>(Float(p.x-d.x),Float(p.y-d.y))
+            handleDrag = e.surfaceTool == nil ? gizmo?.layoutData?.hit(start) : nil
+            if let h = handleDrag?.handle { e.useHandle(h.operation, h.constraint) }
+            initialDrag = e.value
+            initialMovement = e.movement
+        }
+        if let handleDrag {
+            let delta = SIMD2<Float>(Float(d.x), Float(d.y))
+            if handleDrag.handle.kind == .plane || handleDrag.handle.kind == .hub {
+                let offset = handleDrag.displacement(delta, right:basis.right, up:basis.up,
+                                                     frame:e.frame, units:gizmo?.layoutData?.units ?? 0)
+                e.move(to:initialMovement + offset)
+            } else {
+                e.update(initialDrag + handleDrag.change(delta))
+            }
+            return
+        }
+        if e.surfaceTool == nil && e.action == .move && e.axes.count > 1 {
+            let units = 2 * distance * tan(fovY * 0.5) / Float(max(1,bounds.height))
+            let offset = basis.right * Float(d.x) - basis.up * Float(d.y)
+            e.move(to: initialMovement + offset * units)
+            return
+        }
+        let change = Float(d.x - d.y) / 400
+        e.update(initialDrag + change * e.range.upperBound)
+    }
+
+    private func applyRegion(_ path: CGPath, _ e: ModelEdit, toggle: Bool = false, liveBrush: Bool = false) {
+        let vp = viewProjection(), box = path.boundingBoxOfPath
+        let axis = basis.forward
+        let tolerance = distance * 3 / Float(max(1,bounds.height))
+        func matches(_ position: SIMD3<Float>) -> Bool {
+            guard let p = screenPoint(position,vp), bounds.contains(p), box.contains(p), path.contains(p) else { return false }
+            if e.through { return true }
+            guard let surface = pick(at: p) else { return true }
+            return simd_dot(position-surface.position,axis) <= tolerance
+        }
+        // Include strokes inside large faces and along long edges even when their centers are outside.
+        var probes = [CGPoint(x: box.midX,y: box.midY)]
+        if let stroke = region, stroke.tool != .box {
+            probes += stride(from: 0, to: stroke.points.count, by: max(1,stroke.points.count/64)).map { stroke.points[$0] }
+        }
+        let hits = e.regionHits(interior: { a,b,c in
+            guard let u = screenPoint(a,vp), let v = screenPoint(b,vp), let w = screenPoint(c,vp) else { return false }
+            guard max(u.x,v.x,w.x) >= box.minX, min(u.x,v.x,w.x) <= box.maxX,
+                  max(u.y,v.y,w.y) >= box.minY, min(u.y,v.y,w.y) <= box.maxY else { return false }
+            let triangle = UIBezierPath()
+            triangle.move(to: u)
+            triangle.addLine(to: v)
+            triangle.addLine(to: w)
+            triangle.close()
+            guard box.intersects(triangle.bounds) else { return false }
+            for p in probes where triangle.contains(p) && path.contains(p) {
+                if e.through { return true }
+                if let hit = pick(at: p) {
+                    let n = simd_cross(b-a,c-a)
+                    if abs(simd_dot(n,hit.position-a)) <= tolerance * simd_length(n) { return true }
+                }
+            }
+            return false
+        }, edgeHit: { a,b in
+            guard let u = screenPoint(a,vp), let v = screenPoint(b,vp) else { return false }
+            let x = v.x-u.x, y = v.y-u.y
+            guard max(u.x,v.x) >= box.minX, min(u.x,v.x) <= box.maxX,
+                  max(u.y,v.y) >= box.minY, min(u.y,v.y) <= box.maxY else { return false }
+            let count = min(512, max(2,Int(min(512,hypot(x,y)/5))))
+            for i in 1..<count where matches(a+(b-a)*(Float(i)/Float(count))) { return true }
+            return false
+        }, matches)
+        if liveBrush {
+            brushed.formUnion(hits)
+            let next = e.selectionOp.combine(brushBefore,brushed)
+            if next != e.regionSelection { e.regionSelection = next }
+        } else if toggle {
+            if hits.isEmpty { selectElement(CGPoint(x: box.midX, y: box.midY),e) }
+            else { e.regionSelection = e.selectionOp.combine(e.regionSelection,hits) }
+        } else { e.regionSelection = e.selectionOp.combine(e.regionSelection,hits) }
+    }
+
+    @objc private func modelTap(_ g: UITapGestureRecognizer) {
+        guard let e = editor else { return }
+        let p = g.location(in: self)
+        if dial.frame.contains(p) {
+            if !cameraLocked, var i = dial.axis(at: g.location(in: dial)) {
+                axisProjection.snap(orthographic: doc.orthographic)
+                let v = TransformGizmo.axes[i%3] * Float(i < 3 ? 1 : -1)
+                if simd_dot(v,-basis.forward) > 0.99999 { i = (i+3)%6 }
+                yaw = [Float.pi/2, .pi, 0, -.pi/2, 0, 0][i]
+                pitch = i == 2 ? .pi/2-0.00001 : (i == 5 ? -.pi/2+0.00001 : 0)
+                cameraChanged()
+            }
+            return
+        }
+        guard e.surfaceTool == nil else { return }
+        if var draft = e.drawing {
+            if let i = curvePoint(at:p,draft) {
+                if e.control != i { e.recordCurve(); e.control = i }
+            }
+            else if let world = placement(p,draft) {
+                e.recordCurve()
+                draft.place(world)
+                e.drawing = draft
+                e.control = draft.points.indices.last
+            }
+            return
+        }
+        if e.action != nil, let h = gizmo?.layoutData?.hit(SIMD2(Float(p.x),Float(p.y)))?.handle {
+            e.useHandle(h.operation, h.constraint)
+            return
+        }
+        guard !e.busy else { return }
+        e.beginSelection()
+        defer { e.endSelection() }
+        e.releaseIdle()
+        if e.regionTool == .brush {
+            applyRegion(RegionStroke(tool: .brush, radius: e.brushRadius, points: [p]).path, e)
+        } else if e.through {
+            let path = UIBezierPath(ovalIn: CGRect(origin: p, size: .zero).insetBy(dx: -12, dy: -12))
+            applyRegion(path.cgPath, e, toggle: true)
+        } else {
+            selectElement(p, e)
+        }
+    }
+
+    private func pathHit(_ p:CGPoint,_ e:ModelEdit)->Int? {
+        if e.uvEditor == nil {
+            let vp = viewProjection()
+            var closest: Int?
+            var distance: CGFloat = 12
+            for (i,item) in doc.mesh.objects.enumerated() where item.isPath && e.visible(i) && item.selectionLocked != true {
+                for v in item.vertices.dropFirst() {
+                    let a = doc.mesh.vertices[v-1].position, b = doc.mesh.vertices[v].position
+                    guard let u = screenPoint(a,vp), let w = screenPoint(b,vp) else { continue }
+                    let dx = w.x-u.x, dy = w.y-u.y
+                    let t = max(0,min(1,((p.x-u.x)*dx+(p.y-u.y)*dy)/max(0.001,dx*dx+dy*dy)))
+                    let d = hypot(p.x-u.x-dx*t,p.y-u.y-dy*t)
+                    if d < distance {
+                        if let hit = pick(at:CGPoint(x:u.x+t*dx,y:u.y+t*dy)),
+                           simd_dot(a+(b-a)*Float(t)-hit.position,basis.forward) > self.distance*0.003 { continue }
+                        distance = d
+                        closest = i
+                    }
+                }
+            }
+            return closest
+        }
+        return nil
+    }
+
+    private func selectElement(_ p: CGPoint, _ e: ModelEdit) {
+        if e.mode == .object, let closest = pathHit(p,e) {
+            if e.mode == .object { e.tapSelection(closest) } else { e.beginCurve(index: closest) }
+            return
+        }
+        guard let hit = pick(at: p) else { if let uv = e.uvEditor { uv.tap(nil) } else { e.tapSelection(nil) }; return }
+        guard e.canEdit(hit.objectIndex) else { return }
+        if doc.mesh.objects.indices.contains(hit.objectIndex), doc.mesh.objects[hit.objectIndex].selectionLocked == true { return }
+        if e.mode == .object { e.tapSelection(hit.objectIndex); return }
+        if doc.mesh.objects.indices.contains(hit.objectIndex), doc.mesh.objects[hit.objectIndex].liveCurve == true, e.uvEditor == nil {
+            e.beginCurve(index:hit.objectIndex)
+            return
+        }
+        guard let t = TriangleFill.triangle(in: doc.mesh, material: hit.material, uv: hit.uv, position: hit.position, object: hit.objectIndex) else { return }
+        if let uv = e.uvEditor, !uv.chart.includes(triangle:t) { uv.showMaterial(hit.material) }
+        if e.mode == .face {
+            if let uv = e.uvEditor { uv.tap(t*3) } else { e.tapSelection(e.topology.faceID[t]) }
+            return
+        }
+        let vp = viewProjection()
+        var best: Int?
+        var distance: CGFloat = 30
+        for i in e.topology.boundary(t) {
+            let a = e.topology.points[i], b = e.topology.points[i % 3 == 2 ? i-2 : i+1]
+            guard let u = screenPoint(doc.mesh.vertices[a].position, vp),
+                  let v = screenPoint(doc.mesh.vertices[b].position, vp) else { continue }
+            let dx = v.x-u.x, dy = v.y-u.y
+            let projection = ((p.x-u.x)*dx + (p.y-u.y)*dy) / max(0.001, dx*dx+dy*dy)
+            let f: CGFloat = e.mode == .edge ? min(1,max(0,projection)) : 0
+            let d = hypot(p.x-u.x-dx*f,p.y-u.y-dy*f)
+            if d < distance { distance = d; best = e.uvEditor != nil ? i : (e.mode == .edge ? e.topology.sides[i] : a) }
+        }
+        if let uv = e.uvEditor { uv.tap(best) } else if let best { e.tapSelection(best) }
+    }
+
+    private func encodeEdit(_ enc: MTLRenderCommandEncoder, _ e: ModelEdit) {
+        var frame = FrameUniforms(viewProj: viewProjection(), cameraPos: SIMD4(eye,1), lightDir: .zero, params: .zero)
+        enc.setRenderPipelineState(wirePipeline)
+        enc.setDepthStencilState(e.through ? overlayDepth : wireDepth)
+        enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+        // Draw the editable cage over the evaluated surface. Wireframe
+        // display also needs to expose generated copies and subdivisions.
+        let evaluated = e.mode == .object || doc.display3D == .wire ? self.evaluated : nil
+        let mesh = evaluated?.mesh ?? e.preview ?? doc.mesh
+        func draw(_ type: MTLPrimitiveType, _ buffer: MTLBuffer?, _ count: Int, _ color: SIMD4<Float>) {
+            guard let buffer, count > 0 else { return }
+            var tint = color
+            enc.setFragmentBytes(&tint, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
+            enc.setVertexBuffer(buffer, offset: 0, index: 0)
+            enc.drawPrimitives(type: type, vertexStart: 0, vertexCount: count)
+        }
+        let gold = SIMD4<Float>(1,0.62,0.08,1)
+        let selected = e.mode == .object ? e.selectedObjects : []
+        let active = e.mode == .object ? e.selectionOrder.last : nil
+        func tintFor(_ owner: Int) -> SIMD4<Float> {
+            if active == owner { return SIMD4(1,0.72,0.18,1) }
+            return selected.contains(owner) ? SIMD4(1,0.28,0.035,1) : doc.wireRGBA
+        }
+        for (i,item) in mesh.objects.enumerated() where item.isPath && e.visible(i) {
+            guard let vb = evaluated?.vertices ?? e.buffer ?? doc.vertexBuffer else { continue }
+            var color = selected.contains(i) ? tintFor(i) : SIMD4<Float>(0.66,0.85,1,1)
+            enc.setFragmentBytes(&color, length: 16, index: 1)
+            enc.setVertexBuffer(vb, offset: 0, index: 0)
+            frame.params.x = 1
+            enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+            enc.drawPrimitives(type: .lineStrip, vertexStart: item.vertices.lowerBound, vertexCount: item.vertices.count)
+        }
+        for (index,sub) in mesh.submeshes.enumerated() where !doc.hiddenMaterials.contains(sub.materialIndex) {
+            guard let owner = mesh.owner(sub), e.visible(owner), e.canEdit(owner) else { continue }
+            guard doc.display3D == .wire || doc.modelWire(editing:e.mode != .object) else { continue }
+            let ranges = (evaluated?.topology ?? e.displayTopology).wireRanges
+            guard ranges.indices.contains(index) else { continue }
+            let range = ranges[index]
+            guard !range.isEmpty, let ib = evaluated?.wires ?? e.wireIndexBuffer(), let vb = evaluated?.vertices ?? e.buffer ?? doc.vertexBuffer else { continue }
+            var tint = doc.wireRGBA
+            if e.faceVisibility.applies(mesh.objects[owner]) {
+                let topo = evaluated?.topology ?? e.displayTopology
+                var lines = [SIMD4<Float>]()
+                for part in e.faceVisibility.ranges(sub, item: mesh.objects[owner]) {
+                    for side in part where topo.sides[side] >= 0 {
+                        for k in [side, EditTopology.next(side)] {
+                            lines.append(SIMD4(mesh.vertices[Int(mesh.indices[k])].position,1))
+                        }
+                    }
+                }
+                if !lines.isEmpty {
+                    frame.params.x = 0
+                    enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+                    draw(.line, GPU.shared.device.makeBuffer(bytes: lines, length: lines.count*16, options: .storageModeShared), lines.count, tint)
+                }
+                continue
+            }
+            enc.setFragmentBytes(&tint, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
+            enc.setVertexBuffer(vb, offset: 0, index: 0)
+            frame.params.x = 1
+            enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+            enc.drawIndexedPrimitives(type: .line, indexCount: range.count, indexType: .uint32,
+                                      indexBuffer: ib, indexBufferOffset: range.lowerBound * 4)
+        }
+        if e.mode == .object {
+            frame.params.x = 0
+            enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+            enc.setDepthStencilState(overlayDepth)
+            for i in e.selectionOrder where doc.mesh.objects.indices.contains(i) && e.visible(i) {
+                let item = (e.preview ?? doc.mesh).objects[i]
+                var location = item.origin
+                if location == nil {
+                    let display = e.objectDetails(i).position
+                    location = SIMD3(display.x,display.z,-display.y)
+                }
+                guard let location else { continue }
+                var point = SIMD4(location,Float(1))
+                let dot = GPU.shared.device.makeBuffer(bytes: &point,length:16,options:.storageModeShared)
+                frame.params.y = 12
+                enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+                draw(.point,dot,1,SIMD4(0.07,0.05,0.02,1))
+                frame.params.y = 8
+                enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+                draw(.point,dot,1,tintFor(i))
+            }
+            return
+        }
+        frame.params.x = 0
+        enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+        let cage = e.preview ?? doc.mesh
+        if e.uvEditor == nil {
+            var sharp = [SIMD4<Float>]()
+            for (owner,item) in cage.objects.enumerated() {
+                guard let marks = item.sharpSides, e.visible(owner), e.canEdit(owner) else { continue }
+                for offset in marks where (0..<item.indices.count).contains(offset) {
+                    let side = item.indices.lowerBound + offset
+                    if e.faceVisibility.contains(side, in: item) { continue }
+                    if !doc.hiddenMaterials.isEmpty && cage.submeshes.contains(where: {
+                        doc.hiddenMaterials.contains($0.materialIndex) && side >= $0.indexStart && side < $0.indexStart+$0.indexCount
+                    }) { continue }
+                    for k in [side, EditTopology.next(side)] {
+                        sharp.append(SIMD4(cage.vertices[Int(cage.indices[k])].position,1))
+                    }
+                }
+            }
+            if !sharp.isEmpty {
+                let buffer = GPU.shared.device.makeBuffer(bytes: sharp, length: sharp.count*16, options: .storageModeShared)
+                draw(.line,buffer,sharp.count,SIMD4(0,1,1,1))
+            }
+        }
+        if let uv = e.uvEditor {
+            var lines = [SIMD4<Float>]()
+            for id in uv.visibleSeams where e.topology.edges.indices.contains(id) {
+                let edge = e.topology.edges[id]
+                lines.append(SIMD4(cage.vertices[edge.x].position,1))
+                lines.append(SIMD4(cage.vertices[edge.y].position,1))
+            }
+            if !lines.isEmpty {
+                let buf = GPU.shared.device.makeBuffer(bytes:lines,length:lines.count*16,options:.storageModeShared)
+                draw(.line,buf,lines.count,SIMD4(1,0.1,0.18,1))
+            }
+        }
+        var positions: [SIMD4<Float>] = []
+        let topology = e.displayTopology
+        let mode = e.surfaceResult?.mode ?? e.mode
+        for i in e.surfaceResult?.selection ?? e.selection {
+            let ids: [Int]
+            switch mode {
+            case .vertex: ids = [i]
+            case .edge: ids = [topology.edges[i].x, topology.edges[i].y]
+            case .face: ids = topology.faceVertices(i)
+            case .object: continue
+            }
+            for id in ids { positions.append(SIMD4(cage.vertices[id].position, 1)) }
+        }
+        guard !positions.isEmpty else { return }
+        let buf = GPU.shared.device.makeBuffer(bytes: positions, length: positions.count * 16, options: .storageModeShared)
+        if mode == .face { draw(.triangle, buf, positions.count, SIMD4(1,0.55,0.06,0.65)) }
+        if mode == .edge { draw(.line, buf, positions.count, gold) }
+        draw(.point, buf, positions.count, gold)
+    }
+}
+
+extension ViewportView {
+    private func cutStroke(_ start: CGPoint, _ end: CGPoint, _ e: ModelEdit) {
+        let vp = viewProjection(), topo = e.topology
+        let mesh = doc.mesh
+        let dx = end.x-start.x, dy = end.y-start.y
+        var cuts = [Int:Float](), seen = Set<Int>(), faces = Set<Int>()
+        e.visibleTriangles { t, _, _ in
+            let f = topo.faceID[t]
+            guard f == t, e.selection.isEmpty || e.selection.contains(f) else { return }
+            let path = topo.boundary(f)
+            for i in path {
+                let edge = topo.sides[i]
+                guard seen.insert(edge).inserted else { continue }
+                let pair = topo.edges[edge]
+                let p = mesh.vertices[pair.x].position, q = mesh.vertices[pair.y].position
+                guard let a = screenPoint(p,vp), let b = screenPoint(q,vp) else { continue }
+                let x = b.x-a.x, y = b.y-a.y
+                let det = dx*y - dy*x
+                guard abs(det) > 0.001 else { continue }
+                let s = ((a.x-start.x)*y - (a.y-start.y)*x)/det
+                let u = ((a.x-start.x)*dy - (a.y-start.y)*dx)/det
+                guard s >= 0, s <= 1, u > 0.001, u < 0.999 else { continue }
+                let w0 = (vp * SIMD4<Float>(p,1)).w
+                let w1 = (vp * SIMD4<Float>(q,1)).w
+                let fraction = Float(u)*w0 / (Float(1-u)*w1 + Float(u)*w0)
+                cuts[edge] = abs(fraction-0.5)*Float(hypot(x,y)) < 7 ? 0.5 : fraction
+            }
+            let crossing = path.map { topo.sides[$0] }.filter { cuts[$0] != nil }
+            guard crossing.count == 2 else { return }
+            if !e.through {
+                let locations = crossing.map { edge -> SIMD3<Float> in
+                    let v = topo.edges[edge], a = mesh.vertices[v.x].position
+                    return a + (mesh.vertices[v.y].position-a)*(cuts[edge] ?? 0)
+                }
+                let mid = (locations[0]+locations[1])/2
+                guard let p = screenPoint(mid,vp), let hit = pick(at:p),
+                      simd_dot(mid-hit.position,basis.forward) < distance*0.003 else { return }
+            }
+            faces.insert(f)
+        }
+        guard !faces.isEmpty else { doc.errorMessage = "Cross two edges of the same face. Clear selection to cut any visible face."; return }
+        let used = Set(faces.flatMap { topo.boundary($0).map { topo.sides[$0] } })
+        e.performMesh {
+            try topo.splitFaces(mesh, faces: [], fractions: cuts.filter { used.contains($0.key) }, knifeFaces: faces)
+        }
+    }
+}
+
+extension ViewportView {
+    private func curvePoint(at point: CGPoint, _ draft: CurveDraft) -> Int? {
+        var best: Int?, distance: CGFloat = 16
+        let vp = viewProjection()
+        for (i,p) in draft.points.enumerated() {
+            guard let q = screenPoint(p,vp) else { continue }
+            let d = hypot(point.x-q.x,point.y-q.y)
+            if d < distance { best = i; distance = d }
+        }
+        return best
+    }
+
+    private func placement(_ point: CGPoint, _ draft: CurveDraft, anchor: SIMD3<Float>? = nil) -> SIMD3<Float>? {
+        let camera = basis
+        var normal = camera.forward
+        var center = anchor ?? draft.points.last ?? target
+        if draft.recipe.lathe {
+            let axis = draft.recipe.path.world(.zero,depth:1)
+            normal = simd_normalize(draft.transform.linear.inverse.transpose * axis)
+            center = draft.world(.zero)
+        }
+        let scale = 2*tan(fovY*0.5)/Float(max(1,bounds.height))
+        let dx = Float(point.x-bounds.midX)*scale
+        let dy = Float(bounds.midY-point.y)*scale
+        let offset = camera.right*dx+camera.up*dy
+        let parallel = usesParallelProjection
+        let origin = parallel ? eye+offset*distance : eye
+        let ray = parallel ? camera.forward : camera.forward+offset
+        let dot = simd_dot(normal,ray)
+        guard abs(dot)>0.05 else { return nil }
+        let t = simd_dot(center-origin,normal)/dot
+        guard t>0 && t<distance*100 else { return nil }
+        return origin+ray*t
+    }
+
+    private func dragCurve(_ g: UIPanGestureRecognizer, _ edit: ModelEdit) {
+        guard var draft = edit.drawing else { return }
+        let p = g.location(in:self), delta = g.translation(in:self)
+        if g.state == .began {
+            let start = CGPoint(x:p.x-delta.x,y:p.y-delta.y)
+            let picked = curvePoint(at:start,draft)
+            handleDrag = picked == nil ? gizmo?.layoutData?.hit([Float(start.x),Float(start.y)]) : nil
+            curveStroke = picked == nil && handleDrag == nil
+            curveDragStart = nil
+            if curveStroke {
+                guard let world = placement(start,draft) else { curveStroke = false; return }
+                edit.recordCurve()
+                draft.place(world)
+                curveLast = start
+            } else {
+                guard let i = picked ?? edit.control, draft.points.indices.contains(i) else { return }
+                edit.recordCurve()
+                edit.control = i
+                curveDragStart = draft.points[i]
+            }
+        }
+        if g.state == .cancelled || g.state == .failed {
+            if curveStroke || curveDragStart != nil { edit.curveHistory(false) }
+            handleDrag = nil
+            return
+        }
+        if curveStroke {
+            let d = hypot(p.x-curveLast.x,p.y-curveLast.y)
+            if (d >= 24 || (g.state == .ended && d>5)), let world = placement(p,draft) {
+                draft.place(world)
+                curveLast = p
+            }
+            edit.control = draft.points.indices.last
+        } else if let base = curveDragStart, let i = edit.control {
+            if let drag = handleDrag {
+                let change = drag.change([Float(delta.x),Float(delta.y)])
+                draft.place(base+TransformGizmo.axes[drag.axis]*change,at:i)
+            } else if let q = screenPoint(base,viewProjection()),
+                      let world = placement(CGPoint(x:q.x+delta.x,y:q.y+delta.y),draft,anchor:base) {
+                draft.place(world,at:i)
+            }
+        }
+        edit.drawing = draft
+        if g.state == .ended { handleDrag = nil; curveDragStart = nil; curveStroke = false }
+        setNeedsDisplay()
+    }
+}
+
+// A zero writes depth for an occluder. Skipping it exposes objects behind it.
+func outlineKey(_ i:Int,selected:Set<Int>,active:Int?,display:ModelEdit.Display)->Float? {
+    guard selected.contains(i) else { return display == .wire ? nil : 0 }
+    return Float(i+1) * (i == active ? -1 : 1)
 }

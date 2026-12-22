@@ -14,7 +14,48 @@ enum GLBWriter {
         var emissiveStrength: Float
     }
 
-    static func write(mesh: MeshData, materials: [MaterialImages]) -> Data {
+    static func write(mesh: MeshData, materials: [MaterialImages]) throws -> Data {
+        // Split only where an additional UV set needs a distinct vertex.
+        var mesh = mesh
+        var extra = [[Float]]()
+        if !mesh.objects.isEmpty {
+            let source = mesh
+            let maps = source.objects.map { $0.otherUVs?.count ?? 0 }.max() ?? 0
+            extra = Array(repeating:[],count:maps)
+            mesh.submeshes = source.submeshes.filter { sub in
+                guard let owner = source.owner(sub) else { return false }
+                return !([owner]+source.ancestors(owner)).contains { source.objects[$0].excludeFromExport == true }
+            }
+            guard !mesh.submeshes.isEmpty else { throw ModelingError.invalid("Include a mesh in export.") }
+            if maps > 0 || mesh.submeshes.count != source.submeshes.count {
+                struct Variant:Hashable { let id:UInt32; let uv:[UVPoint] }
+                var lookup = [Variant:UInt32]()
+                mesh.vertices = []
+                for sub in mesh.submeshes {
+                    guard let i = source.owner(sub) else { continue }
+                    let item = source.objects[i]
+                    for k in sub.indexStart..<(sub.indexStart+sub.indexCount) {
+                        let id = source.indices[k], vertex = source.vertices[Int(id)]
+                        var coords = [UVPoint]()
+                        for j in 0..<maps {
+                            if let sets = item.otherUVs, sets.indices.contains(j),
+                               sets[j].coordinates.count == item.indices.count {
+                                coords.append(sets[j].coordinates[k-item.indices.lowerBound])
+                            } else { coords.append(vertex.uv) }
+                        }
+                        let key = Variant(id:id,uv:coords)
+                        if let index = lookup[key] { mesh.indices[k] = index }
+                        else {
+                            let index = UInt32(mesh.vertices.count)
+                            mesh.vertices.append(vertex)
+                            mesh.indices[k] = index
+                            lookup[key] = index
+                            for j in coords.indices { extra[j] += [coords[j].x,coords[j].y] }
+                        }
+                    }
+                }
+            }
+        }
         var bin = Data()
         var bufferViews: [[String: Any]] = []
         var accessors: [[String: Any]] = []
@@ -49,6 +90,12 @@ enum GLBWriter {
         accessors.append(["bufferView": addView(floatData(uv), target: 34962), "componentType": 5126, "count": count,
                           "type": "VEC2"])
 
+        var attributes = ["POSITION":0,"NORMAL":1,"TEXCOORD_0":2]
+        for j in extra.indices {
+            attributes["TEXCOORD_\(j+1)"] = accessors.count
+            accessors.append(["bufferView":addView(floatData(extra[j]),target:34962),
+                              "componentType":5126,"count":count,"type":"VEC2"])
+        }
         var images: [[String: Any]] = []
         var textures: [[String: Any]] = []
         func addTexture(_ png: Data?) -> Int? {
@@ -92,8 +139,18 @@ enum GLBWriter {
             guard !idx.isEmpty else { continue }
             accessors.append(["bufferView": addView(idx.withUnsafeBytes { Data($0) }, target: 34963),
                               "componentType": 5125, "count": idx.count, "type": "SCALAR"])
-            primitives.append(["attributes": ["POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2],
+            primitives.append(["attributes": attributes,
                                "indices": accessors.count - 1, "material": mi])
+        }
+        // glTF primitives with no material use the viewer's default surface.
+        var bare = [UInt32]()
+        for sub in mesh.submeshes where sub.materialIndex == Submesh.unassigned {
+            bare.append(contentsOf:mesh.indices[sub.indexStart..<(sub.indexStart+sub.indexCount)])
+        }
+        if !bare.isEmpty {
+            accessors.append(["bufferView":addView(bare.withUnsafeBytes { Data($0) },target:34963),
+                              "componentType":5125,"count":bare.count,"type":"SCALAR"])
+            primitives.append(["attributes":attributes,"indices":accessors.count-1])
         }
         align4()
 
@@ -118,7 +175,7 @@ enum GLBWriter {
             root["extensionsUsed"] = ["KHR_materials_emissive_strength"]
         }
 
-        var json = (try? JSONSerialization.data(withJSONObject: root, options: [.sortedKeys])) ?? Data("{}".utf8)
+        var json = try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys])
         while json.count % 4 != 0 { json.append(0x20) }
 
         var out = Data()

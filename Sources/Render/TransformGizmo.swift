@@ -1,0 +1,282 @@
+import UIKit
+import simd
+
+/// Each path is shared by the renderer and Pencil picker.
+struct TransformGizmo {
+    typealias V = SIMD2<Float>
+    static let axes: [SIMD3<Float>] = [SIMD3(1,0,0), SIMD3(0,0,-1), SIMD3(0,1,0)]
+    enum Kind { case arrow, scaleDot, arc, plane, planeScale, hub, rim }
+    struct Handle {
+        let kind: Kind
+        let axis: Int
+        let path: [V]
+        var opacity: Float = 1
+        var front: [Float] = []
+        var operation: MeshAction {
+            switch kind {
+            case .arrow, .plane, .hub: return .move
+            case .arc: return .rotate
+            case .scaleDot, .planeScale, .rim: return .scale
+            }
+        }
+        var constraint: Set<Int> {
+            switch kind {
+            case .rim, .hub: return [0,1,2]
+            case .plane, .planeScale: return Set([0,1,2]).subtracting([axis])
+            default: return [axis]
+            }
+        }
+    }
+    struct Drag {
+        let handle: Handle
+        let direction: V
+        let sensitivity: Float
+        var axis: Int { handle.axis }
+        func change(_ delta: V) -> Float { simd_dot(delta, direction) * sensitivity }
+
+        func displacement(_ delta: V, right: SIMD3<Float>, up: SIMD3<Float>,
+                          frame: simd_quatf, units: Float) -> SIMD3<Float> {
+            let offset = (right * delta.x - up * delta.y) * units
+            if handle.kind == .hub { return offset }
+            let normal = frame.act(TransformGizmo.axes[axis])
+            let ray = simd_cross(right, up)
+            let dot = simd_dot(ray, normal)
+            guard abs(dot) > 0.001 else { return .zero }
+            return offset - ray * (simd_dot(offset, normal) / dot)
+        }
+    }
+    let center: V
+    let units: Float
+    var handles: [Handle] = []
+
+    static let inner: Float = 52
+    static let outer: Float = 70
+    static let dotRadius: Float = 81
+    let moveOnly: Bool
+
+    private static func fade(_ v: Float, from low: Float, to high: Float) -> Float {
+        let t = min(1, max(0, (v-low)/(high-low)))
+        return t*t*(3-2*t)
+    }
+
+    init(center: V, right: SIMD3<Float>, up: SIMD3<Float>, units: Float,
+         frame: simd_quatf = simd_quatf(real: 1, imag: .zero), moveOnly: Bool = false) {
+        self.center = center
+        self.units = units
+        self.moveOnly = moveOnly
+        let camera = simd_cross(right,up)
+        let axes = Self.axes.map { frame.act($0) }
+        let depth = axes.map { simd_dot($0,camera) }
+        let projected = axes.map { V(simd_dot(right,$0),-simd_dot(up,$0)) }
+        if !moveOnly {
+            // Always project the same oriented circles. Edge-on views collapse
+            // naturally, retaining the signed tangent on the front half.
+            for i in 0..<3 {
+                let j = (i+1)%3, k = (i+2)%3
+                let u = projected[j], v = projected[k]
+                let tilt = simd_length(projected[i])
+                let weight = Self.fade(tilt, from: 0, to: 0.12)
+                var path = [V](), front = [Float]()
+                for n in 0...96 {
+                    let angle = Float(n) * .pi / 48
+                    let offset = u*cosf(angle) + v*sinf(angle)
+                    path.append(center + offset * Self.inner)
+                    if n == 0 { continue }
+                    let mid = angle - Float.pi/96
+                    let z = depth[j]*cosf(mid) + depth[k]*sinf(mid)
+                    // At a pole depth cannot distinguish the halves. Crossfade
+                    // into the upper semicircle without reorienting the ring.
+                    let facing = Self.fade(z, from: -0.035, to: 0.035)
+                    let top = Self.fade(-offset.y, from: -0.05, to: 0.05)
+                    front.append(facing*weight + top*(1-weight))
+                }
+                handles.append(Handle(kind:.arc,axis:i,path:path,front:front))
+            }
+            handles.append(Handle(kind:.rim, axis:3, path:[center]))
+            for i in 0..<3 {
+                let u = projected[(i+1)%3], v = projected[(i+2)%3]
+                let alpha = Self.fade(abs(depth[i]), from: 0.04, to: 0.38)
+                guard alpha > 0 else { continue }
+                let diagonal = u+v
+                let pad = center + diagonal*22
+                let a = (u+v)*6, b = (u-v)*6
+                handles.append(Handle(kind:.plane, axis:i, path:[pad,pad-a,pad+b,pad+a,pad-b],opacity:alpha))
+                handles.append(Handle(kind:.planeScale,axis:i,path:[center+diagonal*58],opacity:alpha))
+            }
+        }
+        for i in 0..<3 {
+            let d = projected[i]
+            let alpha = Self.fade(simd_length(d), from: 0.08, to: 0.50)
+            guard alpha > 0 else { continue }
+            handles.append(Handle(kind:.arrow,axis:i,path:[center,center+d*Self.inner,center+d*Self.outer],opacity:alpha))
+            if !moveOnly {
+                handles.append(Handle(kind:.scaleDot,axis:i,path:[center+d*Self.dotRadius],opacity:alpha))
+            }
+        }
+        if !moveOnly { handles.append(Handle(kind:.hub,axis:3,path:[center])) }
+    }
+
+    func hit(_ p: V) -> Drag? {
+        var best: Float = 13
+        var result: Drag?
+        // The shaft is a visual guide. Let the edge-on rotation rings below it
+        // remain usable, and shrink the capture radius as a handle fades.
+        for h in handles where h.opacity >= 0.2 {
+            let dir: V
+            let distance: Float
+            switch h.kind {
+            case .arc, .rim: continue
+            case .arrow:
+                let a = h.path[1], b = h.path[2]
+                dir = simd_normalize(b-a)
+                let t = min(simd_distance(a,b),max(0,simd_dot(p-a,dir)))
+                distance = simd_distance(p,a+dir*t)
+            case .planeScale, .scaleDot:
+                dir = simd_normalize(h.path[0]-center)
+                distance = simd_distance(p,h.path[0])
+            case .plane, .hub:
+                dir = .zero
+                distance = simd_distance(p,h.path[0])
+            }
+            let score = distance/h.opacity
+            guard score < best else { continue }
+            result = Drag(handle:h,direction:dir,sensitivity:h.kind == .arrow ? units : 0.01)
+            best = score
+        }
+        if let result { return result }
+        let radius = simd_distance(p,center)
+        if abs(radius-Self.outer) < 9, let rim = handles.first(where: { $0.kind == .rim }) {
+            return Drag(handle:rim,direction:(p-center)/radius,sensitivity:0.01)
+        }
+        best = 9
+        for h in handles where h.kind == .arc {
+            for k in h.front.indices {
+                let a = h.path[k], b = h.path[k+1]
+                let length = simd_distance(a,b)
+                guard length > 0.05 else { continue }
+                let dir = (b-a)/length
+                let along = min(length,max(0,simd_dot(p-a,dir)))
+                // Prefer the near half where front and back coincide.
+                let d = simd_distance(p,a+dir*along) + (1-h.front[k])*2
+                guard d < best else { continue }
+                best = d
+                result = Drag(handle:h,direction:dir,sensitivity:3.75/max(2.5,length))
+            }
+        }
+        return result
+    }
+}
+
+final class GizmoOverlay: UIView {
+    var curvePoints: [CGPoint?] = []
+    var latheAxis: (CGPoint,CGPoint)?
+    var selectedPoint: Int?
+    var closed = false
+    var layoutData: TransformGizmo? { didSet { setNeedsDisplay() } }
+    override func draw(_ rect: CGRect) {
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        if let (a,b) = latheAxis {
+            ctx.saveGState()
+            ctx.setStrokeColor(UIColor.systemOrange.cgColor)
+            ctx.setLineWidth(2)
+            ctx.setLineDash(phase:0,lengths:[6,5])
+            ctx.move(to:a)
+            ctx.addLine(to:b)
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
+        if !curvePoints.isEmpty {
+            let path = UIBezierPath()
+            for (i,p) in curvePoints.enumerated() {
+                guard let p else { continue }
+                if i == 0 || curvePoints[i-1] == nil { path.move(to:p) } else { path.addLine(to:p) }
+            }
+            if closed { path.close() }
+            path.lineWidth = 2
+            UIColor.cyan.setStroke()
+            path.stroke()
+            for (i,p) in curvePoints.enumerated() {
+                guard let p else { continue }
+                let r: CGFloat = i == selectedPoint ? 8 : 6
+                let dot = UIBezierPath(ovalIn:CGRect(origin:p,size:.zero).insetBy(dx:-r,dy:-r))
+                (i == selectedPoint ? UIColor.systemOrange : UIColor.white).setFill()
+                dot.fill()
+                UIColor.black.setStroke()
+                dot.stroke()
+            }
+        }
+        guard let g = layoutData else { return }
+        func point(_ v: TransformGizmo.V) -> CGPoint { CGPoint(x: CGFloat(v.x), y: CGFloat(v.y)) }
+        let colors = [UIColor(red:1,green:0.33,blue:0.32,alpha:1),
+                      UIColor(red:0.35,green:1,blue:0.42,alpha:1),
+                      UIColor(red:0.42,green:0.55,blue:1,alpha:1),
+                      UIColor(red:0.87,green:0.49,blue:0.28,alpha:0.88)]
+        ctx.setShadow(offset:CGSize(width:0,height:0.5),blur:1,color:UIColor.black.withAlphaComponent(0.5).cgColor)
+        if !g.moveOnly {
+            ctx.setStrokeColor(UIColor(white:0.12,alpha:0.8).cgColor)
+            ctx.setLineWidth(1.4)
+            let r = CGFloat(TransformGizmo.inner)
+            ctx.strokeEllipse(in:CGRect(origin:point(g.center),size:.zero).insetBy(dx:-r,dy:-r))
+        }
+        for h in g.handles {
+            ctx.saveGState()
+            defer { ctx.restoreGState() }
+            ctx.setAlpha(CGFloat(h.opacity))
+            let color = colors[h.axis]
+            let end = h.path.last!
+            func box(_ radius: CGFloat) -> CGRect {
+                CGRect(origin:point(end),size:.zero).insetBy(dx:-radius,dy:-radius)
+            }
+            color.setFill()
+            color.setStroke()
+            switch h.kind {
+            case .rim:
+                ctx.setLineWidth(1.5)
+                ctx.strokeEllipse(in:box(CGFloat(TransformGizmo.outer)))
+            case .arc:
+                ctx.setLineWidth(1.55)
+                ctx.setLineJoin(.round)
+                var start = 0
+                while start < h.front.count {
+                    let alpha = h.front[start]
+                    var stop = start+1
+                    while stop < h.front.count && h.front[stop] == alpha { stop += 1 }
+                    if alpha > 0 {
+                        ctx.setAlpha(CGFloat(alpha))
+                        ctx.move(to:point(h.path[start]))
+                        for k in (start+1)...stop { ctx.addLine(to:point(h.path[k])) }
+                        ctx.strokePath()
+                    }
+                    start = stop
+                }
+            case .arrow, .planeScale:
+                let dir = simd_normalize(end-g.center)
+                let side = SIMD2<Float>(-dir.y,dir.x)*4.6
+                let base: SIMD2<Float>
+                if h.kind == .arrow {
+                    base = h.path[1]
+                    ctx.setLineWidth(1.35)
+                    ctx.move(to:point(g.center))
+                    ctx.addLine(to:point(base))
+                    ctx.strokePath()
+                } else {
+                    base = end-dir*5
+                }
+                ctx.move(to:point(h.kind == .arrow ? end : end+dir*5))
+                ctx.addLine(to:point(base+side))
+                ctx.addLine(to:point(base-side))
+                ctx.closePath()
+                ctx.fillPath()
+            case .scaleDot: ctx.fillEllipse(in:box(4.5))
+            case .hub:
+                color.withAlphaComponent(0.65).setFill()
+                ctx.fillEllipse(in:box(6.5))
+            case .plane:
+                ctx.move(to:point(h.path[1]))
+                for corner in h.path.dropFirst(2) { ctx.addLine(to:point(corner)) }
+                ctx.closePath()
+                ctx.fillPath()
+            }
+        }
+    }
+}

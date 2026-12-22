@@ -46,6 +46,8 @@ static float4 channelValue(texture2d<float> tex, float2 uv, float4 fill) {
     return float4(fill.rgb * (1.0 - t.a) + t.rgb, 1.0);
 }
 
+#include "SurfaceShader.h"
+
 fragment float4 mesh_fragment(MeshOut in [[stage_in]],
                               bool front [[front_facing]],
                               texture2d<float> baseTex [[texture(0)]],
@@ -57,7 +59,22 @@ fragment float4 mesh_fragment(MeshOut in [[stage_in]],
                               texture2d<float> aoTex [[texture(6)]],
                               texture2d<float> heightTex [[texture(7)]],
                               constant FrameUniforms& frame [[buffer(1)]],
+                              constant float4 *surfaceFrame [[buffer(3)]],
+                              device const float4 *surfaceCode [[buffer(4)]],
+                              device const float4 *surfaceScene [[buffer(5)]],
+                              array<texture2d<float>,16> surfaceImages [[texture(8)]],
                               constant MaterialUniforms& mat [[buffer(2)]]) {
+    if (frame.params.y > 3.5) {
+        float2 cell = floor(in.uv * 16.0);
+        float shade = fract((cell.x + cell.y) * 0.5) < 0.25 ? 0.57 : 0.18;
+        return float4(shade,shade,shade,1);
+    }
+    if (frame.params.y > 2.5) { return front ? float4(0.18,0.42,1,1) : float4(1,0.18,0.12,1); }
+    if (frame.params.y > 0.5) {
+        float diffuse = abs(dot(normalize(in.normal), normalize(float3(0.4, 0.75, 0.6))));
+        float3 clay = float3(0.70, 0.75, 0.80) * (0.42 + 0.58 * diffuse);
+        return float4(clay, frame.params.y > 1.5 ? frame.params.z : 1.0);
+    }
     int mode = int(mat.view.x + 0.5);
     float3 baseS = channelValue(baseTex, in.uv, mat.baseFill).rgb;
     float rough = channelValue(roughTex, in.uv, float4(mat.scalars.x)).r;
@@ -66,6 +83,17 @@ fragment float4 mesh_fragment(MeshOut in [[stage_in]],
     float ao = channelValue(aoTex, in.uv, float4(mat.scalars.w)).r;
     float height = channelValue(heightTex, in.uv, float4(mat.params.x)).r;
     float3 emissiveS = channelValue(emissiveTex, in.uv, mat.emissiveFill).rgb;
+    if (surfaceFrame[0].x > 0) {
+        float4 channel[7];
+        for (int k=0;k<7;++k) channel[k] = float4(-1);
+        evalSurface(in,surfaceFrame,surfaceCode,surfaceImages,surfaceScene,channel);
+        if (channel[0].a >= 0) baseS = channel[0].rgb+mat.baseFill.rgb*(1-channel[0].a);
+        if (channel[1].a >= 0) rough = channel[1].r+mat.scalars.x*(1-channel[1].a);
+        if (channel[2].a >= 0) metal = channel[2].r+mat.scalars.y*(1-channel[2].a);
+        if (channel[3].a >= 0) opacity = channel[3].r+mat.scalars.z*(1-channel[3].a);
+        if (channel[5].a >= 0) emissiveS = channel[5].rgb+mat.emissiveFill.rgb*(1-channel[5].a);
+        if (channel[6].a >= 0) ao = channel[6].r+mat.scalars.w*(1-channel[6].a);
+    }
     float3 nTex = normalTex.sample(pixelSampler, in.uv).xyz;
 
     if ((mode == 0 || mode == 1) && opacity < mat.view.y) { discard_fragment(); }
@@ -141,6 +169,7 @@ static float3 inspectColor(texture2d<float> tex, float2 uv, int type) {
     uint2 q = min(uint2(clamp(uv, 0.0, 1.0) * float2(size)), size - uint2(1));
     float4 v = tex.read(q);
     if (type == 0) { return float3(clamp(v.x, 0.0, 1.0)); }
+    if (type == 3) { return v.xyz*0.5+0.5; }
     if (type == 1) { return clamp(v.xyz, 0.0, 1.0); }
     return mix(float3(0.2), clamp(v.rgb, 0.0, 1.0), clamp(v.a, 0.0, 1.0));
 }
@@ -148,7 +177,15 @@ static float3 inspectColor(texture2d<float> tex, float2 uv, int type) {
 // frame.params.x: the node output's type.
 fragment float4 mesh_override_fragment(MeshOut in [[stage_in]],
                                        texture2d<float> tex [[texture(0)]],
-                                       constant FrameUniforms& frame [[buffer(1)]]) {
+                                       constant float4 *surfaceFrame [[buffer(3)]],
+                              device const float4 *surfaceCode [[buffer(4)]],
+                              device const float4 *surfaceScene [[buffer(5)]],
+                              array<texture2d<float>,16> surfaceImages [[texture(8)]],
+                              constant FrameUniforms& frame [[buffer(1)]]) {
+    if (surfaceFrame[0].x > 0) {
+        float4 channel[7];
+        return evalSurface(in,surfaceFrame,surfaceCode,surfaceImages,surfaceScene,channel);
+    }
     return float4(inspectColor(tex, in.uv, int(frame.params.x + 0.5)), 1.0);
 }
 
@@ -162,7 +199,7 @@ fragment PickOut pick_fragment(MeshOut in [[stage_in]],
                                constant MaterialUniforms& mat [[buffer(2)]]) {
     PickOut o;
     o.a = float4(in.uv, mat.params.w, 1.0);
-    o.b = float4(in.worldPos, 1.0);
+    o.b = float4(in.worldPos, 1.0 + mat.view.z);
     return o;
 }
 
@@ -214,8 +251,8 @@ vertex LineOut uv_line_vertex(uint vid [[vertex_id]],
     return o;
 }
 
-fragment float4 uv_line_fragment(LineOut in [[stage_in]]) {
-    return float4(1.0, 1.0, 1.0, 0.35);
+fragment float4 uv_line_fragment(LineOut in [[stage_in]], constant float4 &tint [[buffer(1)]]) {
+    return tint;
 }
 
 // MARK: - Layer compositing
@@ -236,8 +273,21 @@ vertex FSOut fullscreen_vertex(uint vid [[vertex_id]]) {
 
 struct BlendParams {
     float4 a; // opacity, blend mode, source premultiplied, has mask
-    float4 b; // is color channel, has outer (passthrough group) mask, -, -
+    float4 b; // is color channel, has outer mask, preview mode, wrap
+    float4 transform; // tiling, offset
+    float4 rotation; // cosine, sine
 };
+
+static float4 mappedSample(texture2d<float> layer, float2 pos, constant BlendParams& p) {
+        float2 v = pos - p.transform.zw;
+        float2 uv = float2(dot(v, p.rotation.xy), dot(v, float2(-p.rotation.y, p.rotation.x)))
+             * p.transform.xy + 0.5;
+        // TextureMapping.Wrap: repeat, mirror, clamp (sampler), clip.
+        if (p.b.w < 0.5) uv = fract(uv);
+        else if (p.b.w < 1.5) uv = 1.0 - abs(2.0 * fract(uv * 0.5) - 1.0);
+        else if (p.b.w > 2.5 && (any(uv < 0.0) || any(uv > 1.0))) return float4(0.0);
+        return layer.sample(pixelSampler, uv);
+}
 
 // Blends one layer onto the target, reading the target's current value directly
 // (Apple GPU programmable blending). Target is premultiplied; layer is straight alpha
@@ -247,8 +297,31 @@ fragment float4 layer_blend_fragment(FSOut in [[stage_in]],
                                      texture2d<float> layer [[texture(0)]],
                                      texture2d<float> mask [[texture(1)]],
                                      texture2d<float> outerMask [[texture(2)]],
+                                     texture2d<float> coords [[texture(3)]],
+                                     texture2d<float> surfaceNormals [[texture(4)]],
                                      constant BlendParams& p [[buffer(0)]]) {
-    float4 s = layer.sample(pixelSampler, in.uv);
+    float4 s;
+    float2 uv = in.uv;
+    if (p.b.z > 0.5) {
+        float2 pos = uv - 0.5;
+        if (p.b.z > 1.5) {
+            pos = coords.sample(pixelSampler, uv).xy;
+            if (pos.x > 2.0) return dst;
+        }
+        if (p.b.z > 2.5) {
+            float4 point = coords.sample(pixelSampler, uv);
+            if (point.w < 0.5) return dst;
+            float3 w = pow(abs(surfaceNormals.sample(pixelSampler, uv).xyz), float3(p.rotation.z));
+            w /= max(1e-10f, w.x + w.y + w.z);
+            s = w.x * mappedSample(layer, float2(point.z, -point.y), p)
+              + w.y * mappedSample(layer, point.xz, p)
+              + w.z * mappedSample(layer, float2(point.x, -point.y), p);
+        } else {
+            s = mappedSample(layer, pos, p);
+        }
+    } else {
+        s = layer.sample(pixelSampler, uv);
+    }
     float sa = s.a;
     float3 cs = s.rgb;
     if (p.a.z > 0.5) { cs = sa > 0.0 ? s.rgb / sa : float3(0.0); }
@@ -257,7 +330,7 @@ fragment float4 layer_blend_fragment(FSOut in [[stage_in]],
     float k = p.a.x * m;
     int mode = int(p.a.y + 0.5);
 
-    if (mode == 1) { // replace: painted pixels replace what's below, alpha included
+    if (mode == 1 && p.rotation.w < 0.5) { // replace: painted pixels replace what's below, alpha included
         float cov = (sa > 0.0 ? 1.0 : 0.0) * k;
         return mix(dst, float4(cs * sa, sa), cov);
     }
@@ -266,6 +339,9 @@ fragment float4 layer_blend_fragment(FSOut in [[stage_in]],
     float ab = dst.a;
     float3 cb = ab > 0.0 ? dst.rgb / ab : float3(0.0);
     float3 b = blendColor(mode, cb, cs, p.b.x > 0.5);
+    if (p.rotation.w > 0.5) {
+        return float4(mix(dst.rgb, (mode == 1 ? cs : b) * ab, a), ab);
+    }
     float3 co = a * (1.0 - ab) * cs + a * ab * b + (1.0 - a) * dst.rgb;
     return float4(co, a + ab * (1.0 - a));
 }
@@ -295,20 +371,21 @@ fragment float4 height_to_normal_fragment(FSOut in [[stage_in]],
 // MARK: - 3D wireframe and stencil overlay
 
 // Model edges, nudged toward the camera so they sit on top of the surface.
-vertex LineOut wire3d_vertex(uint vid [[vertex_id]],
+struct ModelLineOut { float4 position [[position]]; float size [[point_size]]; };
+vertex ModelLineOut wire3d_vertex(uint vid [[vertex_id]],
                              const device float4* points [[buffer(0)]],
                              constant FrameUniforms& frame [[buffer(1)]]) {
-    float3 p = points[vid].xyz;
+    float3 p = points[vid * (frame.params.x > 0.5 ? 4 : 1)].xyz;
     float3 toEye = frame.cameraPos.xyz - p;
     float dist = length(toEye);
     p += toEye / max(dist, 1e-6) * dist * 0.002;
-    LineOut o;
+    ModelLineOut o; o.size = frame.params.y > 0.0 ? frame.params.y : 14.0;
     o.position = frame.viewProj * float4(p, 1.0);
     return o;
 }
 
-fragment float4 wire3d_fragment(LineOut in [[stage_in]]) {
-    return float4(1.0, 1.0, 1.0, 0.45);
+fragment float4 wire3d_fragment(LineOut in [[stage_in]], constant float4 &tint [[buffer(1)]]) {
+    return tint;
 }
 
 // Stencil image drawn over the 3D view; uv_quad_vertex places it (viewSize.z = opacity).
@@ -425,4 +502,27 @@ vertex UVOut stencil_vertex(uint vid [[vertex_id]], constant UVUniforms& u [[buf
     p = float2(p.x * c - p.y * s, p.x * s + p.y * c) + center;
     o.position = float4(p.x / u.viewSize.x * 2.0 - 1.0, 1.0 - p.y / u.viewSize.y * 2.0, 0.0, 1.0);
     return o;
+}
+
+fragment float selection_id(MeshOut in [[stage_in]], constant float &key [[buffer(0)]]) {
+    return key;
+}
+vertex float4 outline_vertex(uint vid [[vertex_id]]) {
+    return float4(vid == 1 ? 3.0 : -1.0, vid == 2 ? 3.0 : -1.0, 0, 1);
+}
+fragment float4 selection_outline(float4 pixel [[position]],texture2d<float,access::read> mask [[texture(0)]],
+                                   constant float &radius [[buffer(0)]]) {
+    uint2 p = uint2(pixel.xy);
+    float key = mask.read(p).r;
+    if (key == 0) discard_fragment();
+    int2 end = int2(mask.get_width(),mask.get_height())-1;
+    int r = int(radius);
+    for (int i=0;i<4;i++) {
+        int shift = (i&1) ? r : -r;
+        int2 q = int2(p) + ((i<2) ? int2(shift,0) : int2(0,shift));
+        if (mask.read(uint2(clamp(q,int2(0),end))).r != key)
+            return key < 0 ? float4(1,0.72,0.18,1) : float4(1,0.28,0.035,1);
+    }
+    discard_fragment();
+    return 0;
 }

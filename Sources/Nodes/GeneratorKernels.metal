@@ -1,7 +1,9 @@
+#include "NodeCommon.h"
+#include "SurfaceGradient.h"
 // Generator node kernels (Task 7): noise (all types), gradient,
 // shape, bricks, checker, stripes, splatter. One kernel per kind, named "node_" + rawValue,
 // taking NODE_ARGS. Conventions: NodeCommon.h.
-#include "NodeCommon.h"
+
 
 // Parameter slots follow NodeParams.packGeneric (spec order): floats/vectors in f[], ints/options
 // in i[], seed in info.w.
@@ -185,29 +187,7 @@ kernel void node_noise(NODE_ARGS) {
 kernel void node_gradient(NODE_ARGS) {
     NODE_GUARD
     float3 c = genCoords(in0, p, gid);
-    int type = nodeInt(p, 0);
-    float2 d = c.xy - p.f[1].xy;
-    float t;
-    if (type == 1) {
-        t = 2.0 * length(d);
-    } else if (type == 2) {
-        t = atan2(d.y, d.x) / (2.0 * M_PI_F) + 0.5;
-    } else if (type == 3) {
-        t = 2.0 * (fabs(d.x) + fabs(d.y));
-    } else if (type == 4) {
-        t = 2.0 * max(fabs(d.x), fabs(d.y));
-    } else {
-        float a = p.f[0].x * (M_PI_F / 180.0);
-        t = dot(c.xy - 0.5, float2(cos(a), sin(a))) + 0.5;
-    }
-    int count = clamp(nodeInt(p, 1), 1, 32);
-    float g = clamp(t, 0.0, 1.0) * float(count);
-    float r;
-    if (nodeInt(p, 2) != 0) {
-        r = 1.0 - fabs(fmod(g, 2.0) - 1.0);
-    } else {
-        r = g >= float(count) ? 1.0 : fract(g);
-    }
+    float r = surfaceGradient(c,nodeInt(p,0),nodeInt(p,1),nodeInt(p,2),p.f[0].x,p.f[1].xy);
     nodeWrite(out0, gid, nodeValueOut(r));
 }
 
@@ -433,8 +413,8 @@ kernel void node_splatter(NODE_ARGS) {
 
 // MARK: - UV mapping
 
-/// Slots (spec order): f[0].xy scale, f[1].xy offset, f[2].x rotation (degrees), f[3..6].x crop
-/// left/right/top/bottom, f[7].xy polar center; i: 0 edge (none, repeat, clamp, mirror), 1 polar,
+/// Slots (spec order): f[0].xy scale, f[1].xy offset, f[2].x rotation (degrees), f[4..7].x legacy crop
+/// left/right/top/bottom, f[3].xy polar center; i: 0 edge (none, repeat, clamp, mirror), 1 polar,
 /// 2 polar repeat. Mirrors NodeMath.uvMap. Reads the raw Coords (texel units stay texels).
 kernel void node_uvMapping(NODE_ARGS) {
     NODE_GUARD
@@ -442,11 +422,11 @@ kernel void node_uvMapping(NODE_ARGS) {
     float2 c = nodeCoords(in0, nodeConnected(p, 0), gid, nodeSize(p)).xy;
     // Crop and polar work on UV fractions: texel input is divided by the texture size first.
     float2 cn = texel ? c / float2(max(nodeSize(p), uint2(1))) : c;
-    bool inside = cn.x >= p.f[3].x && cn.x <= 1.0 - p.f[4].x && cn.y >= p.f[5].x && cn.y <= 1.0 - p.f[6].x;
+    bool inside = cn.x >= p.f[4].x && cn.x <= 1.0 - p.f[5].x && cn.y >= p.f[6].x && cn.y <= 1.0 - p.f[7].x;
     if (nodeInt(p, 1) != 0) {
         c = cn;
         texel = false;
-        float2 d = c - p.f[7].xy;
+        float2 d = c - p.f[3].xy;
         d.x *= float(p.info.x) / float(max(p.info.y, 1u));
         float t = (atan2(d.y, d.x) / (2.0 * M_PI_F) + 0.5) * float(max(nodeInt(p, 2), 1));
         c = float2(t - floor(t), length(d));
@@ -463,6 +443,24 @@ kernel void node_uvMapping(NODE_ARGS) {
             c = 1.0 - fabs(fmod(fmod(c, 2.0) + 2.0, 2.0) - 1.0);
         }
     }
-    nodeWrite(out0, gid, float4(c, 0.0, 1.0));
-    nodeWrite(out1, gid, nodeValueOut(inside ? 1.0 : 0.0));
+    nodeWrite(out0, gid, nodeInt(p, 3) != 0 ? nodeValueOut(inside ? 1.0 : 0.0) : float4(c, 0.0, 1.0));
+}
+
+// Two staggered lattices form a periodic hex grid. Wrap cell IDs as well as geometry.
+kernel void node_hexTiles(NODE_ARGS) {
+    NODE_GUARD
+    int2 count = max(int2(1), int2(nodeInt(p, 0), nodeInt(p, 1)));
+    float2 uv = fract(genCoords(in0, p, gid).xy) * float2(count);
+    float2 period = float2(1.0, 1.732050808);
+    float2 a = (uv - floor(uv + 0.5)) * period;
+    float2 b = (fract(uv) - 0.5) * period;
+    bool odd = dot(b,b) < dot(a,a);
+    float2 d = abs(odd ? b : a);
+    float dist = max(2.0 * d.x, d.x + 1.732050808 * d.y);
+    float margin = 1.0 - clamp(p.f[0].x, 0.0, 1.0) - dist;
+    float bevel = clamp(p.f[1].x, 0.0, 1.0);
+    float value = bevel > 0.0 ? saturate(margin / bevel) : (margin > 0.0 ? 1.0 : 0.0);
+    int2 cell = int2(floor(uv + (odd ? 0.0 : 0.5))) % count;
+    nodeWrite(out0, gid, nodeValueOut(value));
+    nodeWrite(out1, gid, nodeValueOut(hash1(int3(cell, odd ? 1 : 0), p.info.w)));
 }

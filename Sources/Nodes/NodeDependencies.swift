@@ -10,6 +10,7 @@ enum NodeDependencies {
         let all = graph.flattenedNodes()
         for node in all where node.kind == .layerInput {
             if case .layer(let id?) = node.value("layer"), let target = layers.find(id) {
+                if target.isAdjustment || (target.adjustsStack && node.value("source") == .option("Processed")) { out.formUnion(belowIDs(of: id, in: layers)) }
                 out.insert(target.id)
                 out.formUnion(descendantIDs(of: target))
             }
@@ -28,7 +29,8 @@ enum NodeDependencies {
         var out = Set<UUID>()
         let all = graph.flattenedNodes()
         for node in all where node.kind == .layerInput {
-            if case .layer(let id?) = node.value("layer"), let target = layers.find(id), target.isGroup {
+            if case .layer(let id?) = node.value("layer"), let target = layers.find(id) {
+                if target.isAdjustment || (target.adjustsStack && node.value("source") == .option("Processed")) { out.formUnion(belowIDs(of: id, in: layers)) }
                 out.formUnion(descendantIDs(of: target))
             }
         }
@@ -38,16 +40,21 @@ enum NodeDependencies {
         return out
     }
 
-    /// All layers except: itself, its ancestor groups, layers with no pixels of their own
-    /// (fill and adjustment layers), and any layer whose transitive reads include it.
+    /// All layers except: itself, its ancestor groups, and any layer whose transitive reads include it.
     static func readable(for layerID: UUID, in layers: [LayerNode]) -> Set<UUID> {
         var all = Set<UUID>()
         collectIDs(layers, into: &all)
         all.remove(layerID)
         all.subtract(ancestors(of: layerID, in: layers))
         for id in all {
-            guard let node = layers.find(id) else { continue }
-            if node.isFill || node.isAdjustment || transitiveReads(of: id, in: layers).contains(layerID) {
+            if let target = layers.find(id), target.isAdjustment || target.adjustsStack {
+                let below = belowIDs(of: id, in: layers)
+                if below.contains(layerID) || below.contains(where: { transitiveReads(of: $0, in: layers).contains(layerID) }) {
+                    all.remove(id)
+                    continue
+                }
+            }
+            if transitiveReads(of: id, in: layers).contains(layerID) {
                 all.remove(id)
             }
         }
@@ -192,7 +199,7 @@ enum NodeDependencies {
 }
 
 extension LayerNode {
-    var isNodeLayer: Bool { nodeGraph != nil }
+    var isNodeLayer: Bool { nodeGraph != nil && procedural == nil && !hasPaintSource }
 
     /// Output sockets, in the Output node's order, that map to a material channel.
     static let socketChannels: [(String, Channel)] = [
@@ -204,6 +211,11 @@ extension LayerNode {
     static func nodeLayer(name: String, graph: NodeGraph, width: Int, height: Int) -> LayerNode {
         var n = LayerNode(id: UUID(), name: name, isGroup: false)
         n.nodeGraph = graph
+        if graph.paintID != nil {
+            n.images = [.baseColor: PixelImage(width: width, height: height)]
+            if graph.maskID != nil { n.mask = PixelImage(width: width, height: height, fill: SIMD4(repeating: 255)) }
+            return n
+        }
         for ch in Channel.allCases {
             n.images[ch] = PixelImage(width: width, height: height)
         }

@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 /// material's layer tree and fill values, and the brush settings.
 enum ProjectFile {
     static let magic: [UInt8] = Array("PXPT".utf8)
-    static let version: UInt32 = 4
+    static let version: UInt32 = 7
 
     enum LoadError: LocalizedError {
         case notAProject, newerVersion, damaged(String)
@@ -28,6 +28,13 @@ enum ProjectFile {
         var offset: Int
         var length: Int
         var rawLength: Int
+    }
+
+    struct SourceRec: Codable {
+        let width: Int
+        let height: Int
+        let blob: Int
+        let mapping: TextureMapping?
     }
 
     struct LayerRec: Codable {
@@ -52,6 +59,14 @@ enum ProjectFile {
         var nodeGraph: NodeGraph?
         /// Full layer lock (optional: older files load unlocked).
         var locked: Bool? = nil
+        var mapping: TextureMapping? = nil
+        var mappingSource: [String: Int]? = nil
+        var sources: [String: SourceRec]? = nil
+        var generatedMask: Int? = nil
+        var maskCorrections: Int? = nil
+        var maskInverted: Bool? = nil
+        var processed: [String: Int]? = nil
+        var processedMask: Int? = nil
     }
 
     struct MaterialRec: Codable {
@@ -81,6 +96,7 @@ enum ProjectFile {
         var pressureMode: String
         var activeMaterial: Int
         var viewMode: Int
+        var dynamics: BrushDynamics? = nil
     }
 
     struct Manifest: Codable {
@@ -88,6 +104,8 @@ enum ProjectFile {
         var vertexCount: Int
         var vertexBlob: Int   // 8 floats per vertex: position, normal, uv
         var indexBlob: Int
+        var quads: [SIMD2<Int>]?
+        var objects: [SceneItem]?
         var submeshes: [SubmeshRec]
         var materialNames: [String]
         var hasUVs: Bool
@@ -105,7 +123,7 @@ enum ProjectFile {
         var rawBlobs: [Data]
     }
 
-    static func snapshot(_ doc: PaintDocument) -> Snapshot {
+    static func snapshot(_ doc: PaintDocument, preset: LayerNode? = nil, presetSize: Int? = nil) -> Snapshot {
         var blobs: [Data] = []
         func add(_ d: Data) -> Int {
             blobs.append(d)
@@ -126,10 +144,29 @@ enum ProjectFile {
                      channelBlend: n.channelBlend.isEmpty ? nil : Dictionary(uniqueKeysWithValues: n.channelBlend.filter { !$0.value.isDefault }.map { ($0.key.rawValue, $0.value) }),
                      lockAlpha: n.lockAlpha, enabledChannels: n.enabledChannels.map(\.rawValue).sorted(),
                      isExpanded: n.isExpanded, fill: n.fillMaterial, adjustment: n.adjustment,
-                     nodeGraph: n.isNodeLayer ? n.nodeGraph : nil, locked: n.locked ? true : nil)
+                     nodeGraph: n.nodeGraph, locked: n.locked ? true : nil,
+                     mapping: n.mappingSource == nil && n.sources.isEmpty ? nil : n.mapping,
+                     mappingSource: n.mappingSource.map { source in
+                         Dictionary(uniqueKeysWithValues: source.map { ($0.key.rawValue, addImage($0.value)) })
+                     }, sources: n.sources.isEmpty ? nil : Dictionary(uniqueKeysWithValues: n.sources.map { ch, image in
+                         (ch.rawValue, SourceRec(width: image.width, height: image.height, blob: addImage(image),
+                                                mapping: n.overrides[ch]))
+                     }), generatedMask: n.procedural.map { addImage($0.generated) },
+                     maskCorrections: n.procedural.map { addImage($0.corrections) },
+                     maskInverted: n.procedural?.inverted,
+                     processed: n.processed.isEmpty ? nil : Dictionary(uniqueKeysWithValues: n.processed.map {
+                         ($0.key.rawValue, addImage($0.value))
+                     }), processedMask: n.processedMask.map(addImage))
         }
 
-        let mesh = doc.mesh
+        var mesh = preset == nil ? doc.mesh : MeshData.sampleCube()
+        if preset == nil {
+            doc.currentEditor?.saveWorkspace()
+            for i in mesh.objects.indices {
+                let id = mesh.objects[i].id
+                mesh.objects[i].components = doc.session.memory[id]
+            }
+        }
         var floats: [Float] = []
         floats.reserveCapacity(mesh.vertices.count * 8)
         for v in mesh.vertices {
@@ -138,18 +175,18 @@ enum ProjectFile {
         let vb = add(floats.withUnsafeBytes { Data($0) })
         let ib = add(mesh.indices.withUnsafeBytes { Data($0) })
 
-        let mats = doc.materials.map { m in
-            MaterialRec(name: m.name, width: m.width, height: m.height,
+        let mats = (preset == nil ? doc.materials : [doc.activeMaterialObject]).map { m in
+            MaterialRec(name: m.name, width: presetSize ?? m.width, height: presetSize ?? m.height,
                         fill: Dictionary(uniqueKeysWithValues: m.fill.map { ($0.key.rawValue, [$0.value.x, $0.value.y, $0.value.z, $0.value.w]) }),
                         normalStrength: m.normalStrength, emissiveStrength: m.emissiveStrength,
-                        layers: m.layers.map(rec), activeLayerID: m.activeLayerID, editingMask: m.editingMask,
+                        layers: preset.map { [rec($0)] } ?? m.layers.map(rec), activeLayerID: preset?.id ?? m.activeLayerID, editingMask: m.editingMask,
                         layerCounter: m.layerCounter, groupCounter: m.groupCounter)
         }
-        let settings = Settings(brush: doc.brush, brushSize: doc.brushSize, roundBrush: doc.brushShape == .round,
-                                pressureMode: doc.pressureMode.rawValue, activeMaterial: doc.activeMaterial,
-                                viewMode: doc.viewMode.rawValue)
-        let manifest = Manifest(modelName: doc.modelName, vertexCount: mesh.vertices.count, vertexBlob: vb,
-                                indexBlob: ib,
+        let settings = Settings(brush: preset == nil ? doc.brush : BrushMaterial(name: "Custom"), brushSize: doc.brushSize, roundBrush: doc.brushShape == .round,
+                                pressureMode: doc.pressureMode.rawValue, activeMaterial: preset == nil ? doc.activeMaterial : 0,
+                                viewMode: doc.viewMode.rawValue, dynamics: preset == nil ? doc.dynamics : nil)
+        let manifest = Manifest(modelName: preset?.name ?? doc.modelName, vertexCount: mesh.vertices.count, vertexBlob: vb,
+                                indexBlob: ib, quads: mesh.quads.isEmpty ? nil : mesh.quads, objects: mesh.objects.isEmpty ? nil : mesh.objects,
                                 submeshes: mesh.submeshes.map { SubmeshRec(start: $0.indexStart, count: $0.indexCount, material: $0.materialIndex) },
                                 materialNames: mesh.materialNames, hasUVs: mesh.hasUVs, materials: mats,
                                 settings: settings, blobs: [],
@@ -223,8 +260,9 @@ enum ProjectFile {
         func blob(_ i: Int) throws -> Data {
             guard i >= 0, i < manifest.blobs.count else { throw LoadError.damaged("missing data") }
             let b = manifest.blobs[i]
+            guard b.offset >= 0, b.offset <= bytes.count - bodyStart, b.length >= 0,
+                  b.length <= bytes.count - bodyStart - b.offset else { throw LoadError.damaged("truncated") }
             let s = bodyStart + b.offset
-            guard b.offset >= 0, b.length >= 0, s + b.length <= bytes.count else { throw LoadError.damaged("truncated") }
             let stored = Data(bytes[s..<(s + b.length)])
             if b.rawLength < 0 { return stored } // stored uncompressed
             guard let raw = try? (stored as NSData).decompressed(using: .zlib) as Data, raw.count == b.rawLength else {
@@ -235,7 +273,7 @@ enum ProjectFile {
 
         // Mesh
         let vdata = try blob(manifest.vertexBlob)
-        guard vdata.count == manifest.vertexCount * 32 else { throw LoadError.damaged("vertices") }
+        guard vdata.count % 32 == 0, vdata.count / 32 == manifest.vertexCount else { throw LoadError.damaged("vertices") }
         var vertices: [Vertex] = []
         vertices.reserveCapacity(manifest.vertexCount)
         vdata.withUnsafeBytes { raw in
@@ -254,8 +292,14 @@ enum ProjectFile {
         mesh.vertices = vertices
         mesh.indices = indices
         mesh.submeshes = manifest.submeshes.map { Submesh(indexStart: $0.start, indexCount: $0.count, materialIndex: $0.material) }
-        guard mesh.submeshes.allSatisfy({ $0.indexStart >= 0 && $0.indexStart + $0.indexCount <= indices.count }) else {
+        guard mesh.submeshes.allSatisfy({ $0.indexStart >= 0 && $0.indexCount >= 0 && $0.indexStart <= indices.count - $0.indexCount }) else {
             throw LoadError.damaged("submeshes")
+        }
+        mesh.quads = manifest.quads ?? []
+        guard mesh.validQuads() else { throw LoadError.damaged("quad faces") }
+        if let items = manifest.objects {
+            mesh.objects = items
+            guard mesh.validScene() else { throw LoadError.damaged("object hierarchy") }
         }
         mesh.materialNames = manifest.materialNames
         mesh.hasUVs = manifest.hasUVs
@@ -290,6 +334,41 @@ enum ProjectFile {
                 n.fillMaterial = r.fill
                 n.adjustment = r.adjustment
                 n.nodeGraph = r.nodeGraph
+                if n.hasPaintSource {
+                    for (key, index) in r.processed ?? [:] {
+                        if let ch = Channel(rawValue: key) { n.processed[ch] = try image(index) }
+                    }
+                    n.processedMask = try r.processedMask.map(image)
+                }
+                if let index = r.generatedMask {
+                    guard let corrections = r.maskCorrections, n.mask != nil, n.nodeGraph != nil, !n.isGroup else {
+                        throw LoadError.damaged("procedural mask")
+                    }
+                    n.procedural = try ProceduralMask(generated: image(index), corrections: image(corrections),
+                                                      inverted: r.maskInverted ?? false)
+                }
+                for (key, record) in r.sources ?? [:] {
+                    guard let ch = Channel(rawValue: key), imgs[ch] != nil,
+                          (1...8192).contains(record.width), (1...8192).contains(record.height) else {
+                        throw LoadError.damaged("texture source")
+                    }
+                    let data = try blob(record.blob)
+                    guard data.count == record.width * record.height * 4 else { throw LoadError.damaged("source pixels") }
+                    let original = PixelImage(width: record.width, height: record.height)
+                    original.pixels = Array(data)
+                    n.sources[ch] = original
+                    n.overrides[ch] = record.mapping
+                    n.mapping = r.mapping ?? TextureMapping()
+                }
+                if let mapping = r.mapping, let source = r.mappingSource, n.canMapTexture {
+                    var originals: [Channel: PixelImage] = [:]
+                    for ch in imgs.keys {
+                        guard let index = source[ch.rawValue] else { throw LoadError.damaged("mapping source") }
+                        originals[ch] = try image(index)
+                    }
+                    n.mappingSource = originals
+                    n.mapping = mapping
+                }
                 return n
             }
             let m = PaintMaterial(name: mr.name, width: mr.width, height: mr.height)
@@ -397,5 +476,20 @@ struct FolderDocument: FileDocument {
 
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
         wrapper
+    }
+}
+
+extension ProjectFile {
+    static func overwrite(_ data:Data,at url:URL) throws {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        var coordination:NSError?
+        var failure:Error?
+        NSFileCoordinator().coordinate(writingItemAt:url,options:.forReplacing,error:&coordination) { destination in
+            do { try data.write(to:destination,options:.atomic) }
+            catch { failure = error }
+        }
+        if let error = coordination { throw error }
+        if let failure { throw failure }
     }
 }

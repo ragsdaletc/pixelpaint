@@ -1,14 +1,23 @@
 import SwiftUI
 
+enum WorkspaceMode { case model, uv, paint }
+
 /// The one-row top bar. Tools, brush, color and stencil live in the radial menu.
 struct ToolbarView: View {
     @ObservedObject var doc: PaintDocument
     @Binding var importMode: ImportMode?
-    var onSaveProject: () -> Void
+    var onSaveProject: (Bool) -> Void
+    @Binding var modeling: WorkspaceMode
+    @State private var pendingOpen:ImportMode?
+    @State private var confirmNew = false
+    var drawing = false
+    func duringCurve(_ active: Bool) -> Self {
+        var bar = self
+        bar.drawing = active
+        return bar
+    }
     @State private var showExport = false
-    @State private var showTextureSetup = false
     @State private var showPalette = false
-    @State private var showRadialEditor = false
 
     static let textureSizes = [16, 32, 64, 128, 256, 512, 1024, 2048]
 
@@ -18,14 +27,55 @@ struct ToolbarView: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            fileMenu
-            materialMenu
-
+        HStack(spacing: 6) {
+            fileMenu.disabled(drawing).overlay(alignment:.topTrailing) {
+                if doc.unsaved { Circle().fill(.orange).frame(width:6,height:6).padding(.top,6).accessibilityLabel("Unsaved changes") }
+            }
+            WorkspaceViewMenu(doc:doc,workspace:modeling)
+            HStack(spacing: 0) {
+                workspace("Model", .model)
+                workspace("UV", .uv)
+                workspace("Paint", .paint)
+            }.background(Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
+            .disabled(drawing)
             Divider().frame(height: 28)
+            if modeling == .paint {
+                Picker("Paint layout",selection:$doc.layout) {
+                    Text("Model").tag(ViewLayout.model)
+                    Text("Split").tag(ViewLayout.split)
+                    Text("UV").tag(ViewLayout.uv)
+                }.pickerStyle(.segmented).frame(width:178)
+                ScrollView(.horizontal, showsIndicators: false) { paintControls }
+                    .scrollBounceBehavior(.basedOnSize)
+                ToggleIcon(on: doc.showLayers, systemImage: "square.3.stack.3d", label: "Layers") {
+                    doc.showLayers.toggle()
+                }
+            }
+        }.padding(.horizontal, 8).frame(height: 56)
+    }
 
+    private func open(_ mode:ImportMode) {
+        if doc.unsaved { pendingOpen = mode } else { importMode = mode }
+    }
+
+    private func workspace(_ name: String, _ model: WorkspaceMode) -> some View {
+        Button { modeling = model } label: {
+            Text(name).font(.callout.weight(.medium)).frame(width: model == .uv ? 44 : 62, height: 44)
+                .background(modeling == model ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 9))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(modeling == model ? .isSelected : [])
+        .disabled((model != .model && doc.mesh.indices.isEmpty) || (model != .paint && (doc.strokeInProgress || doc.editingNodeLayer != nil)))
+    }
+
+    private var paintControls: some View {
+        HStack(spacing: 5) {
+            toolOptions
             HStack(spacing: 6) {
-                Image(systemName: "circle.fill").font(.system(size: 6)).foregroundStyle(.secondary)
+                Circle().fill(doc.displayedBrushColor)
+                    .frame(width: 12, height: 12)
+                    .overlay(Circle().stroke(Color.secondary, lineWidth: 1))
                 Slider(value: Binding(get: { Double(doc.brushSize) },
                                       set: { doc.brushSize = Int($0.rounded()) }),
                        in: 1...64, step: 1)
@@ -48,7 +98,7 @@ struct ToolbarView: View {
                 doc.pressureMode = doc.pressureMode.next
             } label: {
                 Label(doc.pressureMode.label, systemImage: "hand.draw")
-                    .font(.callout)
+                    .font(.callout).frame(minHeight: 44).contentShape(Rectangle())
             }
             .fixedSize()
             .accessibilityLabel("Pressure: \(doc.pressureMode.label)")
@@ -62,7 +112,6 @@ struct ToolbarView: View {
                 doc.tool = doc.tool == .shade ? .brush : .shade
             }
 
-            toolOptions
 
             Divider().frame(height: 28)
 
@@ -77,6 +126,7 @@ struct ToolbarView: View {
                     }
                 }
             }
+            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             .foregroundStyle(doc.restrictToPalette ? Color.accentColor : Color.primary)
             .accessibilityLabel("Palettes")
             .popover(isPresented: $showPalette) {
@@ -90,7 +140,7 @@ struct ToolbarView: View {
             } label: {
                 Image(systemName: "checkerboard.rectangle")
                     .foregroundStyle(doc.dither != .off ? Color.accentColor : Color.primary)
-                    .padding(6)
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     .background(doc.dither != .off ? Color.accentColor.opacity(0.2) : Color.clear,
                                 in: RoundedRectangle(cornerRadius: 6))
             }
@@ -101,43 +151,22 @@ struct ToolbarView: View {
                 ToggleText(on: doc.mirrorY, text: "Y", label: "Mirror Y") { doc.mirrorY.toggle() }
                 ToggleText(on: doc.mirrorZ, text: "Z", label: "Mirror Z") { doc.mirrorZ.toggle() }
             }
-
-            Spacer(minLength: 0)
-
-            Menu {
-                Picker("Layout", selection: $doc.layout) {
-                    Label("Model", systemImage: "cube").tag(ViewLayout.model)
-                    Label("Split", systemImage: "rectangle.split.2x1").tag(ViewLayout.split)
-                    Label("UV", systemImage: "squareshape.split.2x2").tag(ViewLayout.uv)
-                }
-            } label: {
-                Image(systemName: layoutIcon)
-            }
-            .accessibilityLabel("Layout")
-
-            viewMenu
-
-            ToggleIcon(on: doc.showLayers, systemImage: "square.3.stack.3d", label: "Layers") {
-                doc.showLayers.toggle()
-            }
         }
-        .padding(.horizontal)
-        .padding(.vertical, 8)
-    }
 
-    private var layoutIcon: String {
-        switch doc.layout {
-        case .model: return "cube"
-        case .split: return "rectangle.split.2x1"
-        case .uv: return "squareshape.split.2x2"
-        }
     }
 
     /// Options that only matter for the current tool.
     @ViewBuilder
     private var toolOptions: some View {
+        if [.fill, .islandFill, .triangleFill].contains(doc.tool) {
+            Picker("Fill", selection: $doc.tool) {
+                Text("Color").tag(Tool.fill)
+                Text("Island").tag(Tool.islandFill)
+                Text("Triangle").tag(Tool.triangleFill)
+            }.pickerStyle(.segmented).frame(width: 238)
+        }
         switch doc.tool {
-        case .fill, .islandFill, .triangleFill:
+        case .fill:
             Divider().frame(height: 28)
             Menu {
                 Toggle("Only connected texels", isOn: $doc.fillContiguous)
@@ -152,15 +181,37 @@ struct ToolbarView: View {
             } label: {
                 Label("Fill", systemImage: "paintbucket")
                     .labelStyle(.iconOnly)
-                    .padding(6)
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     .background(Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
             }
             .accessibilityLabel("Fill options")
-        case .rect:
-            Divider().frame(height: 28)
-            ToggleIcon(on: doc.shapeFilled, systemImage: "rectangle.fill", label: "Filled rectangles") {
-                doc.shapeFilled.toggle()
+        case .line, .rect, .ellipse, .triangle, .polygon:
+            Picker("Draw shape", selection: $doc.tool) {
+                ForEach([RadialAction.line, .rect, .ellipse, .triangle, .polygon]) { item in
+                    Label(item.label, systemImage: item.icon).labelStyle(.iconOnly)
+                        .tag(Tool(rawValue: item.rawValue) ?? .line)
+                }
+            }.pickerStyle(.segmented).frame(width: 235)
+            if doc.tool != .line {
+                ToggleIcon(on: doc.shapeFilled, systemImage: doc.shapeFilled ? "square.fill" : "square", label: "Filled") {
+                    doc.shapeFilled.toggle()
+                }
             }
+            Menu {
+                Toggle("Draw from center", isOn: $doc.fromCenter)
+                Toggle(doc.tool == .line ? "Snap to 45°" : "Equal width and height", isOn: $doc.constrainShape)
+                if doc.tool == .polygon {
+                    Picker("Sides", selection: $doc.polygonSides) {
+                        ForEach(3...32, id: \.self) { Text(String($0)).tag($0) }
+                    }
+                }
+                if doc.tool == .rect {
+                    Picker("Corner radius", selection: $doc.cornerRadius) {
+                        ForEach(0...32, id: \.self) { Text("\($0) px").tag($0) }
+                    }
+                }
+            } label: { Image(systemName:"slider.horizontal.3").frame(width:44,height:44) }
+            .accessibilityLabel("Shape options")
         default:
             EmptyView()
         }
@@ -169,7 +220,9 @@ struct ToolbarView: View {
     private var fileMenu: some View {
         Menu {
             Section {
-                Button("Import model…", systemImage: "cube") { importMode = .model }
+                Button("New project…",systemImage:"doc.badge.plus") { confirmNew = true }
+                    .disabled(doc.strokeInProgress || doc.isLoading)
+                Button("Import model…", systemImage: "cube") { open(.model) }
                 Picker(selection: $doc.importTextureSize) {
                     ForEach(Self.textureSizes, id: \.self) { s in
                         Text("\(s) × \(s)").tag(s)
@@ -180,8 +233,9 @@ struct ToolbarView: View {
                 .pickerStyle(.menu)
             }
             Section {
-                Button("Open project…", systemImage: "folder") { importMode = .project }
-                Button("Save project…", systemImage: "square.and.arrow.down") { onSaveProject() }
+                Button("Open project…", systemImage: "folder") { open(.project) }
+                Button("Save", systemImage: "square.and.arrow.down") { onSaveProject(false) }.keyboardShortcut("s")
+                Button("Save As…",systemImage:"doc.on.doc") { onSaveProject(true) }.keyboardShortcut("s",modifiers:[.command,.shift])
             }
             Section {
                 Button("Export textures and model…", systemImage: "square.and.arrow.up") { showExport = true }
@@ -194,67 +248,29 @@ struct ToolbarView: View {
                 }
             }
         } label: {
-            Image(systemName: "doc")
+            Text("File").frame(width: 48, height: 44).contentShape(Rectangle())
         }
         .accessibilityLabel("File")
+        .alert("Start an empty project?",isPresented:$confirmNew) {
+            Button("Cancel",role:.cancel) {}
+            Button("New project",role:.destructive) {
+                modeling = .model
+                doc.newModelProject()
+            }
+        } message: {
+            Text("This replaces the current session and its autosave. Save a project file first to keep your work.")
+        }
+        .alert("Replace unsaved changes?",isPresented:Binding(get:{ pendingOpen != nil },set:{ if !$0 { pendingOpen = nil } }),presenting:pendingOpen) { mode in
+            Button("Cancel",role:.cancel) {}
+            Button("Continue",role:.destructive) { importMode = mode }
+        } message: { _ in Text("Save your project first to keep your changes.") }
         .sheet(isPresented: $showExport) {
             ExportSheet(doc: doc)
         }
     }
 
-    private var materialMenu: some View {
-        Menu {
-            Section("Paint on") {
-                ForEach(doc.materials.indices, id: \.self) { i in
-                    Button {
-                        doc.activeMaterial = i
-                    } label: {
-                        if i == doc.activeMaterial {
-                            Label(doc.materials[i].name, systemImage: "checkmark")
-                        } else {
-                            Text(doc.materials[i].name)
-                        }
-                    }
-                }
-            }
-            Section("Show") {
-                ForEach(doc.materials.indices, id: \.self) { i in
-                    Toggle(doc.materials[i].name, isOn: Binding(
-                        get: { !doc.hiddenMaterials.contains(i) },
-                        set: { doc.setMaterialHidden(i, !$0) }))
-                }
-                Button("Isolate current material", systemImage: "scope") { doc.isolateActiveMaterial() }
-                Button("Show all", systemImage: "eye") { doc.showAllMaterials() }
-            }
-            Section {
-                Button("Texture setup…", systemImage: "square.resize") { showTextureSetup = true }
-            }
-        } label: {
-            Label(doc.materials.isEmpty ? "-" : doc.activeMaterialObject.name, systemImage: "square.stack.3d.up")
-                .lineLimit(1)
-                .frame(minWidth: 40, maxWidth: 150, alignment: .leading)
-        }
-        .sheet(isPresented: $showTextureSetup) {
-            TextureSetupSheet(doc: doc)
-        }
-    }
 
-    private var viewMenu: some View {
-        Menu {
-            Picker("View", selection: $doc.viewMode) {
-                ForEach(ViewMode.allCases) { Text($0.label).tag($0) }
-            }
-            Section("Wireframe") {
-                Toggle("On the model", isOn: $doc.show3DWire)
-                Toggle("In the UV view", isOn: $doc.showUVWire)
-            }
-            Button("Customize radial menu…", systemImage: "circle.circle") { showRadialEditor = true }
-        } label: {
-            Image(systemName: "eye")
-        }
-        .accessibilityLabel("View: \(doc.viewMode.label)")
-        .sheet(isPresented: $showRadialEditor) { RadialEditor() }
-    }
+
 }
 
 /// Icon button that looks pressed while on.
@@ -268,7 +284,8 @@ struct ToggleIcon: View {
         Button(action: action) {
             Image(systemName: systemImage)
                 .frame(width: 22, height: 22)
-                .padding(5)
+                .padding(11)
+                .contentShape(Rectangle())
                 .foregroundStyle(on ? Color.white : Color.primary)
                 .background(on ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 7))
         }
@@ -289,12 +306,37 @@ struct ToggleText: View {
         Button(action: action) {
             Text(text)
                 .font(.callout.weight(.semibold))
-                .frame(width: 28, height: 28)
+                .frame(width: 44, height: 44)
                 .foregroundStyle(on ? Color.white : Color.primary)
                 .background(on ? Color.accentColor : Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 7))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
         .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// The second tap restores the workspace's normal selection behavior.
+struct SelectionHeader: View {
+    @ObservedObject var edit: ModelEdit
+
+    var body: some View {
+        HStack(spacing:2) {
+            ToggleIcon(on:edit.selectionOp == .toggle,systemImage:"plusminus",label:"Toggle selection") {
+                edit.selectionOp = .toggle
+            }
+            ToggleIcon(on:edit.selectionOp == .add,systemImage:"plus",label:"Add to selection") {
+                edit.selectionOp = edit.selectionOp == .add ? .toggle : .add
+            }
+            ToggleIcon(on:edit.selectionOp == .subtract,systemImage:"minus",label:"Subtract from selection") {
+                edit.selectionOp = edit.selectionOp == .subtract ? .toggle : .subtract
+            }
+            if edit.regionTool == .brush {
+                Image(systemName:"paintbrush").accessibilityHidden(true)
+                Slider(value:$edit.brushRadius,in:5...100,step:1)
+                    .frame(width:110).accessibilityLabel("Selection brush radius")
+                Text("\(Int(edit.brushRadius))").font(.callout.monospacedDigit()).frame(width:34)
+            }
+        }
     }
 }

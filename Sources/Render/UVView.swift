@@ -33,6 +33,36 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     private var fitKey: FitKey?
 
     private var strokeActive = false
+    private var triangleMaterial: Int?
+    private var previousTriangle: Int?
+    private var filled = Set<Int>()
+    private var filledAny = false
+
+    private func paintTriangles(_ touch: UITouch, _ event: UIEvent?) {
+        guard let mi = triangleMaterial, doc.materials.indices.contains(mi), activeIndex == mi else { return }
+        let m = doc.materials[mi]
+        let size = SIMD2(Float(m.width), Float(m.height))
+        var batch: [Int] = []
+        for sample in event?.coalescedTouches(for: touch) ?? [touch] {
+            let end = texelPoint(sample.location(in: self))
+            let start = lastTexel ?? end
+            let delta = end - start
+            let steps = max(1, min(128, Int(ceil(max(abs(delta.x), abs(delta.y))))))
+            for i in 1...steps {
+                let uv = (start + delta * (Float(i) / Float(steps))) / size
+                guard (0...1).contains(uv.x), (0...1).contains(uv.y) else { continue }
+                previousTriangle = TriangleFill.triangle(in: doc.paintMesh, material: mi, uv: uv,
+                                                         preferring: previousTriangle)
+                if let t = previousTriangle, filled.insert(t).inserted { batch.append(t) }
+            }
+            lastTexel = end
+        }
+        if doc.painter.fillTriangles(material: mi, batch) {
+            filledAny = true
+            doc.requestRedraw()
+        }
+    }
+
     /// Where the current lone finger went down (window coordinates), so a hold opens the wheel there.
     private var fingerDown: CGPoint?
     private var lastTexel: SIMD2<Float>?
@@ -86,6 +116,8 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         undoTap.numberOfTouchesRequired = 2
         undoTap.allowedTouchTypes = fingers
         undoTap.delegate = self
+        undoTap.require(toFail: pinch)
+        undoTap.require(toFail: pan)
         let redoTap = UITapGestureRecognizer(target: self, action: #selector(handleRedoTap))
         redoTap.numberOfTouchesRequired = 3
         redoTap.allowedTouchTypes = fingers
@@ -142,9 +174,11 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     }
 
     @objc private func handleHold(_ g: UILongPressGestureRecognizer) {
-        guard g.state == .began, !strokeActive else { return }
-        doc.openRadial(at: RadialLayout.holdPoint(touchDown: fingerDown, recognized: overlayPoint(g.location(in: self)),
-                                                  slop: g.allowableMovement + 2))
+        guard !strokeActive, doc.editingNodeLayer == nil else { return }
+        let point = overlayPoint(g.location(in:self))
+        doc.ringInput.hold(g.state,point:point) {
+            doc.openRadial(at:RadialLayout.holdPoint(touchDown:fingerDown,recognized:point,slop:g.allowableMovement+2))
+        }
     }
 
     @objc private func handleUndoTap() { doc.performUndo() }
@@ -183,7 +217,8 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        true
+        // Keep pinch and pan simultaneous, but a recognized hold owns the menu drag.
+        !(gestureRecognizer is UILongPressGestureRecognizer || other is UILongPressGestureRecognizer)
     }
 
     // MARK: Rendering
@@ -249,6 +284,8 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         let wire = doc.wireframe(for: mi)
         if doc.showUVWire, let buffer = wire.buffer, wire.count > 0 {
             enc.setRenderPipelineState(linePipeline)
+            var tint = doc.uvWireRGBA
+            enc.setFragmentBytes(&tint, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
             enc.setVertexBytes(&u, length: MemoryLayout<UVUniforms>.stride, index: 0)
             enc.setVertexBuffer(buffer, offset: 0, index: 1)
             enc.drawPrimitives(type: .line, vertexStart: 0, vertexCount: wire.count)
@@ -261,8 +298,13 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
 
     /// The preview shows the inspected node when it belongs to the material on screen.
     private func inspectedTexture(material: Int) -> (texture: MTLTexture, type: Int32)? {
-        guard isPreview, let inspect = doc.inspectedNodeTexture(), inspect.material == material,
+        if !isPreview {
+            guard let mask = doc.maskViewTexture(material: material) else { return nil }
+            return (mask, SocketType.value.gpuIndex)
+        }
+        guard let inspect = doc.inspectedNodeTexture(), inspect.material == material,
               (inspect.texture.device as AnyObject) === (GPU.shared.device as AnyObject) else { return nil }
+        if let pin = doc.nodeInspect, doc.nodes.normalPreview(pin) { return (inspect.texture,3) }
         return (inspect.texture, inspect.type.gpuIndex)
     }
 
@@ -288,6 +330,7 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         if isPreview { return }
+        if EndEditingOnTap.dismissIfEditing(in: window) { return }
         noteFingerDown(touches, event)
         for touch in touches where touch.type == .pencil {
             doc.lastPencilPoint = touch.overlayLocation(from: self)
@@ -310,13 +353,20 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
                 doc.requestRedraw()
                 return
             case .triangleFill:
-                doc.flash("Triangle fill works in the 3D view.")
+                strokeActive = true
+                triangleMaterial = mi
+                filled.removeAll(keepingCapacity: true)
+                previousTriangle = nil
+                lastTexel = nil
+                filledAny = false
+                doc.painter.beginStroke()
+                paintTriangles(touch, event)
                 return
-            case .line, .rect:
+            case .line, .rect, .ellipse, .triangle, .polygon:
                 strokeActive = true
                 shapeStart = t
                 doc.painter.beginShape()
-                doc.painter.updateShape(material: mi, kind: doc.tool == .line ? .line : .rect,
+                doc.painter.updateShape(material: mi, kind: ShapeKind(rawValue: doc.tool.rawValue) ?? .line,
                                         from: t, to: t, filled: doc.shapeFilled)
                 doc.requestRedraw()
                 return
@@ -332,9 +382,13 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches where touch.type == .pencil && strokeActive {
+            if triangleMaterial != nil {
+                paintTriangles(touch, event)
+                continue
+            }
             if let start = shapeStart {
                 let t = texelInt(touch.location(in: self))
-                doc.painter.updateShape(material: activeIndex, kind: doc.tool == .line ? .line : .rect,
+                doc.painter.updateShape(material: activeIndex, kind: ShapeKind(rawValue: doc.tool.rawValue) ?? .line,
                                         from: start, to: t, filled: doc.shapeFilled)
                 doc.requestRedraw()
                 continue
@@ -351,6 +405,13 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if strokeActive, doc.dynamics.stabilization > 0, doc.tool == .brush || doc.tool == .eraser,
+           let pencil = touches.first(where: { $0.type == .pencil }) {
+            process(pencil, nil, ending: true)
+        }
+        if triangleMaterial != nil, let pencil = touches.first(where: { $0.type == .pencil }) {
+            paintTriangles(pencil, nil)
+        }
         finishStroke(touches)
     }
 
@@ -363,6 +424,12 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         strokeActive = false
         lastTexel = nil
         shapeStart = nil
+        if triangleMaterial != nil {
+            triangleMaterial = nil
+            doc.painter.endStroke()
+            if !filledAny { doc.flash("No paintable UV triangle there.") }
+            return
+        }
         if doc.tool == .eyedropper {
             doc.noteRecentColor()
             doc.tool = .brush
@@ -371,19 +438,26 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         }
     }
 
-    private func process(_ touch: UITouch, _ event: UIEvent?) {
+    private func process(_ touch: UITouch, _ event: UIEvent?, ending: Bool = false) {
         guard !doc.materials.isEmpty else { return }
         let mi = min(max(doc.activeMaterial, 0), doc.materials.count - 1)
         let samples = event?.coalescedTouches(for: touch) ?? [touch]
         for sample in samples {
-            let t = texelPoint(sample.location(in: self))
+            let location = sample.location(in: self)
+            let active = doc.tool == .brush || doc.tool == .eraser
+            let point = doc.painter.sampler.smooth(SIMD2(Float(location.x), Float(location.y)),
+                amount: active ? doc.dynamics.stabilization : 0, ending: ending)
+            let p = active && doc.dynamics.stabilization > 0 ? CGPoint(x: CGFloat(point.x), y: CGFloat(point.y)) : location
+            let t = texelPoint(p)
             if #available(iOS 17.5, *), doc.barrelRoll, doc.brushShape == .square {
                 doc.painter.brushRotation = Float(sample.rollAngle)
             } else {
                 doc.painter.brushRotation = 0
             }
-            let pressure: Float = sample.maximumPossibleForce > 0
+            let force: Float = sample.maximumPossibleForce > 0
                 ? Float(sample.force / sample.maximumPossibleForce) : 1
+            let pressure = ending ? doc.painter.sampler.pressure : force
+            doc.painter.sampler.pressure = pressure
             if doc.tool == .eyedropper {
                 doc.sampleColor(material: mi, x: Int(t.x.rounded(.down)), y: Int(t.y.rounded(.down)))
                 continue
@@ -394,7 +468,9 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
             let steps = max(1, Int(max(abs(d.x), abs(d.y)).rounded(.up)))
             for k in 1...steps {
                 let q = from + d * (Float(k) / Float(steps))
-                doc.painter.stampUV(material: mi, at: q, pressure: pressure)
+                if doc.painter.spaced(SIMD3(q.x, q.y, 0), pressure: pressure, unit: 1) {
+                    doc.painter.stampUV(material: mi, at: q, pressure: pressure)
+                }
             }
             lastTexel = t
         }

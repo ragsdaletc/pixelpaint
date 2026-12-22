@@ -6,9 +6,17 @@ import simd
 /// What a node layer's graph can read. Independent of PaintDocument; the layer manager
 /// (Task 9) fills it in. Textures must come from `NodeGPU.shared`'s device.
 struct NodeInputs {
+    var projectionFrame = SIMD4<Float>(0, 0, 0, 1)
+    var paint: [Channel: MTLTexture] = [:]
+    var paintMask: MTLTexture?
+    var corrections: MTLTexture?
+    var maskInverted = false
+    var analysis: MTLBuffer?
     var maps: ModelMaps?
     /// A layer's own channel textures (straight-alpha rgba8), or nil if it doesn't exist.
     var layer: (UUID) -> [Channel: MTLTexture]?
+    var layerMask: (UUID) -> MTLTexture? = { _ in nil }
+    var processedLayer: (UUID) -> [Channel: MTLTexture]? = { _ in nil }
     /// The combined result of everything below the node layer, per channel.
     var below: [Channel: MTLTexture]
     /// Image node pictures by image id (rgba8, straight alpha).
@@ -71,12 +79,42 @@ final class NodeEvaluator {
     private var converted: [SocketKey: MTLTexture] = [:]
     private var coverageScratch: [UUID: MTLTexture] = [:]
     private var structure: Structure?
+    func surfaceGraph() -> SurfaceGraph? {
+        guard let g = lastGraph else { return nil }
+        let flat = EvaluationGraph(graph:g,owner:[:],outputAlias:lastAlias,splitOutputs:lastSplits)
+        return SurfaceGraph(flat) { ref in
+            guard let index = g.node(ref.node)?.spec.outputs.firstIndex(where:{ $0.name == ref.socket }) else { return nil }
+            return self.results[SocketKey(node:ref.node,socket:index)]
+        }
+    }
+
     private var lastGraph: NodeGraph?
     /// `outputAlias` of the expanded graph last evaluated (for `resultTexture(for:)`).
     private var lastAlias: [OutputRef: OutputRef] = [:]
     /// `splitOutputs` of the expanded graph last evaluated.
     private var lastSplits: [OutputRef: UUID] = [:]
     private var dummyOut: MTLTexture?
+
+    private var region: CGRect?
+    private var live = false
+    private(set) var preview: LivePaint?
+
+    /// Only follow wires leaving changed Paint sockets. This runs on the expanded
+    /// graph, where group and component connections have already been resolved.
+    static func paintBranches(_ graph: NodeGraph, paint: UUID, changed: Set<Channel>) -> Set<UUID> {
+        let names = Set(LayerNode.socketChannels.filter { changed.contains($0.1) }.map { $0.0 })
+        let starts = graph.links.filter { $0.from == paint && names.contains($0.fromSocket) }
+        return graph.affectedNodes(Set(starts.map { $0.to })).union([paint])
+    }
+
+    static func pointwise(_ kind: NodeKind) -> Bool {
+        switch kind {
+        case .paint, .paintMask, .blend, .levels, .invert, .hsvAdjust, .threshold, .posterize,
+             .colorRamp, .math, .vectorMath, .colorLerp, .mapRange, .clamp, .splitColor, .combineColor,
+             .splitVector, .combineVector, .output: return true
+        default: return false
+        }
+    }
 
     private var channelTextures: [MTLTexture] = []
     private var coverageTexture: MTLTexture?
@@ -106,7 +144,8 @@ final class NodeEvaluator {
     /// pack and readback blits. Returns false when there was nothing to do.
     /// Runs on `graph.expandedForEvaluation()`: split pins become hidden split/combine nodes,
     /// which are dirty whenever their owner is (and get no thumbnails).
-    func evaluate(graph source: NodeGraph, inputs: NodeInputs, dirty: Set<UUID>, commands: MTLCommandBuffer) -> Bool {
+    func evaluate(graph source: NodeGraph, inputs: NodeInputs, dirty: Set<UUID>, commands: MTLCommandBuffer,
+                  live: Bool = false, bounds: CGRect? = nil, changedPaint: Set<Channel>? = nil) -> Bool {
         guard let gpu else { return false }
         let expanded = source.expandedForEvaluation()
         let graph = expanded.graph
@@ -126,14 +165,28 @@ final class NodeEvaluator {
         } else {
             var changed = dirty
             if let last = lastGraph {
+                let prior = Dictionary(last.nodes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
                 for n in graph.nodes {
-                    let old = last.node(n.id)
+                    let old = prior[n.id]
                     if old?.params != n.params || old?.inputValues != n.inputValues { changed.insert(n.id) }
                 }
             }
             for (hidden, ownerID) in owner where changed.contains(ownerID) { changed.insert(hidden) }
-            for id in changed where graph.node(id) != nil { toRun.formUnion(graph.downstream(of: id)) }
+            toRun = graph.affectedNodes(changed)
         }
+        let reuse = live && !structureChanged && preview != nil && lastGraph == graph
+        var affected: Set<Channel>?
+        if reuse, let changedPaint, let paint = graph.paintID, dirty == [paint], let output = graph.outputNode {
+            let branches = Self.paintBranches(graph, paint: paint, changed: changedPaint)
+            guard branches.contains(output.id) else { return false }
+            toRun = branches
+            let sockets = Set(graph.links.filter { $0.to == output.id && branches.contains($0.from) }.map { $0.toSocket })
+            if !sockets.contains("Mask") {
+                affected = Set(LayerNode.socketChannels.filter { sockets.contains($0.0) }.map { $0.1 })
+            }
+        }
+        preview = nil
+        self.live = live
         lastGraph = graph
         lastAlias = expanded.outputAlias
         lastSplits = expanded.splitOutputs
@@ -144,6 +197,12 @@ final class NodeEvaluator {
         let runList = order.filter { toRun.contains($0) }
         if runList.isEmpty { return !hasOutput && structureChanged }
 
+        // Nonlocal filters can change pixels outside the dab (including wrapped edges).
+        if reuse, let bounds, !bounds.isEmpty,
+           runList.allSatisfy({ graph.node($0).map { Self.pointwise($0.kind) } == true }) {
+            region = bounds
+        }
+        defer { region = nil }
         texelNodes = Self.texelNodes(in: graph)
         for id in runList {
             guard let node = graph.node(id) else { continue }
@@ -155,6 +214,7 @@ final class NodeEvaluator {
             }
         }
 
+        preview?.affected = affected
         pending += 1
         // Strong on purpose (one-shot): a dropped evaluator still answers its waiters.
         commands.addCompletedHandler { _ in
@@ -170,6 +230,7 @@ final class NodeEvaluator {
         var needed: [SocketKey: MTLPixelFormat] = [:]
         for id in order {
             guard let node = graph.node(id) else { continue }
+            if node.kind == .paint { continue }
             let outs = node.spec.outputs
             for (s, socket) in outs.enumerated() {
                 let read = graph.links.contains { $0.from == id && $0.fromSocket == socket.name }
@@ -205,6 +266,13 @@ final class NodeEvaluator {
     private func encodeNode(_ node: GraphNode, graph: NodeGraph, inputs: NodeInputs, gpu: NodeGPU,
                             commands: MTLCommandBuffer) {
         for s in node.spec.outputs.indices { results[SocketKey(node: node.id, socket: s)] = nil }
+        if node.kind == .paint {
+            for s in node.spec.outputs.indices {
+                let source = inputs.paint[Channel.allCases[s]]
+                results[SocketKey(node: node.id, socket: s)] = source ?? gpu.constant(.zero)
+            }
+            return
+        }
         guard let pipe = gpu.pipeline(node.kind) else {
             if !Self.loggedMissing.contains(node.kind) {
                 Self.loggedMissing.insert(node.kind)
@@ -215,7 +283,7 @@ final class NodeEvaluator {
         var params = NodeParams.pack(node)
         params.info.x = UInt32(width)
         params.info.y = UInt32(height)
-        let extra = Array(NodeParams.extraData(for: node, inputs: inputs).prefix(256))
+        let extra = node.isSurfaceInput && !node.kind.requiresAnalysis ? (inputs.maps?.frames ?? []) : Array(NodeParams.extraData(for: node, inputs: inputs).prefix(256))
         params.setInt(NodeParams.extraCountSlot, Int32(extra.count))
 
         var ins: [MTLTexture] = []
@@ -234,7 +302,14 @@ final class NodeEvaluator {
                 ins.append(d)
             }
         }
+        if node.kind == .paintMask {
+            guard let white = gpu.constant(SIMD4(repeating: 1)), let clear = gpu.constant(.zero) else { return }
+            ins[1] = inputs.paintMask ?? white
+            ins[2] = inputs.corrections ?? clear
+            params.setInt(0, inputs.maskInverted ? 1 : 0)
+        }
         if node.kind == .image {
+            params.f[15] = inputs.projectionFrame
             if case .image(let imageID?) = node.value("image"), let t = inputs.images[imageID] {
                 ins[1] = t
                 mask |= 1 << 1
@@ -242,6 +317,8 @@ final class NodeEvaluator {
         }
         if Self.coordsAreTexels(node, graph: graph, texelNodes: texelNodes) { mask |= Self.texelCoordsBit }
         params.info.z = mask
+        let scene = node.isSurfaceInput && node.kind.requiresAnalysis ? inputs.analysis : nil
+        if scene != nil { params.f[15].x = inputs.maps?.unit ?? 1 }
 
         guard let maps = mapTextures(inputs, gpu: gpu), let dummy = dummyTexture(gpu) else { return }
         let isLayer = node.kind == .layerInput || node.kind == .everythingBelow
@@ -262,11 +339,15 @@ final class NodeEvaluator {
             if isLayer {
                 guard let c0 = layerTexture(channels, base, gpu: gpu),
                       let c1 = layerTexture(channels, base + 1, gpu: gpu) else { return }
-                bound[0] = c0
+                if base == 8, node.kind == .layerInput, case .layer(let id?) = node.value("layer") {
+                    bound[0] = inputs.layerMask(id) ?? c0
+                } else {
+                    bound[0] = c0
+                }
                 bound[1] = c1
             }
             let textures = bound + [o0 ?? dummy, o1 ?? dummy] + maps
-            dispatch(pipe, textures: textures, params: p, extra: extra, commands: commands)
+            dispatch(pipe, textures: textures, params: p, extra: extra, commands: commands, scene:scene)
             if let o0 { results[k0] = o0 }
             if let o1 { results[k1] = o1 }
         }
@@ -335,7 +416,7 @@ final class NodeEvaluator {
             var result = false
             switch n.kind {
             case .position, .texel:
-                result = true
+                result = !n.isSurfaceInput
             case .transform, .warp:
                 if let first = n.spec.inputs.first, let l = graph.link(into: id, socket: first.name) {
                     result = visit(l.from)
@@ -403,6 +484,7 @@ final class NodeEvaluator {
     private func layerChannels(_ node: GraphNode, inputs: NodeInputs) -> [Channel: MTLTexture] {
         if node.kind == .everythingBelow { return inputs.below }
         guard case .layer(let id?) = node.value("layer") else { return [:] }
+        if case .option("Processed") = node.value("source") { return inputs.processedLayer(id) ?? [:] }
         return inputs.layer(id) ?? [:]
     }
 
@@ -448,18 +530,33 @@ final class NodeEvaluator {
 
     private func dispatch(_ pipe: MTLComputePipelineState, textures: [MTLTexture], params: NodeParams,
                           extra: [SIMD4<Float>]?, commands: MTLCommandBuffer,
-                          grid: (Int, Int)? = nil) {
+                          grid: (Int, Int)? = nil, scene:MTLBuffer? = nil) {
         guard let enc = commands.makeComputeCommandEncoder() else { return }
         enc.setComputePipelineState(pipe)
+        if let scene { enc.setBuffer(scene,offset:0,index:2) }
+        else {
+            var zero = SIMD4<Float>.zero
+            enc.setBytes(&zero,length:16,index:2)
+        }
         for (i, t) in textures.enumerated() { enc.setTexture(t, index: i) }
-        let bytes = params.bytes
+        var p = params
+        if let r = region {
+            p.i[3].x = Int32(r.minX)
+            p.i[3].y = Int32(r.minY)
+        }
+        let bytes = p.bytes
         bytes.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 0) }
         if let extra {
             let data = extra.isEmpty ? [SIMD4<Float>.zero] : extra
-            data.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 1) }
+            data.withUnsafeBytes {
+                if $0.count > 4096 {
+                    let buffer = pipe.device.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared)
+                    enc.setBuffer(buffer,offset:0,index:1)
+                } else { enc.setBytes($0.baseAddress!, length: $0.count, index: 1) }
+            }
         }
-        let gw = grid?.0 ?? width
-        let gh = grid?.1 ?? height
+        let gw = grid?.0 ?? region.map { Int($0.width) } ?? width
+        let gh = grid?.1 ?? region.map { Int($0.height) } ?? height
         let tw = max(1, pipe.threadExecutionWidth)
         let th = max(1, pipe.maxTotalThreadsPerThreadgroup / tw)
         let groups = MTLSize(width: (gw + tw - 1) / tw, height: (gh + th - 1) / th, depth: 1)
@@ -471,7 +568,18 @@ final class NodeEvaluator {
 
     private func encodeOutputPack(_ node: GraphNode, graph: NodeGraph, inputs: NodeInputs, gpu: NodeGPU,
                                   commands: MTLCommandBuffer) {
-        guard let pipe = gpu.pipeline(named: "node_output_pack"), ensurePackTargets(gpu),
+        // The compositor reads passthrough paint directly. Release any old filter
+        // targets when the final processed wire is removed in the editor.
+        if graph.paintID != nil && !graph.links.contains(where: { $0.to == node.id }) {
+            channelTextures = []
+            channelBuffers = []
+            allocatedChannels = []
+            coverageBuffer = nil
+            coverageTexture = nil
+            packedChannels = []
+            return
+        }
+        guard let pipe = gpu.pipeline(named: "node_output_pack"), ensurePackTargets(gpu, node: node, graph: graph),
               let coverage = coverageTexture, let coverageBuffer,
               let maps = mapTextures(inputs, gpu: gpu) else { return }
         let sockets = node.spec.inputs
@@ -487,10 +595,19 @@ final class NodeEvaluator {
             }
         }
         var p = NodeParams()
-        p.info = SIMD4<UInt32>(UInt32(width), UInt32(height), mask, 0)
+        p.info = SIMD4<UInt32>(UInt32(width), UInt32(height), mask, graph.paintID == nil ? 0 : 1)
         let textures = ins + [maps[2]] + channelTextures + [coverage]
         dispatch(pipe, textures: textures, params: p, extra: nil, commands: commands)
 
+        if live {
+            var channels: [Channel: MTLTexture] = [:]
+            for (c, channel) in Channel.allCases.enumerated() where mask & (1 << UInt32(c)) != 0 {
+                channels[channel] = channelTextures[c]
+            }
+            preview = LivePaint(channels: channels, mask: graph.hasMaskOutput ? coverage : nil)
+            packedChannels = nil
+            return
+        }
         var written: [Channel] = []
         guard let blit = commands.makeBlitCommandEncoder() else { return }
         for (c, channel) in Channel.allCases.enumerated() where mask & (1 << UInt32(c)) != 0 {
@@ -509,19 +626,23 @@ final class NodeEvaluator {
                   destinationBytesPerImage: tex.width * tex.height * bytesPerPixel)
     }
 
-    private func ensurePackTargets(_ gpu: NodeGPU) -> Bool {
-        if channelTextures.count == Channel.allCases.count, coverageTexture != nil { return true }
+    private var allocatedChannels = Set<Channel>()
+    private func ensurePackTargets(_ gpu: NodeGPU, node: GraphNode, graph: NodeGraph) -> Bool {
+        let needed = LayerNode.wiredChannels(graph)
+        if allocatedChannels == needed, coverageTexture != nil { return true }
         let n = width * height
         var texs: [MTLTexture] = []
         var bufs: [MTLBuffer] = []
-        for _ in Channel.allCases {
-            guard let t = gpu.makeTexture(width: width, height: height, format: .rgba8Unorm),
-                  let b = gpu.device.makeBuffer(length: n * 4, options: .storageModeShared) else { return false }
+        for channel in Channel.allCases {
+            let active = needed.contains(channel)
+            guard let t = gpu.makeTexture(width: active ? width : 1, height: active ? height : 1, format: .rgba8Unorm),
+                  let b = gpu.device.makeBuffer(length: active ? n * 4 : 4, options: .storageModeShared) else { return false }
             texs.append(t)
             bufs.append(b)
         }
         guard let cov = gpu.makeTexture(width: width, height: height, format: .r8Unorm),
               let covBuf = gpu.device.makeBuffer(length: n, options: .storageModeShared) else { return false }
+        allocatedChannels = needed
         channelTextures = texs
         channelBuffers = bufs
         coverageTexture = cov
@@ -555,9 +676,9 @@ final class NodeEvaluator {
 
     private func readBytes() -> ([Channel: [UInt8]], [UInt8]) {
         let n = width * height
-        let empty = [UInt8](repeating: 0, count: n)
+        if lastGraph?.paintID != nil && coverageBuffer == nil { return ([:], []) }
         guard lastGraph?.outputNode != nil, let written = packedChannels, let coverageBuffer else {
-            return ([:], empty)
+            return ([:], [UInt8](repeating: 0, count: n))
         }
         var out: [Channel: [UInt8]] = [:]
         for channel in written {
@@ -586,7 +707,7 @@ final class NodeEvaluator {
         guard let tex = thumbTextures[node.id], let buf = thumbBuffers[node.id] else { return }
         var p = NodeParams()
         p.info = SIMD4<UInt32>(UInt32(s), UInt32(s), 0, 0)
-        p.setInt(0, type.gpuIndex)
+        p.setInt(0, node.isSurfaceInput && node.kind == .normal ? 3 : type.gpuIndex)
         dispatch(pipe, textures: [src, tex], params: p, extra: nil, commands: commands, grid: (s, s))
         guard let blit = commands.makeBlitCommandEncoder() else { return }
         copy(tex, to: buf, bytesPerPixel: 4, blit: blit)

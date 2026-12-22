@@ -63,6 +63,7 @@ final class NodeWorkspaceModel: ObservableObject {
     /// The pin whose Split / Combine menu is showing.
     @Published var pinMenu: PinMenu?
     /// The add-node wheel, while open.
+    let ringInput = RingInput()
     @Published var wheel: WheelState?
 
     private enum Drag {
@@ -104,7 +105,10 @@ final class NodeWorkspaceModel: ObservableObject {
         doc?.materials.first { $0.layers.find(layerID) != nil }
     }
 
-    var layerName: String { material?.layers.find(layerID)?.name ?? "Node layer" }
+    var layerName: String {
+        guard let layer = material?.layers.find(layerID) else { return "Node layer" }
+        return layer.procedural == nil || layer.hasPaintSource ? layer.name : layer.name + " • Mask"
+    }
 
     /// Layer inputs and images that point at nothing, or inputs that read this layer back
     /// (orange outline).
@@ -113,7 +117,11 @@ final class NodeWorkspaceModel: ObservableObject {
         // Images live in the root graph, whatever level is shown.
         var level = graph
         level.images = root.images
-        return Set(NodeDependencies.unresolvedInputs(level, in: m.layers, layer: layerID))
+        var ids = Set(NodeDependencies.unresolvedInputs(level, in: m.layers, layer: layerID))
+        for n in level.nodes where n.routeRole == .reference && level.link(into: n.id, socket: "In") == nil {
+            ids.insert(n.id)
+        }
+        return ids
     }
 
     /// Node kinds that can't be added: Everything below when a layer below reads this one.
@@ -160,8 +168,12 @@ final class NodeWorkspaceModel: ObservableObject {
 
     /// Like `apply`, for an edit made on the whole root graph (group pins, images).
     private func applyRoot(_ newRoot: NodeGraph, changed: Set<UUID>, record: Bool = true) {
+        let level = newRoot.subgraph(at: path) ?? newRoot
+        var synced = level
+        synced.syncRoutes()
+        let newRoot = synced == level ? newRoot : newRoot.updatingSubgraph(at: path) { $0 = synced }
         root = newRoot
-        graph = newRoot.subgraph(at: path) ?? newRoot
+        graph = synced
         let flat = Set(changed.map { NodeGraph.flatID($0, path: path) })
         doc?.setNodeGraph(newRoot, layer: layerID, changed: flat, undoable: false)
         if record { commit() }
@@ -222,6 +234,9 @@ final class NodeWorkspaceModel: ObservableObject {
         switch item {
         case .kind(let kind):
             id = g.add(kind, at: at)
+            if kind == .colorLerp, let type = wire?.type, let i = g.nodes.firstIndex(where: { $0.id == id }) {
+                g.nodes[i].params["mixType"] = .option(type.rawValue)
+            }
         case .custom(let c):
             // Images live in the root graph only, so the level gets the node without them.
             var lvl = g
@@ -250,6 +265,7 @@ final class NodeWorkspaceModel: ObservableObject {
         var newRoot = root.updatingSubgraph(at: path) { $0 = g }
         for (k, v) in customImages where newRoot.images[k] == nil { newRoot.images[k] = v }
         applyRoot(newRoot, changed: [id])
+        NodeLibrary.record(item)
         selection = id
     }
 
@@ -293,6 +309,73 @@ final class NodeWorkspaceModel: ObservableObject {
     private func pruneBoxSelection() {
         let kept = boxSelection.filter { graph.node($0) != nil }
         if kept != boxSelection { boxSelection = kept }
+    }
+
+    private var focus: GraphFocus {
+        GraphFocus(path: path, selection: selection, box: boxSelection)
+    }
+
+    func pick(_ body: () -> Void) {
+        let previous = focus
+        body()
+        let next = focus
+        history.recordSelection(root, before: previous, after: next)
+    }
+
+    var copyIDs: Set<UUID> {
+        let ids = boxSelection.isEmpty ? Set([selection].compactMap { $0 }) : boxSelection
+        return ids.filter { id in graph.node(id).map { !GraphEditing.isFixed($0.kind) } ?? false }
+    }
+
+    var canPaste: Bool { doc?.nodeClipboard != nil }
+
+    func copyNodes(_ ids: Set<UUID>) {
+        var level = graph
+        level.images = root.images
+        guard let clip = GraphEditing.clipboard(ids, in: level) else { return }
+        doc?.nodeClipboard = clip
+        objectWillChange.send()
+    }
+
+    func paste(at point: CGPoint) {
+        guard let clip = doc?.nodeClipboard else { return }
+        let copy = GraphEditing.duplicateSelection(Set(clip.nodes.map(\.id)), in: clip)
+        let nodes = copy.graph.nodes.filter { copy.ids.contains($0.id) }
+        guard !nodes.isEmpty else { return }
+        let bounds = nodes.reduce(CGRect.null) { $0.union(NodeGeometry.rect($1)) }
+        var offset = SIMD2<Float>(Float(point.x - bounds.midX), Float(point.y - bounds.midY))
+        let occupied = Set(graph.nodes.map(\.position))
+        while nodes.contains(where: { occupied.contains($0.position + offset) }) {
+            offset += SIMD2<Float>(24, 24)
+        }
+        var level = graph
+        for var node in nodes {
+            node.position += offset
+            level.nodes.append(node)
+        }
+        level.links += copy.graph.links.filter { copy.ids.contains($0.from) && copy.ids.contains($0.to) }
+        // A reference copied alone can reconnect by name in its new graph.
+        for n in nodes where n.routeRole == .reference && level.link(into: n.id, socket: "In") == nil {
+            if let source = graph.declarations.first(where: { $0.name == n.name }) {
+                try? level.connect(NodeLink(from: source.id, fromSocket: "Out", to: n.id, toSocket: "In"))
+            }
+        }
+        var result = root.updatingSubgraph(at: path) { $0 = level }
+        for (key, data) in clip.images where result.images[key] == nil { result.images[key] = data }
+        if let material {
+            var layers = material.layers
+            layers.update(layerID) { $0.nodeGraph = result }
+            if NodeDependencies.introducesCycle(from: material.layers, to: layers) {
+                flash(GraphEditing.loopMessage)
+                return
+            }
+        }
+        commit()
+        history.setFocus(focus)
+        applyRoot(result, changed: copy.ids)
+        selection = copy.ids.count == 1 ? copy.ids.first : nil
+        boxSelection = copy.ids.count > 1 ? copy.ids : []
+        history.setFocus(focus)
     }
 
     // MARK: Selection bar
@@ -357,7 +440,7 @@ final class NodeWorkspaceModel: ObservableObject {
 
     /// Shows a group's inner graph.
     func open(_ group: UUID) {
-        guard graph.node(group)?.kind == .group, root.subgraph(at: path + [group]) != nil else { return }
+        guard graph.node(group)?.kind == .group, graph.node(group)?.routeRole == nil, root.subgraph(at: path + [group]) != nil else { return }
         if pendingCommit != nil { commit() }
         setPath(path + [group])
     }
@@ -367,6 +450,23 @@ final class NodeWorkspaceModel: ObservableObject {
         guard depth >= 0, depth < path.count else { return }
         if pendingCommit != nil { commit() }
         setPath(Array(path.prefix(depth)))
+    }
+
+    var locations: [NodeLocation] {
+        NodeLocation.index(root, layers: material?.layers ?? [], reader: layerID)
+    }
+
+    func reveal(_ target: NodeLocation, in size: CGSize) {
+        guard let node = root.subgraph(at: target.path)?.node(target.node) else { return }
+        if pendingCommit != nil { commit() }
+        setPath(target.path)
+        selection = target.node
+        // Leave room for the inspector on the trailing edge.
+        let available = max(180, size.width - 344)
+        let rect = NodeGeometry.rect(node)
+        let zoom = min(1.25, max(0.25, min((available - 12) / rect.width, (size.height - 32) / rect.height)))
+        transform = CanvasTransform(scale: zoom, offset: CGPoint(
+            x: available / 2 - rect.midX * zoom, y: size.height / 2 - rect.midY * zoom))
     }
 
     private func setPath(_ p: [UUID]) {
@@ -457,18 +557,24 @@ final class NodeWorkspaceModel: ObservableObject {
     /// Shows a root graph from history. The open path is cut back to the deepest group that
     /// still exists in it.
     private func restore(_ g: NodeGraph) {
+        let graphChanged = root != g
+        menu = nil
         root = g
         let kept = Self.longestResolvingPrefix(path, in: g)
         let levelChanged = kept != path
         path = kept
         graph = g.subgraph(at: kept) ?? g
-        doc?.setNodeGraph(g, layer: layerID, changed: [], undoable: false)
+        if graphChanged { doc?.setNodeGraph(g, layer: layerID, changed: [], undoable: false) }
         if levelChanged {
             menu = nil
             pinMenu = nil
             wheel = nil
             if canvasSize.width > 0, canvasSize.height > 0 { fit(in: canvasSize) }
             refreshThumbnails()
+        }
+        if let saved = history.focus, saved.path == path {
+            selection = saved.selection
+            boxSelection = saved.box
         }
         if let s = selection, graph.node(s) == nil { selection = nil }
         pruneBoxSelection()
@@ -564,6 +670,8 @@ final class NodeWorkspaceModel: ObservableObject {
         menu = nil
         pinMenu = nil
         let gp = transform.toGraph(p)
+        let previous = focus
+        defer { history.recordSelection(root, before: previous, after: focus) }
         selection = NodeGeometry.node(at: gp, in: graph)
         // Empty canvas, or a node outside the box selection, ends the box selection.
         if !(selection.map { boxSelection.contains($0) } ?? false) { boxSelection = [] }
@@ -593,7 +701,12 @@ final class NodeWorkspaceModel: ObservableObject {
 
     /// Double-tap on a group opens it; on empty space it fits the graph.
     func doubleTap(at p: CGPoint, size: CGSize) {
-        guard let id = NodeGeometry.node(at: transform.toGraph(p), in: graph) else {
+        let point = transform.toGraph(p)
+        guard let id = NodeGeometry.node(at: point, in: graph) else {
+            if let link = NodeGeometry.wire(at: point, in: graph, scale: transform.scale) {
+                addRoute(.junction, at: point, source: SocketRef(node: link.from, socket: link.fromSocket, isInput: false), replacing: link)
+                return
+            }
             fit(in: size)
             return
         }
@@ -614,7 +727,7 @@ final class NodeWorkspaceModel: ObservableObject {
         }
         pinMenu = nil
         if let id = NodeGeometry.node(at: gp, in: graph) {
-            selection = id
+            pick { selection = id }
             menu = (id, p)
             return nil
         }
@@ -626,6 +739,7 @@ final class NodeWorkspaceModel: ObservableObject {
     /// any output (Preview; not on Group inputs, which only stand for the group's inputs);
     /// nil for value input pins.
     private func pinMenu(for s: SocketRef, at p: CGPoint) -> PinMenu? {
+        if graph.node(s.node)?.routeRole != nil { return nil }
         let canPreview = !s.isInput && graph.node(s.node)?.kind != .groupInputs
         if let parent = NodeSockets.parent(of: s.socket) {
             return PinMenu(node: s.node, pin: parent.pin, socket: s.socket, isInput: s.isInput, showsSplit: true,
@@ -714,6 +828,8 @@ final class NodeWorkspaceModel: ObservableObject {
             let a = transform.toGraph(start)
             let b = transform.toGraph(p)
             let r = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
+            let previous = focus
+            defer { history.recordSelection(root, before: previous, after: focus) }
             boxSelection = NodeGeometry.nodes(touching: r, in: graph)
             if !boxSelection.isEmpty {
                 selection = nil
@@ -721,7 +837,7 @@ final class NodeWorkspaceModel: ObservableObject {
             }
         case .wire(let source):
             let target = NodeGeometry.socket(at: transform.toGraph(p), in: graph, scale: transform.scale)
-            if target == nil, NodeGeometry.node(at: transform.toGraph(p), in: graph) == nil,
+            if target == nil, graph == root.subgraph(at: path), NodeGeometry.node(at: transform.toGraph(p), in: graph) == nil,
                let type = NodeGeometry.socketType(source, in: graph) {
                 openWheel(screen: p, graph: transform.toGraph(p), wire: WireDrop(source: source, type: type))
                 return
@@ -759,6 +875,7 @@ struct NodeWorkspace: View {
     @ObservedObject var doc: PaintDocument
     @StateObject private var model: NodeWorkspaceModel
     @AppStorage("nodes.previewVisible") private var previewVisible = true
+    @State private var browser: BrowserMode?
     @State private var savingPreset = false
     @State private var presetName = ""
     @State private var canvasSize: CGSize = .zero
@@ -793,15 +910,20 @@ struct NodeWorkspace: View {
                     }
                     if let w = model.wheel {
                         NodeWheelView(
-                            state: w, size: geo.size,
+                            input:model.ringInput,state: w, size: geo.size,
                             // Inside a group there is no Output to add (the group's outputs take its place).
                             hasOutput: model.graph.outputNode != nil || !model.path.isEmpty,
                             blocked: model.blockedKinds, custom: doc.customNodes,
+                            routes: model.graph.declarations,
+                            onRoute: { role, source in
+                                model.addRoute(role, at: w.graph, source: source)
+                            },
                             onPick: { item in
                                 model.wheel = nil
                                 model.add(item, at: w.graph, wire: w.wire)
                             },
                             onDismiss: { model.dismissWheel() },
+                            onSearch: { browser = .add },
                             onRename: { c, name in doc.renameCustomNode(c.id, to: name) },
                             onDelete: { c in doc.deleteCustomNode(c.id) })
                     }
@@ -813,7 +935,7 @@ struct NodeWorkspace: View {
                     if let menu = model.menu, let node = model.graph.node(menu.node) {
                         NodeMenu(model: model, node: node)
                             .position(x: min(max(menu.at.x + 90, 100), geo.size.width - 100),
-                                      y: min(max(menu.at.y, 60), geo.size.height - 60))
+                                      y: min(max(menu.at.y, 76), geo.size.height - 76))
                     }
                 }
                 .onAppear { canvasSize = geo.size; model.fitIfNeeded(in: geo.size) }
@@ -824,6 +946,9 @@ struct NodeWorkspace: View {
         .background(Color(uiColor: .systemBackground))
         .overlay(alignment: .top) { toast }
         .background(shortcuts)
+        .sheet(item: $browser) { mode in
+            NodeBrowser(mode: mode, model: model, custom: doc.customNodes, size: canvasSize)
+        }
         .onAppear {
             model.refreshThumbnails()
             model.syncInspect()
@@ -847,6 +972,7 @@ struct NodeWorkspace: View {
 
     // MARK: Top bar
 
+    @State private var customizing = false
     private var topBar: some View {
         HStack(spacing: 8) {
             Button { doc.closeNodeWorkspace() } label: {
@@ -883,12 +1009,32 @@ struct NodeWorkspace: View {
             }
             .toggleStyle(.button)
             Menu {
+                Button("Copy", systemImage: "doc.on.doc") { model.copyNodes(model.copyIDs) }
+                    .keyboardShortcut("c", modifiers: .command)
+                    .disabled(model.copyIDs.isEmpty)
+                Button("Paste", systemImage: "doc.on.clipboard") {
+                    model.paste(at: model.centerPoint(in: canvasSize))
+                }
+                .keyboardShortcut("v", modifiers: .command)
+                .disabled(!model.canPaste)
+                Divider()
+                Button("Customize radial menu…") { customizing = true }
+                Button("Find in graph", systemImage: "magnifyingglass") {
+                    model.dismissWheel()
+                    browser = .find
+                }
+                .keyboardShortcut("f", modifiers: .command)
                 Button("Re-bake model maps", systemImage: "arrow.clockwise") { rebake() }
+                Button("Arrange nodes", systemImage: "rectangle.3.group") {
+                    let arranged = GraphEditing.arranged(model.graph)
+                    if arranged != model.graph { model.apply(arranged, changed: []) }
+                    model.fit(in: canvasSize)
+                }
                 Button("Fit", systemImage: "arrow.up.left.and.arrow.down.right") { model.fit(in: canvasSize) }
                 Button("Delete selection", systemImage: "trash", role: .destructive) {
                     if let s = model.selection { model.delete([s]) }
                 }
-                .disabled(model.selection == nil || model.selection == model.graph.outputNode?.id)
+                .disabled(model.selection == nil || model.selection == model.graph.outputNode?.id || model.selection.flatMap { model.graph.node($0) }?.kind.isPaintSource == true)
             } label: {
                 Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
             }
@@ -896,6 +1042,7 @@ struct NodeWorkspace: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 4)
         .background(.bar)
+        .sheet(isPresented:$customizing) { RadialEditor(start:"Nodes") }
     }
 
     /// The layer name and each open group, joined by "›"; tapping one goes back to it.

@@ -113,12 +113,13 @@ struct Adjustment: Codable, Equatable {
 /// A paint layer or a group. Value type, so the whole tree can be snapshotted for undo;
 /// the pixel images inside are shared references.
 struct LayerNode: Identifiable {
-    let id: UUID
+    var id: UUID
     var name: String
     var isGroup: Bool
     var children: [LayerNode] = []
     var images: [Channel: PixelImage] = [:]
     var mask: PixelImage?
+    var procedural: ProceduralMask?
     var visible = true
     var opacity: Float = 1
     /// Per-channel blend mode and opacity; a missing entry is Normal at 100%.
@@ -133,7 +134,18 @@ struct LayerNode: Identifiable {
     /// Set for an adjustment layer.
     var adjustment: Adjustment?
     /// Set for a node layer: its pixels come from this graph. Keep last (memberwise init).
+    var processed: [Channel: PixelImage] = [:]
+    var processedMask: PixelImage?
     var nodeGraph: NodeGraph?
+
+    // Native-resolution sources are immutable. images holds the material-sized result.
+    var sources: [Channel: PixelImage] = [:]
+    var overrides: [Channel: TextureMapping] = [:]
+    var mapping = TextureMapping()
+    var mappingSource: [Channel: PixelImage]?
+    var requiresFlatten: Bool { mappingSource != nil || (isPaintLayer && !sources.isEmpty) }
+    var isPaintLayer: Bool { !isGroup && !isFill && !isAdjustment && !isNodeLayer }
+    var canMapTexture: Bool { (isPaintLayer && !images.isEmpty) || (isFill && !sources.isEmpty) }
 
     func blend(for ch: Channel) -> ChannelBlend { channelBlend[ch] ?? .normal }
 
@@ -181,7 +193,17 @@ struct LayerNode: Identifiable {
         var c = LayerNode(id: UUID(), name: name + nameSuffix, isGroup: isGroup)
         c.children = children.map { $0.duplicated(nameSuffix: "") }
         c.images = images.mapValues { $0.copy() }
+        c.processed = processed.mapValues { $0.copy() }
+        c.processedMask = processedMask?.copy()
+        c.sources = sources
+        c.overrides = overrides
+        c.mapping = mapping
+        c.mappingSource = mappingSource?.mapValues { $0.copy() }
         c.mask = mask?.copy()
+        if let p = procedural {
+            c.procedural = ProceduralMask(generated: p.generated.copy(), corrections: p.corrections.copy(),
+                                          inverted: p.inverted)
+        }
         c.visible = visible
         c.opacity = opacity
         c.channelBlend = channelBlend
@@ -198,6 +220,10 @@ struct LayerNode: Identifiable {
         var c = self
         c.children = children.map { $0.resized(width: width, height: height) }
         c.images = images.mapValues { $0.resizedNearest(width: width, height: height) }
+        c.processed = processed.mapValues { $0.resizedNearest(width: width, height: height) }
+        c.processedMask = processedMask?.resizedNearest(width: width, height: height)
+        c.mappingSource = mappingSource?.mapValues { $0.resizedNearest(width: width, height: height) }
+        c.procedural = procedural?.resized(width, height)
         c.mask = mask?.resizedNearest(width: width, height: height)
         return c
     }
@@ -329,6 +355,6 @@ extension Array where Element == LayerNode {
 
     /// True if any layer in the tree has pixels for this channel.
     func usesChannel(_ channel: Channel) -> Bool {
-        contains { $0.images[channel] != nil || $0.children.usesChannel(channel) }
+        contains { $0.displayImage(channel) != nil || $0.children.usesChannel(channel) }
     }
 }

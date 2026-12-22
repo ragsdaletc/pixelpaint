@@ -9,7 +9,7 @@ final class NodeCoordsTests: XCTestCase {
                         source: NodeKind?) throws -> Bool {
         let target = g.add(kind, at: .zero)
         if let source {
-            var from = g.add(source, at: .zero)
+            var from = g.add(source, at: .zero, legacy:true)
             var fromSocket = source.spec.outputs[0].name
             if let middle {
                 let m = g.add(middle, at: .zero)
@@ -69,7 +69,7 @@ final class NodeCoordsTests: XCTestCase {
     func testVectorMathOpsDecideTexelPassThrough() throws {
         for (op, expected) in [("add", true), ("multiply", true), ("normalize", false)] {
             var g = NodeGraph.empty()
-            let pos = g.add(.position, at: .zero)
+            let pos = g.add(.position, at: .zero, legacy:true)
             let m = vectorMath(&g, op: op)
             try g.connect(NodeLink(from: pos, fromSocket: "Vector", to: m, toSocket: "A"))
             let noise = g.add(.noise, at: .zero)
@@ -81,7 +81,7 @@ final class NodeCoordsTests: XCTestCase {
     func testPolarOutputIsNotTexel() throws {
         for (polar, expected) in [(true, false), (false, true)] {
             var g = NodeGraph.empty()
-            let pos = g.add(.position, at: .zero)
+            let pos = g.add(.position, at: .zero, legacy:true)
             let map = g.add(.uvMapping, at: .zero)
             let i = g.nodes.firstIndex { $0.id == map }!
             g.nodes[i].params = ["polar": .bool(polar)]
@@ -133,7 +133,7 @@ final class NodeCoordsTests: XCTestCase {
         let i = try XCTUnwrap(g.nodes.firstIndex { $0.id == c })
         g.nodes[i].params = ["count": .int(4)]
         if positionWired {
-            let pos = g.add(.position, at: .zero)
+            let pos = g.add(.position, at: .zero, legacy:true)
             try g.connect(NodeLink(from: pos, fromSocket: "Vector", to: c, toSocket: "Coords"))
         }
         try g.connect(NodeLink(from: c, fromSocket: "Value", to: g.outputNode!.id, toSocket: "Roughness"))

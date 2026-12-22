@@ -40,6 +40,8 @@ jobs:
           xcodebuild test -project PixelPaint.xcodeproj -scheme PixelPaint \
             -destination "id=$SIM" -derivedDataPath build-test CODE_SIGNING_ALLOWED=NO
 
+          find "$HOME/Library/Developer/CoreSimulator/Devices/$SIM/data/Containers/Data/Application" -name PixelPaint-ColorLerp.png -exec cp {} . \;
+
       - name: Build (unsigned)
         if: github.event_name == 'push' || inputs.package
         run: |
@@ -67,5 +69,7 @@ jobs:
         if: github.event_name == 'push' || inputs.package
         with:
           name: PixelPaint-ipa
-          path: PixelPaint.ipa
+          path: |
+            PixelPaint.ipa
+            PixelPaint-ColorLerp.png
           retention-days: 30

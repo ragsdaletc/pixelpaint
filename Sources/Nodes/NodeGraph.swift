@@ -33,8 +33,34 @@ struct GraphNode: Codable, Identifiable, Equatable {
     var subgraph: NodeGraph? = nil
 
     /// Sockets and label of this node: the catalog for fixed kinds, the inner pins for groups.
+    var mixType: SocketType {
+        if case .option(let raw)? = params["mixType"] { return SocketType(rawValue:raw) ?? .color }
+        return .color
+    }
+
     var spec: NodeSpec {
         switch kind {
+        case .curvature, .ambientOcclusion:
+            let base = kind.spec
+            if isSurfaceInput { return base }
+            return NodeSpec(kind:kind,label:base.label,category:base.category,inputs:[],
+                            outputs:Array(base.outputs.prefix(1)),params:[])
+        case .uvMapping where params["_maskOnly"] == .bool(true):
+            let base = kind.spec
+            return NodeSpec(kind:kind,label:"Legacy crop mask",category:base.category,inputs:base.inputs,
+                            outputs:[SocketSpec("Value",.value)],params:[])
+        case .colorLerp:
+            let base = kind.spec
+            let type = mixType
+            let label = type == .value ? "Float" : (type == .vector ? "Vector" : "Color")
+            let inputs = [SocketSpec("A",type), SocketSpec("B",type,default:SIMD4<Float>(repeating:1)),base.inputs[2]]
+            // Keep the serialized output name stable for old links and named reroutes.
+            return NodeSpec(kind:kind,label:"Mix · " + label,category:.math,inputs:inputs,
+                            outputs:[SocketSpec("Color",type,label:label)],params:base.params)
+        case .paint:
+            let base = kind.spec
+            return NodeSpec(kind: kind, label: name ?? base.label, category: base.category, inputs: [],
+                            outputs: base.outputs, params: [], listed: false)
         case .group:
             let inner = subgraph?.nodes
             let ins = inner?.first { $0.kind == .groupInputs }?.pins ?? []
@@ -72,6 +98,7 @@ struct GraphNode: Codable, Identifiable, Equatable {
             }
         }
         if let v = params[name] { return v }
+        if kind == .image, name == "wrap", params["tile"] == .bool(false) { return .option("Clamp") }
         return kind.spec.params.first { $0.name == name }?.defaultValue ?? .float(0)
     }
 
@@ -171,9 +198,12 @@ struct NodeGraph: Codable, Equatable {
     func node(_ id: UUID) -> GraphNode? { nodes.first { $0.id == id } }
 
     @discardableResult
-    mutating func add(_ kind: NodeKind, at position: SIMD2<Float>) -> UUID {
+    mutating func add(_ kind: NodeKind, at position: SIMD2<Float>, legacy: Bool = false) -> UUID {
+        if kind.isPaintSource, let existing = nodes.first(where: { $0.kind == kind }) { return existing.id }
         if kind == .output, let existing = outputNode { return existing.id }
-        let n = GraphNode(id: UUID(), kind: kind, position: position, params: [:], exposed: [])
+        var n = GraphNode(id: UUID(), kind: kind, position: position, params: [:], exposed: [])
+        // Unmarked nodes (including saved graphs and presets) keep their original units.
+        if !legacy && (kind == .position || kind == .normal || kind.requiresAnalysis) { n.params["_surface"] = .bool(true) }
         nodes.append(n)
         return n.id
     }
@@ -274,15 +304,45 @@ extension NodeGraph {
         }
         let all = try c.decode([FailableNode].self, forKey: .nodes)
         let kept = all.compactMap { $0.node }
+        let sources = kept.filter { $0.kind.isPaintSource }
+        guard Set(sources.map { $0.kind }).count == sources.count,
+              !kept.contains(where: { $0.subgraph?.flattenedNodes().contains(where: { $0.kind.isPaintSource }) == true }) else {
+            throw DecodingError.dataCorruptedError(forKey: .nodes, in: c,
+                debugDescription: "Paint sources must be unique and belong to the root graph.")
+        }
         let ids = Set(kept.map { $0.id })
         let allLinks = try c.decode([NodeLink].self, forKey: .links)
-        let keptLinks = allLinks.filter { ids.contains($0.from) && ids.contains($0.to) }
+        var keptLinks = allLinks.filter { ids.contains($0.from) && ids.contains($0.to) }
         var imgs: [UUID: Data] = [:]
         let raw = try c.decodeIfPresent([String: Data].self, forKey: .images) ?? [:]
         for (k, v) in raw {
             if let id = UUID(uuidString: k) { imgs[id] = v }
         }
-        self.init(nodes: kept, links: keptLinks, images: imgs)
+        // Preserve the old mask only for projects that actually use the wire.
+        let legacy = Set(keptLinks.filter { $0.fromSocket == "Cropped" }.map { $0.from })
+        var restored = kept
+        for i in restored.indices where restored[i].kind == .uvMapping {
+            restored[i].params["_legacyCrop"] = nil
+            let id = restored[i].id
+            guard legacy.contains(id) else { continue }
+            var mask = restored[i]
+            mask.id = UUID()
+            mask.position.y += 240
+            mask.params["_maskOnly"] = .bool(true)
+            mask.split = []
+            mask.exposed = []
+            restored.append(mask)
+            for k in keptLinks.indices where keptLinks[k].from == id && keptLinks[k].fromSocket == "Cropped" {
+                keptLinks[k].from = mask.id
+                keptLinks[k].fromSocket = "Value"
+            }
+            keptLinks += keptLinks.filter { $0.to == id && $0.toSocket.hasPrefix("Coords") }.map {
+                var link = $0
+                link.to = mask.id
+                return link
+            }
+        }
+        self.init(nodes: restored, links: keptLinks, images: imgs)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -293,5 +353,21 @@ extension NodeGraph {
         var raw: [String: Data] = [:]
         for (k, v) in images { raw[k.uuidString] = v }
         try c.encode(raw, forKey: .images)
+    }
+}
+
+extension NodeGraph {
+    /// Shared downstream branches only enter the work list once per edit.
+    func affectedNodes(_ changed: Set<UUID>) -> Set<UUID> {
+        guard !changed.isEmpty else { return [] }
+        var result = changed.intersection(nodes.map { $0.id })
+        var stack = Array(result)
+        let outgoing = Dictionary(grouping: links, by: { $0.from })
+        while let id = stack.popLast() {
+            for link in outgoing[id] ?? [] where result.insert(link.to).inserted {
+                stack.append(link.to)
+            }
+        }
+        return result
     }
 }

@@ -32,7 +32,8 @@
 // PARAMS (NodeParams, identical layout to Swift NodeParams.bytes, 336 bytes)
 //   f[0..15] one float4 per float/vector/color param, in spec order (float in .x)
 //   i[..]    one int per int/bool/option param, in spec order, flattened (slot n is
-//            i[n / 4][n % 4]); options are indices into ParamSpec.options. Slots 0..13 only.
+//            i[n / 4][n % 4]); options are indices into ParamSpec.options. Slots 0..11 only.
+//   i[3].xy  dispatch origin for pointwise stroke updates (zero for full frames).
 //            The "seed" param goes to info.w, not to i.
 //   i[3].z   reserved (int slot 14): output pair base for kinds with more than two outputs
 //            (see below). Read it with NODE_PAIR_BASE(p).
@@ -83,7 +84,7 @@ struct NodeParams {
 #define NODE_PAIR_BASE(p) ((p).i[3].z)
 #define NODE_EXTRA_COUNT(p) ((p).i[3].w)
 
-#define NODE_GUARD if (gid.x >= p.info.x || gid.y >= p.info.y) { return; }
+#define NODE_GUARD gid += uint2(p.i[3].xy); if (gid.x >= p.info.x || gid.y >= p.info.y) { return; }
 
 /// Grid size of this evaluation.
 static inline uint2 nodeSize(constant NodeParams& p) { return uint2(p.info.x, p.info.y); }
@@ -94,7 +95,7 @@ static inline bool nodeConnected(constant NodeParams& p, uint k) { return ((p.in
 /// True when the Coords input is measured in texels (Position-derived) rather than UV 0...1.
 static inline bool nodeTexelCoords(constant NodeParams& p) { return ((p.info.z >> 8u) & 1u) != 0u; }
 
-/// Int param slot n (0...13), spec order.
+/// Int param slot n (0...11), spec order.
 static inline int nodeInt(constant NodeParams& p, uint n) { return p.i[n / 4][n % 4]; }
 
 /// Reads a texture at q, clamped to its size (1x1 defaults return their value everywhere).

@@ -14,6 +14,9 @@ struct ModelMapData {
     var ao: [Float]
     var island: [Float]
     var covered: [Bool]
+    var unit:Float = 1
+    var owners: [Int32] = []
+    var frames: [SIMD4<Float>] = []
 
     /// AO levels used for the node input (finer than the one-shot Quick AO layer).
     static let aoLevels = 16
@@ -39,7 +42,8 @@ struct ModelMapData {
         }
         return ModelMapData(width: pm.width, height: pm.height, positionTexels: pos,
                             normals: pm.normals, curvature: curvature, ao: ao,
-                            island: isl, covered: pm.covered)
+                            island: isl, covered: pm.covered, unit:tws, owners: pm.owners,
+                            frames: mesh.objects.flatMap { SurfaceFrame(mesh,$0,unit:tws).rows })
     }
 
     /// Deterministic hash of an island id to 0...1 (-1, no island, gives 0).
@@ -63,9 +67,13 @@ final class ModelMaps {
     let position: MTLTexture
     let normal: MTLTexture
     let scalar: MTLTexture
+    let unit:Float
+    let frames: [SIMD4<Float>]
 
     init?(data: ModelMapData) {
         guard let gpu = NodeGPU.shared else { return nil }
+        unit = data.unit
+        frames = data.frames
         let w = data.width, h = data.height
         let n = w * h
         guard n > 0, data.positionTexels.count == n, data.normals.count == n, data.curvature.count == n,
@@ -78,6 +86,7 @@ final class ModelMaps {
             pos[i * 4] = p.x
             pos[i * 4 + 1] = p.y
             pos[i * 4 + 2] = p.z
+            if data.owners.indices.contains(i) { pos[i*4+3] = Float(data.owners[i]+1) }
             let q = data.normals[i]
             nrm[i * 4] = NodeGPU.halfBits(q.x)
             nrm[i * 4 + 1] = NodeGPU.halfBits(q.y)

@@ -61,7 +61,7 @@ final class NodeGPUTests: XCTestCase {
     }
 
     func testReservedSlotsAreLast() {
-        XCTAssertEqual(NodeParams.paramIntSlots, 14)
+        XCTAssertEqual(NodeParams.paramIntSlots, 12)
         XCTAssertEqual(NodeParams.pairBaseSlot, 14)
         XCTAssertEqual(NodeParams.extraCountSlot, 15)
         var p = NodeParams()
@@ -204,6 +204,17 @@ final class NodeGPUTests: XCTestCase {
         XCTAssertEqual(coverage, [UInt8](repeating: 0, count: 16))
     }
 
+    func testLayerMaskSocket() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        var b = Built()
+        let layer = b.add(.layerInput, ["layer": .layer(UUID())])
+        try b.wire(layer, "Mask", b.outputID, "Mask")
+        var inputs = NodeInputs()
+        inputs.layerMask = { _ in NodeGPU.shared?.constant(SIMD4(repeating: 0.5)) }
+        let (_, coverage) = try run(b.graph, inputs: inputs)
+        XCTAssertEqual(Int(coverage[0]), 128, accuracy: 1)
+    }
+
     func testMaskSocketSetsCoverageNotOpacityChannel() throws {
         try XCTSkipUnless(NodeGPU.isAvailable)
         var b = Built()
@@ -295,5 +306,222 @@ final class NodeGPUTests: XCTestCase {
         XCTAssertEqual(c[1], 0)
         XCTAssertEqual(Int(c[2]), 128, accuracy: 1)
         XCTAssertEqual(c[3], 255)
+    }
+}
+
+extension NodeGPUTests {
+    func testPaintMaskCombinationAndInversion() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        let gpu = try XCTUnwrap(NodeGPU.shared)
+        var b = Built()
+        let value = b.add(.value, ["value": .float(0.5)])
+        let mask = b.add(.paintMask)
+        try b.wire(value, "Value", mask, "Base")
+        try b.wire(mask, "Value", b.outputID, "Mask")
+        var inputs = NodeInputs()
+        inputs.paintMask = gpu.constant(SIMD4(repeating: 0.5))
+        let (_, first) = try run(b.graph, inputs: inputs)
+        XCTAssertEqual(Int(first[0]), 64, accuracy: 1)
+        inputs.maskInverted = true
+        let (_, second) = try run(b.graph, inputs: inputs)
+        XCTAssertEqual(Int(second[0]), 191, accuracy: 1)
+        inputs.corrections = gpu.constant(SIMD4(repeating: 1))
+        let (_, finalMask) = try run(b.graph, inputs: inputs)
+        XCTAssertEqual(finalMask[0], 0)
+    }
+}
+
+extension NodeGPUTests {
+    func testPassthroughDropsReadbackAfterFilteredGraph() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        let gpu = try XCTUnwrap(NodeGPU.shared)
+        let original = NodeGraph.painting()
+        var g = original
+        let output = try XCTUnwrap(g.outputNode?.id)
+        let source = try XCTUnwrap(g.paintID)
+        let invert = g.add(.invert, at: .zero)
+        let mask = g.add(.value, at: .zero)
+        let i = try XCTUnwrap(g.nodes.firstIndex { $0.id == mask })
+        g.nodes[i].params["value"] = .float(0.5)
+        try g.connect(NodeLink(from: source, fromSocket: "Color", to: invert, toSocket: "Color"))
+        try g.connect(NodeLink(from: invert, fromSocket: "Color", to: output, toSocket: "Color"))
+        try g.connect(NodeLink(from: mask, fromSocket: "Value", to: output, toSocket: "Mask"))
+        var inputs = NodeInputs()
+        inputs.paint[.baseColor] = gpu.constant(SIMD4(0.25, 0, 0, 0.5))
+        let evaluator = NodeEvaluator(width: 4, height: 4)
+        let (result, coverage) = try run(g.processingGraph, inputs: inputs, evaluator: evaluator)
+        XCTAssertEqual(Set(result.keys), [.baseColor])
+        let color = try XCTUnwrap(result[.baseColor])
+        XCTAssertEqual(Int(color[0]), 191, accuracy: 1)
+        XCTAssertEqual(Int(color[3]), 128, accuracy: 1)
+        XCTAssertEqual(Int(try XCTUnwrap(coverage.first)), 128, accuracy: 1)
+        let (direct, emptyMask) = try run(original.processingGraph, inputs: inputs, evaluator: evaluator)
+        XCTAssertTrue(direct.isEmpty)
+        XCTAssertTrue(emptyMask.isEmpty)
+    }
+
+    func testInvalidDuplicatePaintSourceIsRejected() throws {
+        var g = NodeGraph.painting()
+        g.nodes.append(try XCTUnwrap(NodeGraph.painting().nodes.first { $0.kind == .paint }))
+        let data = try JSONEncoder().encode(g)
+        XCTAssertThrowsError(try JSONDecoder().decode(NodeGraph.self, from: data))
+    }
+}
+
+extension NodeGPUTests {
+    func testEverythingBelowIncludesBaseUnderPaintAndOnUnusedChannels() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        let gpu = try XCTUnwrap(NodeGPU.shared)
+        let doc = PaintDocument()
+        let m = PaintMaterial(name: "Test", width: 4, height: 4)
+        m.fill[.baseColor] = SIMD4(0, 0, 1, 1)
+        m.fill[.roughness] = SIMD4(repeating: 0.25)
+        let paint = LayerNode.paint(name: "Ink", width: 4, height: 4)
+        paint.images[.baseColor]?.set(0, 0, SIMD4(255, 0, 0, 128))
+        var b = Built()
+        let below = b.add(.everythingBelow)
+        try b.wire(below, "Color", b.outputID, "Color")
+        try b.wire(below, "Roughness", b.outputID, "Roughness")
+        let top = LayerNode.nodeLayer(name: "Top", graph: b.graph, width: 4, height: 4)
+        m.layers = [top, paint]
+        let cb = try XCTUnwrap(gpu.queue.makeCommandBuffer())
+        // Simulator Metal lacks framebuffer fetch. Supply the premultiplied layer result.
+        let pre = PixelImage(width: 4, height: 4)
+        pre.set(0, 0, SIMD4(128, 0, 0, 128))
+        let textures = doc.nodes.belowTextures(top.id, m, gpu: gpu, commands: cb) { channel in
+            XCTAssertEqual(channel, .baseColor)
+            return pre.gpuTexture()
+        }
+        cb.commit()
+        cb.waitUntilCompleted()
+        XCTAssertNil(cb.error)
+        let (channels, _) = try run(b.graph, inputs: NodeInputs(below: textures))
+        let color = try XCTUnwrap(channels[.baseColor])
+        XCTAssertEqual(Int(color[0]), 128, accuracy: 1)
+        XCTAssertEqual(Int(color[2]), 127, accuracy: 1)
+        XCTAssertEqual(color[3], 255)
+        XCTAssertEqual(color[6], 255)
+        XCTAssertEqual(Int(try XCTUnwrap(channels[.roughness]?.first)), 64, accuracy: 1)
+    }
+}
+
+extension NodeGPUTests {
+    func testBlendDisplayLabelsKeepWireAndParameterKeys() throws {
+        let blend = node(.blend).spec
+        XCTAssertEqual(blend.inputs.first { $0.name == "Factor" }?.label, "Mask")
+        XCTAssertEqual(blend.params.first { $0.name == "factor" }?.label, "Opacity")
+    }
+
+    func testColorDabSkipsIndependentBranches() throws {
+        var graph = NodeGraph.painting()
+        let paint = try XCTUnwrap(graph.paintID)
+        let output = try XCTUnwrap(graph.outputNode?.id)
+        let color = graph.add(.invert, at: .zero)
+        let roughness = graph.add(.clamp, at: .zero)
+        try graph.connect(NodeLink(from: paint, fromSocket: "Color", to: color, toSocket: "Color"))
+        try graph.connect(NodeLink(from: color, fromSocket: "Color", to: output, toSocket: "Color"))
+        try graph.connect(NodeLink(from: paint, fromSocket: "Roughness", to: roughness, toSocket: "Value"))
+        try graph.connect(NodeLink(from: roughness, fromSocket: "Value", to: output, toSocket: "Roughness"))
+        XCTAssertEqual(NodeEvaluator.paintBranches(graph.processingGraph, paint: paint, changed: [.baseColor]),
+                       [paint, color, output])
+    }
+
+    func testRegionalStrokeMatchesFullPackOnLift() throws {
+        guard let gpu = NodeGPU.shared else { throw XCTSkip("Metal unavailable") }
+        var graph = NodeGraph.painting()
+        let paint = try XCTUnwrap(graph.paintID)
+        let output = try XCTUnwrap(graph.outputNode?.id)
+        let invert = graph.add(.invert, at: .zero)
+        try graph.connect(NodeLink(from: paint, fromSocket: "Color", to: invert, toSocket: "Color"))
+        try graph.connect(NodeLink(from: invert, fromSocket: "Color", to: output, toSocket: "Color"))
+        let evaluator = NodeEvaluator(width: 64, height: 64)
+        evaluator.wantsThumbnails = false
+        var pixels = [UInt8](repeating: 255, count: 64*64*4)
+        let buffer = try XCTUnwrap(gpu.device.makeBuffer(length: pixels.count, options: .storageModeShared))
+        func render(live: Bool, bounds: CGRect? = nil) throws {
+            var inputs = NodeInputs()
+            inputs.paint[.baseColor] = pixels.withUnsafeBytes {
+                gpu.makeTexture(width: 64, height: 64, format: .rgba8Unorm, bytes: $0, bytesPerRow: 256)
+            }
+            let cb = try XCTUnwrap(gpu.queue.makeCommandBuffer())
+            XCTAssertTrue(evaluator.evaluate(graph: graph.processingGraph, inputs: inputs,
+                dirty: [paint], commands: cb, live: live, bounds: bounds))
+            if live {
+                let tex = try XCTUnwrap(evaluator.preview?.channels[.baseColor])
+                let blit = try XCTUnwrap(cb.makeBlitCommandEncoder())
+                blit.copy(from: tex, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOriginMake(0,0,0),
+                          sourceSize: MTLSizeMake(64,64,1), to: buffer, destinationOffset: 0,
+                          destinationBytesPerRow: 256, destinationBytesPerImage: 64*256)
+                blit.endEncoding()
+            }
+            cb.commit()
+            cb.waitUntilCompleted()
+            XCTAssertNil(cb.error)
+        }
+        try render(live: true)
+        let index = (63*64+61)*4
+        pixels[index] = 0
+        try render(live: true, bounds: CGRect(x:61,y:63,width:1,height:1))
+        let preview = Array(UnsafeBufferPointer(start: buffer.contents().assumingMemoryBound(to: UInt8.self), count: pixels.count))
+        XCTAssertEqual(preview[index], 255)
+        XCTAssertEqual(preview[0], 0)
+        try render(live: false)
+        let done = expectation(description: "Full readback")
+        evaluator.outputBytes { channels, _ in
+            XCTAssertEqual(channels[.baseColor], preview)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 5)
+        XCTAssertFalse(NodeEvaluator.pointwise(.blur))
+        XCTAssertFalse(NodeEvaluator.pointwise(.warp))
+    }
+}
+
+extension NodeGPUTests {
+    func testColorLerpEndpointsAndMidpoint() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        var b = Built()
+        let red = b.add(.color, ["color": .color(SIMD4(1,0,0,1))])
+        let blue = b.add(.color, ["color": .color(SIMD4(0,0,1,1))])
+        let mix = b.add(.colorLerp)
+        try b.wire(red, "Color", mix, "A")
+        try b.wire(blue, "Color", mix, "B")
+        try b.wire(mix, "Color", b.outputID, "Color")
+        let i = try XCTUnwrap(b.graph.nodes.firstIndex { $0.id == mix })
+        for t: Float in [0, 0.5, 1] {
+            b.graph.nodes[i].set("in:Factor", .float(t))
+            let (channels, _) = try run(b.graph)
+            let color = try XCTUnwrap(channels[.baseColor])
+            XCTAssertEqual(Float(color[0]), 255 * (1-t), accuracy: 1)
+            XCTAssertEqual(color[1], 0)
+            XCTAssertEqual(Float(color[2]), 255 * t, accuracy: 1)
+            XCTAssertEqual(color[3], 255)
+        }
+    }
+}
+
+extension NodeGPUTests {
+    func testTypedMixAndClampFactor() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        var b = Built()
+        let id = b.add(.colorLerp, ["mixType":.option("vector")])
+        let i = try XCTUnwrap(b.graph.nodes.firstIndex { $0.id == id })
+        b.graph.nodes[i].set("in:A", .vector([1,0,0]))
+        b.graph.nodes[i].set("in:B", .vector([0,0,1]))
+        b.graph.nodes[i].set("in:Factor", .float(0.25))
+        try b.wire(id, "Color", b.outputID, "Color")
+        let (channels,_) = try run(b.graph)
+        let rgb = try XCTUnwrap(channels[.baseColor])
+        XCTAssertEqual(Float(rgb[0]),191,accuracy:1)
+        XCTAssertEqual(Float(rgb[2]),64,accuracy:1)
+        b.graph.nodes[i].set("mixType", .option("value"))
+        b.graph.nodes[i].set("in:A", .float(0))
+        b.graph.nodes[i].set("in:B", .float(0.25))
+        b.graph.nodes[i].set("in:Factor", .float(2))
+        let (clamped,_) = try run(b.graph)
+        XCTAssertEqual(Float(try XCTUnwrap(clamped[.baseColor]?.first)),64,accuracy:1)
+        b.graph.nodes[i].set("clampFactor", .bool(false))
+        let (free,_) = try run(b.graph)
+        XCTAssertEqual(Float(try XCTUnwrap(free[.baseColor]?.first)),128,accuracy:1)
     }
 }

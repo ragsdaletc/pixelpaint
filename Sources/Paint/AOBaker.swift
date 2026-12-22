@@ -11,14 +11,55 @@ enum AOBaker {
         var out = [UInt8](repeating: 255, count: n)
         guard !mesh.vertices.isEmpty, mesh.indices.count >= 3 else { return out }
 
+        var visible = [Float](repeating: 0, count: n)
+        var total = [Float](repeating: 0, count: n)
+        depthViews(mesh:mesh,count:count,res:res) { view,depth in
+            let bias = max(view.pixel * 1.5, pm.texelWorldSize * 1.5)
+            let d = view.d
+            // Visibility of each texel from this direction.
+            for i in 0..<n where pm.covered[i] {
+                let nrm = pm.normals[i]
+                let w = simd_dot(nrm, d)
+                if w <= 0 { continue }
+                total[i] += w
+                let q = view.project(pm.positions[i] + nrm * bias)
+                let px = min(res - 1, max(0, Int(q.x))), py = min(res - 1, max(0, Int(q.y)))
+                let occ = depth[py * res + px]
+                if q.z >= occ - bias { visible[i] += w }
+            }
+        }
+
+        let steps = Float(max(2, levels) - 1)
+        for i in 0..<n where pm.covered[i] {
+            let ao = total[i] > 0 ? visible[i] / total[i] : 1
+            // Lift slightly so open surfaces read as fully white despite depth-map error.
+            let v = min(1, max(0, ao * 1.15))
+            let q = (v * steps).rounded() / steps
+            out[i] = UInt8(q * 255)
+        }
+        return out
+    }
+
+    struct DepthView {
+        let center:SIMD3<Float>
+        let radius:Float
+        let res:Int
+        let u,v,d:SIMD3<Float>
+        let pixel:Float
+        func project(_ p:SIMD3<Float>)->SIMD3<Float> {
+            let q = p - center
+            return SIMD3((simd_dot(q, u) / radius * 0.5 + 0.5) * Float(res),
+                         (simd_dot(q, v) / radius * 0.5 + 0.5) * Float(res),
+                         simd_dot(q, d))
+        }
+    }
+
+    static func depthViews(mesh:MeshData,count:Int,res:Int,visit:(DepthView,[Float])->Void) {
         let b = mesh.bounds()
         let center = (b.min + b.max) * 0.5
         let radius = max(simd_length(b.max - b.min) * 0.5, 1e-4)
         let pixel = 2 * radius / Float(res)
-        let bias = max(pixel * 1.5, pm.texelWorldSize * 1.5)
 
-        var visible = [Float](repeating: 0, count: n)
-        var total = [Float](repeating: 0, count: n)
         var depth = [Float](repeating: -.infinity, count: res * res)
 
         for k in 0..<count {
@@ -31,11 +72,9 @@ enum AOBaker {
             let u = simd_normalize(simd_cross(helper, d))
             let v = simd_cross(d, u)
 
+            let view = DepthView(center:center,radius:radius,res:res,u:u,v:v,d:d,pixel:pixel)
             @inline(__always) func project(_ p: SIMD3<Float>) -> SIMD3<Float> {
-                let q = p - center
-                return SIMD3((simd_dot(q, u) / radius * 0.5 + 0.5) * Float(res),
-                             (simd_dot(q, v) / radius * 0.5 + 0.5) * Float(res),
-                             simd_dot(q, d))
+                view.project(p)
             }
 
             // Depth map: for each pixel, the surface nearest the viewer looking down -d.
@@ -68,27 +107,7 @@ enum AOBaker {
                 }
             }
 
-            // Visibility of each texel from this direction.
-            for i in 0..<n where pm.covered[i] {
-                let nrm = pm.normals[i]
-                let w = simd_dot(nrm, d)
-                if w <= 0 { continue }
-                total[i] += w
-                let q = project(pm.positions[i] + nrm * bias)
-                let px = min(res - 1, max(0, Int(q.x))), py = min(res - 1, max(0, Int(q.y)))
-                let occ = depth[py * res + px]
-                if q.z >= occ - bias { visible[i] += w }
-            }
+            visit(view,depth)
         }
-
-        let steps = Float(max(2, levels) - 1)
-        for i in 0..<n where pm.covered[i] {
-            let ao = total[i] > 0 ? visible[i] / total[i] : 1
-            // Lift slightly so open surfaces read as fully white despite depth-map error.
-            let v = min(1, max(0, ao * 1.15))
-            let q = (v * steps).rounded() / steps
-            out[i] = UInt8(q * 255)
-        }
-        return out
     }
 }

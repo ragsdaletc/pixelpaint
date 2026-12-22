@@ -27,35 +27,54 @@ struct NodeCard: View {
                     Circle().fill(SocketStyle.header(spec.category)).frame(width: 10, height: 10)
                     Text(spec.label).font(.headline)
                     Spacer()
-                    Button { model.selection = nil } label: {
+                    Button { model.pick { model.selection = nil } } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color(white: 0.83))
                             .frame(width: 44, height: 44)
                     }
                     .accessibilityLabel("Close")
                 }
                 ScrollView {
-                    switch node.kind {
-                    case .group:
-                        VStack(alignment: .leading, spacing: 12) {
-                            GroupControls(model: model, node: node)
-                                .id(node.id)
-                            if !Self.editableInputs(node, graph: model.graph).isEmpty {
-                                rows(node, spec)
+                    VStack(alignment: .leading, spacing: 16) {
+                        switch node.kind {
+                        case .paint:
+                            Text(node.name == "Fill source" ? "Edit the original fill and its textures in layer properties." :
+                                 "Paint on the layer thumbnail. Connect these channels through filters to keep the original strokes editable.")
+                                .font(.callout)
+                        case .paintMask:
+                            Text("Select the mask thumbnail to paint. White reveals and black hides. Connect a procedural pattern to Base to combine it with your painted mask.")
+                                .font(.callout)
+                        case .group where node.routeRole != nil:
+                            RouteControls(model: model, node: node).id(node.id)
+                        case .group:
+                            VStack(alignment: .leading, spacing: 12) {
+                                GroupControls(model: model, node: node)
+                                    .id(node.id)
+                                if !Self.editableInputs(node, graph: model.graph).isEmpty {
+                                    rows(node, spec)
+                                }
                             }
+                        case .groupInputs, .groupOutputs:
+                            PinList(model: model, node: node)
+                                .id(node.id)
+                        default:
+                            rows(node, spec)
                         }
-                    case .groupInputs, .groupOutputs:
-                        PinList(model: model, node: node)
-                            .id(node.id)
-                    default:
-                        rows(node, spec)
+                        if node.routeRole == nil && !node.helpText.isEmpty {
+                            NodeHelpList(node: node)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .allowsHitTesting(false)
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, 8)
+                    .id(node.id)
                 }
                 .scrollBounceBehavior(.basedOnSize)
             }
             .padding(.horizontal, 14)
             .padding(.bottom, 12)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+            .background(Color(white: 0.15), in: RoundedRectangle(cornerRadius: 14))
             .shadow(radius: 10)
             .environment(\.nodePalettes, NodePaletteSet(palettes: model.palettes, activeID: model.activePaletteID))
         }
@@ -68,7 +87,10 @@ struct NodeCard: View {
             if params.isEmpty && inputs.isEmpty {
                 Text("This node has no settings.")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color(white: 0.83))
+            }
+            if node.kind == .colorLerp || node.kind == .blur || node.kind == .directionalBlur {
+                NodeFamilyPicker(model:model,node:node)
             }
             ForEach(params, id: \.name) { p in
                 paramRow(node, p)
@@ -76,7 +98,7 @@ struct NodeCard: View {
             if !inputs.isEmpty {
                 Text("Inputs")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color(white: 0.83))
                 ForEach(inputs, id: \.name) { s in
                     inputRow(node, s)
                 }
@@ -110,7 +132,7 @@ struct NodeCard: View {
         let key = "in:" + s.name
         let value = node.value(key)
         let act = actions(node.id, key)
-        let spec = Self.inputSpec(s)
+        let spec = Self.inputSpec(s, colorFactor: node.kind == .colorLerp && s.name == "Factor" && node.value("clampFactor") == .bool(true))
         switch s.type {
         case .value:
             FloatControl(spec: spec, value: Self.float(value), actions: act)
@@ -131,7 +153,7 @@ struct NodeCard: View {
 
     /// A parameter spec for a typed-in input, so the shared controls can show it:
     /// labelled with the socket name, no range, no clamping.
-    static func inputSpec(_ s: SocketSpec) -> ParamSpec {
+    static func inputSpec(_ s: SocketSpec, colorFactor: Bool = false) -> ParamSpec {
         let d = s.defaultValue
         let def: NodeValue
         switch s.type {
@@ -140,7 +162,7 @@ struct NodeCard: View {
         case .value: def = .float(d.x)
         }
         return ParamSpec(name: "in:" + s.name, label: s.name, defaultValue: def,
-                         range: nil, options: [], clamp: false)
+                         range: colorFactor ? 0...1 : nil, options: [], clamp: colorFactor)
     }
 
     /// True when the node's float param is whole-number only (Value with Integer on).
@@ -168,7 +190,13 @@ struct NodeCard: View {
         case .bool:
             BoolControl(spec: spec, value: Self.bool(value), actions: act)
         case .option:
-            OptionControl(spec: spec, value: Self.option(value, spec), actions: act)
+            if node.kind == .math && spec.name == "op" && value != .option("lerp") {
+                let visible = ParamSpec(name:spec.name,label:spec.label,defaultValue:spec.defaultValue,
+                                        range:spec.range,options:spec.options.filter { $0 != "lerp" })
+                OptionControl(spec:visible,value:Self.option(value,spec),actions:act)
+            } else {
+                OptionControl(spec: spec, value: Self.option(value, spec), actions: act)
+            }
         case .color:
             ColorControl(spec: spec, value: Self.color(value), actions: act)
         case .vector:
@@ -318,7 +346,7 @@ private struct PinList: View {
             if node.pins.isEmpty {
                 Text(isInput ? "This group has no inputs yet." : "This group has no outputs yet.")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color(white: 0.83))
             }
             ForEach(node.pins, id: \.name) { pin in
                 PinRow(pin: pin,
@@ -411,7 +439,7 @@ private struct ExposeStar: View {
     var body: some View {
         Button(action: toggle) {
             Image(systemName: on ? "star.fill" : "star")
-                .foregroundStyle(on ? Color.yellow : Color.secondary)
+                .foregroundStyle(on ? Color.yellow : Color(white: 0.76))
                 .frame(width: 44, height: 44)
         }
         .accessibilityLabel(on ? "Hide from layer settings" : "Show in layer settings")
@@ -571,7 +599,7 @@ struct VectorControl: View {
             actions.set(.vector(nv), false)
         }), range: typedOnly ? nil : range, clamp: spec.clamp && !typedOnly, onEnd: actions.commit)
         return HStack {
-            Text(label).foregroundStyle(.secondary).frame(width: 16)
+            Text(label).foregroundStyle(Color(white: 0.83)).frame(width: 16)
             Spacer()
             number
         }
@@ -829,5 +857,58 @@ struct RampEditor: View {
 
     static func color(_ c: SIMD4<Float>) -> Color {
         Color(red: Double(c.x), green: Double(c.y), blue: Double(c.z))
+    }
+}
+
+private struct NodeFamilyPicker: View {
+    @ObservedObject var model: NodeWorkspaceModel
+    let node: GraphNode
+    var body: some View {
+        if node.kind == .colorLerp {
+            Picker("Mix type", selection: Binding(get:{ node.mixType },set:{ changeMix($0) })) {
+                Text("Float").tag(SocketType.value)
+                Text("Color").tag(SocketType.color)
+                Text("Vector").tag(SocketType.vector)
+            }.pickerStyle(.segmented)
+            .disabled(!node.split.isEmpty)
+            if !node.split.isEmpty { Text("Recombine split pins to change type.").font(.caption) }
+        } else {
+            Picker("Blur type",selection: Binding(get:{ node.kind }, set:{ changeBlur($0) })) {
+                Text("Standard").tag(NodeKind.blur)
+                Text("Directional").tag(NodeKind.directionalBlur)
+            }.pickerStyle(.segmented)
+        }
+    }
+
+    private func changeMix(_ type: SocketType) {
+        var g = model.graph
+        guard type != node.mixType, node.split.isEmpty,
+              let i = g.nodes.firstIndex(where: { $0.id == node.id }) else { return }
+        g.nodes[i].params["mixType"] = .option(type.rawValue)
+        for key in ["A","B"] where node.inputValues[key] != nil {
+            let v = SocketConvert.convert(node.inputDefault(key), from: node.mixType, to: type)
+            switch type {
+            case .value: g.nodes[i].inputValues[key] = .float(v.x)
+            case .vector: g.nodes[i].inputValues[key] = .vector(SIMD3(v.x,v.y,v.z))
+            case .color: g.nodes[i].inputValues[key] = .color(v)
+            }
+        }
+        model.apply(g,changed:[node.id])
+    }
+
+    private func changeBlur(_ kind: NodeKind) {
+        var g = model.graph
+        guard kind != node.kind, let i = g.nodes.firstIndex(where: { $0.id == node.id }) else { return }
+        var n = node
+        n.params[node.kind.rawValue+"Radius"] = node.value("radius")
+        let radius = n.params[kind.rawValue+"Radius"]
+        if kind == .blur, case .int(let r) = node.value("radius") {
+            n.params["radius"] = radius ?? .float(Float(min(4,max(1,r))))
+        } else if case .float(let r) = node.value("radius") {
+            n.params["radius"] = radius ?? .int(Int(min(32,max(0,r.rounded()))))
+        }
+        n.kind = kind
+        g.nodes[i] = n
+        model.apply(g,changed:[node.id])
     }
 }

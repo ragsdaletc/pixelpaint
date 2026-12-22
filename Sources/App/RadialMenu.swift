@@ -3,14 +3,15 @@ import SwiftUI
 /// Actions that can sit in the radial menu.
 enum RadialAction: String, CaseIterable, Identifiable {
     case brush, eraser, eyedropper, fill, islandFill, triangleFill, line, rect, shade
+    case fillFamily, shapeFamily, ellipse, triangle, polygon
     case brushPanel, stencil, palette
     case undo, redo, sizeDown, sizeUp, roundSquare, pressure
     case mirrorX, dither, wireframe, viewCycle, layers, newLayer, lastColor, shadeFlip
 
     var id: Self { self }
 
-    static let defaults: [RadialAction] = [.brush, .eraser, .eyedropper, .fill, .islandFill, .triangleFill,
-                                           .line, .rect, .brushPanel, .stencil]
+    static let defaults: [RadialAction] = [.brush, .eraser, .eyedropper, .fillFamily, .shapeFamily,
+                                           .brushPanel, .stencil, .shade, .palette, .lastColor]
     static let maxSlots = 10
     static let storageKey = "radial.items"
 
@@ -19,7 +20,12 @@ enum RadialAction: String, CaseIterable, Identifiable {
         case .brush: return "Brush"
         case .eraser: return "Eraser"
         case .eyedropper: return "Eyedropper"
-        case .fill: return "Fill"
+        case .fillFamily: return "Fill"
+        case .shapeFamily: return "Shape"
+        case .ellipse: return "Ellipse"
+        case .triangle: return "Triangle"
+        case .polygon: return "Polygon"
+        case .fill: return "Color fill"
         case .islandFill: return "Island fill"
         case .triangleFill: return "Triangle fill"
         case .line: return "Line"
@@ -50,6 +56,11 @@ enum RadialAction: String, CaseIterable, Identifiable {
         case .brush: return "paintbrush.pointed"
         case .eraser: return "eraser"
         case .eyedropper: return "eyedropper"
+        case .fillFamily: return "paintbucket"
+        case .shapeFamily: return "square.on.circle"
+        case .ellipse: return "oval"
+        case .triangle: return "triangle"
+        case .polygon: return "hexagon"
         case .fill: return "drop.fill"
         case .islandFill: return "puzzlepiece"
         case .triangleFill: return "triangle"
@@ -95,7 +106,7 @@ enum RadialAction: String, CaseIterable, Identifiable {
     var opensPanel: Bool { self == .brushPanel || self == .stencil || self == .palette }
 
     func isDimmed(_ doc: PaintDocument) -> Bool {
-        (self == .line || self == .rect) && doc.layout == .model
+        [Self.shapeFamily, .line, .rect, .triangle, .polygon, .ellipse].contains(self) && doc.layout == .model
     }
 
     func perform(_ doc: PaintDocument) {
@@ -104,13 +115,14 @@ enum RadialAction: String, CaseIterable, Identifiable {
         case .brush: doc.tool = .brush
         case .eraser: doc.tool = .eraser
         case .eyedropper: doc.tool = .eyedropper
+        case .fillFamily: doc.tool = doc.lastFill
         case .fill: doc.tool = .fill
         case .islandFill: doc.tool = .islandFill
         case .triangleFill: doc.tool = .triangleFill
         case .shade: doc.tool = .shade
-        case .line, .rect:
-            doc.tool = self == .line ? .line : .rect
-            if doc.layout == .model { doc.flash("Line and rectangle work in the UV view.") }
+        case .line, .rect, .ellipse, .triangle, .polygon, .shapeFamily:
+            doc.tool = self == .shapeFamily ? doc.lastShape : Tool(rawValue: rawValue) ?? .line
+            if doc.layout == .model { doc.flash("Shapes work in the UV view.") }
         case .brushPanel: doc.openPanel(.brush, at: at)
         case .stencil: doc.openPanel(.stencil, at: at)
         case .palette: doc.openPanel(.palette, at: at)
@@ -123,7 +135,7 @@ enum RadialAction: String, CaseIterable, Identifiable {
         case .mirrorX: doc.mirrorX.toggle()
         case .dither: doc.dither = doc.dither == .off ? .checker : .off
         case .wireframe: doc.show3DWire.toggle()
-        case .viewCycle: doc.viewMode = doc.viewMode == .lit ? .baseColor : .lit
+        case .viewCycle: doc.chooseChannel(doc.viewMode == .lit ? .baseColor : .lit)
         case .layers: doc.showLayers.toggle()
         case .newLayer: doc.addLayer()
         case .lastColor:
@@ -139,6 +151,9 @@ enum RadialAction: String, CaseIterable, Identifiable {
         case .brush: return doc.tool == .brush
         case .eraser: return doc.tool == .eraser
         case .eyedropper: return doc.tool == .eyedropper
+        case .fillFamily: return doc.tool == doc.lastFill
+        case .shapeFamily: return doc.tool.uvOnly
+        case .ellipse, .triangle, .polygon: return doc.tool.rawValue == rawValue
         case .fill: return doc.tool == .fill
         case .islandFill: return doc.tool == .islandFill
         case .triangleFill: return doc.tool == .triangleFill
@@ -170,44 +185,16 @@ struct RadialMenuOverlay: View {
                 let items = RadialAction.decode(itemsRaw)
                 let layout = RadialLayout(center: local, count: items.count,
                                           bounds: CGRect(origin: .zero, size: geo.size))
-                let ring = (layout.radius + layout.slot / 2 + 8) * 2
-                ZStack {
-                    Color.black.opacity(0.001)
-                        .contentShape(Rectangle())
-                        .onTapGesture { doc.closeRadial() }
-                    Circle()
-                        .fill(.regularMaterial)
-                        .frame(width: ring, height: ring)
-                        .shadow(radius: 8)
-                        .position(layout.center)
-                    ForEach(Array(items.enumerated()), id: \.element) { i, action in
-                        Button {
-                            action.perform(doc)
-                            if !action.opensPanel { doc.closeRadial() }
-                        } label: {
-                            Image(systemName: action.icon)
-                                .font(.system(size: 20))
-                                .frame(width: layout.slot, height: layout.slot)
-                                .background(action.isOn(doc) ? Color.accentColor.opacity(0.35) : Color.secondary.opacity(0.12),
-                                            in: Circle())
-                                .opacity(action.isDimmed(doc) ? 0.35 : 1)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(action.label)
-                        .position(layout.slotCenters[i])
+                let buttons = items.map { action in
+                    RingButton(title:action.label,icon:action.icon,active:action.isOn(doc),dimmed:action.isDimmed(doc)) {
+                        action.perform(doc)
+                        if !action.opensPanel { doc.closeRadial() }
                     }
-                    Button {
-                        doc.openPanel(.color, at: at)
-                    } label: {
-                        Circle()
-                            .fill(doc.brushColorBinding.wrappedValue)
-                            .frame(width: RadialLayout.centerRadius * 1.6, height: RadialLayout.centerRadius * 1.6)
-                            .overlay(Circle().stroke(Color.primary.opacity(0.5), lineWidth: 2))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Brush color")
-                    .position(layout.center)
                 }
+                CompactRing(input:doc.ringInput,layout:layout,offset:geo.frame(in:.global).origin,
+                            items:buttons,centerColor:doc.displayedBrushColor,
+                            center:RingButton(title:"Color",icon:"") { doc.openPanel(.color,at:at) },
+                            dismiss:doc.closeRadial)
                 // Grow from the wheel's own center, not the screen's, so it never slides in
                 // from somewhere else.
                 .transition(.scale(scale: 0.85, anchor: Self.anchor(layout.center, in: geo.size)).combined(with: .opacity))

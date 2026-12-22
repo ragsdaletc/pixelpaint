@@ -2,27 +2,49 @@ import CoreGraphics
 import Foundation
 import simd
 
+struct GraphFocus: Equatable {
+    let path: [UUID]
+    let selection: UUID?
+    let box: Set<UUID>
+}
+
 /// Undo and redo for one node workspace session: snapshots of the whole graph. Lives only
 /// while the workspace is open (closing turns the session into one painter undo step).
 struct GraphHistory {
     static let cap = 100
 
-    private var states: [NodeGraph] = []
+    private var states: [(graph: NodeGraph, focus: GraphFocus?)] = []
+    var focus: GraphFocus? { index >= 0 ? states[index].focus : nil }
     private var index = -1
 
     /// Records the graph after an edit. The first call records the starting graph.
     /// Recording the current graph again does nothing.
     mutating func record(_ g: NodeGraph) {
-        if index >= 0, states[index] == g { return }
+        if current == g { return }
+        append(g, focus: nil)
+    }
+
+    mutating func recordSelection(_ g: NodeGraph, before: GraphFocus, after: GraphFocus) {
+        guard before != after else { return }
+        record(g)
+        states[index].focus = before
+        append(g, focus: after)
+    }
+
+    mutating func setFocus(_ focus: GraphFocus) {
+        if index >= 0 { states[index].focus = focus }
+    }
+
+    private mutating func append(_ g: NodeGraph, focus: GraphFocus?) {
         if index + 1 < states.count { states.removeSubrange((index + 1)...) }
-        states.append(g)
+        states.append((g, focus))
         let limit = Self.cap + 1
         if states.count > limit { states.removeFirst(states.count - limit) }
         index = states.count - 1
     }
 
     /// The graph at the current point in history.
-    var current: NodeGraph? { index >= 0 ? states[index] : nil }
+    var current: NodeGraph? { index >= 0 ? states[index].graph : nil }
 
     var canUndo: Bool { index > 0 }
     var canRedo: Bool { index >= 0 && index + 1 < states.count }
@@ -30,13 +52,13 @@ struct GraphHistory {
     mutating func undo() -> NodeGraph? {
         guard canUndo else { return nil }
         index -= 1
-        return states[index]
+        return states[index].graph
     }
 
     mutating func redo() -> NodeGraph? {
         guard canRedo else { return nil }
         index += 1
-        return states[index]
+        return states[index].graph
     }
 }
 
@@ -70,6 +92,9 @@ enum NodeGeometry {
     }
 
     static func size(_ node: GraphNode) -> CGSize {
+        if let role = node.routeRole {
+            return CGSize(width: role == .junction ? 76 : 168, height: 42)
+        }
         let thumb: CGFloat = hasThumbnail(node.kind) ? thumbBlock : 0
         let body = CGFloat(rows(node)) * row
         return CGSize(width: width, height: header + thumb + body + footer)
@@ -82,6 +107,10 @@ enum NodeGeometry {
 
     /// Center of a visible socket, relative to the node's top-left (nil for an unknown socket).
     static func socketOffset(_ node: GraphNode, socket: String, isInput: Bool) -> CGPoint? {
+        if let role = node.routeRole {
+            guard !(isInput && role == .reference), socket == (isInput ? "In" : "Out") else { return nil }
+            return CGPoint(x: isInput ? 0 : size(node).width, y: 21)
+        }
         guard let i = visibleSockets(node, isInput: isInput).firstIndex(where: { $0.name == socket }) else { return nil }
         let thumb: CGFloat = hasThumbnail(node.kind) ? thumbBlock : 0
         let y = header + thumb + (CGFloat(i) + 0.5) * row
@@ -131,6 +160,7 @@ enum NodeGeometry {
         let dx = abs(c.x - p.x)
         let dy = abs(c.y - p.y)
         guard dx <= reach.across, dy <= reach.along else { return }
+        if n.routeRole != nil && dx > size(n).width / 3 { return }
         let d = dx * dx + dy * dy
         if d < bestD {
             bestD = d
@@ -152,7 +182,7 @@ enum NodeGeometry {
 
     /// The 48 pt thumbnail square, centered in its block under the header (nil for Output).
     static func thumbnailRect(_ node: GraphNode) -> CGRect? {
-        guard hasThumbnail(node.kind) else { return nil }
+        guard node.routeRole == nil, hasThumbnail(node.kind) else { return nil }
         let side: CGFloat = 48
         let x = CGFloat(node.position.x) + (width - side) / 2
         let y = CGFloat(node.position.y) + header + (thumbBlock - side) / 2
@@ -252,20 +282,24 @@ enum GraphEditing {
 
     /// A copy of the node (not Output), offset down-right, with no wires and nothing exposed.
     static func duplicate(_ id: UUID, in graph: NodeGraph) -> (graph: NodeGraph, id: UUID)? {
-        guard let n = graph.node(id), n.kind != .output else { return nil }
+        guard let n = graph.node(id), n.kind != .output, !n.kind.isPaintSource else { return nil }
         var copy = n
         copy.id = UUID()
         copy.position = n.position + SIMD2<Float>(24, 24)
         copy.exposed = []
         var g = graph
         g.nodes.append(copy)
+        if n.routeRole == .reference, var feed = graph.link(into: n.id, socket: "In") {
+            feed.to = copy.id
+            g.links.append(feed)
+        }
         return (g, copy.id)
     }
 
     /// Removes the nodes (never Output) with their wires, and images nothing uses any more.
     static func delete(_ ids: Set<UUID>, in graph: NodeGraph) -> NodeGraph {
         var g = graph
-        for id in ids where g.node(id)?.kind != .output { g.remove(id) }
+        for id in ids where g.node(id)?.kind != .output && g.node(id)?.kind.isPaintSource != true { g.remove(id) }
         return pruneImages(g)
     }
 
@@ -336,8 +370,8 @@ extension GraphEditing {
     static let groupPinGap: Float = 220
 
     /// Kinds a selection edit never takes: Output, and the pin nodes of the level being edited.
-    private static func isFixed(_ kind: NodeKind) -> Bool {
-        kind == .output || kind == .groupInputs || kind == .groupOutputs
+    static func isFixed(_ kind: NodeKind) -> Bool {
+        kind.isPaintSource || kind == .output || kind == .groupInputs || kind == .groupOutputs
     }
 
     /// `base`, or "base 2", "base 3"… — the first not in `existing`.
@@ -606,6 +640,14 @@ extension GraphEditing {
 
     /// Copies the selected nodes (not Output), offset by (24, 24), with the wires between the
     /// copies and nothing exposed. Group copies get fresh inner ids.
+    static func clipboard(_ ids: Set<UUID>, in graph: NodeGraph) -> NodeGraph? {
+        let nodes = graph.nodes.filter { ids.contains($0.id) && !isFixed($0.kind) }
+        guard !nodes.isEmpty else { return nil }
+        let kept = Set(nodes.map(\.id))
+        let links = graph.links.filter { kept.contains($0.from) && kept.contains($0.to) }
+        return pruneImages(NodeGraph(nodes: nodes, links: links, images: graph.images))
+    }
+
     static func duplicateSelection(_ ids: Set<UUID>, in graph: NodeGraph) -> (graph: NodeGraph, ids: Set<UUID>) {
         var map: [UUID: UUID] = [:]
         var g = graph
@@ -621,6 +663,12 @@ extension GraphEditing {
         for l in graph.links {
             guard let from = map[l.from], let to = map[l.to] else { continue }
             g.links.append(NodeLink(from: from, fromSocket: l.fromSocket, to: to, toSocket: l.toSocket))
+        }
+        for (id, newID) in map where graph.node(id)?.routeRole == .reference {
+            if var feed = graph.link(into: id, socket: "In"), map[feed.from] == nil {
+                feed.to = newID
+                g.links.append(feed)
+            }
         }
         return (g, Set(map.values))
     }
@@ -827,5 +875,32 @@ enum RampEditing {
         var out = stops
         out.remove(at: index)
         return out
+    }
+}
+
+extension GraphEditing {
+    /// Longest upstream path determines the column. Preserve vertical ordering
+    /// within each column and include disconnected work in the current scope.
+    static func arranged(_ source: NodeGraph) -> NodeGraph {
+        var result = source
+        let incoming = Dictionary(grouping: source.links, by: { $0.to })
+        var columns: [UUID: Int] = [:]
+        for id in source.fullEvaluationOrder() {
+            columns[id] = (incoming[id] ?? []).compactMap { columns[$0.from].map { $0 + 1 } }.max() ?? 0
+        }
+        let rows = source.nodes.indices.sorted { a, b in
+            let y = source.nodes[a].position.y, other = source.nodes[b].position.y
+            return y == other ? a < b : y < other
+        }
+        var bottom: [Int: CGFloat] = [:]
+        for index in rows {
+            let node = source.nodes[index]
+            let col = columns[node.id] ?? 0
+            let y = bottom[col] ?? 0
+            let x = CGFloat(col) * (NodeGeometry.width + 84)
+            result.nodes[index].position = SIMD2(Float(x), Float(y))
+            bottom[col] = y + NodeGeometry.size(node).height + 36
+        }
+        return result
     }
 }

@@ -81,6 +81,10 @@ struct GraphCanvas: View {
             tap: { model.tap(at: $0) },
             doubleTap: { model.doubleTap(at: $0, size: size) },
             twoFingerTap: { model.undo() },
+            input: model.ringInput,
+            wheelOpen: { model.wheel != nil },
+            dismissWheel: { model.dismissWheel() },
+            squeeze: { p in model.openWheel(screen:p,graph:model.transform.toGraph(p)) },
             longPress: { p in
                 if let gp = model.longPress(at: p) { onAddNode(gp) }
             },
@@ -147,10 +151,9 @@ private struct WireLayer: View {
     }
 
     private func draw(_ ctx: inout GraphicsContext, from a: CGPoint, to b: CGPoint, color: Color) {
-        let bend = max(40 * transform.scale, abs(b.x - a.x) * 0.5)
-        var path = Path()
-        path.move(to: a)
-        path.addCurve(to: b, control1: CGPoint(x: a.x + bend, y: a.y), control2: CGPoint(x: b.x - bend, y: b.y))
+        let path = NodeGeometry.wirePath(transform.toGraph(a), transform.toGraph(b))
+            .applying(CGAffineTransform(a: transform.scale, b: 0, c: 0, d: transform.scale,
+                                        tx: transform.offset.x, ty: transform.offset.y))
         ctx.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: max(1.5, 2.5 * transform.scale), lineCap: .round))
     }
 }
@@ -193,9 +196,33 @@ private struct NodeView: View {
     let previewedSocket: String?
 
     var body: some View {
+        if let role = node.routeRole {
+            let color = SocketStyle.color(node.spec.outputs.first?.type)
+            HStack(spacing: 6) {
+                if role != .reference { Circle().fill(color).frame(width: 14, height: 14) }
+                if role == .junction {
+                    Image(systemName: "arrow.triangle.branch").foregroundStyle(color)
+                        .frame(maxWidth: .infinity)
+                } else {
+                    Image(systemName: role == .declaration ? "arrow.up.to.line" : "arrow.down.to.line")
+                        .foregroundStyle(color)
+                    Text(node.name ?? "Signal").lineLimit(1).font(.system(size: 13, weight: .semibold))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Circle().fill(color).frame(width: 14, height: 14)
+            }
+            .frame(width: NodeGeometry.size(node).width, height: 42)
+            .background(Color(white: 0.12), in: Capsule())
+            .overlay(Capsule().stroke(outline, lineWidth: selected || unresolved ? 3 : 1))
+        } else {
+            regularCard
+        }
+    }
+
+    private var regularCard: some View {
         let spec = node.spec
         let size = NodeGeometry.size(node)
-        ZStack(alignment: .topLeading) {
+        return ZStack(alignment: .topLeading) {
             VStack(spacing: 0) {
                 Text(spec.label)
                     .font(.system(size: 13, weight: .semibold))
@@ -258,7 +285,7 @@ private struct NodeView: View {
 
     /// "Vector X" for a component socket, the plain name otherwise.
     private func label(_ s: SocketSpec) -> String {
-        guard let p = NodeSockets.parent(of: s.name) else { return s.name }
+        guard let p = NodeSockets.parent(of: s.name) else { return s.label }
         return p.pin + " " + p.component.capitalized
     }
 
@@ -327,7 +354,15 @@ struct NodeMenu: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if node.kind != .output {
+            if node.kind != .output && !node.kind.isPaintSource {
+                Button {
+                    model.menu = nil
+                    model.copyNodes([node.id])
+                } label: {
+                    Label("Copy", systemImage: "doc.on.doc")
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }.disabled(GraphEditing.isFixed(node.kind))
+                Divider()
                 Button {
                     model.menu = nil
                     model.duplicate(node.id)
@@ -344,7 +379,7 @@ struct NodeMenu: View {
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
             } else {
-                Text("The Output node can't be removed.")
+                Text(node.kind.isPaintSource ? "This source belongs to the layer." : "The Output node cannot be removed.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .frame(minHeight: 44)
@@ -363,6 +398,11 @@ struct SelectionBar: View {
 
     var body: some View {
         HStack(spacing: 4) {
+            Button { model.copyNodes(model.copyIDs) } label: {
+                Label("Copy", systemImage: "doc.on.doc")
+                    .padding(.horizontal, 10).frame(minHeight: 44)
+            }.disabled(model.copyIDs.isEmpty)
+            Divider().frame(height: 24)
             Button { model.duplicateBoxSelection() } label: {
                 Label("Duplicate", systemImage: "plus.square.on.square")
                     .padding(.horizontal, 10)
@@ -396,6 +436,10 @@ struct GraphGestureView: UIViewRepresentable {
         var tap: (CGPoint) -> Void
         var doubleTap: (CGPoint) -> Void
         var twoFingerTap: () -> Void
+        let input: RingInput
+        let wheelOpen: () -> Bool
+        let dismissWheel: () -> Void
+        let squeeze: (CGPoint) -> Void
         var longPress: (CGPoint) -> Void
         /// Where a one-touch drag began, and whether it is the Pencil.
         var dragBegan: (CGPoint, Bool) -> Void
@@ -431,8 +475,13 @@ struct GraphGestureView: UIViewRepresentable {
         doubleTap.numberOfTapsRequired = 2
         let twoTap = UITapGestureRecognizer(target: c, action: #selector(Coordinator.twoFingerTap(_:)))
         twoTap.numberOfTouchesRequired = 2
+        twoTap.require(toFail: pinch)
+        twoTap.require(toFail: pan)
         let long = UILongPressGestureRecognizer(target: c, action: #selector(Coordinator.longPress(_:)))
         long.minimumPressDuration = 0.5
+        let pencil = UIPencilInteraction()
+        pencil.delegate = c
+        v.addInteraction(pencil)
 
         for g in [drag, pan, pinch, tap, doubleTap, twoTap, long] as [UIGestureRecognizer] {
             g.delegate = c
@@ -448,7 +497,7 @@ struct GraphGestureView: UIViewRepresentable {
         context.coordinator.handlers = handlers
     }
 
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate, UIPencilInteractionDelegate {
         var handlers: Handlers
         weak var drag: UIPanGestureRecognizer?
         weak var pan: UIPanGestureRecognizer?
@@ -519,8 +568,17 @@ struct GraphGestureView: UIViewRepresentable {
         }
 
         @objc func longPress(_ g: UILongPressGestureRecognizer) {
-            guard g.state == .began, let v = g.view else { return }
-            handlers.longPress(g.location(in: v))
+            guard let v = g.view else { return }
+            let point = g.location(in:v)
+            handlers.input.hold(g.state,point:point) { handlers.longPress(point) }
+        }
+
+        @available(iOS 17.5, *)
+        func pencilInteraction(_ interaction:UIPencilInteraction,didReceiveSqueeze squeeze:UIPencilInteraction.Squeeze) {
+            guard let v = interaction.view, handlers.mayZoom() else { return }
+            let fallback = CGPoint(x:v.bounds.midX,y:v.bounds.midY)
+            handlers.input.squeeze(squeeze,location:squeeze.hoverPose?.location,fallback:fallback,
+                                   isOpen:handlers.wheelOpen(),dismiss:handlers.dismissWheel,open:handlers.squeeze)
         }
 
         /// A second finger turns a one-finger canvas drag into pan/pinch.

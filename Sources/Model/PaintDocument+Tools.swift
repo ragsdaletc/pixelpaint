@@ -109,6 +109,7 @@ extension PaintDocument {
                 flash(Self.lockedMessage)
                 return
             }
+            if m.activeLayer?.requiresFlatten == true { flash(Self.mappedMessage); return }
             if m.activeLayer?.isNodeLayer == true {
                 flash(Self.nodeLayerSwapMessage)
                 return
@@ -118,7 +119,7 @@ extension PaintDocument {
             // Node layers' pixels come from their nodes (the next evaluation would undo it).
             // Locked layers are left alone.
             let layers = m.layers
-            images = layers.allPaintLayers.filter { !$0.isNodeLayer && !layers.isLocked($0.id) }
+            images = layers.allPaintLayers.filter { !$0.isNodeLayer && !$0.requiresFlatten && !layers.isLocked($0.id) }
                 .compactMap { $0.images[.baseColor] }
         }
         guard !images.isEmpty else {
@@ -184,9 +185,9 @@ extension PaintDocument {
             let node = LayerNode.fill(name: "Fill: \(mat.name)", material: mat, width: m.width, height: m.height)
             m.insertAboveActive(node)
             m.activeLayerID = node.id
-            m.editingMask = false
+            m.editingMask = true
         }
-        flash("Paint to reveal the fill; erase to hide it.")
+        flash("White reveals the fill. Black hides it.")
     }
 
     /// Replaces the active fill layer's material with the current brush.
@@ -199,6 +200,7 @@ extension PaintDocument {
             m.layers.update(id) { n in
                 n.fillMaterial = mat
                 n.images = imgs
+                for ch in n.sources.keys { n.images[ch] = layer.images[ch] }
                 if n.name.hasPrefix("Fill: ") { n.name = "Fill: \(mat.name)" }
             }
         }
@@ -209,9 +211,13 @@ extension PaintDocument {
         if refusedByLock(activeLayerIDForEdit) { return }
         editLayers { m in
             guard let id = m.activeLayerID else { return }
-            let v: UInt8 = show ? 255 : 0
+            let inverted = m.layers.find(id)?.procedural?.inverted ?? false
+            let v: UInt8 = show != inverted ? 255 : 0
             let mask = PixelImage(width: m.width, height: m.height, fill: SIMD4(v, v, v, 255))
-            m.layers.update(id) { n in n.mask = mask }
+            m.layers.update(id) { n in
+                if n.procedural != nil { n.procedural?.corrections = mask }
+                else { n.mask = mask }
+            }
         }
     }
 
@@ -221,7 +227,7 @@ extension PaintDocument {
             let node = LayerNode.adjustment(Adjustment(kind: kind), name: name, width: m.width, height: m.height)
             m.insertAboveActive(node)
             m.activeLayerID = node.id
-            m.editingMask = false
+            m.editingMask = true
         }
     }
 
@@ -239,7 +245,8 @@ extension PaintDocument {
     /// Adds a node layer above the active layer (nil = an empty graph) and selects it.
     func addNodeLayer(from preset: NodePreset?) {
         guard !materials.isEmpty else { return }
-        let graph = preset?.graphForNewLayer() ?? NodeGraph.empty()
+        var graph = preset?.graphForNewLayer() ?? NodeGraph.empty()
+        if preset != nil { graph.installPaintSource() }
         let name = preset?.name ?? "Node layer"
         var added: LayerNode?
         editLayers { m in
@@ -259,13 +266,21 @@ extension PaintDocument {
 
     /// Replaces a node layer's graph; `changed` nodes (and everything downstream) re-evaluate.
     func setNodeGraph(_ graph: NodeGraph, layer: UUID, changed: Set<UUID>, undoable: Bool) {
-        guard let i = materials.firstIndex(where: { $0.layers.find(layer)?.isNodeLayer == true }) else { return }
+        guard let i = materials.firstIndex(where: { $0.layers.find(layer)?.hasGraph == true }) else { return }
         let m = materials[i]
         if undoable {
             undo.push(LayerSnapshot(material: i, layers: m.layers, activeLayerID: m.activeLayerID,
                                     editingMask: m.editingMask))
         }
-        m.layers.update(layer) { n in n.nodeGraph = graph }
+        m.layers.update(layer) { n in
+            n.nodeGraph = graph
+            if n.hasPaintSource && !graph.needsProcessing {
+                n.processed = [:]
+                n.processedMask = nil
+            }
+        }
+        m.compositeDirty = true
+        markEdited()
         nodes.markGraphChanged(layer: layer, nodes: changed)
         refreshUndoState()
         objectWillChange.send()
@@ -331,6 +346,7 @@ extension PaintDocument {
     /// Replaces the model's UVs with packed box projection. Existing paint stays in the
     /// texture but will land in new places, so this clears undo.
     func generateBoxUVs() {
+        guard !mesh.objects.contains(where: { $0.modifiers?.isEmpty == false }) else { errorMessage = "Apply or remove modifiers before replacing UVs."; return }
         guard !materials.isEmpty else { return }
         let size = materials.map { max($0.width, $0.height) }.max() ?? 256
         let src = mesh
@@ -395,7 +411,7 @@ extension PaintDocument {
         let mi = activeMaterial
         let m = activeMaterialObject
         let pm = positionMap(for: mi)
-        let meshCopy = mesh
+        let meshCopy = paintMesh
         isLoading = true
         flash("Baking AO…")
         DispatchQueue.global(qos: .userInitiated).async {

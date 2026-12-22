@@ -148,8 +148,8 @@ struct NodeParams: Equatable {
     var info = SIMD4<UInt32>.zero
 
     static let byteCount = 336
-    /// Int slots 0..13 are for params; slots 14 and 15 (i[3].z, i[3].w) are reserved for the evaluator.
-    static let paramIntSlots = 14
+    /// Int slots 0..11 are for params; slots 12 through 15 are reserved for the evaluator.
+    static let paramIntSlots = 12
     /// Reserved slot: output pair base for kinds with more than two outputs (NODE_PAIR_BASE).
     static let pairBaseSlot = 14
     /// Reserved slot: element count of the extra buffer (NODE_EXTRA_COUNT).
@@ -178,7 +178,7 @@ struct NodeParams: Equatable {
     static let coreKinds: Set<NodeKind> = [
         .uv, .position, .texel, .normal, .curvature, .ambientOcclusion, .islandID,
         .layerInput, .everythingBelow, .value, .color,
-        .math, .vectorMath, .mapRange, .clamp, .splitColor, .combineColor, .splitVector, .combineVector,
+        .math, .vectorMath, .colorLerp, .mapRange, .clamp, .splitColor, .combineColor, .splitVector, .combineVector,
         .blend, .output
     ]
 
@@ -198,6 +198,9 @@ struct NodeParams: Equatable {
 
     private static func packCore(_ node: GraphNode) -> NodeParams {
         var p = packGeneric(node)
+        if node.kind == .colorLerp {
+            p.setInt(1, node.mixType == .value ? 1 : (node.mixType == .vector ? 2 : 0))
+        }
         if node.kind == .blend {
             p.setInt(1, Int32(blendRawValue(node)))
         }

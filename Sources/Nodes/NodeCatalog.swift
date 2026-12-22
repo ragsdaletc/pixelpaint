@@ -7,19 +7,21 @@ enum NodeCategory: String, CaseIterable {
 
 /// Raw values are the stable names saved to disk.
 enum NodeKind: String, Codable, CaseIterable {
+    case paint, paintMask, materialFill
     case uv, position, texel, normal, curvature, ambientOcclusion, islandID
     case layerInput, everythingBelow, value, color, image
     case noise, gradient
-    case shape, bricks, checker, stripes, splatter, uvMapping
-    case math, vectorMath, mapRange, clamp, splitColor, combineColor, splitVector, combineVector
+    case shape, bricks, hexTiles, checker, stripes, splatter, uvMapping
+    case math, vectorMath, colorLerp, mapRange, clamp, splitColor, combineColor, splitVector, combineVector
     case blend, levels, colorRamp, invert, hsvAdjust, threshold
-    case transform, warp, blur, edgeDetect, posterize, snapToPalette, dither
+    case transform, warp, blur, directionalBlur, growShrink, edgeDetect, posterize, snapToPalette, dither
     case output
     case group, groupInputs, groupOutputs
 }
 
 struct SocketSpec {
     let name: String
+    let label: String
     let type: SocketType
     /// The value an unconnected input holds until the user types one in.
     let defaultValue: SIMD4<Float>
@@ -30,7 +32,8 @@ struct SocketSpec {
     let visibleWhen: VisibleWhen?
 
     init(_ name: String, _ type: SocketType, default def: SIMD4<Float>? = nil, editable: Bool = true,
-         visibleWhen: VisibleWhen? = nil) {
+         visibleWhen: VisibleWhen? = nil, label: String? = nil) {
+        self.label = label ?? name
         self.name = name
         self.type = type
         self.editable = editable
@@ -137,7 +140,7 @@ enum NodeCatalog {
     private static func seed() -> ParamSpec { p("seed", "Seed", .int(0), range: 0...999) }
 
     private static let layerChannels: [SocketSpec] = [
-        col("Color"), v("Roughness"), v("Metal"), v("Opacity"), v("Height"), v("Emissive"), v("AO"), v("Coverage")
+        col("Color"), v("Roughness"), v("Metal"), v("Opacity"), v("Height"), col("Emissive"), v("AO"), v("Coverage")
     ]
 
     static func make(_ kind: NodeKind) -> NodeSpec {
@@ -151,15 +154,34 @@ enum NodeCatalog {
         }
         let coords = SocketSpec("Coords", .vector, editable: false)
         switch kind {
+        case .materialFill:
+            return s("Material fill", .inputs, [], NodeKind.paint.spec.outputs,
+                     [p("color", "Base color", .color(SIMD4<Float>(0.5, 0.5, 0.5, 1))),
+                      f("roughness", "Roughness", 0.6, 0...1), f("metal", "Metallic", 0, 0...1),
+                      f("opacity", "Opacity", 1, 0...1), f("height", "Height", 0.5, 0...1),
+                      p("emissive", "Emissive", .color(SIMD4<Float>(0, 0, 0, 1))), f("ao", "AO", 1, 0...1)])
+        case .paint:
+            return NodeSpec(kind: kind, label: "Paint", category: .inputs, inputs: [],
+                            outputs: outputChannels.dropLast().map { $0 == "Color" || $0 == "Emissive" ? col($0) : v($0) },
+                            params: [], listed: false)
+        case .paintMask:
+            return NodeSpec(kind: kind, label: "Paint mask", category: .inputs, inputs: [SocketSpec("Base", .value, editable: false)],
+                            outputs: [v("Value")], params: [], listed: false)
         case .uv: return s("UV", .inputs, [], [vec("Vector")])
         case .position: return s("Position", .inputs, [], [vec("Vector")])
         case .texel: return s("Texel", .inputs, [], [vec("Vector")])
         case .normal: return s("Normal", .inputs, [], [vec("Vector")])
-        case .curvature: return s("Curvature", .inputs, [], [v("Value")])
-        case .ambientOcclusion: return s("Ambient occlusion", .inputs, [], [v("Value")])
+        case .curvature:
+            return s("Curvature", .inputs, [], [v("Value"),v("Convex"),v("Concave")],
+                     [f("radius","Radius (%)",2,0.1...20),f("intensity","Intensity",1,0...4),f("contrast","Contrast",1,0.1...4)])
+        case .ambientOcclusion:
+            return s("Ambient occlusion", .inputs, [], [v("Value")],
+                     [f("strength","Strength",1,0...3),f("contrast","Contrast",1,0.1...4)])
         case .islandID: return s("Island ID", .inputs, [], [v("Value")])
         case .layerInput:
-            return s("Layer input", .inputs, [], layerChannels, [p("layer", "Layer", .layer(nil))])
+            return s("Layer input", .inputs, [], layerChannels + [v("Mask")],
+                     [p("layer", "Layer", .layer(nil)),
+                      p("source", "Source", .option("Raw"), options: ["Raw", "Processed"])])
         case .everythingBelow:
             return s("Everything below", .inputs, [], layerChannels)
         case .value:
@@ -171,8 +193,15 @@ enum NodeCatalog {
             return s("Color", .inputs, [], [col("Color")],
                      [p("color", "Color", .color(SIMD4<Float>(0.5, 0.5, 0.5, 1)))])
         case .image:
-            return s("Image", .inputs, [coords], [col("Color"), v("Alpha")],
-                     [p("image", "Image", .image(nil)), p("tile", "Tile", .bool(true))])
+            return s("Image", .inputs, [SocketSpec("Coords", .vector, editable: false,
+                     visibleWhen: VisibleWhen(param: "projection", values: ["UV"]))], [col("Color"), v("Alpha")],
+                     [p("image", "Image", .image(nil)),
+                      p("projection", "Projection", .option("UV"), options: TextureMapping.Projection.allCases.map { $0.rawValue }),
+                      p("wrap", "Wrap", .option("Repeat"), options: TextureMapping.Wrap.allCases.map { $0.rawValue }),
+                      f("tileU", "Tiling U", 1, 0.01...64), f("tileV", "Tiling V", 1, 0.01...64),
+                      f("angle", "Rotation", 0, -180...180),
+                      f("offsetU", "Offset U", 0, -2...2), f("offsetV", "Offset V", 0, -2...2),
+                      pv("sharpness", "Sharpness", .float(4), 1...16, when: "projection", ["Triplanar"])])
         case .noise:
             let fractal = ["perlin", "simplex", "value", "ridged", "billow"]
             let notWhite = noiseTypes.filter { $0 != "white" }
@@ -221,6 +250,11 @@ enum NodeCatalog {
                      [p("columns", "Columns", .int(4), range: 1...64), p("rows", "Rows", .int(8), range: 1...64),
                       f("mortar", "Mortar", 0.05, 0...0.5), f("offset", "Offset", 0.5, 0...1),
                       f("sizeJitter", "Size jitter", 0, 0...1), seed()])
+        case .hexTiles:
+            return s("Hex tiles", .generators, [coords], [v("Value"), v("Cell")],
+                     [p("columns", "Columns", .int(10), range: 1...128),
+                      p("pairs", "Row pairs", .int(6), range: 1...64),
+                      f("gap", "Gap", 0.08, 0...1), f("bevel", "Bevel", 0.1, 0...1), seed()])
         case .checker:
             return s("Checker", .generators, [coords], [v("Value")],
                      [p("countX", "Count X", .int(8), range: 1...128),
@@ -253,29 +287,32 @@ enum NodeCatalog {
                 ParamSpec(name: name, label: label, defaultValue: def, range: range, options: [],
                           clamp: true, visibleWhen: VisibleWhen(param: "polar", values: ["true"]))
             }
-            return s("UV mapping", .generators, [coords], [vec("Coords"), v("Cropped")],
+            return s("UV mapping", .generators, [coords], [vec("Coords")],
                      [ParamSpec(name: "scale", label: "Scale", defaultValue: .vector(SIMD3<Float>(1, 1, 0)),
                                 range: nil, options: [], clamp: false),
                       p("offset", "Offset", .vector(SIMD3<Float>(0, 0, 0))),
                       ParamSpec(name: "rotation", label: "Rotation", defaultValue: .float(0), range: 0...360,
                                 options: [], clamp: false),
                       p("edge", "Edge", .option("none"), options: edgeModes),
-                      f("cropLeft", "Crop left", 0, 0...1), f("cropRight", "Crop right", 0, 0...1),
-                      f("cropTop", "Crop top", 0, 0...1), f("cropBottom", "Crop bottom", 0, 0...1),
                       p("polar", "Polar", .bool(false)),
                       polarOnly("polarCenter", "Polar center", .vector(SIMD3<Float>(0.5, 0.5, 0)), nil),
                       polarOnly("polarRepeat", "Polar repeat", .int(1), 1...64)])
         case .math:
-            return s("Math", .math, [v("A"), SocketSpec("B", .value, default: SIMD4<Float>(repeating: 0.5)),
+            return s("Math", .math, [v("A"), SocketSpec("B", .value, default: SIMD4<Float>(repeating: 0.5),
+                                     visibleWhen: VisibleWhen(param: "op", values: ["add","subtract","multiply","divide","min","max","power","modulo","step","smoothstep","lerp"])),
                                      SocketSpec("Factor", .value, default: SIMD4<Float>(repeating: 0.5),
                                                 visibleWhen: VisibleWhen(param: "op", values: ["lerp"]))],
                      [v("Value")], [p("op", "Operation", .option("add"), options: mathOps)])
         case .vectorMath:
-            return s("Vector math", .math, [vec("A"), SocketSpec("B", .vector, default: SIMD4<Float>(1, 1, 1, 0)),
+            return s("Vector math", .math, [vec("A"), SocketSpec("B", .vector, default: SIMD4<Float>(1, 1, 1, 0),
+                                     visibleWhen: VisibleWhen(param: "op", values: ["add","subtract","multiply","divide","dot","cross","distance"])),
                                      SocketSpec("Amount", .value, default: SIMD4<Float>(repeating: 1),
                                                 visibleWhen: VisibleWhen(param: "op", values: ["scale", "rotate"]))],
                      [vec("Vector"), v("Value")],
                      [p("op", "Operation", .option("add"), options: vectorOps)])
+        case .colorLerp:
+            return s("Mix", .math, [col("A"), SocketSpec("B", .color, default: SIMD4<Float>(repeating: 1)),
+                     SocketSpec("Factor", .value, default: SIMD4<Float>(repeating: 0.5))], [col("Color")], [p("clampFactor", "Clamp factor", .bool(true))])
         case .mapRange:
             return s("Map range", .math, [v("Value")], [v("Value")],
                      [f("fromMin", "From min", 0), f("fromMax", "From max", 1),
@@ -292,10 +329,10 @@ enum NodeCatalog {
         case .combineVector:
             return hidden("Combine vector", [v("X"), v("Y"), v("Z")], [vec("Vector")])
         case .blend:
-            return s("Blend", .adjust, [col("A"), col("B"), SocketSpec("Factor", .value, default: SIMD4<Float>(repeating: 1), editable: false)],
+            return s("Blend", .adjust, [col("A"), col("B"), SocketSpec("Factor", .value, default: SIMD4<Float>(repeating: 1), editable: false, label: "Mask")],
                      [col("Color")],
                      [p("mode", "Mode", .option(String(describing: BlendMode.normal)), options: blendOptions),
-                      f("factor", "Factor", 1, 0...1)])
+                      f("factor", "Opacity", 1, 0...1)])
         case .levels:
             return s("Levels", .adjust, [col("Color")], [col("Color")],
                      [f("inLow", "In low", 0, 0...1), f("inHigh", "In high", 1, 0...1),
@@ -316,7 +353,9 @@ enum NodeCatalog {
             return s("Transform", .adjust, [col("Color")], [col("Color")],
                      [p("offset", "Offset", .vector(SIMD3<Float>(0, 0, 0))), f("rotation", "Rotation", 0, 0...360),
                       f("scaleX", "Scale X", 1, 0.1...8), f("scaleY", "Scale Y", 1, 0.1...8),
-                      p("tile", "Tile", .bool(true))])
+                      p("tile", "Tile", .bool(true)),
+                      f("cropLeft", "Crop left", 0, 0...1), f("cropRight", "Crop right", 0, 0...1),
+                      f("cropTop", "Crop top", 0, 0...1), f("cropBottom", "Crop bottom", 0, 0...1)])
         case .warp:
             return s("Warp", .adjust, [col("Color"), SocketSpec("Direction", .vector, default: SIMD4<Float>(0.5, 0.5, 0.5, 0), editable: false)],
                      [col("Color")],
@@ -325,6 +364,15 @@ enum NodeCatalog {
                                 options: [], clamp: false)])
         case .blur:
             return s("Blur", .adjust, [col("Color")], [col("Color")], [f("radius", "Radius", 1, 1...4)])
+        case .directionalBlur:
+            return s("Directional blur", .adjust, [col("Color")], [col("Color")],
+                     [p("radius", "Radius", .int(4), range: 0...32),
+                      f("angle", "Angle", 0, 0...360), p("tile", "Tile", .bool(true)),
+                      p("oneSided", "One direction", .bool(false))])
+        case .growShrink:
+            return s("Grow / shrink", .adjust, [v("Value")], [v("Value")],
+                     [p("radius", "Signed radius", .int(1), range: -8...8),
+                      p("tile", "Tile", .bool(true))])
         case .edgeDetect:
             return s("Edge detect", .adjust, [v("Value")], [v("Value")], [f("width", "Width", 1, 1...8)])
         case .posterize:
@@ -339,8 +387,8 @@ enum NodeCatalog {
                         options: ditherOptions)])
         case .output:
             // Unwired Output channels mean "don't write this channel": no typed-in values.
-            let ins = outputChannels.map { SocketSpec($0, $0 == "Color" ? .color : .value, editable: false) }
-            return s("Output", .output, ins, [])
+            let ins = outputChannels.map { SocketSpec($0, ($0 == "Color" || $0 == "Emissive") ? .color : .value, editable: false) }
+            return s("Output", .output, ins, [], [p("preserveAlpha", "Adjust existing pixels", .bool(false))])
         case .group, .groupInputs, .groupOutputs:
             // Sockets come from `GraphNode.spec` (the group's pins), not the catalog.
             return NodeSpec(kind: kind, label: kind == .group ? "Group" : kind == .groupInputs ? "Group inputs" : "Group outputs",

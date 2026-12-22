@@ -1,0 +1,577 @@
+import SwiftUI
+import CoreImage
+import simd
+
+struct UVWorkspace: View {
+    @ObservedObject var doc: PaintDocument
+    let ribbon: ToolbarView
+    @StateObject var edit: UVEditor
+    @AppStorage("properties.uv.open") private var panel = false
+    @State private var packing = false
+    @State private var alignment = false
+    @State private var precision = false
+    @State private var split: CGFloat = 0.46
+
+    init(doc: PaintDocument, ribbon: ToolbarView) {
+        self.doc = doc
+        self.ribbon = ribbon
+        _edit = StateObject(wrappedValue: UVEditor(doc))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                ribbon.fixedSize(horizontal: true,vertical:false)
+                ScrollView(.horizontal,showsIndicators:false) {
+                    HStack(spacing:4) {
+                        Picker("Selection",selection:Binding(get: { edit.mode }, set: { edit.changeComponents($0) })) {
+                            ForEach(UVSelection.allCases,id: \.self) { Text($0.rawValue).tag($0) }
+                        }.pickerStyle(.segmented).frame(width:280)
+                        SelectionHeader(edit:edit.model)
+                    }
+                }.scrollBounceBehavior(.basedOnSize)
+                ToggleIcon(on:panel,systemImage:"square.stack.3d.up",label:"Properties") { panel.toggle() }
+                    .padding(.trailing,8)
+            }
+            Divider()
+            HStack(spacing:0) {
+            GeometryReader { geo in
+                let width = max(1,geo.size.width-20)
+                let left = width * split
+                HStack(spacing:0) {
+                    UVSheet(doc:doc,edit:edit).frame(width:left).clipped()
+                    WorkspaceDivider(fraction:$split,width:width)
+                    ModelViewport(edit:edit.model).frame(width:width-left).clipped()
+                }
+                toolRail.padding(10)
+                if precision && [UVTransform.move,.scale,.rotate].contains(edit.transformTool) {
+                    UVPrecision(edit:edit,open:$precision).id(edit.transformTool)
+                        .position(x:max(138,geo.size.width-150),y:geo.size.height/2)
+                }
+            }
+            if panel { UVProperties(doc:doc,edit:edit,paint:{ doc.showLayers = true; ribbon.modeling = .paint }) }
+            }
+        }
+        .overlay {
+            EditingRing(doc:doc,page:ringPage,change:{ page in
+                if let mode = UVSelection(rawValue:page.title) { edit.changeComponents(mode) }
+            },enabled:ringEnabled,active:{ action in
+                action.rawValue == edit.transformTool.rawValue
+            },perform:ringPerform)
+        }
+        .allowsHitTesting(!edit.processing)
+        .overlay {
+            if edit.processing { ProgressView("Updating UVs…").padding().background(.regularMaterial,in:RoundedRectangle(cornerRadius:16)) }
+        }
+        .onAppear { doc.currentEditor = edit.model }
+        .onDisappear { edit.model.discardSelectionHistory() }
+        .preferredColorScheme(.dark)
+        .onChange(of:doc.faceVisibility.revision) { _,_ in edit.select(edit.selected) }
+        .onChange(of:doc.hiddenMaterials) { _,_ in edit.reload() }
+        .onChange(of:doc.activeMaterial) { _,m in if m != edit.chart.material { edit.reload(preferred:m) } }
+        .onChange(of:doc.viewMode) { _,_ in edit.inspection = .texture }
+        .onChange(of:doc.meshRevision) { _,_ in edit.reload() }
+        .onChange(of:doc.geometryRevision) { _,revision in
+            if edit.revision != revision { edit.reload() }
+        }
+    }
+
+    private var ringPage: RingSet {
+        switch edit.mode {
+        case .island: return .island
+        case .vertex: return .uvVertex
+        case .edge: return .uvEdge
+        case .face: return .uvFace
+        }
+    }
+
+    private func ringEnabled(_ action: RingAction) -> Bool {
+        switch action {
+        case .stitch: return edit.selected.count == 1
+        case .clear,.mark,.unmark,.split,.pin,.unpin: return !edit.selected.isEmpty
+        case .alignment,.flipU,.flipV,.left90,.right90,.spaceU,.spaceV,.square,.follow,
+             .alignU,.alignV,.stretchU,.stretchV,.straighten: return edit.affected.count > 1
+        default: return true
+        }
+    }
+
+    private func ringPerform(_ action: RingAction) {
+        guard !edit.processing, ringEnabled(action) else { return }
+        if let tool = UVTransform(rawValue:action.rawValue) { edit.transformTool = tool; return }
+        if let method = UVProjection(rawValue:action.rawValue) { edit.project(method); return }
+        switch action {
+        case .all,.invert:
+            edit.selectAllVisible(invert:action == .invert)
+        case .clear: edit.choose([])
+        case .fit: edit.fit += 1
+        case .pin: edit.commit(pins:edit.chart.pinned.union(edit.affected))
+        case .unpin: edit.commit(pins:edit.chart.pinned.subtracting(edit.affected))
+        case .mark: edit.commit(seams:edit.chart.markedEdges.union(edit.selected))
+        case .unmark: edit.commit(seams:edit.chart.markedEdges.subtracting(edit.selected))
+        case .seams: edit.choose(edit.visibleSeams)
+        case .stitch: edit.stitch()
+        case .split: edit.splitUV()
+        case .alignU: edit.align(0)
+        case .alignV: edit.align(1)
+        case .stretchU: edit.stretchToFit(0)
+        case .stretchV: edit.stretchToFit(1)
+        case .straighten: edit.align(nil)
+        case .alignment: alignment = true
+        case .flipU,.flipV: edit.arrange(.flip(action == .flipU ? 0 : 1))
+        case .left90,.right90: edit.arrange(.quarterTurn(action == .left90 ? -1 : 1))
+        case .spaceU,.spaceV: edit.arrange(.distribute(action == .spaceU ? 0 : 1))
+        case .square: edit.arrange(.square)
+        case .follow: edit.arrange(.follow)
+        case .unwrap: edit.layout(unwrap:true)
+        case .pack: packing = true
+        default: break
+        }
+    }
+
+    private func label(_ title:String,_ icon:String) -> some View {
+        VStack(spacing:4) {
+            Image(systemName:icon).font(.title3)
+            Text(title).font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
+        }.frame(width:72,height:46).contentShape(Rectangle())
+    }
+
+    private var toolRail: some View {
+            ScrollView(.vertical, showsIndicators:false) {
+                VStack(spacing:4) {
+                    Menu {
+                        ForEach(UVTransform.allCases,id: \.self) { tool in
+                            Button(tool.rawValue,systemImage:tool.icon) { edit.transformTool = tool }
+                        }
+                    } label: { label(edit.transformTool.rawValue,edit.transformTool.icon) }
+                    if [UVTransform.move,.rotate,.scale].contains(edit.transformTool) {
+                        Button { precision.toggle() } label: { label("Precision","slider.horizontal.3") }.disabled(edit.affected.isEmpty)
+
+                    }
+                    Menu {
+                        Picker("Display",selection:$edit.inspection) {
+                            ForEach(UVInspection.allCases,id: \.self) { Text($0.rawValue).tag($0) }
+                        }
+                        if edit.inspection == .overlap {
+                            Button("Select overlaps") {
+                                edit.choose(Set(edit.chart.overlaps(edit.uv, visible: edit.visibleTriangles).map { edit.chart.topo.faceID[$0] }), mode: .face)
+                            }
+                        }
+                    } label: { label(edit.inspection.rawValue,"eye") }
+                    Menu {
+                        if edit.mode != .edge {
+                            Button("Switch to Edge mode") { edit.changeComponents(.edge); edit.transformTool = .select }
+                        } else {
+                            Button("Mark seam") { edit.commit(seams:edit.chart.markedEdges.union(edit.selected)) }.disabled(edit.selected.isEmpty)
+                            Button("Clear seam") { edit.commit(seams:edit.chart.markedEdges.subtracting(edit.selected)) }.disabled(edit.selected.isEmpty)
+                        }
+                        Button("Select seams") {
+                            edit.choose(edit.visibleSeams, mode: .edge)
+                        }
+                    } label: { label("Seams","scissors") }
+                    editingTools
+                    Button { edit.fit += 1 } label: { label("Fit","viewfinder") }
+                    Button { edit.selectAllVisible() } label: { label("All","square.dashed") }
+                    Button { edit.choose([]) } label: { label("Clear","xmark") }
+                    Text("\(edit.selected.count) selected").font(.caption2).foregroundStyle(.secondary)
+                    Text(edit.chart.material == Submesh.unassigned ? "Unassigned" : doc.activeMaterialObject.name).font(.caption2).lineLimit(1).foregroundStyle(.secondary)
+                }.frame(width:72).padding(5)
+                 .background(.regularMaterial,in:RoundedRectangle(cornerRadius:16))
+            }.frame(width:82).scrollBounceBehavior(.basedOnSize)
+             .buttonStyle(.plain)
+    }
+
+    @ViewBuilder var editingTools: some View {
+        Menu {
+            Button("Pin selection") { edit.commit(pins:edit.chart.pinned.union(edit.affected)) }
+            Button("Unpin selection") { edit.commit(pins:edit.chart.pinned.subtracting(edit.affected)) }
+            if edit.mode == .edge { Button("Stitch edge") { edit.stitch() } }
+            if edit.mode == .edge || edit.mode == .face { Button("Split") { edit.splitUV() } }
+        } label: { label("Edit UVs","pencil") }
+        .disabled(edit.selected.isEmpty)
+        Button { alignment = true } label: { label("Alignment","align.horizontal.center") }
+            .disabled(edit.affected.count < 2)
+            .popover(isPresented: $alignment) { UVAlignmentPanel(edit:edit) }
+        Button { edit.layout(unwrap:true) } label: { label("Unwrap","map") }
+        Button { packing = true } label: { label("Pack","square.grid.2x2") }.popover(isPresented:$packing) {
+            VStack(spacing:16) {
+                Stepper("Margin  \(edit.margin) px",value:$edit.margin,in:0...128)
+                Toggle("Equalize texel density",isOn:$edit.equalDensity)
+                Text("Pinned islands stay in place.").font(.caption)
+                Button("Pack islands") {
+                    packing = false
+                    edit.layout(unwrap:false)
+                }.buttonStyle(.borderedProminent)
+            }.padding().frame(width:290)
+        }
+        Menu {
+            Section(edit.mode == .face && !edit.selected.isEmpty ? "Selected faces" : "Active material") {
+                ForEach(UVProjection.allCases,id: \.self) { method in
+                    Button(method.rawValue) { edit.project(method) }
+                }
+            }
+        } label: { label("Project","cube") }
+    }
+}
+
+private struct UVSheet: UIViewRepresentable {
+    @ObservedObject var doc: PaintDocument
+    @ObservedObject var edit: UVEditor
+    func makeUIView(context: Context) -> UVSheetView { UVSheetView(edit) }
+    func updateUIView(_ view: UVSheetView, context: Context) { view.refresh() }
+}
+
+final class UVSheetView: UIView {
+    let edit: UVEditor
+    private var region:RegionStroke?
+    private var brushPoint: CGPoint?
+    private var brushBefore = Set<Int>()
+    private var brushed = Set<Int>()
+    private var pan = CGPoint.zero
+    private var zoom: CGFloat = 1
+    private var fit = 0
+    private var baseColor: UIImage?
+    private var snapshotMode: ViewMode?
+    private var snapshotID = -1
+    private var snapshotRevision = -1
+    private lazy var ci = CIContext(mtlDevice: GPU.shared.device, options:[.workingColorSpace:NSNull()])
+
+    private func texturePreview() {
+        let doc = edit.doc
+        guard edit.inspection == .texture else { baseColor = nil; return }
+        if baseColor != nil && snapshotMode == doc.viewMode && snapshotID == doc.activeMaterial && snapshotRevision == doc.geometryRevision { return }
+        baseColor = nil
+        snapshotMode = doc.viewMode
+        snapshotID = doc.activeMaterial
+        snapshotRevision = doc.geometryRevision
+        guard let commands = GPU.shared.queue.makeCommandBuffer() else { return }
+        doc.prepareFrame(commands,evaluateNodes:false)
+        commands.commit()
+        commands.waitUntilCompleted()
+        let m = doc.activeMaterialObject
+        let sourceTexture = doc.viewMode == .normal ? m.normalTexture : m.existingComposite(doc.viewMode.channel)
+        guard let texture = sourceTexture,
+              let source = CIImage(mtlTexture:texture,options:[.colorSpace:NSNull()]) else { return }
+        let flipped = source.oriented(.downMirrored)
+        if let image = ci.createCGImage(flipped,from:flipped.extent) { baseColor = UIImage(cgImage:image) }
+    }
+    private var size: CGFloat { max(1,min(max(1,bounds.width-102),bounds.height)*0.92*zoom) }
+    private var origin: CGPoint { CGPoint(x:bounds.midX+51+pan.x-size/2,y:bounds.midY+pan.y-size/2) }
+    private func point(_ i: Int) -> CGPoint {
+        let v = edit.uv[i]
+        return CGPoint(x:origin.x+CGFloat(v.x)*size,y:origin.y+CGFloat(v.y)*size)
+    }
+
+    init(_ edit: UVEditor) {
+        self.edit = edit
+        super.init(frame:.zero)
+        backgroundColor = UIColor(white:0.09,alpha:1)
+        contentMode = .redraw
+        isMultipleTouchEnabled = true
+        let finger = [NSNumber(value:UITouch.TouchType.direct.rawValue)]
+        let move = UIPanGestureRecognizer(target:self,action:#selector(scrollSheet(_:)))
+        move.allowedTouchTypes = finger
+        move.maximumNumberOfTouches = 2
+        let pinch = UIPinchGestureRecognizer(target:self,action:#selector(scaleSheet(_:)))
+        pinch.allowedTouchTypes = finger
+        let pencil = UIPanGestureRecognizer(target:self,action:#selector(adjust(_:)))
+        pencil.allowedTouchTypes = [NSNumber(value:UITouch.TouchType.pencil.rawValue)]
+        addGestureRecognizer(pencil)
+        addGestureRecognizer(pinch)
+        addGestureRecognizer(move)
+        let tap = UITapGestureRecognizer(target:self,action:#selector(selectAt(_:)))
+        addGestureRecognizer(tap)
+        let hold = UILongPressGestureRecognizer(target:self,action:#selector(sheetHold(_:)))
+        hold.minimumPressDuration = 0.45
+        hold.allowedTouchTypes = finger
+        addGestureRecognizer(hold)
+        addGestureRecognizer(UIHoverGestureRecognizer(target:self,action:#selector(sheetHover(_:))))
+        for count in [2,3] {
+            let history = UITapGestureRecognizer(target:self,action:#selector(historyTap(_:)))
+            history.allowedTouchTypes = finger
+            history.numberOfTouchesRequired = count
+            history.require(toFail:move)
+            history.require(toFail:pinch)
+            addGestureRecognizer(history)
+        }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    func refresh() {
+        texturePreview()
+        if fit != edit.fit { fit = edit.fit; zoom = 1; pan = .zero }
+        setNeedsDisplay()
+    }
+    @objc private func sheetHold(_ g:UILongPressGestureRecognizer) {
+        let p = overlayPoint(g.location(in:self))
+        edit.doc.ringInput.hold(g.state,point:p) { edit.doc.openRadial(at:p) }
+    }
+    @objc private func sheetHover(_ g:UIHoverGestureRecognizer) {
+        if g.state == .changed || g.state == .began { edit.doc.lastPencilPoint = overlayPoint(g.location(in:self)) }
+    }
+    @objc private func historyTap(_ g: UITapGestureRecognizer) { edit.history(g.numberOfTouchesRequired == 3) }
+    @objc private func adjust(_ g: UIPanGestureRecognizer) {
+        if edit.transformTool == .box || edit.transformTool == .lasso || region != nil {
+            let p = g.location(in:self)
+            let d = g.translation(in:self)
+            if g.state == .began {
+                region = RegionStroke(tool:edit.model.regionTool,radius:0,points:[CGPoint(x:p.x-d.x,y:p.y-d.y)])
+            }
+            region?.points.append(p)
+            if g.state == .ended, let region {
+                let path = region.path
+                let hits = Set(edit.visibleCorners.compactMap { i -> Int? in
+                    let id = edit.key(i)
+                    guard id >= 0 else { return nil }
+                    let a = point(i), b = point(EditTopology.next(i))
+                    switch edit.mode {
+                    case .vertex: return path.contains(a) ? id : nil
+                    case .edge: return path.contains(CGPoint(x:(a.x+b.x)/2,y:(a.y+b.y)/2)) ? id : nil
+                    case .face,.island:
+                        let c = point(EditTopology.next(EditTopology.next(i)))
+                        return path.contains(CGPoint(x:(a.x+b.x+c.x)/3,y:(a.y+b.y+c.y)/3)) ? id : nil
+                    }
+                })
+                edit.choose(edit.model.selectionOp.combine(edit.selected,hits))
+            }
+            if g.state == .ended || g.state == .cancelled || g.state == .failed { region = nil }
+            setNeedsDisplay()
+            return
+        }
+        if edit.transformTool == .brush || brushPoint != nil {
+            let p = g.location(in:self)
+            let delta = g.translation(in:self)
+            if g.state == .began {
+                edit.model.beginSelection()
+                brushBefore = edit.selected
+                brushed = []
+                brushPoint = CGPoint(x:p.x-delta.x,y:p.y-delta.y)
+            }
+            guard let previous = brushPoint else { return }
+            if g.state == .cancelled || g.state == .failed {
+                edit.select(brushBefore)
+            } else {
+                brushed.formUnion(brushHits(from:previous,to:p))
+                let ids = edit.model.selectionOp.combine(brushBefore,brushed)
+                if ids != edit.selected { edit.select(ids) }
+                brushPoint = p
+            }
+            if g.state == .cancelled || g.state == .failed || g.state == .ended {
+                edit.model.endSelection(cancelled: g.state != .ended)
+                brushPoint = nil
+                brushBefore = []
+                brushed = []
+            }
+            setNeedsDisplay()
+            return
+        }
+        guard edit.transformTool != .select, !edit.affected.isEmpty else { return }
+        let delta = g.translation(in:self)
+        switch edit.transformTool {
+        case .move: edit.transform(by:UVPoint(Float(delta.x/size),Float(delta.y/size)))
+        case .rotate:
+            let angle = Float(delta.x-delta.y)*0.5
+            let snap = edit.angleStep
+            edit.transform(by:UVPoint(snap > 0 ? (angle/snap).rounded()*snap : angle,0))
+        case .scale: edit.transform(by:UVPoint(repeating:expf(Float(delta.x-delta.y)/180)))
+        case .select,.box,.lasso,.brush: break
+        }
+        if g.state == .ended { edit.commit(edit.uv) }
+        if g.state == .cancelled || g.state == .failed { edit.cancelPreview() }
+        setNeedsDisplay()
+    }
+    @objc private func scrollSheet(_ g: UIPanGestureRecognizer) {
+        let d = g.translation(in:self)
+        pan.x += d.x
+        pan.y += d.y
+        g.setTranslation(.zero,in:self)
+        setNeedsDisplay()
+    }
+    @objc private func scaleSheet(_ g: UIPinchGestureRecognizer) {
+        let p = g.location(in:self), old = zoom
+        zoom = min(64,max(0.1,zoom*g.scale))
+        pan.x += (p.x-bounds.midX-51-pan.x)*(1-zoom/old)
+        pan.y += (p.y-bounds.midY-pan.y)*(1-zoom/old)
+        g.scale = 1
+        setNeedsDisplay()
+    }
+    private func triangle(_ t: Int) -> UIBezierPath {
+        let path = UIBezierPath()
+        path.move(to:point(3*t))
+        path.addLine(to:point(3*t+1))
+        path.addLine(to:point(3*t+2))
+        path.close()
+        return path
+    }
+    private func brushHits(from a:CGPoint,to b:CGPoint) -> Set<Int> {
+        let stroke = SelectionBrush(start:a,end:b,radius:edit.model.brushRadius)
+        var hits = Set<Int>()
+        for t in edit.visibleTriangles {
+            let first = 3*t
+            if edit.mode == .face || edit.mode == .island {
+                let id = edit.key(first)
+                if !hits.contains(id), stroke.hitsTriangle(point(first),point(first+1),point(first+2)) {
+                    hits.insert(id)
+                }
+            } else {
+                for i in first..<(first+3) {
+                    let id = edit.key(i)
+                    guard id >= 0, !hits.contains(id) else { continue }
+                    if edit.mode == .vertex ? stroke.contains(point(i)) : stroke.hitsEdge(point(i),point(EditTopology.next(i))) {
+                        hits.insert(id)
+                    }
+                }
+            }
+        }
+        return hits
+    }
+
+    @objc private func selectAt(_ g: UITapGestureRecognizer) {
+        edit.model.beginSelection()
+        defer { edit.model.endSelection() }
+        let p = g.location(in:self)
+        if edit.transformTool == .brush {
+            let hits = brushHits(from:p,to:p)
+            edit.select(hits.isEmpty ? [] : edit.model.selectionOp.combine(edit.selected,hits))
+            return
+        }
+        if edit.mode == .face || edit.mode == .island {
+            edit.tap(edit.visibleTriangles.last(where: { triangle($0).contains(p) }).map { $0*3 })
+            return
+        }
+        var best: Int?
+        var distance: CGFloat = 20
+        for i in edit.visibleCorners where edit.key(i) >= 0 {
+            let a = point(i), b = point(EditTopology.next(i))
+            let x = b.x-a.x, y = b.y-a.y
+            let u = ((p.x-a.x)*x+(p.y-a.y)*y)/max(0.001,x*x+y*y)
+            let f = edit.mode == .edge ? max(0,min(1,u)) : 0
+            let d = hypot(p.x-a.x-f*x,p.y-a.y-f*y)
+            if d < distance { distance = d; best = i }
+        }
+        edit.tap(best)
+    }
+
+    override func draw(_ rect: CGRect) {
+        let sheet = CGRect(origin:origin,size:CGSize(width:size,height:size))
+        UIColor(white:0.18,alpha:1).setFill()
+        UIRectFill(sheet)
+        switch edit.inspection {
+        case .texture where edit.chart.material == Submesh.unassigned: break
+        case .texture:
+            let channel = edit.doc.viewMode.channel
+            let fill = edit.doc.activeMaterialObject.fillValue(channel)
+            let f: SIMD4<Float> = edit.doc.viewMode == .normal ? [0.5,0.5,1,1] :
+                (channel.isColor ? fill : SIMD4(fill.x,fill.x,fill.x,1))
+            UIColor(red:CGFloat(f.x),green:CGFloat(f.y),blue:CGFloat(f.z),alpha:1).setFill()
+            UIRectFill(sheet)
+            UIGraphicsGetCurrentContext()?.interpolationQuality = .none
+            baseColor?.draw(in:sheet)
+        case .checker:
+            let cell = size/16
+            UIColor(white:0.57,alpha:1).setFill()
+            for y in 0..<16 {
+                for x in 0..<16 where (x+y)%2 == 0 {
+                    UIRectFill(CGRect(x:origin.x+CGFloat(x)*cell,y:origin.y+CGFloat(y)*cell,width:cell,height:cell))
+                }
+            }
+        case .stretch:
+            for t in edit.overlayTriangles {
+                let value = CGFloat(edit.chart.distortion(t,edit.uv))
+                UIColor(hue:(1-value)*0.55,saturation:0.85,brightness:0.9,alpha:0.9).setFill()
+                triangle(t).fill()
+            }
+        case .overlap:
+            UIColor.systemRed.withAlphaComponent(0.85).setFill()
+            if !edit.overlayTriangles.isEmpty {
+                let hits = edit.chart.overlaps(edit.uv, visible: edit.visibleTriangles)
+                for t in edit.overlayTriangles where hits.contains(t) { triangle(t).fill() }
+            }
+        case .layout: break
+        }
+        UIColor.gray.setStroke()
+        UIBezierPath(rect:sheet).stroke()
+        if edit.mode == .face || edit.mode == .island {
+            UIColor.systemOrange.withAlphaComponent(0.38).setFill()
+            for t in edit.overlayTriangles { triangle(t).fill() }
+        }
+        let plain = UIBezierPath(), active = UIBezierPath(), seam = UIBezierPath()
+        let cuts = edit.chart.markedEdges
+        for t in edit.overlayTriangles {
+            for i in (3*t)..<(3*t+3) where edit.chart.topo.sides[i] >= 0 {
+                let selected = edit.mode == .edge && edit.selected.contains(edit.key(i))
+                let path = selected ? active : (cuts.contains(edit.chart.topo.sides[i]) ? seam : plain)
+                path.move(to:point(i))
+                path.addLine(to:point(EditTopology.next(i)))
+            }
+        }
+        if edit.doc.showUVWire {
+            UIColor(edit.doc.wireColor).withAlphaComponent(CGFloat(edit.doc.wireOpacity)).setStroke()
+            plain.stroke()
+        }
+        UIColor.systemRed.setStroke()
+        seam.lineWidth = 2
+        seam.stroke()
+        UIColor.systemOrange.setStroke()
+        active.lineWidth = 3
+        active.stroke()
+        if edit.mode == .vertex {
+            for i in edit.overlayVertices {
+                (edit.selected.contains(edit.chart.vertex[i]) ? UIColor.systemOrange : .white).setFill()
+                UIBezierPath(ovalIn:CGRect(origin:point(i),size:.zero).insetBy(dx:-4,dy:-4)).fill()
+            }
+        }
+        UIColor.systemCyan.setStroke()
+        let pins = edit.chart.pinned
+        for i in edit.overlayVertices where pins.contains(i) {
+            let ring = UIBezierPath(ovalIn:CGRect(origin:point(i),size:.zero).insetBy(dx:-6,dy:-6))
+            ring.lineWidth = 2
+            ring.stroke()
+        }
+        if let region {
+            UIColor.systemOrange.setStroke()
+            UIBezierPath(cgPath:region.path).stroke()
+        }
+        if let p = brushPoint {
+            let r = edit.model.brushRadius
+            let circle = UIBezierPath(ovalIn:CGRect(origin:p,size:.zero).insetBy(dx:-r,dy:-r))
+            UIColor.systemOrange.setStroke()
+            circle.lineWidth = 1.5
+            circle.stroke()
+        }
+    }
+}
+
+private struct UVAlignmentPanel: View {
+    @State private var mirror = false
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var edit: UVEditor
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack {
+                Text("UV Alignment").font(.headline)
+                Spacer()
+                Button("Done") { dismiss() }
+            }
+            axis("Align") { edit.align($0) }
+            axis("Stretch to Fit") { edit.stretchToFit($0) }
+            axis("Flip") { edit.arrange(.flip($0)) }
+            axis("Rotate","−90°","+90°") { edit.arrange(.quarterTurn($0 == 0 ? -1 : 1)) }
+            axis("Distribute") { edit.arrange(.distribute($0)) }
+            Divider()
+            HStack {
+                Button("Stack") { edit.stackMatching(mirror:mirror) }
+                Toggle("Allow mirroring",isOn:$mirror).font(.subheadline)
+            }
+            Button("Straighten") { edit.align(nil) }
+            Button("Square Selection") { edit.arrange(.square) }
+            Button("Follow Active Quads") { edit.arrange(.follow) }.disabled(edit.mode != .face)
+        }.buttonStyle(.bordered).controlSize(.large).padding().frame(width:350)
+    }
+    private func axis(_ title:String, _ first:String = "U", _ second:String = "V", action:@escaping (Int)->Void) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Button { action(0) } label: { Text(first).frame(width:48) }
+            Button { action(1) } label: { Text(second).frame(width:48) }
+        }
+    }
+}

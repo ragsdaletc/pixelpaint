@@ -129,12 +129,12 @@ final class NodeDependencyTests: XCTestCase {
         m.activeLayerID = layer.id
         m.editingMask = false
         XCTAssertEqual(doc.paintBlockReason(),
-                       "This is a node layer. Paint its mask, or open it to edit nodes.")
+                       "This is a node layer. Tap its mask to paint it, or open it to edit nodes.")
         m.editingMask = true
         XCTAssertNil(doc.paintBlockReason())
         m.layers[0].mask = nil
         XCTAssertEqual(doc.paintBlockReason(),
-                       "Add a mask to this layer to paint where it applies.")
+                       "Add a white or black mask to this layer to paint where it applies.")
     }
 
     // MARK: - Final fixes
@@ -148,17 +148,17 @@ final class NodeDependencyTests: XCTestCase {
         m.editingMask = false
         XCTAssertNil(layer.mask)
         XCTAssertEqual(doc.paintBlockReason(),
-                       "This is a node layer. Paint its mask, or open it to edit nodes.")
+                       "This is a node layer. Tap its mask to paint it, or open it to edit nodes.")
     }
 
-    func testReadableExcludesFillAndAdjustmentLayers() {
+    func testReadableIncludesFillAndAdjustmentLayers() {
         let n = nodeLayer("N")
         let fill = LayerNode.fill(name: "F", material: BrushMaterial(name: "B"), width: 4, height: 4)
         let adj = LayerNode.adjustment(Adjustment(kind: .levels), name: "L", width: 4, height: 4)
         let p = LayerNode.paint(name: "P", width: 4, height: 4)
         let g = LayerNode.group(name: "G", children: [])
         let readable = NodeDependencies.readable(for: n.id, in: [n, fill, adj, p, g])
-        XCTAssertEqual(readable, [p.id, g.id])
+        XCTAssertEqual(readable, [p.id, g.id, fill.id, adj.id])
     }
 
     func testPaletteSwapLeavesNodeLayersAlone() throws {

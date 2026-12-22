@@ -36,12 +36,8 @@ struct NodeSchedule {
         }
     }
 
-    /// While a stroke is in progress, a material's node layers evaluate at most this often.
-    static let throttle: TimeInterval = 0.25
-
     /// Per material: node layer id -> what it needs.
     private(set) var dirty: [Int: [UUID: Dirt]] = [:]
-    private var lastRun: [Int: TimeInterval] = [:]
 
     mutating func mark(material: Int, layer: UUID, _ d: Dirt) {
         dirty[material, default: [:]][layer, default: Dirt()].merge(d)
@@ -77,12 +73,14 @@ struct NodeSchedule {
 
     /// Every node layer of the material re-runs every node.
     mutating func markAll(material: Int, in tree: [LayerNode]) {
-        for id in Self.nodeLayerIDs(tree) { mark(material: material, layer: id, Dirt(full: true)) }
+        for id in Self.nodeLayerIDs(tree) {
+            if let graph = tree.find(id)?.nodeGraph, graph.paintID != nil, !graph.needsProcessing { continue }
+            mark(material: material, layer: id, Dirt(full: true))
+        }
     }
 
     mutating func reset() {
         dirty = [:]
-        lastRun = [:]
     }
 
     func hasPending(material: Int) -> Bool {
@@ -92,7 +90,7 @@ struct NodeSchedule {
     /// Pending node layers that still exist; a layer comes after any node layer it reads.
     func pending(material: Int, in tree: [LayerNode]) -> [UUID] {
         guard let map = dirty[material] else { return [] }
-        let ids = Set(map.keys.filter { tree.find($0)?.isNodeLayer == true })
+        let ids = Set(map.keys.filter { tree.find($0)?.hasGraph == true })
         return Self.ordered(ids, in: tree)
     }
 
@@ -102,16 +100,15 @@ struct NodeSchedule {
         pending(material: material, in: tree).filter { $0 == open || !Self.insideHiddenGroup($0, in: tree) }
     }
 
-    /// The layers to evaluate now; they leave pending. Nothing during a stroke if the material
-    /// ran less than `throttle` ago. Layers inside hidden groups stay pending until visible.
+    /// Coalesce edits while the GPU is busy. Each layer can run again on the first
+    /// frame after completion. Layers inside hidden groups stay pending until visible.
     /// A layer that reads another pending or `busy` (awaiting readback) node layer waits for it,
     /// except for layers on a loop with it (they would wait for each other forever). The
     /// `open` layer is never held back by a hidden group.
     mutating func take(material: Int, in tree: [LayerNode], now: TimeInterval, strokeInProgress: Bool,
                        busy: Set<UUID> = [], open: UUID? = nil) -> [(layer: UUID, dirt: Dirt)] {
         guard var map = dirty[material], !map.isEmpty else { return [] }
-        if strokeInProgress, let last = lastRun[material], now - last < Self.throttle { return [] }
-        for id in Array(map.keys) where tree.find(id)?.isNodeLayer != true { map[id] = nil }
+        for id in Array(map.keys) where tree.find(id)?.hasGraph != true { map[id] = nil }
         let runnable = Self.ordered(Set(map.keys), in: tree)
             .filter { $0 == open || !Self.insideHiddenGroup($0, in: tree) }
         let waiting = Set(runnable).union(busy)
@@ -125,7 +122,6 @@ struct NodeSchedule {
             if let d = map.removeValue(forKey: id) { out.append((id, d)) }
         }
         dirty[material] = map.isEmpty ? nil : map
-        if !out.isEmpty { lastRun[material] = now }
         return out
     }
 
@@ -134,7 +130,7 @@ struct NodeSchedule {
     static func nodeLayerIDs(_ tree: [LayerNode]) -> [UUID] {
         var out: [UUID] = []
         for n in tree {
-            if n.isNodeLayer { out.append(n.id) }
+            if n.hasGraph { out.append(n.id) }
             out += nodeLayerIDs(n.children)
         }
         return out
@@ -235,12 +231,17 @@ struct NodeSchedule {
     struct LayerStamp: Equatable {
         var parent: UUID?
         var index: Int
+        var raw: [Channel: ImageStamp]
+        var rawMask: ImageStamp?
+        var correction: ImageStamp?
+        var inverted: Bool
         var images: [Channel: ImageStamp]
         var mask: ImageStamp?
         var opacity: Float
         var blend: [Channel: ChannelBlend]
         var enabled: Set<Channel>
         var adjustment: Adjustment?
+        var adjustsStack = false
     }
 
     static func stamps(_ tree: [LayerNode]) -> [UUID: LayerStamp] {
@@ -251,9 +252,14 @@ struct NodeSchedule {
 
     private static func addStamps(_ nodes: [LayerNode], parent: UUID?, into out: inout [UUID: LayerStamp]) {
         for (i, n) in nodes.enumerated() {
-            out[n.id] = LayerStamp(parent: parent, index: i, images: n.images.mapValues { ImageStamp($0) },
-                                   mask: n.mask.map { ImageStamp($0) }, opacity: n.opacity,
-                                   blend: n.channelBlend, enabled: n.enabledChannels, adjustment: n.adjustment)
+            out[n.id] = LayerStamp(parent: parent, index: i,
+                                   raw: n.hasPaintSource ? n.images.mapValues { ImageStamp($0) } : [:],
+                                   rawMask: n.hasPaintSource ? n.mask.map { ImageStamp($0) } : nil,
+                                   correction: n.procedural.map { ImageStamp($0.corrections) },
+                                   inverted: n.procedural?.inverted ?? false,
+                                   images: n.displayImages.mapValues { ImageStamp($0) },
+                                   mask: n.resolvedMask.map { ImageStamp($0) }, opacity: n.opacity,
+                                   blend: n.channelBlend, enabled: n.enabledChannels, adjustment: n.adjustment, adjustsStack: n.adjustsStack)
             addStamps(n.children, parent: n.id, into: &out)
         }
     }
@@ -291,6 +297,43 @@ final class NodeLayerManager {
     private(set) var openLayer: UUID?
 
     private weak var doc: PaintDocument?
+    private(set) var sceneAnalysis = AnalysisCache()
+    private var surfaces = [UUID:SurfaceGraph]()
+    private var surfaceWarnings = Set<String>()
+
+    func normalPreview(_ inspect:NodeInspect)->Bool {
+        guard let s = surfaces[inspect.layer], let ref = s.inspected(inspect) else { return false }
+        return s.graph.node(ref.node)?.kind == .normal
+    }
+
+    func surfaceProgram(_ material:PaintMaterial,inspect:NodeInspect?) -> SurfaceProgram? {
+        guard !surfaces.isEmpty else { return nil }
+        let program = SurfaceProgram()
+        do {
+            if let inspect {
+                guard let s = surfaces[inspect.layer] else { return nil }
+                try program.inspect(s,inspect)
+            } else {
+                let graphs = surfaces.filter { material.layers.find($0.key)?.nodeGraph != nil }
+                guard !graphs.isEmpty else { return nil }
+                try program.compose(material,graphs)
+            }
+            if !program.analysisKinds.isEmpty && sceneAnalysis.failed { return nil }
+            return program.code.isEmpty ? nil : program
+        } catch {
+            let reason:String
+            switch error {
+            case SurfaceProgram.Failure.unsupported(let name): reason = name
+            case SurfaceProgram.Failure.capacity: reason = "Surface graph limit"
+            default: reason = "Missing input"
+            }
+            if surfaceWarnings.insert(reason).inserted {
+                doc?.flash(reason + " uses the UV fallback. Overlapping faces share pixels.")
+            }
+            return nil
+        }
+    }
+
     private var evaluators: [UUID: (material: Int, evaluator: NodeEvaluator)] = [:]
     /// Layers whose results are on the way back from the GPU: token and material.
     /// A readback whose token no longer matches (resize, reset) is dropped.
@@ -328,6 +371,7 @@ final class NodeLayerManager {
     }
 
     private struct Seen {
+        var fill: [Channel: SIMD4<Float>]
         var stamps: [UUID: NodeSchedule.LayerStamp]
         var graphs: [UUID: NodeSchedule.GraphStamp]
         var reads: [UUID: Set<UUID>]
@@ -366,6 +410,7 @@ final class NodeLayerManager {
     private var loggedForeignDevice = false
     /// Bumped by reset(): readbacks and bakes from before a load are ignored.
     private var epoch = 0
+    private(set) var previewSerial = 0
 
     private enum MapState {
         case waiting
@@ -407,6 +452,7 @@ final class NodeLayerManager {
     /// Texture size, UVs or model changed: drop the material's evaluators and maps, and
     /// re-evaluate all its node layers.
     func sizeChanged(material: Int) {
+        doc?.materials[safe: material]?.livePaint.removeAll()
         evaluators = evaluators.filter { $0.value.material != material }
         busy = busy.filter { $0.value.material != material }
         maps[material] = nil
@@ -429,9 +475,12 @@ final class NodeLayerManager {
 
     /// A new model or project: forget everything. Nothing re-evaluates until a source changes
     /// (a project opens showing its saved results).
-    func reset() {
+    func reset(keepingSurfaces:Bool = false) {
         epoch += 1
+        for m in doc?.materials ?? [] { m.livePaint.removeAll() }
+        failedLayers.removeAll()
         schedule.reset()
+        if !keepingSurfaces { surfaces = [:]; surfaceWarnings = []; sceneAnalysis = AnalysisCache() }
         evaluators = [:]
         busy = [:]
         lastShape = [:]
@@ -501,6 +550,16 @@ final class NodeLayerManager {
     /// document during the stroke without telling SwiftUI (the caller sends one change).
     @discardableResult
     func strokeEnded() -> Bool {
+        // A completed preview may have consumed all dirty samples. Always publish
+        // a final full-resolution result to the document, even in that case.
+        if let doc {
+            for (i,m) in doc.materials.enumerated() {
+                for id in m.livePaint.keys {
+                    schedule.mark(material: i, layer: id, NodeSchedule.Dirt(full: true))
+                }
+                m.livePaint.removeAll()
+            }
+        }
         dropAllIdleEvaluators(includingDrag: false)
         let changed = changedDuringStroke
         changedDuringStroke = false
@@ -558,6 +617,16 @@ final class NodeLayerManager {
 
     /// Node layers are waiting to evaluate or for results (export may be out of date).
     /// Layers held back inside hidden groups don't count.
+    private var failedLayers = Set<UUID>()
+    func failedExportLayer(in doc: PaintDocument) -> String? {
+        for m in doc.materials {
+            for id in failedLayers where m.layers.isEffectivelyVisible(id) {
+                if let node = m.layers.find(id), node.hasGraph { return node.name }
+            }
+        }
+        return nil
+    }
+
     var hasPendingWork: Bool {
         if !busy.isEmpty { return true }
         guard let doc else { return false }
@@ -586,6 +655,7 @@ final class NodeLayerManager {
 
     /// Forgets evaluators (and their GPU buffers) and per-layer state of deleted layers.
     func prune(keeping ids: Set<UUID>) {
+        surfaces = surfaces.filter { ids.contains($0.key) }
         evaluators = evaluators.filter { ids.contains($0.key) }
         lastConnected = lastConnected.filter { ids.contains($0.key) }
         lastShape = lastShape.filter { ids.contains($0.key) }
@@ -642,7 +712,27 @@ final class NodeLayerManager {
                 schedule.markAll(material: i, in: m.layers)
             }
             guard schedule.hasPending(material: i) else { continue }
-            guard case .ready(let modelMaps) = mapState(doc, i, m) else { continue }
+            let mapsState = mapState(doc,i,m)
+            if sameDevice, let source = doc.generated?.vertices ?? doc.vertexBuffer {
+                let ids = schedule.pending(material:i,in:m.layers)
+                var kinds = Set<NodeKind>()
+                for id in ids {
+                    guard let graph = m.layers.find(id)?.nodeGraph else { continue }
+                    for n in graph.flattenedNodes() where n.kind.requiresAnalysis && n.isSurfaceInput {
+                        kinds.insert(n.kind)
+                    }
+                }
+                if !kinds.isEmpty {
+                    let ready = sceneAnalysis.request(doc.paintMesh,source:source,kinds:kinds) { [weak doc] in
+                        doc?.requestRedraw()
+                    }
+                    guard ready else { continue }
+                    if sceneAnalysis.failed, surfaceWarnings.insert("analysis").inserted {
+                        doc.flash("Geometry cache unavailable. Using UV maps.")
+                    }
+                }
+            }
+            guard case .ready(let modelMaps) = mapsState else { continue }
             let batch = schedule.take(material: i, in: m.layers, now: now,
                                       strokeInProgress: doc.strokeInProgress, busy: busyLayers,
                                       open: openLayer)
@@ -672,7 +762,10 @@ final class NodeLayerManager {
         for (i, m) in doc.materials.enumerated() {
             let tree = m.layers
             everyID.formUnion(Self.allLayerIDs(tree))
-            let nodeLayers = NodeSchedule.nodeLayerIDs(tree)
+            let nodeLayers = NodeSchedule.nodeLayerIDs(tree).filter { id in
+                guard id != openLayer, let graph = tree.find(id)?.nodeGraph, graph.paintID != nil else { return true }
+                return graph.needsProcessing
+            }
             if nodeLayers.isEmpty {
                 seen[i] = nil
                 continue
@@ -684,10 +777,30 @@ final class NodeLayerManager {
             var reads: [UUID: Set<UUID>] = [:]
             for id in nodeLayers {
                 guard let g = tree.find(id)?.nodeGraph else { continue }
+                if let source = g.paintID, g.needsProcessing || openLayer == id {
+                    let previous = seen[i]?.stamps[id]
+                    if previous == nil || previous?.raw != stamps[id]?.raw || previous?.rawMask != stamps[id]?.rawMask ||
+                        previous?.correction != stamps[id]?.correction || previous?.inverted != stamps[id]?.inverted {
+                        var dirty: Set<UUID> = [source]
+                        if let mask = g.maskID { dirty.insert(mask) }
+                        schedule.mark(material: i, layer: id, NodeSchedule.Dirt(full: previous == nil, nodes: dirty))
+                    }
+                }
                 graphs[id] = NodeSchedule.GraphStamp(g)
+                if seen[i]?.graphs[id] != graphs[id] {
+                    if g.flattenedNodes().contains(where: { $0.isSurfaceInput }) {
+                        // The saved UV composite alone cannot restore per-fragment shading.
+                        if seen[i]?.graphs[id] == nil { schedule.mark(material:i,layer:id,NodeSchedule.Dirt(full:true)) }
+                    } else { surfaces[id] = nil }
+                }
                 reads[id] = NodeDependencies.directReads(of: id, in: tree)
             }
             if let old = seen[i] {
+                if old.fill != m.fill {
+                    for id in nodeLayers where tree.find(id)?.nodeGraph?.flattenedNodes().contains(where: { $0.kind == .everythingBelow }) == true {
+                        schedule.mark(material: i, layer: id, NodeSchedule.Dirt(inputs: true))
+                    }
+                }
                 let changed = NodeSchedule.changedLayers(from: old.stamps, to: stamps)
                 schedule.sourcesChanged(material: i, layers: changed, in: tree)
                 var toggled = Set<UUID>()
@@ -710,10 +823,16 @@ final class NodeLayerManager {
                     if !snaps.isEmpty { schedule.markGraphChanged(material: i, layer: id, nodes: snaps) }
                 }
             }
-            seen[i] = Seen(stamps: stamps, graphs: graphs, reads: reads, visible: visible)
+            seen[i] = Seen(fill: m.fill, stamps: stamps, graphs: graphs, reads: reads, visible: visible)
         }
         for i in Array(seen.keys) where i >= doc.materials.count { seen[i] = nil }
         prune(keeping: everyID)
+        surfaces = surfaces.filter { id,_ in
+            doc.materials.contains { m in
+                guard let graph = m.layers.find(id)?.nodeGraph else { return false }
+                return id == openLayer || graph.paintID == nil || graph.needsProcessing
+            }
+        }
     }
 
     /// Snap to palette nodes set to the active palette (live).
@@ -752,6 +871,7 @@ final class NodeLayerManager {
                           doc: PaintDocument, maps modelMaps: ModelMaps?, gpu: NodeGPU,
                           commands: MTLCommandBuffer, sameDevice: Bool) {
         guard let layer = m.layers.find(id), let graph = layer.nodeGraph else { return }
+        if layer.hasPaintSource && !graph.needsProcessing && openLayer != id { return }
         let existing = evaluators[id]?.evaluator
         let ev = evaluator(for: id, material: i, width: m.width, height: m.height)
         let open = openLayer == id
@@ -763,29 +883,166 @@ final class NodeLayerManager {
         ev.previewSocket = open ? previewSockets[id] : nil
 
         var inputs = NodeInputs()
+        if sameDevice { inputs.analysis = sceneAnalysis.buffer }
         if let mm = modelMaps, mm.width == m.width, mm.height == m.height { inputs.maps = mm }
         inputs.palette = Self.paletteColors(doc.activePalette?.colors ?? [])
         inputs.images = imageTextures(graph, gpu: gpu)
+        if !inputs.images.isEmpty {
+            let box = doc.paintMesh.bounds()
+            let center = (box.min + box.max) / 2
+            let extent = box.max - box.min
+            let unit = max(0.000001, doc.positionMap(for: i).texelWorldSize)
+            inputs.projectionFrame = SIMD4(center / unit, max(0.000001, max(extent.x, extent.y, extent.z) / unit))
+        }
+        // Readers depend on committed images. Keep their source on the readback
+        // path until all consumers can share the transient textures.
+        let live = doc.strokeInProgress && layer.hasPaintSource && !open && sameDevice &&
+            m.activeLayerID == id && NodeSchedule.readers(of: [id], in: m.layers).isEmpty
+        var bounds: CGRect?
+        var changedPaint: Set<Channel>?
+        if live, !dirt.full, !dirt.inputs, graph.maskID == nil,
+           let paint = graph.paintID, dirt.nodes == [paint] {
+            if let prior = m.livePaint[id], let rect = prior.changedBounds(layer.images) {
+                bounds = rect
+                changedPaint = Set(layer.images.keys.filter { channel in
+                    prior.sources[channel]?.revision != layer.images[channel]?.revision
+                })
+            }
+        }
+        if layer.hasPaintSource {
+            func texture(_ image: PixelImage) -> MTLTexture? {
+                if sameDevice { return image.gpuTexture() }
+                return image.pixels.withUnsafeBytes {
+                    gpu.makeTexture(width: image.width, height: image.height, format: .rgba8Unorm,
+                                    bytes: $0, bytesPerRow: image.width * 4)
+                }
+            }
+            inputs.paint = layer.images.compactMapValues { texture($0) }
+            inputs.paintMask = layer.mask.flatMap { texture($0) }
+            inputs.corrections = layer.procedural.flatMap { texture($0.corrections) }
+            inputs.maskInverted = layer.procedural?.inverted ?? false
+        }
         if sameDevice, needsBelow, graph.flattenedNodes().contains(where: { $0.kind == .everythingBelow }) {
-            inputs.below = belowTextures(id, m, gpu: gpu, commands: commands)
+            inputs.below = belowTextures(id, m, gpu: gpu, commands: commands) { channel in
+                Compositor.shared.composeBelow(id, in: m, channel: channel, commands: commands)
+            }
+        }
+        inputs.layerMask = { lid in
+            guard let target = m.layers.find(lid) else { return nil }
+            guard let mask = target.resolvedMask else { return gpu.constant(SIMD4(repeating: 1)) }
+            if sameDevice { return mask.gpuTexture() }
+            return mask.pixels.withUnsafeBytes {
+                gpu.makeTexture(width: mask.width, height: mask.height, format: .rgba8Unorm,
+                                bytes: $0, bytesPerRow: mask.width * 4)
+            }
+        }
+        inputs.processedLayer = { lid in
+            self.layerTextures(lid, m, gpu: gpu, commands: commands, sameDevice: sameDevice, processed: true)
         }
         inputs.layer = { lid in
             self.layerTextures(lid, m, gpu: gpu, commands: commands, sameDevice: sameDevice)
         }
 
-        guard ev.evaluate(graph: graph, inputs: inputs, dirty: dirt.dirtyNodes(in: graph), commands: commands) else {
+        let evaluation = layer.hasPaintSource ? graph.processingGraph : graph
+        guard ev.evaluate(graph: evaluation, inputs: inputs, dirty: dirt.dirtyNodes(in: graph), commands: commands,
+                          live: live, bounds: bounds, changedPaint: changedPaint) else {
+            // An unchanged graph needs no command buffer work and is safe to export.
+            if !NodeGPU.isAvailable { failedLayers.insert(id) }
             return
         }
+        surfaces[id] = sameDevice ? ev.surfaceGraph() : nil
+        failedLayers.remove(id)
         lastUsed[id] = ProcessInfo.processInfo.systemUptime
         let token = beginEvaluation(id, material: i)
         let epoch = self.epoch
-        ev.outputBytes { [weak self, weak doc, weak m] channels, _ in
+        if live, var preview = ev.preview {
+            preview.sources = layer.images.mapValues { NodeSchedule.ImageStamp($0) }
+            m.livePaint[id] = preview
+            if let affected = preview.affected { m.dirtyChannels.formUnion(affected) }
+            else if preview.mask != nil { m.compositeDirty = true }
+            else { m.dirtyChannels.formUnion(preview.channels.keys) }
+            previewSerial &+= 1
+            commands.addCompletedHandler { [weak self, weak doc] cb in
+                let failed = cb.status == .error
+                DispatchQueue.main.async {
+                    guard let self, self.epoch == epoch, self.finishEvaluation(id, token: token) else { return }
+                    if failed { self.schedule.mark(material: i, layer: id, NodeSchedule.Dirt(full: true)) }
+                    if self.schedule.hasPending(material: i) { doc?.requestRedraw() }
+                }
+            }
+            return
+        }
+        ev.outputBytes { [weak self, weak doc, weak m] channels, coverage in
             guard let self, self.epoch == epoch, self.finishEvaluation(id, token: token) else { return }
             guard let doc, let m else { return }
             if self.openLayer == id { doc.nodeThumbnailsChanged() }
-            self.apply(channels, layer: id, material: m, doc: doc)
+            if layer.hasPaintSource {
+                guard m.layers.find(id)?.nodeGraph == graph else {
+                    if m.layers.find(id)?.nodeGraph?.needsProcessing == true {
+                        self.schedule.mark(material: i, layer: id, NodeSchedule.Dirt(full: true))
+                        doc.requestRedraw()
+                    }
+                    return
+                }
+                self.applyPaint(channels, coverage: coverage, layer: id, material: m, doc: doc)
+            } else if layer.procedural != nil {
+                guard m.layers.find(id)?.nodeGraph == graph else {
+                    if m.layers.find(id)?.hasGraph == true {
+                        self.schedule.mark(material: i, layer: id, NodeSchedule.Dirt(full: true))
+                        doc.requestRedraw()
+                    }
+                    return
+                }
+                self.applyMask(coverage, layer: id, material: m, doc: doc)
+            } else {
+                self.apply(channels, layer: id, material: m, doc: doc)
+            }
             self.lastUsed[id] = ProcessInfo.processInfo.systemUptime
         }
+    }
+
+    func applyPaint(_ channels: [Channel: [UInt8]], coverage: [UInt8], layer id: UUID,
+                    material m: PaintMaterial, doc: PaintDocument) {
+        guard let layer = m.layers.find(id), layer.hasPaintSource, let graph = layer.nodeGraph else { return }
+        let count = m.width * m.height
+        guard channels.values.allSatisfy({ $0.count == count * 4 }) else { return }
+        var result: [Channel: PixelImage] = [:]
+        for (channel, bytes) in channels {
+            if let prior = layer.processed[channel], prior.pixels == bytes { result[channel] = prior; continue }
+            let image = PixelImage(width: m.width, height: m.height)
+            image.replacePixels(bytes)
+            result[channel] = image
+        }
+        var mask: PixelImage?
+        if graph.processingGraph.hasMaskOutput, coverage.count == count {
+            let image = PixelImage(width: m.width, height: m.height)
+            for (i, v) in coverage.enumerated() { image.set(i % m.width, i / m.width, SIMD4(v,v,v,255)) }
+            mask = layer.processedMask?.pixels == image.pixels ? layer.processedMask : image
+        }
+        m.layers.update(id) { n in n.processed = result; n.processedMask = mask }
+        if mask !== layer.processedMask { m.compositeDirty = true }
+        else {
+            for c in Channel.allCases where result[c] !== layer.processed[c] { m.dirtyChannels.insert(c) }
+        }
+        if doc.strokeInProgress { changedDuringStroke = true }
+        else { doc.objectWillChange.send() }
+        doc.requestRedraw()
+    }
+
+    func applyMask(_ coverage: [UInt8], layer id: UUID, material m: PaintMaterial, doc: PaintDocument) {
+        guard let old = m.layers.find(id)?.procedural?.generated, coverage.count == m.width * m.height else { return }
+        guard coverage.indices.contains(where: { old.pixels[$0 * 4] != coverage[$0] }) else { return }
+        // Replace rather than mutate: earlier undo snapshots own the previous result.
+        let image = PixelImage(width: m.width, height: m.height)
+        for (i, v) in coverage.enumerated() {
+            image.set(i % m.width, i / m.width, SIMD4(v, v, v, 255))
+        }
+        m.layers.update(id) { $0.procedural?.generated = image }
+        m.compositeDirty = true
+        doc.markEdited()
+        if doc.strokeInProgress { changedDuringStroke = true }
+        else { doc.objectWillChange.send() }
+        doc.requestRedraw()
     }
 
     private static func paletteColors(_ colors: [RGB8]) -> [SIMD4<Float>] {
@@ -855,9 +1112,22 @@ final class NodeLayerManager {
 
     /// A layer's own pixels (a paint layer's images; a group's composited children).
     private func layerTextures(_ lid: UUID, _ m: PaintMaterial, gpu: NodeGPU, commands: MTLCommandBuffer,
-                               sameDevice: Bool) -> [Channel: MTLTexture]? {
-        guard let node = m.layers.find(lid) else { return nil }
+                               sameDevice: Bool, processed: Bool = false) -> [Channel: MTLTexture]? {
+        guard var node = m.layers.find(lid) else { return nil }
         var out: [Channel: MTLTexture] = [:]
+        if node.isAdjustment || (processed && node.adjustsStack), let loc = m.layers.location(of: lid) {
+            // Adjustments need the stack beneath them to have meaningful pixels.
+            let below = m.layers.siblings(parent: loc.parent).dropFirst(loc.index + 1)
+            node.visible = true
+            node.children = [node] + Array(below)
+            node.isGroup = true
+        } else if processed {
+            // Isolate the layer with its mask, enabled channels and opacity.
+            node.visible = true
+            node.channelBlend = node.channelBlend.mapValues { ChannelBlend(mode: .normal, opacity: $0.opacity) }
+            node.children = [node]
+            node.isGroup = true
+        }
         if node.isGroup {
             guard sameDevice else { return out }
             for ch in Channel.allCases where node.children.usesChannel(ch) {
@@ -883,22 +1153,29 @@ final class NodeLayerManager {
     }
 
     /// The layers beneath the node layer within its parent, composited, per channel.
-    private func belowTextures(_ id: UUID, _ m: PaintMaterial, gpu: NodeGPU,
-                               commands: MTLCommandBuffer) -> [Channel: MTLTexture] {
+    func belowTextures(_ id: UUID, _ m: PaintMaterial, gpu: NodeGPU,
+                       commands: MTLCommandBuffer, composite: (Channel) -> MTLTexture) -> [Channel: MTLTexture] {
         guard let loc = m.layers.location(of: id) else { return [:] }
         let below = Array(m.layers.siblings(parent: loc.parent).dropFirst(loc.index + 1))
         var out: [Channel: MTLTexture] = [:]
-        for ch in Channel.allCases where below.usesChannel(ch) {
-            let pre = Compositor.shared.composeBelow(id, in: m, channel: ch, commands: commands)
+        for ch in Channel.allCases {
+            // Match PaintMaterial.displayValue, including channels with no paint.
+            var base = m.fillValue(ch)
+            base.w = 1
+            guard below.usesChannel(ch) else {
+                out[ch] = gpu.constant(base)
+                continue
+            }
+            let pre = composite(ch)
             let key = StraightKey(layer: id, channel: ch, below: true)
-            if let t = straighten(pre, key: key, gpu: gpu, commands: commands) { out[ch] = t }
+            if let t = straighten(pre, key: key, gpu: gpu, commands: commands, base: base) { out[ch] = t }
         }
         return out
     }
 
     /// Premultiplied composite -> straight alpha (what the layer kernels read).
     private func straighten(_ src: MTLTexture, key: StraightKey, gpu: NodeGPU,
-                            commands: MTLCommandBuffer) -> MTLTexture? {
+                            commands: MTLCommandBuffer, base: SIMD4<Float>? = nil) -> MTLTexture? {
         guard let pipe = gpu.pipeline(named: "node_unpremultiply"), let zero = gpu.constant(.zero),
               let scalar = gpu.constant(NodeGPU.defaultScalar) else { return nil }
         if dummyOut == nil { dummyOut = gpu.makeTexture(width: 1, height: 1, format: .rgba16Float) }
@@ -910,7 +1187,8 @@ final class NodeLayerManager {
         }
         guard let dst, let dummy = dummyOut, let enc = commands.makeComputeCommandEncoder() else { return nil }
         var p = NodeParams()
-        p.info = SIMD4<UInt32>(UInt32(src.width), UInt32(src.height), 1, 0)
+        p.info = SIMD4<UInt32>(UInt32(src.width), UInt32(src.height), 1, base == nil ? 0 : 1)
+        if let base { p.f[0] = base }
         let textures: [MTLTexture] = [src, zero, zero, zero, dst, dummy, zero, zero, scalar]
         enc.setComputePipelineState(pipe)
         for (k, t) in textures.enumerated() { enc.setTexture(t, index: k) }
