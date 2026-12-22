@@ -182,6 +182,22 @@ struct EditTopology {
             for i in affected { result.vertices[i].normal = .zero }
             result.computeNormalsIfMissing()
         }
+        // Once the cap has separated, ordinary geometric welding works again.
+        // Drop temporary tags so subsequent cuts can connect to the rim.
+        if !whole {
+            for (i,item) in result.objects.enumerated() {
+                guard let tags = item.rimLayers else { continue }
+                var byPosition = [SIMD3<Float>:Int]()
+                var coincident = false
+                for k in item.indices {
+                    let layer = tags[k-item.indices.lowerBound] ?? 0
+                    let p = result.vertices[Int(result.indices[k])].position
+                    if let previous = byPosition[p], previous != layer { coincident = true; break }
+                    byPosition[p] = layer
+                }
+                if !coincident { result.objects[i].rimLayers = nil }
+            }
+        }
         result.computeTangents()
         return result
     }
@@ -942,6 +958,17 @@ extension ModelEdit {
         isolated = nil
         let b = doc.mesh.bounds()
         span = max(0.001, simd_length(b.max-b.min) / 2)
+    }
+
+    func deleteObject(_ id:UUID) {
+        guard !busy, drawing == nil, let index = doc.mesh.objects.firstIndex(where:{ $0.id == id }) else { return }
+        // Dismiss the old selection before publishing any shorter geometry arrays.
+        releaseIdle()
+        selection = []
+        creation = nil
+        focusRequest = nil
+        previewModifier(index,nil)
+        sceneChange { $0.remove(index) }
     }
 
     func sceneChange(_ body: (inout SceneState) -> Void) {

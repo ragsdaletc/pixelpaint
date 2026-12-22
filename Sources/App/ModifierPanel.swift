@@ -5,18 +5,20 @@ struct ModifierPanel: View {
     @ObservedObject var edit: ModelEdit
     @ObservedObject var doc: PaintDocument
     let index: Int
+    let subject:SceneItem
     @State private var expanded: UUID?
-    private var stack: [MeshModifier] { doc.mesh.objects[index].modifiers ?? [] }
+    private var stack: [MeshModifier] { subject.modifiers ?? [] }
 
     var body: some View {
         VStack(spacing: 6) {
-            Text(doc.mesh.objects[index].name).lineLimit(1).font(.headline)
+            Text(subject.name).lineLimit(1).font(.headline)
             Menu("Add modifier", systemImage: "plus") {
                 ForEach(MeshModifier.Kind.allCases, id: \.self) { kind in
                     Button(kind.rawValue) {
                         var item = MeshModifier(kind: kind)
                         let mesh = doc.mesh
-                        let range = mesh.objects[index].vertices
+                        guard mesh.objects.indices.contains(index), mesh.objects[index].id == subject.id else { return }
+                        let range = subject.vertices
                         if let first = range.first {
                             var lo = mesh.vertices[first].position, hi = lo
                             for v in mesh.vertices[range] {
@@ -87,7 +89,7 @@ struct ModifierPanel: View {
                     } label: { Image(systemName:"ellipsis").frame(width:40,height:44) }
                 }
                 if expanded == item.id {
-                    ModifierSettings(item: item, preview: { edit.previewModifier(index, $0) }, editPath:{ edit.beginArrayPath(index,item) }, groups:doc.mesh.objects[index].vertexGroups ?? [], sources:doc.mesh.objects.filter { !$0.group && $0.id != doc.mesh.objects[index].id }) { changed in
+                    ModifierSettings(item: item, preview: { edit.previewModifier(index, $0) }, editPath:{ edit.beginArrayPath(index,item) }, groups:subject.vertexGroups ?? [], sources:doc.mesh.objects.filter { !$0.group && $0.id != subject.id }) { changed in
                         edit.changeModifiers(index) { list in
                             if let k = list.firstIndex(where: { $0.id == changed.id }) { list[k] = changed }
                         }

@@ -1349,13 +1349,13 @@ extension ViewportView {
         }
         guard let hit = pick(at: p) else { if let uv = e.uvEditor { uv.tap(nil) } else { e.tapSelection(nil) }; return }
         if doc.mesh.objects.indices.contains(hit.objectIndex), doc.mesh.objects[hit.objectIndex].selectionLocked == true { return }
-        if let uv = e.uvEditor, hit.material != uv.chart.material { uv.showMaterial(hit.material) }
         if e.mode == .object { e.tapSelection(hit.objectIndex); return }
         if doc.mesh.objects.indices.contains(hit.objectIndex), doc.mesh.objects[hit.objectIndex].liveCurve == true, e.uvEditor == nil {
             e.beginCurve(index:hit.objectIndex)
             return
         }
         guard let t = TriangleFill.triangle(in: doc.mesh, material: hit.material, uv: hit.uv, position: hit.position, object: hit.objectIndex) else { return }
+        if let uv = e.uvEditor, !uv.chart.includes(triangle:t) { uv.showMaterial(hit.material) }
         if e.mode == .face {
             if let uv = e.uvEditor { uv.tap(t*3) } else { e.tapSelection(e.topology.faceID[t]) }
             return
@@ -1411,7 +1411,9 @@ extension ViewportView {
         for (index,sub) in mesh.submeshes.enumerated() where !doc.hiddenMaterials.contains(sub.materialIndex) {
             guard let owner = mesh.owner(sub), e.visible(owner) else { continue }
             guard doc.display3D == .wire || doc.modelWire(editing:true) || selected.contains(owner) else { continue }
-            let range = (evaluated?.topology ?? e.displayTopology).wireRanges[index]
+            let ranges = (evaluated?.topology ?? e.displayTopology).wireRanges
+            guard ranges.indices.contains(index) else { continue }
+            let range = ranges[index]
             guard !range.isEmpty, let ib = evaluated?.wires ?? e.wireIndexBuffer(), let vb = evaluated?.vertices ?? e.buffer ?? doc.vertexBuffer else { continue }
             var tint = tintFor(owner)
             if e.faceVisibility.applies(mesh.objects[owner]) {

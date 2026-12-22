@@ -50,7 +50,7 @@ struct ScenePanel: View {
             switch tab {
             case .modifiers:
                 if let i = selectedMesh {
-                    ModifierPanel(edit:edit,doc:doc,index:i).id(items[i].id).disabled(edit.busy || edit.drawing != nil)
+                    ModifierPanel(edit:edit,doc:doc,index:i,subject:items[i]).id(items[i].id).disabled(edit.busy || edit.drawing != nil)
                 } else { Text("Select a mesh in Object mode.").foregroundStyle(.secondary) }
             case .data:
                 ObjectDataPanel(doc:doc,edit:edit,index:inspected)
@@ -120,8 +120,8 @@ struct ScenePanel: View {
         .alert("Delete this item?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { id in
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) {
-                if let i = items.firstIndex(where: { $0.id == id }) {
-                    edit.sceneChange { $0.remove(i) }
+                if items.contains(where: { $0.id == id }) {
+                    edit.deleteObject(id)
                     doc.requestFrame()
                 }
             }
@@ -164,8 +164,9 @@ struct ScenePanel: View {
                             Text(op.rawValue)
                             Spacer()
                             ForEach(0..<3,id:\.self) { axis in
-                                let locked = items[i].axisLocks?[op.rawValue]?.contains(axis) == true
+                                let locked = target.axisLocks?[op.rawValue]?.contains(axis) == true
                                 Button {
+                                    guard let i = items.firstIndex(where:{ $0.id == target.id }) else { return }
                                     edit.releaseIdle()
                                     var locks = items[i].axisLocks ?? [:]
                                     if locked { locks[op.rawValue]?.remove(axis) }
@@ -182,7 +183,7 @@ struct ScenePanel: View {
                 }
                 Divider().padding(.top, 6)
                 if !items[i].group {
-                    ObjectDimensions(edit:edit,doc:doc,index:i).id(items[i].id)
+                    ObjectDimensions(edit:edit,doc:doc,index:i,objectID:target.id).id(items[i].id)
                     Button("Set origin…") { origin = true }.frame(minHeight:44)
                         .popover(isPresented:$origin) { OriginPanel(edit:edit) }
                 }

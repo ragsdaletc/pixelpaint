@@ -103,7 +103,7 @@ struct ObjectDataPanel:View {
                             Button(item.isPath ? "Sweep to mesh" : "Convert to mesh") { edit.convertCurve() }
                         }
                     } else {
-                        MeshProperties(doc:doc,edit:edit,index:i).id(item.id)
+                        MeshProperties(doc:doc,edit:edit,index:i,item:item).id(item.id)
                     }
                 }.padding(.bottom,24)
             }.disabled(edit.busy || edit.drawing != nil)
@@ -121,7 +121,7 @@ private struct MeshProperties:View {
     @State private var name = ""
     @State private var row:Int?
     @State private var deleting:String?
-    private var item:SceneItem { doc.mesh.objects[index] }
+    let item:SceneItem
     private var maps:[StoredUV] { item.otherUVs ?? [] }
     private var groups:[PointGroup] { item.vertexGroups ?? [] }
     private var trimmed:String { name.trimmingCharacters(in:.whitespacesAndNewlines) }
@@ -192,7 +192,8 @@ private struct MeshProperties:View {
     }
     private func update(_ block:(inout SceneItem)->Void) {
         edit.releaseIdle()
-        doc.changeScene { block(&$0.mesh.objects[index]) }
+        guard let i = doc.mesh.objects.firstIndex(where:{ $0.id == item.id }) else { return }
+        doc.changeScene { block(&$0.mesh.objects[i]) }
         edit.retargetIfModeling()
     }
     private func save(_ op:String) {
@@ -316,7 +317,9 @@ struct ObjectDimensions:View {
     @State private var unit:Float = 1
     @State private var pending:[Int:Float] = [:]
 
+    let objectID:UUID
     private var dimensions:SIMD3<Float> {
+        guard doc.mesh.objects.indices.contains(index), doc.mesh.objects[index].id == objectID else { return .zero }
         let item = doc.mesh.objects[index]
         let rotation = item.rotation.inverse
         var lo = SIMD3<Float>(repeating:.infinity), hi = -lo
@@ -343,7 +346,7 @@ struct ObjectDimensions:View {
                     Spacer()
                     NumberField(value:Binding(get:{ pending[axis] ?? d[axis] },set:{ pending[axis] = $0 }),
                                 range:0.00001...1000000,clamp:true) {
-                        guard let value = pending.removeValue(forKey:axis), d[axis] > 0 else { return }
+                        guard doc.mesh.objects.indices.contains(index), doc.mesh.objects[index].id == objectID, let value = pending.removeValue(forKey:axis), d[axis] > 0 else { return }
                         let scale = edit.objectDetails(index).scale[axis]*value/d[axis]
                         edit.setDetail(doc.mesh.objects[index].id,.scale,axis:axis,value:scale,uniform:linked)
                     }.frame(width:132).disabled(d[axis] <= 0)

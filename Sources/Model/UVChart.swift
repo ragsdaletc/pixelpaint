@@ -28,6 +28,7 @@ struct UVChart {
     // Editor charts can span several material batches on the same object.
     // Background operations such as UV map swaps still request a single slot.
     let batches:Set<Int>?
+    private let included:[Bool]
     let triangles: [Int]
     let corners: [Int]
     let pairs: [[Int]]
@@ -43,6 +44,9 @@ struct UVChart {
         let tris = mesh.submeshes.filter { batches?.contains($0.indexStart) ?? ($0.materialIndex == material) }.flatMap {
             Array($0.indexStart/3..<($0.indexStart+$0.indexCount)/3)
         }
+        var membership = [Bool](repeating:false,count:topo.faceID.count)
+        for t in tris { membership[t] = true }
+        included = membership
         triangles = tris
         let ids = tris.flatMap { Array(3*$0..<(3*$0+3)) }
         corners = ids
@@ -83,8 +87,7 @@ struct UVChart {
     }
 
     func includes(triangle:Int) -> Bool {
-        guard let batch = mesh.submeshes.first(where:{ $0.indexStart <= triangle*3 && triangle*3 < $0.indexStart+$0.indexCount }) else { return false }
-        return batches?.contains(batch.indexStart) ?? (batch.materialIndex == material)
+        included.indices.contains(triangle) && included[triangle]
     }
 
     func position(_ i: Int) -> SIMD3<Float> { mesh.vertices[topo.points[i]].position }
