@@ -64,45 +64,7 @@ final class Build98Tests:XCTestCase {
     }
 
     private func render(_ program:SurfaceProgram, material:PaintMaterial? = nil)throws -> [UInt8] {
-        let gpu = GPU.shared
-        let mesh = fixture()
-        let fragment = material == nil ? "mesh_override_fragment" : "mesh_fragment"
-        let pipe = gpu.makePipeline(vertex:"mesh_vertex",fragment:fragment,colorFormats:[.rgba8Unorm])
-        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba8Unorm,width:16,height:16,mipmapped:false)
-        desc.usage = .renderTarget
-        let target = try XCTUnwrap(gpu.device.makeTexture(descriptor:desc))
-        let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = target
-        pass.colorAttachments[0].loadAction = .clear
-        pass.colorAttachments[0].storeAction = .store
-        let cb = try XCTUnwrap(gpu.queue.makeCommandBuffer())
-        let enc = try XCTUnwrap(cb.makeRenderCommandEncoder(descriptor:pass))
-        enc.setRenderPipelineState(pipe)
-        var frame = FrameUniforms(viewProj:matrix_identity_float4x4,cameraPos:.zero,lightDir:.zero,params:.zero)
-        mesh.vertices.withUnsafeBytes { enc.setVertexBytes($0.baseAddress!,length:$0.count,index:0) }
-        enc.setVertexBytes(&frame,length:MemoryLayout<FrameUniforms>.stride,index:1)
-        enc.setFragmentBytes(&frame,length:MemoryLayout<FrameUniforms>.stride,index:1)
-        let empty = try XCTUnwrap(NodeGPU.shared?.constant(.zero))
-        for i in 0..<8 { enc.setFragmentTexture(empty,index:i) }
-        if let material {
-            var u = MaterialUniforms(material:material,index:0,viewMode:.baseColor)
-            u.view.y = 0
-            enc.setFragmentBytes(&u,length:MemoryLayout<MaterialUniforms>.stride,index:2)
-        }
-        program.bind(enc,frame:SurfaceFrame(mesh,mesh.objects[0]),empty:empty)
-        enc.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:6)
-        enc.endEncoding()
-        let buffer = try XCTUnwrap(gpu.device.makeBuffer(length:4096,options:.storageModeShared))
-        let blit = try XCTUnwrap(cb.makeBlitCommandEncoder())
-        blit.copy(from:target,sourceSlice:0,sourceLevel:0,sourceOrigin:MTLOrigin(x:0,y:0,z:0),
-                  sourceSize:MTLSize(width:16,height:16,depth:1),to:buffer,destinationOffset:0,
-                  destinationBytesPerRow:256,destinationBytesPerImage:4096)
-        blit.endEncoding()
-        cb.commit()
-        cb.waitUntilCompleted()
-        XCTAssertEqual(cb.status,.completed)
-        let row = buffer.contents().advanced(by:12*256).assumingMemoryBound(to:UInt8.self)
-        return [row[4],row[5],row[6],row[36],row[37],row[38]]
+        try renderSurfacePixels(program,mesh:fixture(),material:material)
     }
 
     func testOverlappingUVsHaveDistinctPositionAndNormalPreviews() throws {
@@ -163,4 +125,45 @@ final class Build98Tests:XCTestCase {
         XCTAssertEqual(Int(pixels[3]),151,accuracy:1)
         XCTAssertEqual(pixels[4],0)
     }
+}
+
+func renderSurfacePixels(_ program:SurfaceProgram, mesh:MeshData, material:PaintMaterial? = nil, scene:MTLBuffer? = nil)throws -> [UInt8] {
+    let gpu = GPU.shared
+    let fragment = material == nil ? "mesh_override_fragment" : "mesh_fragment"
+    let pipe = gpu.makePipeline(vertex:"mesh_vertex",fragment:fragment,colorFormats:[.rgba8Unorm])
+    let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba8Unorm,width:16,height:16,mipmapped:false)
+    desc.usage = .renderTarget
+    let target = try XCTUnwrap(gpu.device.makeTexture(descriptor:desc))
+    let pass = MTLRenderPassDescriptor()
+    pass.colorAttachments[0].texture = target
+    pass.colorAttachments[0].loadAction = .clear
+    pass.colorAttachments[0].storeAction = .store
+    let cb = try XCTUnwrap(gpu.queue.makeCommandBuffer())
+    let enc = try XCTUnwrap(cb.makeRenderCommandEncoder(descriptor:pass))
+    enc.setRenderPipelineState(pipe)
+    var frame = FrameUniforms(viewProj:matrix_identity_float4x4,cameraPos:.zero,lightDir:.zero,params:.zero)
+    mesh.vertices.withUnsafeBytes { enc.setVertexBytes($0.baseAddress!,length:$0.count,index:0) }
+    enc.setVertexBytes(&frame,length:MemoryLayout<FrameUniforms>.stride,index:1)
+    enc.setFragmentBytes(&frame,length:MemoryLayout<FrameUniforms>.stride,index:1)
+    let empty = try XCTUnwrap(NodeGPU.shared?.constant(.zero))
+    for i in 0..<8 { enc.setFragmentTexture(empty,index:i) }
+    if let material {
+        var u = MaterialUniforms(material:material,index:0,viewMode:.baseColor)
+        u.view.y = 0
+        enc.setFragmentBytes(&u,length:MemoryLayout<MaterialUniforms>.stride,index:2)
+    }
+    program.bind(enc,frame:SurfaceFrame(mesh,mesh.objects[0]),empty:empty,scene:scene)
+    enc.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:6)
+    enc.endEncoding()
+    let buffer = try XCTUnwrap(gpu.device.makeBuffer(length:4096,options:.storageModeShared))
+    let blit = try XCTUnwrap(cb.makeBlitCommandEncoder())
+    blit.copy(from:target,sourceSlice:0,sourceLevel:0,sourceOrigin:MTLOrigin(x:0,y:0,z:0),
+              sourceSize:MTLSize(width:16,height:16,depth:1),to:buffer,destinationOffset:0,
+              destinationBytesPerRow:256,destinationBytesPerImage:4096)
+    blit.endEncoding()
+    cb.commit()
+    cb.waitUntilCompleted()
+    XCTAssertEqual(cb.status,.completed)
+    let row = buffer.contents().advanced(by:12*256).assumingMemoryBound(to:UInt8.self)
+    return [row[4],row[5],row[6],row[36],row[37],row[38]]
 }
