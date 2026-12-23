@@ -44,13 +44,14 @@ struct UVWorkspace: View {
                     WorkspaceDivider(fraction:$split,width:width)
                     ModelViewport(edit:edit.model).frame(width:width-left).clipped()
                 }
-                toolRail.padding(10)
-                if precision && [UVTransform.move,.scale,.rotate].contains(edit.transformTool) {
+                toolRail.padding(10).disabled(edit.projection != nil)
+                if precision && edit.projection == nil && [UVTransform.move,.scale,.rotate].contains(edit.transformTool) {
                     UVPrecision(edit:edit,open:$precision).id(edit.transformTool)
                         .position(x:max(138,geo.size.width-150),y:geo.size.height/2)
                 }
             }
-            if panel { UVProperties(doc:doc,edit:edit,paint:{ doc.showLayers = true; ribbon.modeling = .paint }) }
+            if let shape = edit.projection { UVProjectionPanel(edit:edit,shape:shape) }
+            else if panel { UVProperties(doc:doc,edit:edit,paint:{ doc.showLayers = true; ribbon.modeling = .paint }) }
             }
         }
         .overlay {
@@ -87,6 +88,7 @@ struct UVWorkspace: View {
     }
 
     private func ringEnabled(_ action: RingAction) -> Bool {
+        if edit.projection != nil { return action == .fit }
         switch action {
         case .stitch: return edit.selected.count == 1
         case .clear,.mark,.unmark,.split,.pin,.unpin: return !edit.selected.isEmpty
@@ -211,7 +213,7 @@ struct UVWorkspace: View {
         Menu {
             Section(edit.mode == .face && !edit.selected.isEmpty ? "Selected faces" : "Active material") {
                 ForEach(UVProjection.allCases,id: \.self) { method in
-                    Button(method.rawValue) { edit.project(method) }
+                    Button(method == .view ? method.rawValue : method.rawValue + "…") { edit.project(method) }
                 }
             }
         } label: { label("Project","cube") }
@@ -314,6 +316,7 @@ final class UVSheetView: UIView {
     }
     @objc private func historyTap(_ g: UITapGestureRecognizer) { edit.history(g.numberOfTouchesRequired == 3) }
     @objc private func adjust(_ g: UIPanGestureRecognizer) {
+        guard edit.projection == nil else { return }
         if edit.transformTool == .box || edit.transformTool == .lasso || region != nil {
             let p = g.location(in:self)
             let d = g.translation(in:self)
@@ -430,6 +433,7 @@ final class UVSheetView: UIView {
     }
 
     @objc private func selectAt(_ g: UITapGestureRecognizer) {
+        guard edit.projection == nil else { return }
         edit.model.beginSelection()
         defer { edit.model.endSelection() }
         let p = g.location(in:self)

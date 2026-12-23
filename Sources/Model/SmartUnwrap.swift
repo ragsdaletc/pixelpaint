@@ -84,28 +84,38 @@ extension UVChart {
         return (values,seams)
     }
 
+    /// The corners as seen from straight in front, upright, with v counting down like a texture.
+    func front(_ ids: [Int], facing n: SIMD3<Float>) -> [UVPoint] {
+        let up: SIMD3<Float> = abs(n.y) < 0.95 ? [0,1,0] : [0,0,n.y > 0 ? -1 : 1]
+        let right = simd_normalize(simd_cross(up,n)), top = simd_cross(n,right)
+        return ids.map { UVPoint(simd_dot(position($0),right),-simd_dot(position($0),top)) }
+    }
+
+    /// The rotation (cosine, sine) that best lines one set of points up with another.
+    static func turn(_ from: [UVPoint], onto to: [UVPoint]) -> UVPoint {
+        let count = Float(max(1,from.count))
+        let a = from.reduce(UVPoint.zero,+)/count, b = to.reduce(UVPoint.zero,+)/count
+        var sum = UVPoint.zero
+        for k in from.indices {
+            let p = from[k]-a, q = to[k]-b
+            sum += UVPoint(simd_dot(p,q),uvCross(p,q))
+        }
+        let length = simd_length(sum)
+        return length > 0 ? sum/length : UVPoint(1,0)
+    }
+
     /// Flattens one island with as little stretch as possible, turned the way it looks from
     /// straight in front. Falls back to that front view if flattening folds a face over.
     private func settle(_ ids: [Int], facing n: SIMD3<Float>, into values: inout [UVPoint]) {
-        let up: SIMD3<Float> = abs(n.y) < 0.95 ? [0,1,0] : [0,0,n.y > 0 ? -1 : 1]
-        let right = simd_normalize(simd_cross(up,n)), top = simd_cross(n,right)
-        let front = ids.map { UVPoint(simd_dot(position($0),right),-simd_dot(position($0),top)) }
+        let front = self.front(ids,facing:n)
         var result = values
         guard (try? flatten(ids,fixed:[],into:&result)) != nil else {
             for (k,i) in ids.enumerated() { values[i] = front[k] }
             return
         }
-        // Flattening counts v upward; textures count it downward.
-        let raw = ids.map { UVPoint(result[$0].x,-result[$0].y) }
-        let count = Float(ids.count)
-        let a = raw.reduce(UVPoint.zero,+)/count, b = front.reduce(UVPoint.zero,+)/count
-        var turn = UVPoint.zero
-        for k in ids.indices {
-            let p = raw[k]-a, q = front[k]-b
-            turn += UVPoint(simd_dot(p,q),uvCross(p,q))
-        }
-        let length = simd_length(turn)
-        let c = length > 0 ? turn/length : UVPoint(1,0)
+        let raw = ids.map { result[$0] }
+        let a = raw.reduce(UVPoint.zero,+)/Float(ids.count)
+        let c = Self.turn(raw,onto:front)
         let turned = raw.map { UVPoint(($0-a).x*c.x-($0-a).y*c.y,($0-a).x*c.y+($0-a).y*c.x) }
         let folded = stride(from:0,to:ids.count,by:3).contains { k in
             uvCross(turned[k+1]-turned[k],turned[k+2]-turned[k]) >= 0

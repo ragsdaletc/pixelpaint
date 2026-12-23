@@ -74,6 +74,7 @@ enum RingAction: String, CaseIterable {
     case curve = "Draw curve"
     case lathe = "Lathe"
     case view = "From view"
+    case flat = "Flat"
 
     var icon: String {
         switch self {
@@ -157,6 +158,7 @@ enum RingAction: String, CaseIterable {
         case .curve: return "scribble"
         case .lathe: return "rotate.3d"
         case .view: return "eye"
+        case .flat: return "rectangle.on.rectangle"
         }
     }
 }
@@ -207,7 +209,7 @@ enum RingSet: String, CaseIterable {
             if self == .object { return [.tap,.box,.brush,.lasso,.all,.clear,.invert] }
             return [.tap,.box,.lasso,.brush,.all,.clear,.invert,.linked]
         case .add: return [.cube,.plane,.cylinder,.cone,.sphere,.torus,.curve,.lathe]
-        case .project: return [.view,.cube,.cylinder,.sphere]
+        case .project: return [.view,.flat,.cube,.cylinder,.sphere]
         default: return []
         }
     }

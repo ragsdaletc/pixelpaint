@@ -12,7 +12,19 @@ struct ObjectDetails {
         position = SIMD3(p.x, -p.z, p.y)
         let m = item.transform?.linear ?? matrix_identity_float3x3
         scale = SIMD3(simd_length(m.columns.0), simd_length(m.columns.2), simd_length(m.columns.1))
-        let q = item.rotation.vector
+        degrees = Self.degrees(item.rotation)
+    }
+
+    static func rotation(degrees: SIMD3<Float>) -> simd_quatf {
+        var out = simd_quatf(real: 1, imag: .zero)
+        for k in 0..<3 {
+            out = simd_quatf(angle: degrees[k] * .pi / 180, axis: TransformGizmo.axes[k]) * out
+        }
+        return out.normalized
+    }
+
+    static func degrees(_ rotation: simd_quatf) -> SIMD3<Float> {
+        let q = rotation.vector
         let axes = simd_float3x3(simd_quatf(vector: SIMD4(q.x,-q.z,q.y,q.w)))
         let (a,b,c) = axes.columns
         let horizontal = hypotf(a.x,a.y)
@@ -20,7 +32,7 @@ struct ObjectDetails {
         // XYZ Euler angles. At a pole choose Z = 0 for a stable representation.
         let roll = horizontal > 1e-6 ? atan2f(b.z,c.z) : atan2f(-c.y,b.y)
         let yaw: Float = horizontal > 1e-6 ? atan2f(a.y,a.x) : 0
-        degrees = SIMD3(roll,pitch,yaw) * (180 / Float.pi)
+        return SIMD3(roll,pitch,yaw) * (180 / Float.pi)
     }
 }
 

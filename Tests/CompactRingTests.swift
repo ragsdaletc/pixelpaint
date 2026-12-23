@@ -21,7 +21,7 @@ final class CompactRingTests: XCTestCase {
             XCTAssertTrue((1...8).contains(page.children(.selection).count))
         }
         XCTAssertEqual(RingSet.object.children(.add).count,8)
-        XCTAssertEqual(RingSet.uvFace.children(.project).count,4)
+        XCTAssertEqual(RingSet.uvFace.children(.project).count,5)
     }
 
     func testDragRingsAndDeadZone() {
