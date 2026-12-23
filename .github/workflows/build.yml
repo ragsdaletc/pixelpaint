@@ -9,16 +9,32 @@ on:
         description: Also build and package the IPA (branch runs only test by default)
         type: boolean
         default: false
+      runner:
+        description: macOS runner
+        type: choice
+        options: [macos-15-intel, macos-15]
+        default: macos-15-intel
 
+# The tests and the IPA build side by side. Only install an IPA from a run that is green overall.
 jobs:
-  build:
+  test:
     # Intel runner: the arm64 macOS pool has had long capacity queues.
-    runs-on: macos-15-intel
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
 
-      # Direct release download: seconds, where `brew install` took 5-7 min.
-      - name: Install XcodeGen
+      # A cold simulator takes minutes to start, so it starts while the code compiles.
+      - name: Start simulator
+        run: |
+          SIM=$(xcrun simctl list devices available | grep -m1 'iPad' | grep -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}')
+          echo "Simulator: $SIM"
+          echo "SIM=$SIM" >> "$GITHUB_ENV"
+          xcrun simctl boot "$SIM"
+
+      - &xcodegen
+        name: Install XcodeGen
+        # Direct release download: seconds, where `brew install` took 5-7 min.
         run: |
           curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
             https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
@@ -26,26 +42,46 @@ jobs:
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
 
-      - name: Generate Xcode project
-        run: xcodegen --version && xcodegen generate
+      - &project
+        name: Generate Xcode project
+        run: xcodegen --version && xcodegen generate && xcodebuild -version
 
-      - name: Show Xcode version
-        run: xcodebuild -version
+      - name: Build tests
+        run: |
+          xcodebuild build-for-testing -project PixelPaint.xcodeproj -scheme PixelPaint \
+            -destination "id=$SIM" -derivedDataPath build-test \
+            CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO
+
+      - name: Wait for simulator
+        run: xcrun simctl bootstatus "$SIM" -b
 
       - name: Test
         run: |
-          set -o pipefail
-          SIM=$(xcrun simctl list devices available | grep -m1 'iPad' | grep -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}')
-          echo "Simulator: $SIM"
-          xcodebuild test -project PixelPaint.xcodeproj -scheme PixelPaint \
-            -destination "id=$SIM" -derivedDataPath build-test CODE_SIGNING_ALLOWED=NO
+          xcodebuild test-without-building -project PixelPaint.xcodeproj -scheme PixelPaint \
+            -destination "id=$SIM" -derivedDataPath build-test -parallel-testing-enabled NO
 
           find "$HOME/Library/Developer/CoreSimulator/Devices/$SIM/data/Containers/Data/Application" -name PixelPaint-ColorLerp.png -exec cp {} . \;
 
+      - uses: actions/upload-artifact@v7
+        with:
+          name: PixelPaint-ColorLerp
+          path: PixelPaint-ColorLerp.png
+          if-no-files-found: ignore
+          retention-days: 30
+
+  package:
+    if: github.event_name == 'push' || inputs.package
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - *xcodegen
+
+      - *project
+
       - name: Build (unsigned)
-        if: github.event_name == 'push' || inputs.package
         run: |
-          set -o pipefail
           xcodebuild \
             -project PixelPaint.xcodeproj \
             -scheme PixelPaint \
@@ -56,20 +92,17 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
+            COMPILER_INDEX_STORE_ENABLE=NO \
             build
 
       - name: Package IPA
-        if: github.event_name == 'push' || inputs.package
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/PixelPaint.app Payload/
           zip -qry PixelPaint.ipa Payload
 
       - uses: actions/upload-artifact@v7
-        if: github.event_name == 'push' || inputs.package
         with:
           name: PixelPaint-ipa
-          path: |
-            PixelPaint.ipa
-            PixelPaint-ColorLerp.png
+          path: PixelPaint.ipa
           retention-days: 30
