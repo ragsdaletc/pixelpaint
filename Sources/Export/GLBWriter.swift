@@ -11,6 +11,8 @@ enum GLBWriter {
         var normal: Data?
         var emissive: Data?
         var alphaMask: Bool
+        /// Some texels are partly see-through, so a cutout would lose them.
+        var alphaBlend = false
         var emissiveStrength: Float
     }
 
@@ -124,7 +126,9 @@ enum GLBWriter {
                 }
             }
             mat["pbrMetallicRoughness"] = pbr
-            if m.alphaMask {
+            if m.alphaBlend {
+                mat["alphaMode"] = "BLEND"
+            } else if m.alphaMask {
                 mat["alphaMode"] = "MASK"
                 mat["alphaCutoff"] = 0.5
             }
