@@ -90,10 +90,21 @@ final class PaintDocument: ObservableObject {
     @Published var faceVisibility = FaceVisibility() {
         didSet {
             wire3DCache.removeAll()
-            for material in materials { material.wireframe = nil }
+            for material in materials { material.wireframe = nil; material.visibleMap = nil }
             requestRedraw()
         }
     }
+    /// The one object (or group) being shown on its own, in every workspace.
+    @Published var isolated: UUID? {
+        didSet {
+            guard oldValue != isolated else { return }
+            wire3DCache.removeAll()
+            for material in materials { material.wireframe = nil; material.visibleMap = nil }
+            requestRedraw()
+        }
+    }
+    /// Where each workspace's 3D view was left.
+    var cameras = [WorkspaceMode: ViewCamera]()
     @Published var hiddenMaterials: Set<Int> = []
     // View preferences belong to the session, shared by Model, UV and Paint.
     @Published var display3D = ModelEdit.Display.material
@@ -323,6 +334,8 @@ final class PaintDocument: ObservableObject {
         if mesh.indices.isEmpty { showGrid = true }
         mesh.computeTangents()
         faceVisibility = FaceVisibility()
+        isolated = nil
+        cameras = [:]
         currentEditor = nil
         session = SelectionSession()
         for item in mesh.objects { session.memory[item.id] = item.components }
@@ -417,6 +430,25 @@ final class PaintDocument: ObservableObject {
         return pm
     }
 
+    /// What a brush on the model can reach: the position map without hidden objects and faces.
+    func paintMap(for index: Int) -> PositionMap {
+        let m = materials[index]
+        if let pm = m.visibleMap { return pm }
+        let full = positionMap(for: index)
+        let base = showBaseForHiddenFaces
+        let mesh = base ? self.mesh : paintMesh
+        var parts = [Int: [Range<Int>]]()
+        var hides = base
+        for sub in mesh.submeshes where sub.materialIndex == index {
+            let ranges = mesh.owner(sub).map(objectVisible) == false ? [] : faceVisibility.visibleRanges(sub, in: mesh)
+            if ranges.reduce(0, { $0 + $1.count }) != sub.indexCount { hides = true }
+            parts[sub.indexStart] = ranges
+        }
+        let pm = hides ? PositionMap(mesh: mesh, materialIndex: index, width: m.width, height: m.height, parts: parts) : full
+        m.visibleMap = pm
+        return pm
+    }
+
     /// Model maps (position in texels, normal, curvature, AO, island, coverage) for node
     /// inputs. Cached per material; the completion runs on the main thread. Concurrent
     /// requests for one material share a single bake.
@@ -469,6 +501,7 @@ final class PaintDocument: ObservableObject {
         var points: [SIMD2<Float>] = []
         for sub in mesh.submeshes where sub.materialIndex == index {
             if let id = paintObject,let i = mesh.owner(sub),mesh.objects[i].id != id { continue }
+            if let i = mesh.owner(sub), !objectVisible(i) { continue }
             for range in faceVisibility.visibleRanges(sub, in: mesh) {
                 for t in stride(from: range.lowerBound, to: range.upperBound, by: 3) {
                     let tri = [mesh.indices[t], mesh.indices[t + 1], mesh.indices[t + 2]]
@@ -506,6 +539,7 @@ final class PaintDocument: ObservableObject {
             return i
         }
         for sub in mesh.submeshes where sub.materialIndex == index {
+            if let i = mesh.owner(sub), !objectVisible(i) { continue }
             for range in faceVisibility.visibleRanges(sub, in: mesh) {
                 for t in stride(from: range.lowerBound, to: range.upperBound, by: 3) {
                     let tri = [id(mesh.indices[t]), id(mesh.indices[t + 1]), id(mesh.indices[t + 2])]
@@ -1392,6 +1426,7 @@ extension PaintDocument {
         nodes.reset(keepingSurfaces:true)
         mesh = state.mesh
         if let id = paintObject,!mesh.objects.contains(where:{ $0.id == id }) { paintObject = nil }
+        if let id = isolated,!mesh.objects.contains(where:{ $0.id == id }) { isolated = nil }
         for i in state.materials.indices where state.mesh.materialNames.indices.contains(i) { state.materials[i].name = state.mesh.materialNames[i] }
         materials = state.materials
         activeMaterial = state.active

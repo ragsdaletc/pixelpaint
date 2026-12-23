@@ -59,6 +59,9 @@ struct UVProperties:View {
                 Button("Close",systemImage:"xmark") { open = false }
                     .labelStyle(.iconOnly).frame(width:36,height:40)
             }.frame(minHeight:44)
+            if doc.isolated != nil {
+                Button("Exit isolation") { doc.isolated = nil }.disabled(edit.processing || edit.projection != nil)
+            }
             ScrollView {
                 LazyVStack(spacing:2) {
                     ForEach(doc.mesh.hierarchyOrder(collapsed:collapsed).map { doc.mesh.objects[$0] }) { item in
@@ -75,7 +78,7 @@ struct UVProperties:View {
         return HierarchyRow(item:item,depth:doc.mesh.ancestors(i).count,
                             hasChildren:doc.mesh.objects.contains { $0.parent == item.id },collapsed:collapsed.contains(item.id),
                             selected:shown.contains(i),active:shown.last == i,visible:edit.model.visible(i),
-                            canSelect:!inside.isEmpty && edit.model.visible(i),canHide:true,showsActions:true,
+                            canSelect:!inside.isEmpty && edit.model.visible(i),canHide:doc.isolated == nil,showsActions:true,
                             collapse:{ if !collapsed.insert(item.id).inserted { collapsed.remove(item.id) } },
                             select:{ edit.tapObject(i) },focus:{ edit.model.focusObject(i) },
                             hide:{ edit.changeObjects { $0.mesh.objects[i].hidden.toggle() } }) {

@@ -52,6 +52,10 @@ struct WorkspaceViewMenu: View {
                 Text("Orthographic").tag(true)
             }.pickerStyle(.segmented).frame(height:44)
             Toggle("Show hidden faces",isOn:$doc.faceVisibility.showHidden).frame(height:44)
+            // Model and UV have this above their hierarchies.
+            if workspace == .paint, doc.isolated != nil {
+                Button("Exit isolation") { doc.isolated = nil }.frame(height:44)
+            }
             Divider()
             ColorPicker("WIRE OVERLAYS",selection:$doc.wireColor,supportsOpacity:false)
                 .font(.caption.bold()).foregroundStyle(.secondary).frame(height:44)

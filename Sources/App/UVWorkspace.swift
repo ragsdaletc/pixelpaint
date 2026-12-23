@@ -70,6 +70,11 @@ struct UVWorkspace: View {
         .preferredColorScheme(.dark)
         .onChange(of:doc.faceVisibility.revision) { _,_ in edit.select(edit.selected) }
         .onChange(of:doc.hiddenMaterials) { _,_ in edit.reload() }
+        .onChange(of:doc.isolated) { _,_ in
+            let kept = edit.selected
+            edit.reload()
+            edit.select(kept)
+        }
         .onChange(of:doc.activeMaterial) { _,m in if m != edit.chart.material, edit.usesMaterial(m) { edit.reload(preferred:m) } }
         .onChange(of:doc.viewMode) { _,_ in edit.inspection = .texture }
         .onChange(of:doc.meshRevision) { _,_ in edit.reload() }

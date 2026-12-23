@@ -64,6 +64,43 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private var pitch: Float = 0.45
     private let fovY: Float = 45 * .pi / 180
 
+    /// Which workspace this view belongs to. The node preview window belongs to none.
+    private var workspace: WorkspaceMode?
+
+    var camera: ViewCamera {
+        get { ViewCamera(target: target, distance: distance, yaw: yaw, pitch: pitch, axis: axisProjection, mesh: doc.meshRevision) }
+        set {
+            (target, distance, yaw, pitch) = (newValue.target, newValue.distance, newValue.yaw, newValue.pitch)
+            axisProjection = newValue.axis
+            cameraChanged()
+        }
+    }
+
+    /// Switching workspaces rebuilds this view, so the document keeps each one's camera.
+    private func rememberCamera() {
+        guard let workspace, seenMeshRevision == doc.meshRevision else { return }
+        doc.cameras[workspace] = camera
+    }
+
+    /// Frames a new model or a requested one. A view that was just rebuilt goes back to where it was.
+    func updateCamera() {
+        if doc.meshRevision != seenMeshRevision || doc.frameRequest != seenFrameRequest {
+            let newMesh = doc.meshRevision != seenMeshRevision
+            let rebuilt = seenMeshRevision < 0
+            seenMeshRevision = doc.meshRevision
+            seenFrameRequest = doc.frameRequest
+            if rebuilt, let saved = workspace.flatMap({ doc.cameras[$0] }), saved.mesh == doc.meshRevision {
+                camera = saved
+            } else if newMesh || !cameraLocked { frameModel() }
+        }
+        if doc.orthographic, axisProjection.temporary {
+            axisProjection.moved()
+            rememberCamera()
+        }
+    }
+
+    private func shown(_ object: Int) -> Bool { editor?.visible(object) ?? doc.objectVisible(object) }
+
     // Picking buffers, re-rendered when the camera or mesh changes.
     private var pickUV: MTLTexture?
     private var pickPos: MTLTexture?
@@ -132,6 +169,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     init(doc: PaintDocument, preview: Bool = false) {
         self.doc = doc
         isPreview = preview
+        workspace = preview ? nil : .paint
         let gpu = GPU.shared
         mainPipeline = gpu.makePipeline(vertex: "mesh_vertex", fragment: "mesh_fragment",
                                         colorFormats: [.bgra8Unorm], depth: .depth32Float)
@@ -379,7 +417,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         guard let i = mesh.objects.firstIndex(where:{ $0.id == id }) else { return }
         let ids:Set<Int> = mesh.objects[i].group ? mesh.branch([i]) : [i]
         var lo = SIMD3<Float>(repeating:.infinity), hi = -lo
-        for k in ids where editor?.visible(k) != false {
+        for k in ids where shown(k) {
             for v in mesh.vertices[mesh.objects[k].vertices] {
                 lo = simd_min(lo,v.position)
                 hi = simd_max(hi,v.position)
@@ -404,6 +442,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     private func cameraChanged() {
         pickValid = false
+        rememberCamera()
         if !isPreview { doc.publishCamera(basis) }
         setNeedsDisplay()
     }
@@ -489,7 +528,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
         let mesh = evaluated?.mesh ?? doc.mesh
         for sub in mesh.submeshes where sub.indexCount > 0 && !doc.hiddenMaterials.contains(sub.materialIndex) {
-            guard let tex = doc.hoverPreview.texture(for: sub.materialIndex) else { continue }
+            guard let tex = doc.hoverPreview.texture(for: sub.materialIndex), shown(mesh.owner(sub) ?? 0) else { continue }
             enc.setFragmentTexture(tex, index: 0)
             for range in doc.faceVisibility.visibleRanges(sub, in: mesh) {
                 enc.drawIndexedPrimitives(type: .triangle, indexCount: range.count, indexType: .uint32,
@@ -563,7 +602,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             var surface = frame
             if bare && frame.params.y == 0 { surface.params.y = 1 }
             enc.setFragmentBytes(&surface,length:MemoryLayout<FrameUniforms>.stride,index:1)
-            if let editor, !editor.visible(owner) { continue }
+            if !shown(owner) { continue }
             let ranges = doc.faceVisibility.visibleRanges(sub, in: mesh)
             if pipeline !== pickPipeline {
                 let slot = sub.materialIndex
@@ -679,13 +718,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     func draw(in view: MTKView) {
         if !isPreview { doc.viewportSize = bounds.size }
-        if doc.meshRevision != seenMeshRevision || doc.frameRequest != seenFrameRequest {
-            let newMesh = doc.meshRevision != seenMeshRevision
-            seenMeshRevision = doc.meshRevision
-            seenFrameRequest = doc.frameRequest
-            if newMesh || !cameraLocked { frameModel() }
-        }
-        if doc.orthographic { axisProjection.moved() }
+        updateCamera()
         if let editor {
             if let request = editor.focusRequest {
                 editor.focusRequest = nil
@@ -856,7 +889,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         doc.painter.stencilProject = makeStencilProjector()
         var count = 0
         for mi in doc.materials.indices where !doc.hiddenMaterials.contains(mi) {
-            let pm = doc.positionMap(for: mi)
+            let pm = doc.paintMap(for: mi)
             let tolerance = pm.texelWorldSize * 3
             for idx in 0..<(pm.width * pm.height) where pm.covered[idx] {
                 let p = pm.positions[idx], n = pm.normals[idx]
@@ -904,8 +937,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             pickVisibility = doc.faceVisibility.revision
             pickValid = false
         }
-        if pickIsolation != editor?.isolated {
-            pickIsolation = editor?.isolated
+        if pickIsolation != doc.isolated {
+            pickIsolation = doc.isolated
             pickValid = false
         }
         if geometryRevision != doc.geometryRevision {
@@ -1206,6 +1239,7 @@ extension ViewportView: UIPencilInteractionDelegate {
 extension ViewportView {
     func configureEditor(_ model: ModelEdit) {
         editor = model
+        workspace = model.uvEditor == nil ? .model : .uv
         for case let tap as UITapGestureRecognizer in gestureRecognizers ?? [] where tap.numberOfTapsRequired == 2 {
             tap.allowedTouchTypes = [NSNumber(value:UITouch.TouchType.direct.rawValue),NSNumber(value:UITouch.TouchType.pencil.rawValue)]
         }

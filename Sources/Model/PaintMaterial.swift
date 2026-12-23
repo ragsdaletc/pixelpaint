@@ -75,7 +75,9 @@ final class PaintMaterial {
         set { dirtyChannels = newValue ? Set(Channel.allCases) : [] }
     }
 
-    var positionMap: PositionMap?
+    var positionMap: PositionMap? { didSet { visibleMap = nil } }
+    /// The same map without hidden objects and faces, for brushes.
+    var visibleMap: PositionMap?
     /// Cached model maps for node inputs, plus bake bookkeeping (main thread only).
     var modelMaps: ModelMapData?
     var modelMapWaiters: [(ModelMapData) -> Void] = []

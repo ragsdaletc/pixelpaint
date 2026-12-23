@@ -488,7 +488,14 @@ final class ModelEdit: ObservableObject {
         }
         return wireBuffer
     }
-    @Published var isolated: UUID?
+    var isolated: UUID? {
+        get { doc.isolated }
+        set {
+            guard newValue != doc.isolated else { return }
+            objectWillChange.send()
+            doc.isolated = newValue
+        }
+    }
     @Published var creation: Creation?
     var faceVisibility: FaceVisibility {
         get { doc.faceVisibility }
@@ -926,10 +933,7 @@ extension ModelEdit {
     func visible(_ i: Int) -> Bool {
         let mesh = doc.mesh
         if curvePreview != nil && i == mesh.objects.count { return true }
-        guard mesh.objects.indices.contains(i) else { return false }
-        let path = [i] + mesh.ancestors(i)
-        if let isolated { return path.contains { mesh.objects[$0].id == isolated } }
-        return !path.contains { mesh.objects[$0].hidden }
+        return doc.objectVisible(i)
     }
 
     struct Creation {
@@ -981,7 +985,8 @@ extension ModelEdit {
         creation = nil
         topology = EditTopology(doc.mesh)
         selection = []
-        isolated = nil
+        // The UV view rebuilds this whenever it reloads, which shouldn't end isolation.
+        if uvEditor == nil { isolated = nil }
         let b = doc.mesh.bounds()
         span = max(0.001, simd_length(b.max-b.min) / 2)
     }
