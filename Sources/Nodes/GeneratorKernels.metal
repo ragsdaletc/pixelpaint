@@ -164,9 +164,9 @@ kernel void node_noise(NODE_ARGS) {
         return;
     }
     if (!texel) { q.z += 0.5; }
-    int octaves = clamp(nodeInt(p, 1), 1, 8);
+    int octaves = clamp(nodeInt(p, 1), 1, 12);
     float gain = clamp(p.f[2].x, 0.0, 1.0);
-    float lac = clamp(p.f[3].x, 1.0, 4.0);
+    float lac = clamp(p.f[3].x, 1.0, 16.0);
     float sum = 0.0;
     float norm = 0.0;
     float amp = 1.0;
@@ -214,7 +214,7 @@ static inline float genShapeSDF(float2 q, int kind, int sides, float2 size, floa
     } else if (kind == 4) {
         d = min(0.5 - len, len - 0.35);
     } else {
-        float n = float(clamp(sides, 3, 12));
+        float n = float(clamp(sides, 3, 128));
         float sector = 2.0 * M_PI_F / n;
         float fold = fmod(atan2(u.y, u.x) + M_PI_F + sector * 0.5, sector) - sector * 0.5;
         float2 pf = len * float2(cos(fold), sin(fabs(fold)));
@@ -341,7 +341,7 @@ kernel void node_splatter(NODE_ARGS) {
     NODE_GUARD
     float3 c = genCoords(in0, p, gid);
     int layout = nodeInt(p, 0);
-    int count = clamp(nodeInt(p, 1), 1, 512);
+    int count = clamp(nodeInt(p, 1), 1, 1024);
     float radiusP = p.f[0].x;
     float2 ctr = p.f[1].xy;
     float scale = p.f[2].x;
@@ -370,8 +370,8 @@ kernel void node_splatter(NODE_ARGS) {
         int gx;
         int gy;
         if (layout == 1) {
-            gx = clamp(nodeInt(p, 2), 1, 64);
-            gy = clamp(nodeInt(p, 3), 1, 64);
+            gx = clamp(nodeInt(p, 2), 1, 256);
+            gy = clamp(nodeInt(p, 3), 1, 256);
         } else {
             gx = int(ceil(sqrt(float(count))));
             gy = gx;

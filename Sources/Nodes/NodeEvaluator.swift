@@ -78,6 +78,8 @@ final class NodeEvaluator {
     private var results: [SocketKey: MTLTexture] = [:]
     private var converted: [SocketKey: MTLTexture] = [:]
     private var coverageScratch: [UUID: MTLTexture] = [:]
+    /// Work space for filters that take several passes; every such node reuses it.
+    private var filterScratch: [MTLTexture] = []
     private var structure: Structure?
     func surfaceGraph() -> SurfaceGraph? {
         guard let g = lastGraph else { return nil }
@@ -256,12 +258,23 @@ final class NodeEvaluator {
         pool = next
         let ids = Set(order)
         coverageScratch = coverageScratch.filter { ids.contains($0.key) }
+        if !graph.nodes.contains(where: { ids.contains($0.id) && Self.firstPasses($0.kind) != nil }) { filterScratch = [] }
         let keepThumbs = wantsThumbnails
         thumbTextures = thumbTextures.filter { keepThumbs && ids.contains($0.key) }
         thumbBuffers = thumbBuffers.filter { keepThumbs && ids.contains($0.key) }
     }
 
     // MARK: - Nodes
+
+    /// Kernels that run before the node's own, for filters split into passes.
+    static func firstPasses(_ kind: NodeKind) -> [String]? {
+        switch kind {
+        case .blur: return ["node_blurRows"]
+        case .edgeDetect: return ["node_edgeMask", "node_edgeRows"]
+        case .growShrink: return ["node_growRows"]
+        default: return nil
+        }
+    }
 
     private func encodeNode(_ node: GraphNode, graph: NodeGraph, inputs: NodeInputs, gpu: NodeGPU,
                             commands: MTLCommandBuffer) {
@@ -321,6 +334,24 @@ final class NodeEvaluator {
         if scene != nil { params.f[15].x = inputs.maps?.unit ?? 1 }
 
         guard let maps = mapTextures(inputs, gpu: gpu), let dummy = dummyTexture(gpu) else { return }
+        if let passes = Self.firstPasses(node.kind) {
+            while filterScratch.count < 2 {
+                guard let t = gpu.makeTexture(width: width, height: height, format: .rgba16Float) else { return }
+                filterScratch.append(t)
+            }
+            for (k, name) in passes.enumerated() {
+                guard let first = gpu.pipeline(named: name) else { return }
+                if node.kind == .growShrink {
+                    dispatch(first, textures: ins + filterScratch + maps, params: params, extra: extra, commands: commands)
+                    ins[1] = filterScratch[0]
+                    ins[2] = filterScratch[1]
+                } else {
+                    dispatch(first, textures: ins + [filterScratch[k], dummy] + maps, params: params, extra: extra,
+                             commands: commands)
+                    ins[0] = filterScratch[k]
+                }
+            }
+        }
         let isLayer = node.kind == .layerInput || node.kind == .everythingBelow
         let channels = isLayer ? layerChannels(node, inputs: inputs) : [:]
         let count = node.spec.outputs.count

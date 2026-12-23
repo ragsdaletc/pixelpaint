@@ -76,9 +76,25 @@ struct ParamSpec {
     /// False lets typed or scrubbed values go beyond `range`.
     var clamp: Bool = true
     var visibleWhen: VisibleWhen? = nil
+    /// The furthest a typed or dragged value may go, when that's beyond `range`.
+    var limits: ClosedRange<Float>? = nil
 
     func isVisible(in node: GraphNode) -> Bool {
         visibleWhen?.isMet(by: node) ?? true
+    }
+
+    /// `range` stays the everyday range (fill bar, drag speed); values may go out to `limits`.
+    func upTo(_ limits: ClosedRange<Float>) -> ParamSpec {
+        var spec = self
+        spec.limits = limits
+        return spec
+    }
+
+    /// Any value may be typed or dragged.
+    func open() -> ParamSpec {
+        var spec = self
+        spec.clamp = false
+        return spec
     }
 }
 
@@ -137,7 +153,7 @@ enum NodeCatalog {
                   clamp: true, visibleWhen: VisibleWhen(param: param, values: values))
     }
 
-    private static func seed() -> ParamSpec { p("seed", "Seed", .int(0), range: 0...999) }
+    private static func seed() -> ParamSpec { p("seed", "Seed", .int(0), range: 0...999).upTo(0...1_000_000) }
 
     private static let layerChannels: [SocketSpec] = [
         col("Color"), v("Roughness"), v("Metal"), v("Opacity"), v("Height"), col("Emissive"), v("AO"), v("Coverage")
@@ -173,10 +189,10 @@ enum NodeCatalog {
         case .normal: return s("Normal", .inputs, [], [vec("Vector")])
         case .curvature:
             return s("Curvature", .inputs, [], [v("Value"),v("Convex"),v("Concave")],
-                     [f("radius","Radius (%)",2,0.1...20),f("intensity","Intensity",1,0...4),f("contrast","Contrast",1,0.1...4)])
+                     [f("radius","Radius (%)",2,0.1...20),f("intensity","Intensity",1,0...4).upTo(0...50),f("contrast","Contrast",1,0.1...4).upTo(0.01...50)])
         case .ambientOcclusion:
             return s("Ambient occlusion", .inputs, [], [v("Value")],
-                     [f("strength","Strength",1,0...3),f("contrast","Contrast",1,0.1...4)])
+                     [f("strength","Strength",1,0...3).upTo(0...50),f("contrast","Contrast",1,0.1...4).upTo(0.01...50)])
         case .islandID: return s("Island ID", .inputs, [], [v("Value")])
         case .layerInput:
             return s("Layer input", .inputs, [], layerChannels + [v("Mask")],
@@ -198,10 +214,10 @@ enum NodeCatalog {
                      [p("image", "Image", .image(nil)),
                       p("projection", "Projection", .option("UV"), options: TextureMapping.Projection.allCases.map { $0.rawValue }),
                       p("wrap", "Wrap", .option("Repeat"), options: TextureMapping.Wrap.allCases.map { $0.rawValue }),
-                      f("tileU", "Tiling U", 1, 0.01...64), f("tileV", "Tiling V", 1, 0.01...64),
-                      f("angle", "Rotation", 0, -180...180),
-                      f("offsetU", "Offset U", 0, -2...2), f("offsetV", "Offset V", 0, -2...2),
-                      pv("sharpness", "Sharpness", .float(4), 1...16, when: "projection", ["Triplanar"])])
+                      f("tileU", "Tiling U", 1, 0.01...64).upTo(0.001...4096), f("tileV", "Tiling V", 1, 0.01...64).upTo(0.001...4096),
+                      f("angle", "Rotation", 0, -180...180).open(),
+                      f("offsetU", "Offset U", 0, -2...2).open(), f("offsetV", "Offset V", 0, -2...2).open(),
+                      pv("sharpness", "Sharpness", .float(4), 1...16, when: "projection", ["Triplanar"]).upTo(1...64)])
         case .noise:
             let fractal = ["perlin", "simplex", "value", "ridged", "billow"]
             let notWhite = noiseTypes.filter { $0 != "white" }
@@ -214,9 +230,9 @@ enum NodeCatalog {
                      [p("type", "Type", .option("perlin"), options: noiseTypes),
                       gated("scale", "Scale", .float(8), 1...256, notWhite, clamp: false),
                       gated("offset", "Offset", .vector(SIMD3<Float>(0, 0, 0)), nil, notWhite),
-                      gated("octaves", "Octaves", .int(3), 1...8, fractal),
+                      gated("octaves", "Octaves", .int(3), 1...12, fractal),
                       gated("roughness", "Roughness", .float(0.5), 0...1, fractal),
-                      gated("lacunarity", "Lacunarity", .float(2), 1...4, fractal),
+                      gated("lacunarity", "Lacunarity", .float(2), 1...4, fractal).upTo(1...16),
                       gated("jitter", "Jitter", .float(1), 0...1, ["cells"]),
                       ParamSpec(name: "cellOutput", label: "Cell output", defaultValue: .option("distance"),
                                 range: nil, options: cellOutputs, clamp: true,
@@ -233,13 +249,13 @@ enum NodeCatalog {
                                 options: [], clamp: true,
                                 visibleWhen: VisibleWhen(param: "type",
                                                          values: ["radial", "angular", "diamond", "square"])),
-                      p("repeat", "Repeat", .int(1), range: 1...32),
+                      p("repeat", "Repeat", .int(1), range: 1...32).upTo(1...4096),
                       p("mirror", "Mirror", .bool(false))])
         case .shape:
             return s("Shape", .generators, [coords], [v("Value")],
                      [p("shape", "Shape", .option("square"), options: shapes),
-                      f("width", "Width", 0.5, 0...1), f("height", "Height", 0.5, 0...1),
-                      pv("sides", "Sides", .int(5), 3...12, when: "shape", ["polygon", "star"]),
+                      f("width", "Width", 0.5, 0...1).upTo(0...16), f("height", "Height", 0.5, 0...1).upTo(0...16),
+                      pv("sides", "Sides", .int(5), 3...12, when: "shape", ["polygon", "star"]).upTo(3...128),
                       pv("corner", "Corner", .float(0), 0...0.5, when: "shape", ["square", "polygon", "star"]),
                       ParamSpec(name: "rotation", label: "Rotation", defaultValue: .float(0), range: 0...360,
                                 options: [], clamp: false),
@@ -247,30 +263,30 @@ enum NodeCatalog {
                       pv("thickness", "Thickness", .float(0.05), 0...0.5, when: "outline", ["true"])])
         case .bricks:
             return s("Bricks", .generators, [coords], [v("Value"), v("Cell")],
-                     [p("columns", "Columns", .int(4), range: 1...64), p("rows", "Rows", .int(8), range: 1...64),
+                     [p("columns", "Columns", .int(4), range: 1...64).upTo(1...4096), p("rows", "Rows", .int(8), range: 1...64).upTo(1...4096),
                       f("mortar", "Mortar", 0.05, 0...0.5), f("offset", "Offset", 0.5, 0...1),
                       f("sizeJitter", "Size jitter", 0, 0...1), seed()])
         case .hexTiles:
             return s("Hex tiles", .generators, [coords], [v("Value"), v("Cell")],
-                     [p("columns", "Columns", .int(10), range: 1...128),
-                      p("pairs", "Row pairs", .int(6), range: 1...64),
+                     [p("columns", "Columns", .int(10), range: 1...128).upTo(1...4096),
+                      p("pairs", "Row pairs", .int(6), range: 1...64).upTo(1...4096),
                       f("gap", "Gap", 0.08, 0...1), f("bevel", "Bevel", 0.1, 0...1), seed()])
         case .checker:
             return s("Checker", .generators, [coords], [v("Value")],
-                     [p("countX", "Count X", .int(8), range: 1...128),
-                      p("countY", "Count Y", .int(8), range: 1...128)])
+                     [p("countX", "Count X", .int(8), range: 1...128).upTo(1...4096),
+                      p("countY", "Count Y", .int(8), range: 1...128).upTo(1...4096)])
         case .stripes:
             return s("Stripes", .generators, [coords], [v("Value")],
-                     [p("count", "Count", .int(8), range: 1...128),
+                     [p("count", "Count", .int(8), range: 1...128).upTo(1...4096),
                       ParamSpec(name: "angle", label: "Angle", defaultValue: .float(0), range: 0...360,
                                 options: [], clamp: false),
                       f("width", "Width", 0.5, 0.01...1)])
         case .splatter:
             return s("Splatter", .generators, [coords, SocketSpec("Pattern", .value, editable: false)], [v("Value")],
                      [p("layout", "Layout", .option("random"), options: splatterLayouts),
-                      pv("count", "Count", .int(32), 1...512, when: "layout", ["random", "circle"]),
-                      pv("columns", "Columns", .int(8), 1...64, when: "layout", ["grid"]),
-                      pv("rows", "Rows", .int(8), 1...64, when: "layout", ["grid"]),
+                      pv("count", "Count", .int(32), 1...1024, when: "layout", ["random", "circle"]),
+                      pv("columns", "Columns", .int(8), 1...64, when: "layout", ["grid"]).upTo(1...256),
+                      pv("rows", "Rows", .int(8), 1...64, when: "layout", ["grid"]).upTo(1...256),
                       pv("radius", "Radius", .float(0.35), 0...1, when: "layout", ["circle"]),
                       pv("center", "Center", .vector(SIMD3<Float>(0.5, 0.5, 0)), nil, when: "layout", ["circle"]),
                       pv("alignToCircle", "Align to circle", .bool(true), nil, when: "layout", ["circle"]),
@@ -296,7 +312,7 @@ enum NodeCatalog {
                       p("edge", "Edge", .option("none"), options: edgeModes),
                       p("polar", "Polar", .bool(false)),
                       polarOnly("polarCenter", "Polar center", .vector(SIMD3<Float>(0.5, 0.5, 0)), nil),
-                      polarOnly("polarRepeat", "Polar repeat", .int(1), 1...64)])
+                      polarOnly("polarRepeat", "Polar repeat", .int(1), 1...64).upTo(1...4096)])
         case .math:
             return s("Math", .math, [v("A"), SocketSpec("B", .value, default: SIMD4<Float>(repeating: 0.5),
                                      visibleWhen: VisibleWhen(param: "op", values: ["add","subtract","multiply","divide","min","max","power","modulo","step","smoothstep","lerp"])),
@@ -336,7 +352,7 @@ enum NodeCatalog {
         case .levels:
             return s("Levels", .adjust, [col("Color")], [col("Color")],
                      [f("inLow", "In low", 0, 0...1), f("inHigh", "In high", 1, 0...1),
-                      f("gamma", "Gamma", 1, 0.1...4), f("outLow", "Out low", 0, 0...1),
+                      f("gamma", "Gamma", 1, 0.1...4).upTo(0.01...50), f("outLow", "Out low", 0, 0...1),
                       f("outHigh", "Out high", 1, 0...1)])
         case .colorRamp:
             let ramp = [RampStop(position: 0, color: SIMD4<Float>(0, 0, 0, 1)),
@@ -345,39 +361,39 @@ enum NodeCatalog {
         case .invert: return s("Invert", .adjust, [col("Color")], [col("Color")])
         case .hsvAdjust:
             return s("HSV adjust", .adjust, [col("Color")], [col("Color")],
-                     [f("hue", "Hue", 0, -0.5...0.5), f("saturation", "Saturation", 1, 0...2),
-                      f("value", "Value", 1, 0...2)])
+                     [f("hue", "Hue", 0, -0.5...0.5), f("saturation", "Saturation", 1, 0...2).upTo(0...50),
+                      f("value", "Value", 1, 0...2).upTo(0...50)])
         case .threshold:
             return s("Threshold", .adjust, [v("Value")], [v("Value")], [f("threshold", "Threshold", 0.5, 0...1)])
         case .transform:
             return s("Transform", .adjust, [col("Color")], [col("Color")],
-                     [p("offset", "Offset", .vector(SIMD3<Float>(0, 0, 0))), f("rotation", "Rotation", 0, 0...360),
-                      f("scaleX", "Scale X", 1, 0.1...8), f("scaleY", "Scale Y", 1, 0.1...8),
+                     [p("offset", "Offset", .vector(SIMD3<Float>(0, 0, 0)), range: -64...64), f("rotation", "Rotation", 0, 0...360).open(),
+                      f("scaleX", "Scale X", 1, 0.1...8).upTo(0.001...4096), f("scaleY", "Scale Y", 1, 0.1...8).upTo(0.001...4096),
                       p("tile", "Tile", .bool(true)),
                       f("cropLeft", "Crop left", 0, 0...1), f("cropRight", "Crop right", 0, 0...1),
                       f("cropTop", "Crop top", 0, 0...1), f("cropBottom", "Crop bottom", 0, 0...1)])
         case .warp:
             return s("Warp", .adjust, [col("Color"), SocketSpec("Direction", .vector, default: SIMD4<Float>(0.5, 0.5, 0.5, 0), editable: false)],
                      [col("Color")],
-                     [f("amount", "Amount", 4, 0...64),
+                     [f("amount", "Amount", 4, 0...64).upTo(-4096...4096),
                       ParamSpec(name: "angle", label: "Angle", defaultValue: .float(0), range: 0...360,
                                 options: [], clamp: false)])
         case .blur:
-            return s("Blur", .adjust, [col("Color")], [col("Color")], [f("radius", "Radius", 1, 1...4)])
+            return s("Blur", .adjust, [col("Color")], [col("Color")], [f("radius", "Radius", 1, 1...64)])
         case .directionalBlur:
             return s("Directional blur", .adjust, [col("Color")], [col("Color")],
-                     [p("radius", "Radius", .int(4), range: 0...32),
-                      f("angle", "Angle", 0, 0...360), p("tile", "Tile", .bool(true)),
+                     [p("radius", "Radius", .int(4), range: 0...128),
+                      f("angle", "Angle", 0, 0...360).open(), p("tile", "Tile", .bool(true)),
                       p("oneSided", "One direction", .bool(false))])
         case .growShrink:
             return s("Grow / shrink", .adjust, [v("Value")], [v("Value")],
-                     [p("radius", "Signed radius", .int(1), range: -8...8),
+                     [p("radius", "Signed radius", .int(1), range: -64...64),
                       p("tile", "Tile", .bool(true))])
         case .edgeDetect:
-            return s("Edge detect", .adjust, [v("Value")], [v("Value")], [f("width", "Width", 1, 1...8)])
+            return s("Edge detect", .adjust, [v("Value")], [v("Value")], [f("width", "Width", 1, 1...64)])
         case .posterize:
             return s("Posterize", .adjust, [col("Color")], [col("Color")],
-                     [p("steps", "Steps", .int(4), range: 2...32)])
+                     [p("steps", "Steps", .int(4), range: 2...32).upTo(2...256)])
         case .snapToPalette:
             return s("Snap to palette", .adjust, [col("Color")], [col("Color")],
                      [p("palette", "Palette", .palette(nil))])

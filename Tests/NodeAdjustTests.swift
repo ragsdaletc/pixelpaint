@@ -489,6 +489,68 @@ extension NodeAdjustTests {
 }
 
 extension NodeAdjustTests {
+    /// The multi-pass filters against a plain one-pixel-at-a-time version, at small and large sizes.
+    func testLargeFiltersMatchDirectVersions() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        let gpu = try XCTUnwrap(NodeGPU.shared)
+        for size in [8, 24] { try checkFilters(gpu, size) }
+    }
+
+    private func checkFilters(_ gpu: NodeGPU, _ n: Int) throws {
+        var state: UInt32 = 7
+        let grey = (0..<n * n).map { _ -> Int in
+            state = state &* 1664525 &+ 1013904223
+            return state >> 28 == 0 ? Int(state >> 16 & 255) : 40
+        }
+        let pixels: [UInt8] = grey.flatMap { v -> [UInt8] in [UInt8(v), UInt8(v), UInt8(v), 255] }
+        let texture = try pixels.withUnsafeBytes { raw in
+            try XCTUnwrap(gpu.makeTexture(width: n, height: n, format: .rgba8Unorm, bytes: raw, bytesPerRow: n * 4))
+        }
+        func filtered(_ kind: NodeKind, _ params: [String: NodeValue]) throws -> [Int] {
+            var g = Built()
+            let id = UUID()
+            let img = g.add(.image, ["image": .image(id)])
+            let filter = g.add(kind, params)
+            let socket = kind == .blur ? "Color" : "Value"
+            try g.wire(img, "Color", filter, socket)
+            try g.wire(filter, socket, g.outputID, "Roughness")
+            let bytes = try XCTUnwrap(try run(g.graph, inputs: NodeInputs(images: [id: texture]), size: n)[.roughness])
+            return (0..<n * n).map { Int(bytes[$0 * 4]) }
+        }
+        func at(_ x: Int, _ y: Int, _ tile: Bool) -> Int {
+            tile ? grey[(y % n + n) % n * n + (x % n + n) % n] : grey[min(max(y, 0), n - 1) * n + min(max(x, 0), n - 1)]
+        }
+        let plain = try filtered(.growShrink, ["radius": .int(0)])
+        XCTAssertEqual(plain, grey, "the unfiltered picture")
+        func compare(_ got: [Int], _ name: String, _ expected: (Int, Int) -> Int) {
+            let worst = (0..<n * n).map { abs(got[$0] - expected($0 % n, $0 / n)) }.max() ?? 0
+            XCTAssertLessThanOrEqual(worst, 1, "\(name) at \(n)")
+        }
+        for r in n == 24 ? [1, 2, 7, 20] : [3, 64] {
+            compare(try filtered(.blur, ["radius": .float(Float(r))]), "blur \(r)") { x, y in
+                var sum = 0
+                for j in -r...r { for i in -r...r { sum += at(x + i, y + j, false) } }
+                return Int((Float(sum) / Float((2 * r + 1) * (2 * r + 1))).rounded())
+            }
+            for (sign, tile) in [(1, false), (-1, false), (1, true)] {
+                compare(try filtered(.growShrink, ["radius": .int(sign * r), "tile": .bool(tile)]), "grow \(sign * r) \(tile)") { x, y in
+                    var best = sign * at(x, y, tile)
+                    for j in -r...r { for i in -r...r where i * i + j * j <= r * r { best = max(best, sign * at(x + i, y + j, tile)) } }
+                    return sign * best
+                }
+            }
+            compare(try filtered(.edgeDetect, ["width": .float(Float(r))]), "edge \(r)") { x, y in
+                for j in 1 - r...r - 1 {
+                    for i in 1 - r...r - 1 {
+                        let c = at(x + i, y + j, false)
+                        for d in [(1, 0), (-1, 0), (0, 1), (0, -1)] where at(min(max(x + i, 0), n - 1) + d.0, min(max(y + j, 0), n - 1) + d.1, false) != c { return 255 }
+                    }
+                }
+                return 0
+            }
+        }
+    }
+
     func testMaterialFillChannels() throws {
         try XCTSkipUnless(NodeGPU.isAvailable)
         var b = Built()

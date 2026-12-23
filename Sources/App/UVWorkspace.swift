@@ -8,6 +8,7 @@ struct UVWorkspace: View {
     @StateObject var edit: UVEditor
     @AppStorage("properties.uv.open") private var panel = false
     @State private var packing = false
+    @State private var smart = false
     @State private var alignment = false
     @State private var precision = false
     @State private var split: CGFloat = 0.46
@@ -124,6 +125,7 @@ struct UVWorkspace: View {
         case .follow: edit.arrange(.follow)
         case .unwrap: edit.layout(unwrap:true)
         case .pack: packing = true
+        case .smart: smart = true
         default: break
         }
     }
@@ -192,6 +194,9 @@ struct UVWorkspace: View {
             .disabled(edit.affected.count < 2)
             .popover(isPresented: $alignment) { UVAlignmentPanel(edit:edit) }
         Button { edit.layout(unwrap:true) } label: { label("Unwrap","map") }
+        Button { smart = true } label: { label("Smart","wand.and.stars") }
+            .accessibilityLabel("Smart unwrap")
+            .popover(isPresented:$smart) { SmartUnwrapPanel(edit:edit) }
         Button { packing = true } label: { label("Pack","square.grid.2x2") }.popover(isPresented:$packing) {
             VStack(spacing:16) {
                 Stepper("Margin  \(edit.margin) px",value:$edit.margin,in:0...128)
@@ -537,6 +542,31 @@ final class UVSheetView: UIView {
             circle.lineWidth = 1.5
             circle.stroke()
         }
+    }
+}
+
+private struct SmartUnwrapPanel: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var edit: UVEditor
+    var body: some View {
+        VStack(alignment:.leading,spacing:14) {
+            Text("Smart Unwrap").font(.headline)
+            HStack {
+                Text("Angle limit (°)")
+                Spacer()
+                NumberField(value:$edit.smartAngle,range:1...89,clamp:true)
+            }
+            Text("Lower makes more, flatter islands. Higher makes fewer, larger ones.")
+                .font(.caption).foregroundStyle(.secondary)
+            Toggle("Keep seams I marked",isOn:$edit.keepSeams)
+            Text(edit.smartFaces.isEmpty ? "Unwraps the whole material. Pinned islands stay in place."
+                 : "Unwraps the selected faces across the sheet. Use Pack to fit them with the rest.")
+                .font(.caption).foregroundStyle(.secondary)
+            Button("Unwrap") {
+                dismiss()
+                edit.smartUnwrap()
+            }.buttonStyle(.borderedProminent).frame(maxWidth:.infinity)
+        }.padding().frame(width:330)
     }
 }
 

@@ -20,6 +20,9 @@ final class UVEditor: ObservableObject {
     }
     @Published var margin = 2
     @Published var equalDensity = true
+    /// Smart unwrap: the most a face may lean away from the rest of its island, in degrees.
+    @Published var smartAngle: Float = 66
+    @Published var keepSeams = false
     @Published var inspection = UVInspection.layout {
         didSet { model.objectWillChange.send() }
     }

@@ -116,7 +116,7 @@ enum ExposedParams {
         }
         guard let p = node.spec.params.first(where: { $0.name == entry.param }) else { return nil }
         return ParamSpec(name: p.name, label: entry.label, defaultValue: p.defaultValue,
-                         range: p.range, options: p.options, clamp: p.clamp)
+                         range: p.range, options: p.options, clamp: p.clamp, limits: p.limits)
     }
 }
 

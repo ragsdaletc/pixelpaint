@@ -74,6 +74,7 @@ struct UVProperties:View {
                         Toggle("Equalize texel density",isOn:$edit.equalDensity)
                         HStack {
                             Button("Unwrap") { edit.layout(unwrap:true) }
+                            Button("Smart unwrap") { edit.smartUnwrap() }
                             Button("Pack islands") { edit.layout(unwrap:false) }
                         }.buttonStyle(.bordered)
                     }

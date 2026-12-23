@@ -2,17 +2,20 @@ import simd
 
 extension EditTopology {
     /// Trim the faces incident to each endpoint. A single shared cut position
-    /// per unselected half-edge keeps hard normals and UV seams watertight.
-    func bevel(_ mesh: MeshData, selected: Set<Int>, width: Float, segments: Int,
+    /// per unselected half-edge keeps hard normals and UV seams watertight. Edges with a face on
+    /// one side only (the rim of an open shape) have nothing to round, so they are left alone.
+    func bevel(_ mesh: MeshData, selected picked: Set<Int>, width: Float, segments: Int,
                profile: Float, slot: Int) throws -> MeshResult {
         typealias P = SIMD3<Float>
         let map = sideMap()
         let invalid = ModelingError.invalid("Reduce the width or select a different edge.")
         guard width > 0, (1...12).contains(segments) else { throw invalid }
-        guard selected.allSatisfy({ map[$0].count == 2 }) else {
+        let selected = picked.filter { map[$0].count != 1 }
+        guard !selected.isEmpty, selected.allSatisfy({ map[$0].count == 2 }) else {
             throw ModelingError.invalid("Bevel needs two faces on each selected edge.")
         }
         let ends = targets(.edge,selected)
+        let openings = targets(.edge,Set(map.indices.filter { map[$0].count == 1 }))
         var builder = MeshBuilder(mesh,slot: slot)
         var trim = [Int:(P,P)]()
         var gaps = [Int:[(P,P)]]()
@@ -106,16 +109,24 @@ extension EditTopology {
             }
         }
         for v in gaps.keys.sorted() {
-            guard var links = gaps[v], let first = links.popLast(), let obj = owners[v] else { continue }
+            guard var links = gaps[v], let obj = owners[v] else { continue }
+            // On an open edge the faces don't go all the way around, so the gap is a chain
+            // with two ends instead of a ring.
+            let total = links.count
+            let open = openings.contains(v) ? links.firstIndex { a in !links.contains { $0.1 == a.0 } } : nil
+            let first = links.remove(at:open ?? total-1)
             var ring = [first.0], point = first.1
             while point != first.0 {
                 guard let index = links.firstIndex(where: { $0.0 == point }) else {
+                    if open != nil && links.isEmpty { ring.append(point); break }
                     throw ModelingError.invalid("Bevel requires a closed corner fan.")
                 }
                 ring.append(point)
                 point = links.remove(at:index).1
             }
             guard links.isEmpty else { throw invalid }
+            // A single rounded edge ending at the opening leaves no gap: the opening follows its curve.
+            if open != nil && total == segments { continue }
             if ring.count == 3 { try builder.surface(ring,object:obj) }
             if ring.count > 3 {
                 let center = ring.reduce(P.zero,+)/Float(ring.count)

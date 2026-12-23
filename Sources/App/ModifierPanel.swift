@@ -283,7 +283,7 @@ private struct ModifierNumber: View {
                 let n = min(range.upperBound, max(range.lowerBound, proposed))
                 draft = n
                 preview(n)
-            }), range: nil, clamp: false) {
+            }), range: range, clamp: true) {
                 preview(nil)
                 if let draft, draft != value { commit(draft) }
                 draft = nil

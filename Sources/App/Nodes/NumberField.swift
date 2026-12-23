@@ -2,25 +2,29 @@ import SwiftUI
 import UIKit
 
 /// A number in a small box. Drag sideways to change it (left lowers, right raises), or tap
-/// for a digits keypad. Shows 2 decimals, or none when `integer`. Values stay as given unless
-/// `clamp` is on and a range is set.
+/// for a digits keypad. A slow drag makes finer changes. Shows 2 decimals (more for tiny
+/// values), or none when `integer`. Values stay as given unless `clamp` is on and a range is
+/// set; `limits` replaces the range as the furthest a value can go.
 struct NumberField: View {
     @Binding var value: Float
     let range: ClosedRange<Float>?
     let clamp: Bool
+    let limits: ClosedRange<Float>?
     let integer: Bool
     /// Called when a drag ends or a keypad value is committed (one undo step).
     let onEnd: () -> Void
 
     @State private var pad: KeypadEntry?
     @State private var showPad = false
-    @State private var scrubStart: Float?
+    @State private var drag: Scrub?
 
-    init(value: Binding<Float>, range: ClosedRange<Float>?, clamp: Bool, integer: Bool = false,
+    init(value: Binding<Float>, range: ClosedRange<Float>?, clamp: Bool,
+         limits: ClosedRange<Float>? = nil, integer: Bool = false,
          onEnd: @escaping () -> Void = {}) {
         self._value = value
         self.range = range
         self.clamp = clamp
+        self.limits = limits
         self.integer = integer
         self.onEnd = onEnd
     }
@@ -41,13 +45,51 @@ struct NumberField: View {
         return out
     }
 
-    /// Value change per point of horizontal drag. A range moves 1/200 of its span per point;
-    /// an unbounded value moves in proportion to its size (0.5% of the value at drag start,
-    /// at least 0.01), so large numbers don't take forever to drag.
+    /// A range so wide that its span says nothing about a sensible speed (sizes in meters).
+    static func isWide(_ r: ClosedRange<Float>) -> Bool { r.upperBound - r.lowerBound > 1500 }
+
+    /// Positive ranges covering very different sizes move by a percentage instead of a step.
+    static func isProportional(_ r: ClosedRange<Float>) -> Bool {
+        r.lowerBound > 0 && r.upperBound / r.lowerBound >= 1000
+    }
+
+    /// The value after dragging `travel` points from `start`.
+    static func scrubbed(_ start: Float, travel: Float, range: ClosedRange<Float>?, integer: Bool) -> Float {
+        if let r = range, !integer, isProportional(r) {
+            return max(start, r.lowerBound) * exp(min(max(travel * 0.01, -40), 40))
+        }
+        return start + travel * scrubStep(range: range, integer: integer, start: start)
+    }
+
+    /// A drag in progress. Points covered slowly count for less.
+    struct Scrub {
+        let start: Float
+        private(set) var travel: Float = 0
+        private var x: CGFloat
+        private var time: Date
+
+        init(start: Float, x: CGFloat, time: Date) {
+            self.start = start
+            self.x = x
+            self.time = time
+        }
+
+        mutating func move(to next: CGFloat, at now: Date) {
+            let dx = Float(next - x)
+            let speed = abs(dx) / Float(max(now.timeIntervalSince(time), 1.0 / 240))
+            travel += dx * min(max(speed / 200, 0.2), 1)
+            x = next
+            time = now
+        }
+    }
+
+    /// Value change per point of horizontal drag. A range moves 1/400 of its span per point, at most 0.5;
+    /// an unbounded or very wide one moves in proportion to the value (0.5% of the value at drag
+    /// start, at least 0.01), so large numbers don't take forever to drag.
     static func scrubStep(range: ClosedRange<Float>?, integer: Bool, start: Float) -> Float {
         var step: Float
-        if let r = range {
-            step = (r.upperBound - r.lowerBound) / 200
+        if let r = range, !isWide(r) {
+            step = min((r.upperBound - r.lowerBound) / 400, 0.5)
         } else {
             step = max(0.01, abs(start) * 0.005)
         }
@@ -58,12 +100,14 @@ struct NumberField: View {
     /// How much of the box the fill bar covers: the value's place in its range, 0...1, or nil
     /// when there is no (non-empty) range. Values outside the range show empty or full.
     static func fillFraction(_ v: Float, range: ClosedRange<Float>?) -> Float? {
-        guard let r = range, r.upperBound > r.lowerBound else { return nil }
+        guard let r = range, r.upperBound > r.lowerBound, !isWide(r), !isProportional(r) else { return nil }
         return min(max((v - r.lowerBound) / (r.upperBound - r.lowerBound), 0), 1)
     }
 
     static func display(_ v: Float, integer: Bool) -> String {
-        integer ? String(format: "%.0f", v) : String(format: "%.2f", v)
+        if integer { return String(format: "%.0f", v) }
+        let size = abs(v)
+        return String(format: size == 0 || size >= 0.1 ? "%.2f" : (size >= 0.01 ? "%.3f" : "%.5f"), v)
     }
 
     // MARK: View
@@ -110,15 +154,19 @@ struct NumberField: View {
     private var scrub: some Gesture {
         DragGesture(minimumDistance: 6)
             .onChanged { g in
-                let start = scrubStart ?? value
-                scrubStart = start
-                let step = Self.scrubStep(range: range, integer: integer, start: start)
-                let raw = start + Float(g.translation.width) * step
-                value = Self.limit(raw, range: range, clamp: clamp, integer: integer)
+                guard var move = drag else {
+                    drag = Scrub(start: value, x: g.translation.width, time: g.time)
+                    return
+                }
+                move.move(to: g.translation.width, at: g.time)
+                drag = move
+                let raw = Self.scrubbed(move.start, travel: move.travel, range: range, integer: integer)
+                value = Self.limit(raw, range: limits ?? range, clamp: clamp || limits != nil, integer: integer)
             }
             .onEnded { _ in
-                scrubStart = nil
-                onEnd()
+                let moved = drag?.travel ?? 0
+                drag = nil
+                if moved != 0 { onEnd() }
             }
     }
 
@@ -131,7 +179,7 @@ struct NumberField: View {
     private func applyPad() {
         guard let entry = pad else { return }
         pad = nil
-        if let v = entry.result(range: range, clamp: clamp), v != value {
+        if let v = entry.result(range: limits ?? range, clamp: clamp || limits != nil), v != value {
             value = v
             onEnd()
         }
