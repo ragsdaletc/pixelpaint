@@ -24,14 +24,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # A cold simulator takes minutes to start, so it starts while the code compiles.
-      - name: Start simulator
-        run: |
-          SIM=$(xcrun simctl list devices available | grep -m1 'iPad' | grep -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}')
-          echo "Simulator: $SIM"
-          echo "SIM=$SIM" >> "$GITHUB_ENV"
-          xcrun simctl boot "$SIM"
-
       - &xcodegen
         name: Install XcodeGen
         # Direct release download: seconds, where `brew install` took 5-7 min.
@@ -46,19 +38,14 @@ jobs:
         name: Generate Xcode project
         run: xcodegen --version && xcodegen generate && xcodebuild -version
 
-      - name: Build tests
-        run: |
-          xcodebuild build-for-testing -project PixelPaint.xcodeproj -scheme PixelPaint \
-            -destination "id=$SIM" -derivedDataPath build-test \
-            CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO
-
-      - name: Wait for simulator
-        run: xcrun simctl bootstatus "$SIM" -b
-
+      # Measured: starting the simulator during the compile slowed the compile by more than it saved.
       - name: Test
         run: |
-          xcodebuild test-without-building -project PixelPaint.xcodeproj -scheme PixelPaint \
-            -destination "id=$SIM" -derivedDataPath build-test -parallel-testing-enabled NO
+          SIM=$(xcrun simctl list devices available | grep -m1 'iPad' | grep -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}')
+          echo "Simulator: $SIM"
+          xcodebuild test -project PixelPaint.xcodeproj -scheme PixelPaint \
+            -destination "id=$SIM" -derivedDataPath build-test -parallel-testing-enabled NO \
+            CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO
 
           find "$HOME/Library/Developer/CoreSimulator/Devices/$SIM/data/Containers/Data/Application" -name PixelPaint-ColorLerp.png -exec cp {} . \;
 

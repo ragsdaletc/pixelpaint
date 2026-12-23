@@ -20,10 +20,11 @@ extension UVChart {
         return UVPoint(area,flat)*0.5
     }
 
-    func packed(_ values: [UVPoint], margin: UVPoint, normalize: Bool, fixed: Set<Int>) throws -> [UVPoint] {
+    func packed(_ values: [UVPoint], margin: UVPoint, normalize: Bool, fixed: Set<Int>,
+                ignoring skipped: Set<Int> = []) throws -> [UVPoint] {
         var movable = [UVBox]()
         var obstacles = [(UVPoint,UVPoint)]()
-        for ids in groups.values {
+        for (key,ids) in groups where !skipped.contains(key) {
             var low = values[ids[0]], high = low, area = UVPoint.zero
             for i in ids {
                 low = simd_min(low,values[i])

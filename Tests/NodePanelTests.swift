@@ -391,7 +391,7 @@ final class NodePanelTests: XCTestCase {
     }
 
     func testDragStepRangedAndUnbounded() {
-        XCTAssertEqual(NumberField.scrubStep(range: 0...360, integer: false, start: 0), 1.8, accuracy: 1e-5)
+        XCTAssertEqual(NumberField.scrubStep(range: 0...360, integer: false, start: 0), 0.5, accuracy: 1e-5)
         XCTAssertEqual(NumberField.scrubStep(range: nil, integer: false, start: 0), 0.01, accuracy: 1e-6)
         XCTAssertEqual(NumberField.scrubStep(range: nil, integer: false, start: 600), 3, accuracy: 1e-4,
                        "unbounded values move in proportion to their size")

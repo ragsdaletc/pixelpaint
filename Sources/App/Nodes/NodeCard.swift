@@ -457,7 +457,7 @@ struct FloatControl: View {
             Text(spec.label)
             Spacer()
             NumberField(value: Binding(get: { value }, set: { actions.set(.float($0), false) }),
-                        range: spec.range, clamp: spec.clamp, integer: integer,
+                        range: spec.range, clamp: spec.clamp, limits: spec.limits, integer: integer,
                         onEnd: actions.commit)
         }
     }
@@ -476,7 +476,7 @@ struct IntControl: View {
         HStack {
             Text(spec.label)
             Spacer()
-            NumberField(value: numberBinding, range: spec.range, clamp: spec.clamp, integer: true,
+            NumberField(value: numberBinding, range: spec.range, clamp: spec.clamp, limits: spec.limits, integer: true,
                         onEnd: actions.commit)
         }
         .frame(minHeight: 44)
@@ -581,7 +581,7 @@ struct VectorControl: View {
     }
 
     var body: some View {
-        let range: ClosedRange<Float> = spec.name == "center" ? 0...1 : -1...1
+        let range: ClosedRange<Float> = spec.range ?? (spec.name == "center" ? 0...1 : -1...1)
         VStack(alignment: .leading, spacing: 2) {
             Text(spec.label)
             ForEach(Array(Self.axisLabels(for: spec).enumerated()), id: \.offset) { k, label in
@@ -597,7 +597,7 @@ struct VectorControl: View {
             var nv = v
             nv[k] = x
             actions.set(.vector(nv), false)
-        }), range: typedOnly ? nil : range, clamp: spec.clamp && !typedOnly, onEnd: actions.commit)
+        }), range: typedOnly ? nil : range, clamp: false, onEnd: actions.commit)
         return HStack {
             Text(label).foregroundStyle(Color(white: 0.83)).frame(width: 16)
             Spacer()
@@ -903,9 +903,9 @@ private struct NodeFamilyPicker: View {
         n.params[node.kind.rawValue+"Radius"] = node.value("radius")
         let radius = n.params[kind.rawValue+"Radius"]
         if kind == .blur, case .int(let r) = node.value("radius") {
-            n.params["radius"] = radius ?? .float(Float(min(4,max(1,r))))
+            n.params["radius"] = radius ?? .float(Float(min(64,max(1,r))))
         } else if case .float(let r) = node.value("radius") {
-            n.params["radius"] = radius ?? .int(Int(min(32,max(0,r.rounded()))))
+            n.params["radius"] = radius ?? .int(Int(min(128,max(0,r.rounded()))))
         }
         n.kind = kind
         g.nodes[i] = n

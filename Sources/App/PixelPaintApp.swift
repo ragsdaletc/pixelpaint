@@ -34,7 +34,7 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var importMode: ImportMode?
     @State private var projectDoc: ProjectDocument?
-    @State private var modeling = WorkspaceMode.paint
+    @State private var modeling = WorkspaceMode.model
     @State private var savedSerial = 0
     @State private var savingProject = false
 

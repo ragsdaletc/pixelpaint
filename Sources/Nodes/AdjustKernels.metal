@@ -174,22 +174,30 @@ kernel void node_warp(NODE_ARGS) {
     nodeWrite(out0, gid, nodeInAt(in0, q));
 }
 
-/// Box blur (alpha-weighted), radius f[0].x rounded to 1...4, clamp to edge.
+/// Box blur (alpha-weighted), radius f[0].x rounded to 1...64, clamp to edge. A square average is
+/// an average of rows followed by one of columns, so the cost grows with the radius, not its square.
+static int blurRadius(constant NodeParams& p) { return clamp(int(p.f[0].x + 0.5), 1, 64); }
+
+/// First pass: averages along x, color multiplied by alpha.
+kernel void node_blurRows(NODE_ARGS) {
+    NODE_GUARD
+    int r = blurRadius(p);
+    float4 sum = float4(0.0);
+    for (int dx = -r; dx <= r; dx++) {
+        float4 c = nodeInAt(in0, int2(gid) + int2(dx, 0));
+        sum += float4(c.rgb * c.a, c.a);
+    }
+    nodeWrite(out0, gid, sum / float(2 * r + 1));
+}
+
+/// Second pass: in0 is the first pass's output.
 kernel void node_blur(NODE_ARGS) {
     NODE_GUARD
-    int r = clamp(int(p.f[0].x + 0.5), 1, 4);
-    float3 sum = float3(0.0);
-    float alpha = 0.0;
-    for (int dy = -r; dy <= r; dy++) {
-        for (int dx = -r; dx <= r; dx++) {
-            float4 c = nodeInAt(in0, int2(gid) + int2(dx, dy));
-            sum += c.rgb * c.a;
-            alpha += c.a;
-        }
-    }
-    float count = float((2 * r + 1) * (2 * r + 1));
-    float3 rgb = alpha > 1e-6 ? sum / alpha : float3(0.0);
-    nodeWrite(out0, gid, float4(rgb, alpha / count));
+    int r = blurRadius(p);
+    float4 sum = float4(0.0);
+    for (int dy = -r; dy <= r; dy++) { sum += nodeInAt(in0, int2(gid) + int2(0, dy)); }
+    float3 rgb = sum.a > 1e-6 ? sum.rgb / sum.a : float3(0.0);
+    nodeWrite(out0, gid, float4(rgb, sum.a / float(2 * r + 1)));
 }
 
 static bool adjustIsEdge(texture2d<float, access::read> t, int2 q) {
@@ -199,17 +207,31 @@ static bool adjustIsEdge(texture2d<float, access::read> t, int2 q) {
     return m >= (1.0 / 255.0) - 1e-4;
 }
 
-/// 1 where a value differs from a 4-neighbor by at least 1/255; f[0].x = width, the number
-/// of texels (width - 1 dilation steps) the edge grows outward.
+/// 1 where a value differs from a 4-neighbor by at least 1/255; f[0].x = width (1...64), the
+/// number of texels (width - 1 dilation steps) the edge grows outward, first along x, then y.
+static int edgeSteps(constant NodeParams& p) { return clamp(int(p.f[0].x + 0.5), 1, 64) - 1; }
+
+/// First pass: edges.
+kernel void node_edgeMask(NODE_ARGS) {
+    NODE_GUARD
+    nodeWrite(out0, gid, nodeValueOut(adjustIsEdge(in0, int2(gid)) ? 1.0 : 0.0));
+}
+
+/// Second pass: in0 = edges.
+kernel void node_edgeRows(NODE_ARGS) {
+    NODE_GUARD
+    int steps = edgeSteps(p);
+    float result = 0.0;
+    for (int dx = -steps; dx <= steps && result == 0.0; dx++) { result = nodeInAt(in0, int2(gid) + int2(dx, 0)).x; }
+    nodeWrite(out0, gid, nodeValueOut(result));
+}
+
+/// Last pass: in0 = edges grown along x.
 kernel void node_edgeDetect(NODE_ARGS) {
     NODE_GUARD
-    int steps = clamp(int(p.f[0].x + 0.5), 1, 8) - 1;
+    int steps = edgeSteps(p);
     float result = 0.0;
-    for (int dy = -steps; dy <= steps && result == 0.0; dy++) {
-        for (int dx = -steps; dx <= steps; dx++) {
-            if (adjustIsEdge(in0, int2(gid) + int2(dx, dy))) { result = 1.0; break; }
-        }
-    }
+    for (int dy = -steps; dy <= steps && result == 0.0; dy++) { result = nodeInAt(in0, int2(gid) + int2(0, dy)).x; }
     nodeWrite(out0, gid, nodeValueOut(result));
 }
 
@@ -244,7 +266,7 @@ kernel void node_image(NODE_ARGS) {
             float2 front = float2(q.x, -q.y), side = float2(q.z, -q.y), top = q.xz;
             if (projection == 4) projection = n.z >= max(n.x, n.y) ? 1 : (n.x >= n.y ? 2 : 3);
             if (projection == 5) {
-                float3 w = pow(n, float3(clamp(p.f[5].x, 1.0, 16.0)));
+                float3 w = pow(n, float3(clamp(p.f[5].x, 1.0, 64.0)));
                 w /= max(w.x + w.y + w.z, 1e-10);
                 c = w.x * sampleProjected(in1, side, p) + w.y * sampleProjected(in1, top, p)
                     + w.z * sampleProjected(in1, front, p);
@@ -271,7 +293,7 @@ kernel void node_materialFill(NODE_ARGS) {
 // Alpha-weighted samples prevent transparent colors bleeding into opaque edges.
 kernel void node_directionalBlur(NODE_ARGS) {
     NODE_GUARD
-    int r = clamp(nodeInt(p, 0), 0, 32);
+    int r = clamp(nodeInt(p, 0), 0, 128);
     float angle = p.f[0].x * (M_PI_F / 180.0);
     float2 axis = float2(cos(angle), sin(angle));
     float4 sum = float4(0.0);
@@ -286,19 +308,48 @@ kernel void node_directionalBlur(NODE_ARGS) {
     nodeWrite(out0, gid, float4(rgb, sum.a / float(end + r + 1)));
 }
 
-// Grayscale dilation (positive) or erosion (negative) with a disk footprint.
+// Grayscale dilation (positive) or erosion (negative) with a disk footprint, radius up to 64.
+// First pass: the largest (smallest) value of the 2, 4, 8, 16 (out0) and 32, 64, 128 (out1)
+// texels starting here and going right. Any row of the disk is then covered by two of those runs.
+kernel void node_growRows(NODE_ARGS) {
+    NODE_GUARD
+    int radius = clamp(nodeInt(p, 0), -64, 64);
+    float s = radius < 0 ? -1.0 : 1.0;
+    int length = 1 << (31 - int(clz(uint(2 * abs(radius) + 1))));
+    float best = -INFINITY;
+    float runs[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+    int level = 0;
+    for (int x = 0; x < length; ++x) {
+        best = max(best, s * nodeInAt(in0, adjustWrap(int2(gid) + int2(x, 0), nodeSize(p), nodeInt(p, 1) != 0)).x);
+        if (x + 1 == (2 << level)) { runs[level] = best; level++; }
+    }
+    nodeWrite(out0, gid, float4(runs[0], runs[1], runs[2], runs[3]));
+    nodeWrite(out1, gid, float4(runs[4], runs[5], runs[6], 0.0));
+}
+
+// Last pass: in0 = the value, in1 and in2 = the runs.
 kernel void node_growShrink(NODE_ARGS) {
     NODE_GUARD
-    int radius = clamp(nodeInt(p, 0), -8, 8);
+    int radius = clamp(nodeInt(p, 0), -64, 64);
     int r = abs(radius);
-    float result = nodeIn(in0, gid).x;
+    float s = radius < 0 ? -1.0 : 1.0;
+    bool tile = nodeInt(p, 1) != 0;
+    int2 size = int2(nodeSize(p));
+    float result = s * nodeIn(in0, gid).x;
     for (int y = -r; y <= r; ++y) {
-        for (int x = -r; x <= r; ++x) {
-            if (x*x + y*y > r*r) continue;
-            int2 q = adjustWrap(int2(gid) + int2(x,y), nodeSize(p), nodeInt(p, 1) != 0);
-            float v = nodeInAt(in0, q).x;
-            result = radius < 0 ? min(result, v) : max(result, v);
+        int w = int(floor(sqrt(float(r * r - y * y)) + 1e-4));
+        int lo = int(gid.x) - w, hi = int(gid.x) + w, row = int(gid.y) + y;
+        if (!tile) { lo = max(lo, 0); hi = min(hi, size.x - 1); }
+        int level = 31 - int(clz(uint(hi - lo + 1)));
+        int2 a = adjustWrap(int2(lo, row), uint2(size), tile);
+        int2 b = adjustWrap(int2(hi + 1 - (1 << level), row), uint2(size), tile);
+        if (level == 0) {
+            result = max(result, s * nodeInAt(in0, a).x);
+        } else if (level <= 4) {
+            result = max(result, max(nodeInAt(in1, a)[level - 1], nodeInAt(in1, b)[level - 1]));
+        } else {
+            result = max(result, max(nodeInAt(in2, a)[level - 5], nodeInAt(in2, b)[level - 5]));
         }
     }
-    nodeWrite(out0, gid, nodeValueOut(result));
+    nodeWrite(out0, gid, nodeValueOut(s * result));
 }
