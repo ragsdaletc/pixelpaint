@@ -9,6 +9,10 @@ on:
         description: Also build and package the IPA (branch runs only test by default)
         type: boolean
         default: false
+      only:
+        description: Run one test class, e.g. NodeAdjustTests (empty runs everything)
+        type: string
+        default: ''
       runner:
         description: macOS runner
         type: choice
@@ -40,11 +44,14 @@ jobs:
 
       # Measured: starting the simulator during the compile slowed the compile by more than it saved.
       - name: Test
+        env:
+          ONLY: ${{ inputs.only }}
         run: |
           SIM=$(xcrun simctl list devices available | grep -m1 'iPad' | grep -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}')
           echo "Simulator: $SIM"
           xcodebuild test -project PixelPaint.xcodeproj -scheme PixelPaint \
             -destination "id=$SIM" -derivedDataPath build-test -parallel-testing-enabled NO \
+            ${ONLY:+"-only-testing:PixelPaintTests/$ONLY"} \
             CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO
 
           find "$HOME/Library/Developer/CoreSimulator/Devices/$SIM/data/Containers/Data/Application" -name PixelPaint-ColorLerp.png -exec cp {} . \;

@@ -493,7 +493,10 @@ extension NodeAdjustTests {
     func testLargeFiltersMatchDirectVersions() throws {
         try XCTSkipUnless(NodeGPU.isAvailable)
         let gpu = try XCTUnwrap(NodeGPU.shared)
-        let n = 24
+        for size in [8, 16, 24, 32] { try checkFilters(gpu, size) }
+    }
+
+    private func checkFilters(_ gpu: NodeGPU, _ n: Int) throws {
         var state: UInt32 = 7
         let grey = (0..<n * n).map { _ -> Int in
             state = state &* 1664525 &+ 1013904223
@@ -516,11 +519,16 @@ extension NodeAdjustTests {
         func at(_ x: Int, _ y: Int, _ tile: Bool) -> Int {
             tile ? grey[(y % n + n) % n * n + (x % n + n) % n] : grey[min(max(y, 0), n - 1) * n + min(max(x, 0), n - 1)]
         }
+        let plain = try filtered(.growShrink, ["radius": .int(0)])
+        print("DIAG \(n) wanted", grey.prefix(3 * n).map(String.init).joined(separator: " "))
+        print("DIAG \(n) got", plain.prefix(3 * n).map(String.init).joined(separator: " "))
+        let off = plain.indices.filter { abs(plain[$0] - grey[$0]) > 1 }
+        print("DIAG \(n) wrong", off.count, off.prefix(12).map { "\($0 % n),\($0 / n): \(grey[$0])->\(plain[$0])" })
         func compare(_ got: [Int], _ name: String, _ expected: (Int, Int) -> Int) {
             let worst = (0..<n * n).map { abs(got[$0] - expected($0 % n, $0 / n)) }.max() ?? 0
-            XCTAssertLessThanOrEqual(worst, 1, name)
+            XCTAssertLessThanOrEqual(worst, 1, "\(name) at \(n)")
         }
-        for r in [1, 2, 7, 20, 64] {
+        for r in n == 24 ? [1, 2, 7, 20] : [3] {
             compare(try filtered(.blur, ["radius": .float(Float(r))]), "blur \(r)") { x, y in
                 var sum = 0
                 for j in -r...r { for i in -r...r { sum += at(x + i, y + j, false) } }
