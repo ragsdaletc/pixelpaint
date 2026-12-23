@@ -26,6 +26,14 @@ extension UVChart {
         let index = Dictionary(uniqueKeysWithValues:roots.enumerated().map { ($1,$0) })
         let count = roots.count
         let bad = ModelingError.invalid("Cannot flatten this island. Check for degenerate faces or add more seams.")
+        // Seen from outside, textures count v downward. Pinned corners keep the way they already face.
+        var turned: Float = 0
+        if Set(ids.filter { fixed.contains($0) }.map { vertex[$0] }).count > 1 {
+            for i in ids where i%3 == 0 {
+                turned += uvCross(coordinates[i+1]-coordinates[i],coordinates[i+2]-coordinates[i])
+            }
+        }
+        let hand: Double = turned > 0 ? 1 : -1
         var edges = [SIMD2<Int>:Int]()
         var terms = [ConformalTriangle]()
         var diag = [Double](repeating:0,count:count)
@@ -34,7 +42,7 @@ extension UVChart {
             let length = simd_length(ab), area = simd_length(simd_cross(ab,ac))
             guard length > 0, area > 1e-16 else { throw bad }
             let b = ComplexUV(Double(length),0)
-            let c = ComplexUV(Double(simd_dot(ab,ac)/length),Double(area/length))
+            let c = ComplexUV(Double(simd_dot(ab,ac)/length),Double(area/length)*hand)
             let w = 1/sqrt(Double(area))
             let tri = SIMD3(index[vertex[i]]!,index[vertex[i+1]]!,index[vertex[i+2]]!)
             let row = ConformalTriangle(ids:tri,x:(c-b)*w,y: -c*w,z:b*w)
@@ -102,12 +110,36 @@ extension UVChart {
         for i in ids { values[i] = UVPoint(x[index[vertex[i]]!]) }
     }
 
+    /// Turns a flattened island upright: the way it looks from in front, or for one that wraps
+    /// all the way around, the way its largest face does.
+    private func straighten(_ ids: [Int], into values: inout [UVPoint]) {
+        var sum = SIMD3<Float>.zero, total: Float = 0, largest: Float = -1, face = topo.faceID[ids[0]/3]
+        for i in ids where i%3 == 0 {
+            let n = simd_cross(position(i+1)-position(i),position(i+2)-position(i)), size = simd_length(n)
+            sum += n
+            total += size
+            if size > largest { largest = size; face = topo.faceID[i/3] }
+        }
+        var guide = ids
+        if simd_length(sum) < 0.3*total {
+            guide = ids.filter { topo.faceID[$0/3] == face }
+            sum = topo.normal(face,in:mesh)
+        }
+        guard simd_length(sum) > 0 else { return }
+        let c = Self.turn(guide.map { values[$0] },onto:front(guide,facing:simd_normalize(sum)))
+        for i in ids {
+            let p = values[i]
+            values[i] = UVPoint(p.x*c.x-p.y*c.y,p.x*c.y+p.y*c.x)
+        }
+    }
+
     func unwrapped(pins: Set<Int>, margin: UVPoint = UVPoint(repeating:0.01)) throws -> [UVPoint] {
         let flat = UVChart(mesh,material:material,topo:topo,respectUV:false,batches:batches)
         let charts = flat.groups.sorted { $0.key < $1.key }
         var result = coordinates
         for entry in charts {
             try flat.flatten(entry.value,fixed:pins,into:&result)
+            if pins.isDisjoint(with:entry.value) { flat.straighten(entry.value,into:&result) }
         }
         return try flat.packed(result,margin:margin,normalize:true,fixed:pins)
     }

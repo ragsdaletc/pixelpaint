@@ -28,6 +28,13 @@ extension UVEditorTests {
         let original = e.uv
         let positions = doc.mesh.indices.map { doc.mesh.vertices[Int($0)].position }
         e.project(.cube)
+        e.applyProjection()
+        let done = expectation(description:"applied")
+        func poll() {
+            if e.processing { DispatchQueue.main.asyncAfter(deadline:.now()+0.02) { poll() } } else { done.fulfill() }
+        }
+        poll()
+        wait(for:[done],timeout:10)
         XCTAssertNil(doc.errorMessage)
         XCTAssertTrue(e.chart.overlaps(e.uv).isEmpty)
         XCTAssertEqual(e.chart.groups.count,6)
@@ -37,7 +44,10 @@ extension UVEditorTests {
         e.history(false)
         XCTAssertEqual(e.uv,original)
         for method in UVProjection.allCases {
-            let result = try e.chart.projected(method,view:matrix_identity_float4x4,aspect:1,faces:[],margin:e.paddingUV)
+            let shape = e.chart.fitted(method,rotation:UVProjectionShape.rotation(method,axis:2),faces:[],margin:e.paddingUV)
+            let result = method == .view
+                ? try e.chart.projected(from:matrix_identity_float4x4,aspect:1,faces:[],margin:e.paddingUV)
+                : try e.chart.projected(shape,faces:[],laidOut:false,margin:e.paddingUV).values
             XCTAssertTrue(result.allSatisfy { $0.x.isFinite && $0.y.isFinite })
         }
     }

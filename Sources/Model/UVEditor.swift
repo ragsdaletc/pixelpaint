@@ -23,6 +23,21 @@ final class UVEditor: ObservableObject {
     /// Smart unwrap: the most a face may lean away from the rest of its island, in degrees.
     @Published var smartAngle: Float = 66
     @Published var keepSeams = false
+    /// The projection being placed, until it's applied or cancelled.
+    @Published var projection: UVProjectionShape? {
+        didSet {
+            guard projection != oldValue else { return }
+            model.objectWillChange.send()
+            refreshProjection()
+        }
+    }
+    @Published var projectionLaidOut = true { didSet { if projectionLaidOut != oldValue { refreshProjection() } } }
+    @Published var projectionSeams = true
+    @Published var projectionProblem: String?
+    /// The faces it covers; empty means the whole material.
+    var projectionFaces = Set<Int>()
+    var projecting = false
+    var projectionStale = false
     @Published var inspection = UVInspection.layout {
         didSet { model.objectWillChange.send() }
     }
@@ -115,6 +130,8 @@ final class UVEditor: ObservableObject {
 
     func reload(preferred:Int? = nil) {
         revision = doc.geometryRevision
+        projection = nil
+        projectionProblem = nil
         modifierPreview = nil
         liveCorners = nil
         model.rebuildScene()
@@ -225,6 +242,7 @@ final class UVEditor: ObservableObject {
     }
 
     func history(_ redo: Bool) {
+        if projection != nil { cancelProjection(); return }
         let picking = doc.undo.isSelection(redo: redo)
         if redo { doc.performRedo() } else { doc.performUndo() }
         if !picking { reload() }

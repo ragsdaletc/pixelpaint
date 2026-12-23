@@ -95,6 +95,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private var brushed = Set<Int>()
     private let outline = CAShapeLayer()
     private var handleDrag: TransformGizmo.Drag?
+    private var projectionStart: UVProjectionShape?
     private var initialMovement = SIMD3<Float>.zero
     private var initialDrag: Float = 0
     private var pickVisibility = 0
@@ -1237,6 +1238,19 @@ extension ViewportView {
     private func refreshGizmo(_ e: ModelEdit) {
         gizmo?.curvePoints = []
         gizmo?.latheAxis = nil
+        gizmo?.shape = []
+        gizmo?.seam = []
+        if let shape = e.uvEditor?.projection {
+            let vp = viewProjection()
+            gizmo?.shape = shape.outline.map { line in line.map { screenPoint($0,vp) } }
+            gizmo?.seam = shape.seam.map { screenPoint($0,vp) }
+            guard let p = screenPoint(shape.center,vp) else { gizmo?.layoutData = nil; return }
+            let depth = usesParallelProjection ? distance : simd_dot(shape.center-eye,basis.forward)
+            let units = 2*depth*tan(fovY*0.5)/Float(max(1,bounds.height))
+            gizmo?.layoutData = TransformGizmo(center:[Float(p.x),Float(p.y)],right:basis.right,up:basis.up,
+                                               units:units,frame:shape.rotation)
+            return
+        }
         if let draft = e.drawing {
             let vp = viewProjection()
             if draft.recipe.lathe {
@@ -1269,6 +1283,23 @@ extension ViewportView {
                                             up: basis.up, units: units, frame: e.frame)
     }
 
+    private func dragProjection(_ g: UIPanGestureRecognizer, _ uv: UVEditor) {
+        let d = g.translation(in:self), delta = SIMD2<Float>(Float(d.x),Float(d.y))
+        if g.state == .began {
+            let p = g.location(in:self)
+            projectionStart = uv.projection
+            handleDrag = gizmo?.layoutData?.hit([Float(p.x-d.x),Float(p.y-d.y)])
+        }
+        guard let start = projectionStart, let drag = handleDrag else { return }
+        let finished = g.state == .ended || g.state == .cancelled || g.state == .failed
+        if g.state == .cancelled || g.state == .failed { uv.projection = start }
+        else {
+            uv.projection = start.dragged(drag,delta,right:basis.right,up:basis.up,units:gizmo?.layoutData?.units ?? 0)
+        }
+        if finished { projectionStart = nil; handleDrag = nil }
+        setNeedsDisplay()
+    }
+
     @objc private func modelDrag(_ g: UIPanGestureRecognizer) {
         guard let e = editor else { return }
         if g.state == .began { draggingDial = dial.frame.contains(g.location(in: self)) }
@@ -1277,6 +1308,7 @@ extension ViewportView {
             return
         }
         if e.drawing != nil { dragCurve(g,e); return }
+        if let uv = e.uvEditor, uv.projection != nil { dragProjection(g,uv); return }
         if e.knife && e.mode == .face && e.action == nil {
             let point = g.location(in: self)
             if g.state == .began {
@@ -1437,7 +1469,7 @@ extension ViewportView {
             }
             return
         }
-        guard e.surfaceTool == nil else { return }
+        guard e.surfaceTool == nil, e.uvEditor?.projection == nil else { return }
         if var draft = e.drawing {
             if let i = curvePoint(at:p,draft) {
                 if e.control != i { e.recordCurve(); e.control = i }

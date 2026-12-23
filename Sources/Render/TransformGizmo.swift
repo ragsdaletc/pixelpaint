@@ -172,6 +172,9 @@ final class GizmoOverlay: UIView {
     var latheAxis: (CGPoint,CGPoint)?
     var selectedPoint: Int?
     var closed = false
+    /// A projection being placed: its outline, and where it's cut open.
+    var shape: [[CGPoint?]] = []
+    var seam: [CGPoint?] = []
     var layoutData: TransformGizmo? { didSet { setNeedsDisplay() } }
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
@@ -204,6 +207,16 @@ final class GizmoOverlay: UIView {
                 UIColor.black.setStroke()
                 dot.stroke()
             }
+        }
+        for (i,line) in (shape + [seam]).enumerated() where line.count > 1 {
+            let path = UIBezierPath()
+            for (k,p) in line.enumerated() {
+                guard let p else { continue }
+                if k == 0 || line[k-1] == nil { path.move(to:p) } else { path.addLine(to:p) }
+            }
+            path.lineWidth = i == shape.count ? 2.5 : 1.5
+            (i == shape.count ? UIColor.systemOrange : UIColor.cyan.withAlphaComponent(0.85)).setStroke()
+            path.stroke()
         }
         guard let g = layoutData else { return }
         func point(_ v: TransformGizmo.V) -> CGPoint { CGPoint(x: CGFloat(v.x), y: CGFloat(v.y)) }
