@@ -1,6 +1,7 @@
 import MetalKit
 import os.signpost
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 import simd
 
 struct FrameUniforms {
@@ -95,6 +96,14 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private var brushed = Set<Int>()
     private let outline = CAShapeLayer()
     private var handleDrag: TransformGizmo.Drag?
+    /// The Pencil came down between the gizmo's controls, so this drag does nothing.
+    private var missedGizmo = false
+    /// The curve as it was when this point drag began.
+    private var curveStart: CurveDraft?
+    private var curveIndex = 0
+    /// Points already under the Pencil when the drag began can't be dropped on until it leaves them.
+    private var curveIgnored = Set<Int>()
+    private var lastCurveTap: (point: Int, time: CFTimeInterval)?
     private var projectionStart: UVProjectionShape?
     private var initialMovement = SIMD3<Float>.zero
     private var initialDrag: Float = 0
@@ -1226,7 +1235,7 @@ extension ViewportView {
         outline.actions = ["path": NSNull()]
         overlay.layer.addSublayer(outline)
         let tap = UITapGestureRecognizer(target: self, action: #selector(modelTap(_:)))
-        let drag = UIPanGestureRecognizer(target: self, action: #selector(modelDrag(_:)))
+        let drag = TouchPan(target: self, action: #selector(modelDrag(_:)))
         drag.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
         for recognizer in [tap, drag] as [UIGestureRecognizer] { addGestureRecognizer(recognizer) }
     }
@@ -1237,6 +1246,7 @@ extension ViewportView {
 
     private func refreshGizmo(_ e: ModelEdit) {
         gizmo?.curvePoints = []
+        gizmo?.curveLine = []
         gizmo?.latheAxis = nil
         gizmo?.shape = []
         gizmo?.seam = []
@@ -1260,8 +1270,10 @@ extension ViewportView {
                 }
             }
             gizmo?.curvePoints = draft.points.map { screenPoint($0,vp) }
+            let line = draft.line()?.points ?? (draft.points + (draft.recipe.path.closed ? draft.points.prefix(1) : []))
+            gizmo?.curveLine = line.map { screenPoint($0,vp) }
+            gizmo?.linearPoints = Set(draft.points.indices.filter { !draft.recipe.path.automatic($0) })
             gizmo?.selectedPoint = e.control
-            gizmo?.closed = draft.recipe.path.closed
             gizmo?.layoutData = nil
             if let i = e.control, draft.points.indices.contains(i), !draft.recipe.lathe {
                 let world = draft.points[i]
@@ -1286,9 +1298,9 @@ extension ViewportView {
     private func dragProjection(_ g: UIPanGestureRecognizer, _ uv: UVEditor) {
         let d = g.translation(in:self), delta = SIMD2<Float>(Float(d.x),Float(d.y))
         if g.state == .began {
-            let p = g.location(in:self)
+            let p = dragStart(g)
             projectionStart = uv.projection
-            handleDrag = gizmo?.layoutData?.hit([Float(p.x-d.x),Float(p.y-d.y)])
+            handleDrag = gizmo?.layoutData?.hit([Float(p.x),Float(p.y)])
         }
         guard let start = projectionStart, let drag = handleDrag else { return }
         let finished = g.state == .ended || g.state == .cancelled || g.state == .failed
@@ -1367,6 +1379,12 @@ extension ViewportView {
             return
         }
         guard e.action != nil, e.surfaceTool?.immediate != true else { return }
+        if g.state == .began {
+            let p = dragStart(g), start = SIMD2<Float>(Float(p.x),Float(p.y))
+            handleDrag = e.surfaceTool == nil ? gizmo?.layoutData?.hit(start) : nil
+            missedGizmo = e.surfaceTool == nil && handleDrag == nil && gizmo?.layoutData?.surrounds(start) == true
+        }
+        if missedGizmo { return }
         defer {
             if g.state == .ended || g.state == .cancelled || g.state == .failed {
                 e.endAdjustment(cancelled: g.state != .ended)
@@ -1375,9 +1393,6 @@ extension ViewportView {
         }
         let d = g.translation(in: self)
         if g.state == .began {
-            let p = g.location(in: self)
-            let start = SIMD2<Float>(Float(p.x-d.x),Float(p.y-d.y))
-            handleDrag = e.surfaceTool == nil ? gizmo?.layoutData?.hit(start) : nil
             if let h = handleDrag?.handle { e.useHandle(h.operation, h.constraint) }
             initialDrag = e.value
             initialMovement = e.movement
@@ -1472,7 +1487,21 @@ extension ViewportView {
         guard e.surfaceTool == nil, e.uvEditor?.projection == nil else { return }
         if var draft = e.drawing {
             if let i = curvePoint(at:p,draft) {
+                let now = CACurrentMediaTime()
+                if let last = lastCurveTap, last.point == i, now-last.time < 0.4 {
+                    lastCurveTap = nil
+                    e.recordCurve()
+                    e.drawing?.recipe.path.toggleHandle(i)
+                } else { lastCurveTap = (i,now) }
                 if e.control != i { e.recordCurve(); e.control = i }
+                return
+            }
+            lastCurveTap = nil
+            if let spot = curveInsertion(at:p,draft) {
+                e.recordCurve()
+                draft.insert(spot.point,at:spot.index)
+                e.drawing = draft
+                e.control = spot.index
             }
             else if let world = placement(p,draft) {
                 e.recordCurve()
@@ -1531,7 +1560,10 @@ extension ViewportView {
             return
         }
         guard let hit = pick(at: p) else { if let uv = e.uvEditor { uv.tap(nil) } else { e.tapSelection(nil) }; return }
-        guard e.canEdit(hit.objectIndex) else { return }
+        guard e.canEdit(hit.objectIndex) else {
+            if let uv = e.uvEditor, uv.canShow(hit.objectIndex) { uv.show([hit.objectIndex]) }
+            return
+        }
         if doc.mesh.objects.indices.contains(hit.objectIndex), doc.mesh.objects[hit.objectIndex].selectionLocked == true { return }
         if e.mode == .object { e.tapSelection(hit.objectIndex); return }
         if doc.mesh.objects.indices.contains(hit.objectIndex), doc.mesh.objects[hit.objectIndex].liveCurve == true, e.uvEditor == nil {
@@ -1786,30 +1818,58 @@ extension ViewportView {
         return origin+ray*t
     }
 
+    /// The spot on the line under a touch, and the index a point there would get.
+    private func curveInsertion(at point: CGPoint, _ draft: CurveDraft) -> (index: Int, point: SIMD3<Float>)? {
+        let vp = viewProjection()
+        return draft.insertion(near:[Float(point.x),Float(point.y)],tolerance:16) { v in
+            guard let p = screenPoint(v,vp) else { return nil }
+            return [Float(p.x),Float(p.y),(vp*SIMD4<Float>(v,1)).w]
+        }
+    }
+
+    /// Where the Pencil actually came down. The pan itself only starts once it has moved.
+    private func dragStart(_ g: UIPanGestureRecognizer) -> CGPoint {
+        if let g = g as? TouchPan { return g.start }
+        let p = g.location(in:self), d = g.translation(in:self)
+        return CGPoint(x:p.x-d.x,y:p.y-d.y)
+    }
+
     private func dragCurve(_ g: UIPanGestureRecognizer, _ edit: ModelEdit) {
         guard var draft = edit.drawing else { return }
-        let p = g.location(in:self), delta = g.translation(in:self)
+        let p = g.location(in:self), start = dragStart(g)
+        let delta = CGPoint(x:p.x-start.x,y:p.y-start.y)
         if g.state == .began {
-            let start = CGPoint(x:p.x-delta.x,y:p.y-delta.y)
             let picked = curvePoint(at:start,draft)
             handleDrag = picked == nil ? gizmo?.layoutData?.hit([Float(start.x),Float(start.y)]) : nil
-            curveStroke = picked == nil && handleDrag == nil
+            let spot = picked == nil && handleDrag == nil ? curveInsertion(at:start,draft) : nil
+            curveStroke = picked == nil && handleDrag == nil && spot == nil
             curveDragStart = nil
+            curveStart = nil
+            lastCurveTap = nil
             if curveStroke {
                 guard let world = placement(start,draft) else { curveStroke = false; return }
                 edit.recordCurve()
                 draft.place(world)
                 curveLast = start
             } else {
-                guard let i = picked ?? edit.control, draft.points.indices.contains(i) else { return }
-                edit.recordCurve()
+                guard let i = picked ?? spot?.index ?? edit.control else { return }
+                if let spot {
+                    edit.recordCurve()
+                    draft.insert(spot.point,at:spot.index)
+                } else {
+                    guard draft.points.indices.contains(i) else { return }
+                    edit.recordCurve()
+                }
                 edit.control = i
                 curveDragStart = draft.points[i]
+                curveStart = draft
+                curveIndex = i
+                curveIgnored = Set(curvePoints(near:start,draft))
             }
         }
         if g.state == .cancelled || g.state == .failed {
             if curveStroke || curveDragStart != nil { edit.curveHistory(false) }
-            handleDrag = nil
+            endCurveDrag()
             return
         }
         if curveStroke {
@@ -1819,18 +1879,59 @@ extension ViewportView {
                 curveLast = p
             }
             edit.control = draft.points.indices.last
-        } else if let base = curveDragStart, let i = edit.control {
+        } else if let base = curveDragStart, let original = curveStart {
+            let i = curveIndex
+            draft = original
+            var target: Int?
             if let drag = handleDrag {
                 let change = drag.change([Float(delta.x),Float(delta.y)])
                 draft.place(base+TransformGizmo.axes[drag.axis]*change,at:i)
-            } else if let q = screenPoint(base,viewProjection()),
-                      let world = placement(CGPoint(x:q.x+delta.x,y:q.y+delta.y),draft,anchor:base) {
-                draft.place(world,at:i)
+            } else {
+                let under = curvePoints(near:p,original)
+                curveIgnored.formIntersection(under)
+                target = under.first { $0 != i && !curveIgnored.contains($0) }
+                if target != nil { draft.remove(i) }
+                else if let q = screenPoint(base,viewProjection()),
+                        let world = placement(CGPoint(x:q.x+delta.x,y:q.y+delta.y),draft,anchor:base) {
+                    draft.place(world,at:i)
+                }
             }
+            gizmo?.doomedPoint = target == nil ? nil : p
+            let control = target.map { $0 > i ? $0-1 : $0 } ?? i
+            if edit.control != control { edit.control = control }
         }
         edit.drawing = draft
-        if g.state == .ended { handleDrag = nil; curveDragStart = nil; curveStroke = false }
+        if g.state == .ended { endCurveDrag() }
         setNeedsDisplay()
+    }
+
+    private func endCurveDrag() {
+        handleDrag = nil
+        curveDragStart = nil
+        curveStart = nil
+        curveStroke = false
+        curveIgnored = []
+        gizmo?.doomedPoint = nil
+        gizmo?.setNeedsDisplay()
+    }
+
+    /// Control points under a touch, nearest first.
+    private func curvePoints(near point: CGPoint, _ draft: CurveDraft) -> [Int] {
+        let vp = viewProjection()
+        return draft.points.enumerated().compactMap { i,p -> (Int,CGFloat)? in
+            guard let q = screenPoint(p,vp) else { return nil }
+            let d = hypot(point.x-q.x,point.y-q.y)
+            return d < 18 ? (i,d) : nil
+        }.sorted { $0.1 < $1.1 }.map(\.0)
+    }
+}
+
+/// A pan that remembers where the touch came down, before the movement that started it.
+final class TouchPan: UIPanGestureRecognizer {
+    private(set) var start = CGPoint.zero
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        if numberOfTouches == 0, let touch = touches.first { start = touch.location(in:view) }
+        super.touchesBegan(touches,with:event)
     }
 }
 

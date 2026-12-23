@@ -12,6 +12,8 @@ struct TransformGizmo {
         let path: [V]
         var opacity: Float = 1
         var front: [Float] = []
+        /// A ring facing the camera fills the whole circle, so all of it can be grabbed.
+        var facing = false
         var operation: MeshAction {
             switch kind {
             case .arrow, .plane, .hub: return .move
@@ -49,9 +51,11 @@ struct TransformGizmo {
     let units: Float
     var handles: [Handle] = []
 
-    static let inner: Float = 52
-    static let outer: Float = 70
-    static let dotRadius: Float = 81
+    /// Everything grows together, so it looks the same but leaves more room between controls.
+    static let size: Float = 1.4
+    static let inner: Float = 52*size
+    static let outer: Float = 70*size
+    static let dotRadius: Float = 81*size
     let moveOnly: Bool
 
     private static func fade(_ v: Float, from low: Float, to high: Float) -> Float {
@@ -90,7 +94,7 @@ struct TransformGizmo {
                     let top = Self.fade(-offset.y, from: -0.05, to: 0.05)
                     front.append(facing*weight + top*(1-weight))
                 }
-                handles.append(Handle(kind:.arc,axis:i,path:path,front:front))
+                handles.append(Handle(kind:.arc,axis:i,path:path,front:front,facing:weight < 1))
             }
             handles.append(Handle(kind:.rim, axis:3, path:[center]))
             for i in 0..<3 {
@@ -98,10 +102,10 @@ struct TransformGizmo {
                 let alpha = Self.fade(abs(depth[i]), from: 0.04, to: 0.38)
                 guard alpha > 0 else { continue }
                 let diagonal = u+v
-                let pad = center + diagonal*22
-                let a = (u+v)*6, b = (u-v)*6
+                let pad = center + diagonal*(22*Self.size)
+                let a = (u+v)*(6*Self.size), b = (u-v)*(6*Self.size)
                 handles.append(Handle(kind:.plane, axis:i, path:[pad,pad-a,pad+b,pad+a,pad-b],opacity:alpha))
-                handles.append(Handle(kind:.planeScale,axis:i,path:[center+diagonal*58],opacity:alpha))
+                handles.append(Handle(kind:.planeScale,axis:i,path:[center+diagonal*(58*Self.size)],opacity:alpha))
             }
         }
         for i in 0..<3 {
@@ -116,51 +120,56 @@ struct TransformGizmo {
         if !moveOnly { handles.append(Handle(kind:.hub,axis:3,path:[center])) }
     }
 
+    /// Inside the gizmo, where a drag that misses every control should do nothing.
+    func surrounds(_ p: V) -> Bool {
+        !moveOnly && simd_distance(p,center) < Self.dotRadius + 14
+    }
+
+    /// The control nearest the touch, measured to its drawn edge. Only what's drawn counts, so
+    /// where controls crowd together at some camera angles each still owns the space around it.
     func hit(_ p: V) -> Drag? {
-        var best: Float = 13
+        var best: Float = 15
         var result: Drag?
-        // The shaft is a visual guide. Let the edge-on rotation rings below it
-        // remain usable, and shrink the capture radius as a handle fades.
+        func offer(_ score: Float, _ drag: @autoclosure () -> Drag) {
+            guard score < best else { return }
+            best = score
+            result = drag()
+        }
+        func away(_ a: V, _ b: V) -> Float {
+            let v = b-a
+            let t = min(1,max(0,simd_dot(p-a,v)/max(1e-9,simd_length_squared(v))))
+            return simd_distance(p,a+v*t)
+        }
         for h in handles where h.opacity >= 0.2 {
-            let dir: V
-            let distance: Float
+            // Prefer solid controls to ones fading out as they turn toward the camera.
+            let fading = (1-h.opacity)*6
             switch h.kind {
-            case .arc, .rim: continue
+            // The shaft is only a guide. Leave the space under it to the rings.
             case .arrow:
                 let a = h.path[1], b = h.path[2]
-                dir = simd_normalize(b-a)
-                let t = min(simd_distance(a,b),max(0,simd_dot(p-a,dir)))
-                distance = simd_distance(p,a+dir*t)
-            case .planeScale, .scaleDot:
-                dir = simd_normalize(h.path[0]-center)
-                distance = simd_distance(p,h.path[0])
-            case .plane, .hub:
-                dir = .zero
-                distance = simd_distance(p,h.path[0])
-            }
-            let score = distance/h.opacity
-            guard score < best else { continue }
-            result = Drag(handle:h,direction:dir,sensitivity:h.kind == .arrow ? units : 0.01)
-            best = score
-        }
-        if let result { return result }
-        let radius = simd_distance(p,center)
-        if abs(radius-Self.outer) < 9, let rim = handles.first(where: { $0.kind == .rim }) {
-            return Drag(handle:rim,direction:(p-center)/radius,sensitivity:0.01)
-        }
-        best = 9
-        for h in handles where h.kind == .arc {
-            for k in h.front.indices {
-                let a = h.path[k], b = h.path[k+1]
-                let length = simd_distance(a,b)
-                guard length > 0.05 else { continue }
-                let dir = (b-a)/length
-                let along = min(length,max(0,simd_dot(p-a,dir)))
-                // Prefer the near half where front and back coincide.
-                let d = simd_distance(p,a+dir*along) + (1-h.front[k])*2
-                guard d < best else { continue }
-                best = d
-                result = Drag(handle:h,direction:dir,sensitivity:3.75/max(2.5,length))
+                offer(max(0,away(a,b)-4.6*Self.size)+fading,Drag(handle:h,direction:simd_normalize(b-a),sensitivity:units))
+            case .scaleDot, .planeScale:
+                let q = h.path[0]
+                offer(max(0,simd_distance(p,q)-5*Self.size)+fading,Drag(handle:h,direction:simd_normalize(q-center),sensitivity:0.01))
+            case .hub:
+                offer(max(0,simd_distance(p,center)-6.5*Self.size),Drag(handle:h,direction:.zero,sensitivity:0.01))
+            case .plane:
+                let corners = Array(h.path.dropFirst())
+                let sides = corners.indices.map { k -> (V,V) in (corners[k],corners[(k+1)%corners.count]) }
+                let turns = sides.map { uvCross($0.1-$0.0,p-$0.0) }
+                let inside = turns.allSatisfy { $0 >= 0 } || turns.allSatisfy { $0 <= 0 }
+                offer((inside ? 0 : sides.map { away($0.0,$0.1) }.min()!)+fading,Drag(handle:h,direction:.zero,sensitivity:0.01))
+            case .rim:
+                let radius = simd_distance(p,center)
+                guard radius > 1 else { continue }
+                offer(abs(radius-Self.outer)+3,Drag(handle:h,direction:(p-center)/radius,sensitivity:0.01))
+            case .arc:
+                for k in h.front.indices where h.facing || h.front[k] > 0.4 {
+                    let a = h.path[k], b = h.path[k+1]
+                    let length = simd_distance(a,b)
+                    guard length > 0.05 else { continue }
+                    offer(away(a,b)+3+(1-h.front[k])*2,Drag(handle:h,direction:(b-a)/length,sensitivity:3.75/max(2.5,length)))
+                }
             }
         }
         return result
@@ -169,9 +178,14 @@ struct TransformGizmo {
 
 final class GizmoOverlay: UIView {
     var curvePoints: [CGPoint?] = []
+    /// The curve through them, as drawn.
+    var curveLine: [CGPoint?] = []
+    /// Points without automatic curving are square.
+    var linearPoints = Set<Int>()
+    /// A point held over another one, about to be deleted.
+    var doomedPoint: CGPoint?
     var latheAxis: (CGPoint,CGPoint)?
     var selectedPoint: Int?
-    var closed = false
     /// A projection being placed: its outline, and where it's cut open.
     var shape: [[CGPoint?]] = []
     var seam: [CGPoint?] = []
@@ -190,23 +204,31 @@ final class GizmoOverlay: UIView {
         }
         if !curvePoints.isEmpty {
             let path = UIBezierPath()
-            for (i,p) in curvePoints.enumerated() {
+            for (i,p) in curveLine.enumerated() {
                 guard let p else { continue }
-                if i == 0 || curvePoints[i-1] == nil { path.move(to:p) } else { path.addLine(to:p) }
+                if i == 0 || curveLine[i-1] == nil { path.move(to:p) } else { path.addLine(to:p) }
             }
-            if closed { path.close() }
             path.lineWidth = 2
             UIColor.cyan.setStroke()
             path.stroke()
             for (i,p) in curvePoints.enumerated() {
                 guard let p else { continue }
                 let r: CGFloat = i == selectedPoint ? 8 : 6
-                let dot = UIBezierPath(ovalIn:CGRect(origin:p,size:.zero).insetBy(dx:-r,dy:-r))
+                let box = CGRect(origin:p,size:.zero).insetBy(dx:-r,dy:-r)
+                let dot = linearPoints.contains(i) ? UIBezierPath(rect:box) : UIBezierPath(ovalIn:box)
                 (i == selectedPoint ? UIColor.systemOrange : UIColor.white).setFill()
                 dot.fill()
                 UIColor.black.setStroke()
                 dot.stroke()
             }
+        }
+        if let p = doomedPoint {
+            let dot = UIBezierPath(ovalIn:CGRect(origin:p,size:.zero).insetBy(dx:-11,dy:-11))
+            UIColor.systemRed.setFill()
+            dot.fill()
+            UIColor.white.setStroke()
+            dot.lineWidth = 2
+            dot.stroke()
         }
         for (i,line) in (shape + [seam]).enumerated() where line.count > 1 {
             let path = UIBezierPath()
@@ -219,6 +241,7 @@ final class GizmoOverlay: UIView {
             path.stroke()
         }
         guard let g = layoutData else { return }
+        let k = CGFloat(TransformGizmo.size)
         func point(_ v: TransformGizmo.V) -> CGPoint { CGPoint(x: CGFloat(v.x), y: CGFloat(v.y)) }
         let colors = [UIColor(red:1,green:0.33,blue:0.32,alpha:1),
                       UIColor(red:0.35,green:1,blue:0.42,alpha:1),
@@ -227,7 +250,7 @@ final class GizmoOverlay: UIView {
         ctx.setShadow(offset:CGSize(width:0,height:0.5),blur:1,color:UIColor.black.withAlphaComponent(0.5).cgColor)
         if !g.moveOnly {
             ctx.setStrokeColor(UIColor(white:0.12,alpha:0.8).cgColor)
-            ctx.setLineWidth(1.4)
+            ctx.setLineWidth(1.4*k)
             let r = CGFloat(TransformGizmo.inner)
             ctx.strokeEllipse(in:CGRect(origin:point(g.center),size:.zero).insetBy(dx:-r,dy:-r))
         }
@@ -244,10 +267,10 @@ final class GizmoOverlay: UIView {
             color.setStroke()
             switch h.kind {
             case .rim:
-                ctx.setLineWidth(1.5)
+                ctx.setLineWidth(1.5*k)
                 ctx.strokeEllipse(in:box(CGFloat(TransformGizmo.outer)))
             case .arc:
-                ctx.setLineWidth(1.55)
+                ctx.setLineWidth(1.55*k)
                 ctx.setLineJoin(.round)
                 var start = 0
                 while start < h.front.count {
@@ -257,33 +280,33 @@ final class GizmoOverlay: UIView {
                     if alpha > 0 {
                         ctx.setAlpha(CGFloat(alpha))
                         ctx.move(to:point(h.path[start]))
-                        for k in (start+1)...stop { ctx.addLine(to:point(h.path[k])) }
+                        for n in (start+1)...stop { ctx.addLine(to:point(h.path[n])) }
                         ctx.strokePath()
                     }
                     start = stop
                 }
             case .arrow, .planeScale:
                 let dir = simd_normalize(end-g.center)
-                let side = SIMD2<Float>(-dir.y,dir.x)*4.6
+                let side = SIMD2<Float>(-dir.y,dir.x)*(4.6*TransformGizmo.size)
                 let base: SIMD2<Float>
                 if h.kind == .arrow {
                     base = h.path[1]
-                    ctx.setLineWidth(1.35)
+                    ctx.setLineWidth(1.35*k)
                     ctx.move(to:point(g.center))
                     ctx.addLine(to:point(base))
                     ctx.strokePath()
                 } else {
-                    base = end-dir*5
+                    base = end-dir*(5*TransformGizmo.size)
                 }
-                ctx.move(to:point(h.kind == .arrow ? end : end+dir*5))
+                ctx.move(to:point(h.kind == .arrow ? end : end+dir*(5*TransformGizmo.size)))
                 ctx.addLine(to:point(base+side))
                 ctx.addLine(to:point(base-side))
                 ctx.closePath()
                 ctx.fillPath()
-            case .scaleDot: ctx.fillEllipse(in:box(4.5))
+            case .scaleDot: ctx.fillEllipse(in:box(4.5*k))
             case .hub:
                 color.withAlphaComponent(0.65).setFill()
-                ctx.fillEllipse(in:box(6.5))
+                ctx.fillEllipse(in:box(6.5*k))
             case .plane:
                 ctx.move(to:point(h.path[1]))
                 for corner in h.path.dropFirst(2) { ctx.addLine(to:point(corner)) }

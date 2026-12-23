@@ -4,57 +4,15 @@ import simd
 struct UVProperties:View {
     @ObservedObject var doc:PaintDocument
     @ObservedObject var edit:UVEditor
+    @Binding var open:Bool
     let paint:()->Void
-    @State private var selected:UUID?
-    private var object:Int? {
-        if let i = doc.mesh.objects.firstIndex(where:{ $0.id == selected }) { return i }
-        if let i = edit.model.propertyObject { return i }
-        if edit.model.scope != nil { return doc.mesh.objects.indices.first(where:edit.model.canEdit) }
-        return doc.mesh.materialUsers(doc.activeMaterial).first
-    }
+    @State private var collapsed = Set<UUID>()
+    @State private var rename:UUID?
+    @State private var title = ""
+    private var object:Int? { edit.model.propertyObject ?? edit.shownObjects.last }
     var body:some View {
         PropertyDock("uv",tabs:[.uv,.data,.material]) {
-            VStack(spacing:2) {
-                Menu {
-                    if doc.mesh.submeshes.contains(where:{ $0.materialIndex == Submesh.unassigned }) {
-                        Button("Unassigned") { edit.showMaterial(Submesh.unassigned) }
-                    }
-                    ForEach(doc.materials.indices,id:\.self) { i in
-                        Button(doc.materials[i].name) { edit.showMaterial(i) }
-                            .disabled(!doc.mesh.submeshes.contains(where:{ $0.materialIndex == i }))
-                    }
-                } label: {
-                    HStack {
-                        Image(systemName:"square.grid.3x3")
-                        Text(edit.chart.material == Submesh.unassigned ? "Unassigned" : doc.activeMaterialObject.name).lineLimit(1)
-                        Spacer()
-                        Image(systemName:"chevron.down")
-                    }.padding(.horizontal,10).frame(minHeight:44).contentShape(Rectangle())
-                }
-                ScrollView {
-                    LazyVStack(alignment:.leading) {
-                        ForEach(doc.mesh.objects.indices,id:\.self) { i in
-                            let item = doc.mesh.objects[i]
-                            Button {
-                                selected = item.id
-                                let slots = doc.mesh.submeshes.filter { item.indices.contains($0.indexStart) }.map(\.materialIndex)
-                                if edit.model.scope == nil, !slots.contains(edit.chart.material),let first = slots.first {
-                                    edit.showMaterial(first)
-                                }
-                                let faces = Set(edit.visibleTriangles.filter { item.indices.contains(3*$0) }.map { edit.chart.topo.faceID[$0] })
-                                let before = edit.mode == .face ? edit.selected : []
-                                edit.choose(edit.model.selectionOp.combine(before,faces),mode:.face)
-                            } label: {
-                                Label(item.name,systemImage:item.group ? "folder" : "cube")
-                                    .frame(maxWidth:.infinity,minHeight:40,alignment:.leading)
-                                    .padding(.leading,CGFloat(doc.mesh.ancestors(i).count)*12+8)
-                                    .background(object == i ? Color.orange.opacity(0.3) : Color.clear,in:RoundedRectangle(cornerRadius:8))
-                            }.disabled(item.group || item.isPath || !edit.model.visible(i) || !edit.model.canEdit(i) || item.selectionLocked == true)
-                                .simultaneousGesture(TapGesture(count:2).onEnded { edit.model.focusObject(i) })
-                        }
-                    }
-                }
-            }.padding(.trailing,8)
+            hierarchy.padding(.horizontal,10)
         } lower: { tab in
             switch tab {
             case .data: ObjectDataPanel(doc:doc,edit:edit.model,index:object)
@@ -81,8 +39,48 @@ struct UVProperties:View {
                 }
             }
         }
-        .onChange(of:edit.selected) { _,_ in
-            if let i = edit.model.propertyObject { selected = doc.mesh.objects[i].id }
+        .alert("Rename",isPresented:Binding(get:{ rename != nil },set:{ if !$0 { rename = nil } })) {
+            TextField("Name",text:$title)
+            Button("Cancel",role:.cancel) {}
+            Button("Save") {
+                let name = title.trimmingCharacters(in:.whitespacesAndNewlines)
+                if let i = doc.mesh.objects.firstIndex(where:{ $0.id == rename }), !name.isEmpty {
+                    edit.changeObjects { $0.mesh.objects[i].name = name }
+                }
+            }
+        }
+    }
+
+    private var hierarchy:some View {
+        VStack(spacing:6) {
+            HStack {
+                Text("Objects").font(.headline)
+                Spacer()
+                Button("Close",systemImage:"xmark") { open = false }
+                    .labelStyle(.iconOnly).frame(width:36,height:40)
+            }.frame(minHeight:44)
+            ScrollView {
+                LazyVStack(spacing:2) {
+                    ForEach(doc.mesh.hierarchyOrder(collapsed:collapsed).map { doc.mesh.objects[$0] }) { item in
+                        if let i = doc.mesh.objects.firstIndex(where:{ $0.id == item.id }) { row(i,item) }
+                    }
+                }
+            }
+        }
+    }
+
+    private func row(_ i:Int,_ item:SceneItem)->some View {
+        let shown = edit.shownObjects
+        let inside = doc.mesh.branch([i]).filter(edit.canShow)
+        return HierarchyRow(item:item,depth:doc.mesh.ancestors(i).count,
+                            hasChildren:doc.mesh.objects.contains { $0.parent == item.id },collapsed:collapsed.contains(item.id),
+                            selected:shown.contains(i),active:shown.last == i,visible:edit.model.visible(i),
+                            canSelect:!inside.isEmpty && edit.model.visible(i),canHide:true,showsActions:true,
+                            collapse:{ if !collapsed.insert(item.id).inserted { collapsed.remove(item.id) } },
+                            select:{ edit.tapObject(i) },focus:{ edit.model.focusObject(i) },
+                            hide:{ edit.changeObjects { $0.mesh.objects[i].hidden.toggle() } }) {
+            Button("Select UVs",systemImage:"checkmark.square") { edit.selectUVs(i) }.disabled(!edit.canShow(i))
+            Button("Rename",systemImage:"pencil") { title = item.name; rename = item.id }
         }
     }
 }

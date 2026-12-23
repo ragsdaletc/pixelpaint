@@ -7,21 +7,22 @@ extension CurveSurface {
         var x, y: V
     }
 
-    // Transport the profile along the spline without a fixed-up-vector singularity.
-    func rings(_ points: [V]) throws -> [Ring] {
+    /// The drawn line, and which control point each stretch of it starts from.
+    func centerline(_ points: [V]) throws -> (points: [V], segments: [Int]) {
         guard (path.closed ? 3 : 2)...128 ~= points.count, (1...16).contains(path.steps),
               points.allSatisfy({ simd_length($0) < 1e6 }) else {
             throw ModelingError.invalid("Add another point to the curve.")
         }
         let n = points.count
         func point(_ i: Int) -> V { points[path.closed ? (i+n)%n : min(n-1,max(0,i))] }
-        var centers = [V]()
+        var centers = [V](), segments = [Int]()
         for i in 0..<(path.closed ? n : n-1) {
             let a = point(i), b = point(i+1)
             guard simd_distance(a,b)>0.00001 else { throw ModelingError.invalid("Separate adjacent points.") }
             centers.append(a)
-            if path.smooth {
-                let u = (b-point(i-1))*0.5, v = (point(i+2)-a)*0.5
+            let start = path.automatic(i), end = path.automatic((i+1)%n)
+            if start || end {
+                let u = start ? (b-point(i-1))*0.5 : b-a, v = end ? (point(i+2)-a)*0.5 : b-a
                 for j in 1..<path.steps {
                     let t = Float(j)/Float(path.steps)
                     let chord = a+(b-a)*(t*t*(3-2*t))
@@ -29,8 +30,15 @@ extension CurveSurface {
                     centers.append(chord+bend)
                 }
             }
+            segments += Array(repeating:i,count:centers.count-segments.count)
         }
         centers.append(path.closed ? points[0] : points[n-1])
+        return (centers,segments)
+    }
+
+    // Transport the profile along the spline without a fixed-up-vector singularity.
+    func rings(_ points: [V]) throws -> [Ring] {
+        let centers = try centerline(points).points
         var result = [Ring]()
         let last = centers.count-1
         for (i,c) in centers.enumerated() {

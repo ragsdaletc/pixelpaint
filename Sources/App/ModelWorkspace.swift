@@ -53,10 +53,8 @@ struct ModelWorkspace: View {
                 ribbon.duringCurve(edit.drawing != nil).fixedSize(horizontal: true, vertical: false)
                 if let draft = edit.drawing {
                     Text(draft.recipe.lathe ? "Lathe" : "Curve").font(.headline)
+                        .frame(minHeight:44)
                     Spacer()
-                    Button("Cancel") { edit.endCurve(save:false) }.frame(minHeight:44)
-                    Button("Done") { edit.endCurve(save:true) }.buttonStyle(.borderedProminent)
-                        .disabled(edit.curvePreview == nil).padding(.horizontal)
                 } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {

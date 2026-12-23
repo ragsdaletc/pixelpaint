@@ -38,17 +38,7 @@ struct ScenePanel: View {
         return i
     }
 
-    private var order: [Int] {
-        var result: [Int] = []
-        func children(_ parent: UUID?) {
-            for i in items.indices.sorted(by:{ (items[$0].hierarchyRank ?? $0) < (items[$1].hierarchyRank ?? $1) }) where items[i].parent == parent {
-                result.append(i)
-                if !collapsed.contains(items[i].id) { children(items[i].id) }
-            }
-        }
-        children(nil)
-        return result
-    }
+    private var order: [Int] { doc.mesh.hierarchyOrder(collapsed:collapsed) }
 
     var body: some View {
         PropertyDock("model",tabs:[.object,.modifiers,.data,.material]) {
@@ -279,41 +269,19 @@ struct ScenePanel: View {
     private func row(_ i: Int) -> some View {
         let item = items[i]
         let selected = edit.mode == .object ? edit.selection.contains(i) : edit.canEdit(i)
-        return HStack(spacing: 2) {
-            if items.contains(where: { $0.parent == item.id }) {
-                Button {
-                    if !collapsed.insert(item.id).inserted { collapsed.remove(item.id) }
-                } label: {
-                    Image(systemName: collapsed.contains(item.id) ? "chevron.right" : "chevron.down")
-                        .frame(width: 28,height: 44)
-                }
-            }
-            Button {
-                edit.selectHierarchyItem(i)
-            } label: {
-                Label(item.name, systemImage: item.group ? "folder" : (item.liveCurve == true ? "scribble" : "cube"))
-                    .lineLimit(1).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
-            }.disabled(edit.mode != .object || !edit.visible(i) || item.selectionLocked == true)
-                .onDrag {
-                    guard edit.mode == .object,!edit.busy else { return NSItemProvider() }
-                    if !edit.selection.contains(i) { edit.changingSelection { edit.selection = [i] } }
-                    lifted = edit.selection
-                    return NSItemProvider(object:item.id.uuidString as NSString)
-                }
-                .simultaneousGesture(TapGesture(count:2).onEnded { edit.focusObject(i) })
-            Button {
-                edit.toggleVisibility(i)
-            } label: {
-                Image(systemName: edit.visible(i) ? "eye" : "eye.slash").frame(width: 40,height: 44)
-            }.disabled(edit.isolated != nil).accessibilityLabel("Toggle visibility")
-            Menu { actions(i, item) } label: {
-                Image(systemName: "ellipsis").frame(width: 40,height: 44).contentShape(Rectangle())
-            }.disabled(edit.mode != .object)
-        }
-        .buttonStyle(.plain)
-        .padding(.leading, CGFloat(min(4,doc.mesh.ancestors(i).count))*12)
-        .background(selected ? (edit.selectionOrder.last == i ? Color.orange.opacity(0.65) : Color.orange.opacity(0.27)) : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+        return HierarchyRow(item:item,depth:doc.mesh.ancestors(i).count,
+                            hasChildren:items.contains { $0.parent == item.id },collapsed:collapsed.contains(item.id),
+                            selected:selected,active:edit.selectionOrder.last == i,visible:edit.visible(i),
+                            canSelect:edit.mode == .object && edit.visible(i) && item.selectionLocked != true,
+                            canHide:edit.isolated == nil,showsActions:edit.mode == .object,
+                            collapse:{ if !collapsed.insert(item.id).inserted { collapsed.remove(item.id) } },
+                            select:{ edit.selectHierarchyItem(i) },focus:{ edit.focusObject(i) },
+                            hide:{ edit.toggleVisibility(i) },lift:{
+            guard edit.mode == .object,!edit.busy else { return NSItemProvider() }
+            if !edit.selection.contains(i) { edit.changingSelection { edit.selection = [i] } }
+            lifted = edit.selection
+            return NSItemProvider(object:item.id.uuidString as NSString)
+        }) { actions(i,item) }
     }
 
     @ViewBuilder private func parentOptions(_ i:Int) -> some View {

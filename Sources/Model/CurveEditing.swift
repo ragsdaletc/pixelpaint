@@ -36,6 +36,77 @@ struct CurveDraft {
         }
     }
 
+    /// The drawn line in the scene, with the control point each stretch starts from.
+    func line() -> (points: [V], segments: [Int])? {
+        if let spatial = recipe.spatial {
+            guard let line = try? recipe.centerline(spatial) else { return nil }
+            return (line.points.map(world),line.segments)
+        }
+        guard let line = try? recipe.path.sampled() else { return nil }
+        return (line.points.map { world(recipe.path.world($0)) },line.segments)
+    }
+
+    /// Where a tap on the line adds a point. `project` gives screen x, y and view depth.
+    func insertion(near tap: SIMD2<Float>, tolerance: Float, project: (V) -> V?) -> (index: Int, point: V)? {
+        guard recipe.path.points.count < 128, let line = self.line() else { return nil }
+        var best = tolerance
+        var match: (index: Int, point: V)?
+        for (i,segment) in line.segments.enumerated() {
+            let a = line.points[i], b = line.points[i+1]
+            guard let p = project(a), let q = project(b) else { continue }
+            let start = SIMD2(p.x,p.y), v = SIMD2(q.x,q.y)-start
+            let t = min(1,max(0,simd_dot(tap-start,v)/max(1e-9,simd_length_squared(v))))
+            let gap = simd_distance(start+v*t,tap)
+            guard gap < best else { continue }
+            best = gap
+            // Halfway on screen isn't halfway along a line that recedes.
+            let along = t*p.z/max(1e-9,t*p.z+(1-t)*q.z)
+            match = (segment+1,a+(b-a)*along)
+        }
+        return match
+    }
+
+    mutating func insert(_ world: V, at i: Int) {
+        guard recipe.path.points.count < 128, (0...recipe.path.points.count).contains(i) else { return }
+        recipe.path.shiftHandles(at:i,by:1)
+        recipe.path.points.insert(.zero,at:i)
+        recipe.spatial?.insert(.zero,at:i)
+        place(world,at:i)
+    }
+
+    mutating func remove(_ i: Int) {
+        guard recipe.path.points.indices.contains(i) else { return }
+        recipe.path.shiftHandles(at:i,by:-1)
+        recipe.path.points.remove(at:i)
+        recipe.spatial?.remove(at:i)
+    }
+
+    /// The numbers shown for a point: X, Y and Z in the scene, or a lathe's radius and height.
+    func position(_ i: Int) -> [Float] {
+        guard points.indices.contains(i) else { return [] }
+        if recipe.lathe {
+            let size = latheScale, p = recipe.path.points[i]
+            return [p.x*size.x,p.y*size.y]
+        }
+        return TransformGizmo.axes.map { simd_dot(points[i],$0) }
+    }
+
+    mutating func setPosition(_ i: Int, _ axis: Int, _ value: Float) {
+        let now = position(i)
+        guard now.indices.contains(axis), value.isFinite else { return }
+        if recipe.lathe {
+            let size = latheScale
+            guard size[axis] > 1e-9 else { return }
+            recipe.path.points[i][axis] = (axis == 0 ? max(0,value) : value)/size[axis]
+        } else {
+            place(points[i]+TransformGizmo.axes[axis]*(value-now[axis]),at:i)
+        }
+    }
+
+    private var latheScale: SIMD2<Float> {
+        [simd_length(transform.linear*recipe.path.world([1,0])),simd_length(transform.linear*recipe.path.world([0,1]))]
+    }
+
     func scene(_ base: MeshData, material: Int) throws -> MeshData {
         var part = try recipe.mesh()
         let normalMatrix = transform.linear.inverse.transpose
@@ -275,6 +346,7 @@ extension CurveDraft {
         }
         var result = self
         result.recipe.path.points = []
+        result.recipe.path.handleOverrides = nil
         if recipe.spatial != nil { result.recipe.spatial = [] }
         var j = 1
         for k in 0..<count {

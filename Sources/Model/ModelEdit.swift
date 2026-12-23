@@ -531,10 +531,11 @@ final class ModelEdit: ObservableObject {
 
     func restoreSelection(_ state: SelectionState) {
         releaseIdle()
+        let moved = scope != state.scope
         scope = state.scope
         objectOrder = state.objects
         if let uv = uvEditor, let mode = state.uvMode {
-            if uv.chart.material != state.material { uv.showMaterial(state.material) }
+            if moved || uv.chart.material != state.material { uv.showMaterial(state.material) }
             uv.mode = mode
             uv.select(state.ids)
         } else {

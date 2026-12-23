@@ -51,7 +51,7 @@ struct UVWorkspace: View {
                 }
             }
             if let shape = edit.projection { UVProjectionPanel(edit:edit,shape:shape) }
-            else if panel { UVProperties(doc:doc,edit:edit,paint:{ doc.showLayers = true; ribbon.modeling = .paint }) }
+            else if panel { UVProperties(doc:doc,edit:edit,open:$panel,paint:{ doc.showLayers = true; ribbon.modeling = .paint }) }
             }
         }
         .overlay {
@@ -65,12 +65,12 @@ struct UVWorkspace: View {
         .overlay {
             if edit.processing { ProgressView("Updating UVs…").padding().background(.regularMaterial,in:RoundedRectangle(cornerRadius:16)) }
         }
-        .onAppear { doc.currentEditor = edit.model }
+        .onAppear { doc.currentEditor = edit.model; edit.showOwnMaterial() }
         .onDisappear { edit.model.discardSelectionHistory() }
         .preferredColorScheme(.dark)
         .onChange(of:doc.faceVisibility.revision) { _,_ in edit.select(edit.selected) }
         .onChange(of:doc.hiddenMaterials) { _,_ in edit.reload() }
-        .onChange(of:doc.activeMaterial) { _,m in if m != edit.chart.material { edit.reload(preferred:m) } }
+        .onChange(of:doc.activeMaterial) { _,m in if m != edit.chart.material, edit.usesMaterial(m) { edit.reload(preferred:m) } }
         .onChange(of:doc.viewMode) { _,_ in edit.inspection = .texture }
         .onChange(of:doc.meshRevision) { _,_ in edit.reload() }
         .onChange(of:doc.geometryRevision) { _,revision in
@@ -211,7 +211,7 @@ struct UVWorkspace: View {
             }.padding().frame(width:290)
         }
         Menu {
-            Section(edit.mode == .face && !edit.selected.isEmpty ? "Selected faces" : "Active material") {
+            Section(edit.mode == .face && !edit.selected.isEmpty ? "Selected faces" : "Everything shown") {
                 ForEach(UVProjection.allCases,id: \.self) { method in
                     Button(method == .view ? method.rawValue : method.rawValue + "…") { edit.project(method) }
                 }
@@ -233,6 +233,17 @@ final class UVSheetView: UIView {
     private var brushPoint: CGPoint?
     private var brushBefore = Set<Int>()
     private var brushed = Set<Int>()
+    private let wire = CAShapeLayer(), seams = CAShapeLayer(), dots = CAShapeLayer()
+    /// The resting layout in 0...1 space. Only rebuilt when it changes, so panning, zooming and
+    /// dragging stay smooth on big meshes.
+    private var restingWire = CGMutablePath(), restingSeams = CGMutablePath(), restingDots = CGMutablePath()
+    private var resting: Resting?
+    private var movingTriangles = [Int]()
+    private struct Resting: Equatable {
+        let layout: Int, visibility: Int, hidden: Bool, moving: Bool
+        let mode: UVSelection
+        let selected: Set<Int>
+    }
     private var pan = CGPoint.zero
     private var zoom: CGFloat = 1
     private var fit = 0
@@ -273,6 +284,17 @@ final class UVSheetView: UIView {
         super.init(frame:.zero)
         backgroundColor = UIColor(white:0.09,alpha:1)
         contentMode = .redraw
+        clipsToBounds = true
+        for shape in [wire,seams,dots] {
+            shape.fillColor = nil
+            shape.actions = ["path":NSNull(),"position":NSNull(),"strokeColor":NSNull(),"hidden":NSNull()]
+            layer.addSublayer(shape)
+        }
+        seams.strokeColor = UIColor.systemRed.cgColor
+        seams.lineWidth = 2
+        dots.strokeColor = UIColor(white:1,alpha:0.85).cgColor
+        dots.lineWidth = 5
+        dots.lineCap = .round
         isMultipleTouchEnabled = true
         let finger = [NSNumber(value:UITouch.TouchType.direct.rawValue)]
         let move = UIPanGestureRecognizer(target:self,action:#selector(scrollSheet(_:)))
@@ -305,7 +327,63 @@ final class UVSheetView: UIView {
     func refresh() {
         texturePreview()
         if fit != edit.fit { fit = edit.fit; zoom = 1; pan = .zero }
+        redraw()
+    }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        redraw()
+    }
+
+    private func redraw() {
+        rebuildResting()
+        var scale = CGAffineTransform(scaleX:size,y:size)
+        for (shape,path) in [(wire,restingWire),(seams,restingSeams),(dots,restingDots)] {
+            shape.contentsScale = traitCollection.displayScale
+            shape.path = path.copy(using:&scale)
+            shape.position = origin
+        }
+        wire.isHidden = !edit.doc.showUVWire
+        wire.strokeColor = UIColor(edit.doc.wireColor).withAlphaComponent(CGFloat(edit.doc.wireOpacity)).cgColor
         setNeedsDisplay()
+    }
+
+    /// Everything shown, except what a drag is moving and what's drawn as selected.
+    private func rebuildResting() {
+        let moving = edit.liveCorners != nil && edit.projection == nil
+        let visibility = edit.doc.faceVisibility
+        let next = Resting(layout:moving ? -1 : edit.sheetRevision,visibility:visibility.revision,hidden:visibility.showHidden,
+                           moving:moving,mode:edit.mode,selected:moving || edit.mode == .vertex || edit.mode == .edge ? edit.selected : [])
+        guard next != resting else { return }
+        resting = next
+        restingWire = CGMutablePath()
+        restingSeams = CGMutablePath()
+        restingDots = CGMutablePath()
+        movingTriangles = []
+        let chart = edit.chart, uv = edit.uv, cuts = chart.markedEdges
+        let triangles = edit.visibleTriangles
+        let allVisible = visibility.isEmpty || visibility.showHidden
+        let showDots = edit.mode == .vertex && triangles.count <= 20000
+        var placed = Set<Int>()
+        func at(_ i:Int) -> CGPoint { CGPoint(x:CGFloat(uv[i].x),y:CGFloat(uv[i].y)) }
+        for t in triangles {
+            if moving && (3*t..<3*t+3).contains(where:edit.affected.contains) { movingTriangles.append(t); continue }
+            for i in 3*t..<3*t+3 {
+                if showDots, !edit.selected.contains(chart.vertex[i]), placed.insert(chart.vertex[i]).inserted {
+                    restingDots.move(to:at(i))
+                    restingDots.addLine(to:at(i))
+                }
+                let side = chart.topo.sides[i]
+                guard side >= 0, !(edit.mode == .edge && edit.selected.contains(side)) else { continue }
+                let cut = cuts.contains(side)
+                // Draw a shared edge once.
+                if allVisible, !cut, let other = chart.pairs[side].first, other != i, chart.pairs[side].count == 2,
+                   chart.vertex[other] == chart.vertex[EditTopology.next(i)], chart.vertex[i] == chart.vertex[EditTopology.next(other)],
+                   !moving { continue }
+                let path = cut ? restingSeams : restingWire
+                path.move(to:at(i))
+                path.addLine(to:at(EditTopology.next(i)))
+            }
+        }
     }
     @objc private func sheetHold(_ g:UILongPressGestureRecognizer) {
         let p = overlayPoint(g.location(in:self))
@@ -384,14 +462,14 @@ final class UVSheetView: UIView {
         }
         if g.state == .ended { edit.commit(edit.uv) }
         if g.state == .cancelled || g.state == .failed { edit.cancelPreview() }
-        setNeedsDisplay()
+        redraw()
     }
     @objc private func scrollSheet(_ g: UIPanGestureRecognizer) {
         let d = g.translation(in:self)
         pan.x += d.x
         pan.y += d.y
         g.setTranslation(.zero,in:self)
-        setNeedsDisplay()
+        redraw()
     }
     @objc private func scaleSheet(_ g: UIPinchGestureRecognizer) {
         let p = g.location(in:self), old = zoom
@@ -399,7 +477,7 @@ final class UVSheetView: UIView {
         pan.x += (p.x-bounds.midX-51-pan.x)*(1-zoom/old)
         pan.y += (p.y-bounds.midY-pan.y)*(1-zoom/old)
         g.scale = 1
-        setNeedsDisplay()
+        redraw()
     }
     private func triangle(_ t: Int) -> UIBezierPath {
         let path = UIBezierPath()
@@ -461,6 +539,8 @@ final class UVSheetView: UIView {
 
     override func draw(_ rect: CGRect) {
         let sheet = CGRect(origin:origin,size:CGSize(width:size,height:size))
+        // Check the selection, or everything shown when nothing is selected.
+        let inspected = edit.overlayTriangles.isEmpty ? edit.visibleTriangles : edit.overlayTriangles
         UIColor(white:0.18,alpha:1).setFill()
         UIRectFill(sheet)
         switch edit.inspection {
@@ -483,16 +563,16 @@ final class UVSheetView: UIView {
                 }
             }
         case .stretch:
-            for t in edit.overlayTriangles {
+            for t in inspected {
                 let value = CGFloat(edit.chart.distortion(t,edit.uv))
                 UIColor(hue:(1-value)*0.55,saturation:0.85,brightness:0.9,alpha:0.9).setFill()
                 triangle(t).fill()
             }
         case .overlap:
             UIColor.systemRed.withAlphaComponent(0.85).setFill()
-            if !edit.overlayTriangles.isEmpty {
+            if !inspected.isEmpty {
                 let hits = edit.chart.overlaps(edit.uv, visible: edit.visibleTriangles)
-                for t in edit.overlayTriangles where hits.contains(t) { triangle(t).fill() }
+                for t in inspected where hits.contains(t) { triangle(t).fill() }
             }
         case .layout: break
         }
@@ -504,9 +584,11 @@ final class UVSheetView: UIView {
         }
         let plain = UIBezierPath(), active = UIBezierPath(), seam = UIBezierPath()
         let cuts = edit.chart.markedEdges
-        for t in edit.overlayTriangles {
+        // The resting outline is drawn by its own layers; this adds what moves or is selected.
+        for t in resting?.moving == true ? movingTriangles : (edit.mode == .edge ? edit.overlayTriangles : []) {
             for i in (3*t)..<(3*t+3) where edit.chart.topo.sides[i] >= 0 {
                 let selected = edit.mode == .edge && edit.selected.contains(edit.key(i))
+                if resting?.moving != true && !selected { continue }
                 let path = selected ? active : (cuts.contains(edit.chart.topo.sides[i]) ? seam : plain)
                 path.move(to:point(i))
                 path.addLine(to:point(EditTopology.next(i)))
@@ -523,8 +605,8 @@ final class UVSheetView: UIView {
         active.lineWidth = 3
         active.stroke()
         if edit.mode == .vertex {
-            for i in edit.overlayVertices {
-                (edit.selected.contains(edit.chart.vertex[i]) ? UIColor.systemOrange : .white).setFill()
+            for i in edit.overlayVertices where edit.selected.contains(edit.chart.vertex[i]) {
+                UIColor.systemOrange.setFill()
                 UIBezierPath(ovalIn:CGRect(origin:point(i),size:.zero).insetBy(dx:-4,dy:-4)).fill()
             }
         }
@@ -563,7 +645,7 @@ private struct SmartUnwrapPanel: View {
             Text("Lower makes more, flatter islands. Higher makes fewer, larger ones.")
                 .font(.caption).foregroundStyle(.secondary)
             Toggle("Keep seams I marked",isOn:$edit.keepSeams)
-            Text(edit.smartFaces.isEmpty ? "Unwraps the whole material. Pinned islands stay in place."
+            Text(edit.smartFaces.isEmpty ? "Unwraps everything shown. Pinned islands stay in place."
                  : "Unwraps the selected faces across the sheet. Use Pack to fit them with the rest.")
                 .font(.caption).foregroundStyle(.secondary)
             Button("Unwrap") {
