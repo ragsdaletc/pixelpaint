@@ -10,7 +10,7 @@ struct MaterialUniforms {
     float4 emissiveFill;
     float4 scalars;   // roughness, metallic, opacity, ao fills
     float4 params;    // height fill, normal strength, emissive strength, material index
-    float4 view;      // view mode, alpha cutoff, -, -
+    float4 view;      // view mode, solid from this opacity up, object, 1 = see-through pass
 };
 struct UVUniforms { float4 originSize; float4 viewSize; float4 fill; }; // viewSize.z: 1 = show texture raw
 
@@ -96,10 +96,16 @@ fragment float4 mesh_fragment(MeshOut in [[stage_in]],
     }
     float3 nTex = normalTex.sample(pixelSampler, in.uv).xyz;
 
-    if ((mode == 0 || mode == 1) && opacity < mat.view.y) { discard_fragment(); }
+    // Solid texels draw first and write depth. Partly see-through ones blend over them in a
+    // second pass, so hard cutouts stay crisp and need no sorting.
+    bool blended = mat.view.w > 0.5;
+    if (mode == 0 || mode == 1) {
+        if (blended ? (opacity <= 0.002 || opacity >= mat.view.y) : opacity < mat.view.y) { discard_fragment(); }
+    }
+    float alpha = blended ? opacity : 1.0;
 
     switch (mode) {
-        case 1: return float4(baseS, 1.0);
+        case 1: return float4(baseS, alpha);
         case 2: return float4(float3(rough), 1.0);
         case 3: return float4(float3(metal), 1.0);
         case 4: return float4(float3(opacity), 1.0);
@@ -159,7 +165,7 @@ fragment float4 mesh_fragment(MeshOut in [[stage_in]],
     float3 emissive = pow(emissiveS, float3(2.2)) * mat.params.z;
     float3 c = direct + ambient + emissive;
     c = c / (1.0 + c);
-    return float4(pow(c, float3(1.0 / 2.2)), 1.0);
+    return float4(pow(c, float3(1.0 / 2.2)), alpha);
 }
 
 // Inspect a step: a node's result shown unlit, nearest. type: 0 value (broadcast to gray),
