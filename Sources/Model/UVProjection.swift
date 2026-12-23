@@ -166,7 +166,7 @@ struct UVProjectionShape: Equatable {
 extension UVChart {
     func projected(from view: simd_float4x4, aspect: Float, faces: Set<Int>, margin: UVPoint) throws -> [UVPoint] {
         let ids = corners.filter { faces.isEmpty || faces.contains(topo.faceID[$0/3]) }
-        guard let first = ids.first else { throw ModelingError.invalid("No faces in the active material.") }
+        guard let first = ids.first else { throw ModelingError.invalid("Select an object with faces first.") }
         var values = coordinates
         for i in ids {
             let q = view * SIMD4<Float>(position(i),1)

@@ -68,9 +68,7 @@ private struct CurvePad: View {
                     let q = screen(path.points[k])
                     return hypot(tap.location.x-q.x,tap.location.y-q.y)<16
                 }) else { return }
-                var overrides = path.handleOverrides ?? []
-                if !overrides.insert(i).inserted { overrides.remove(i) }
-                path.handleOverrides = overrides
+                path.toggleHandle(i)
             })
         }
     }
@@ -116,13 +114,14 @@ struct ProfileEditor: View {
 
                     Toggle("Snap",isOn:$snap)
                 }
+                Divider()
+                HStack {
+                    Button("Cancel") { dismiss() }.buttonStyle(.bordered)
+                    Spacer()
+                    Button("Done") { save(path); dismiss() }.buttonStyle(.borderedProminent)
+                        .disabled((try? path.samples()) == nil)
+                }.controlSize(.large)
             }.padding().navigationTitle("Bevel profile").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement:.cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement:.confirmationAction) {
-                    Button("Done") { save(path); dismiss() }.disabled((try? path.samples()) == nil)
-                }
-            }
         }.preferredColorScheme(.dark)
     }
 }
@@ -132,6 +131,8 @@ struct CurveTools: View {
     let draft: CurveDraft
     @State private var profile = false
     @State private var targetCount: Float = 10
+    /// Dragging a position is one undo step.
+    @State private var moving = false
     private var recipe: CurveSurface { draft.recipe }
     private func field<T>(_ key: WritableKeyPath<CurveSurface,T>) -> Binding<T> {
         Binding(get:{ recipe[keyPath:key] },set:{ value in
@@ -140,15 +141,72 @@ struct CurveTools: View {
         })
     }
 
+    private func coordinate(_ i: Int, _ axis: Int, _ name: String, _ color: Color) -> some View {
+        let low: Float = recipe.lathe && axis == 0 ? 0 : -10000
+        let value = Binding<Float>(get:{
+            let values = edit.drawing?.position(i) ?? []
+            return values.indices.contains(axis) ? values[axis] : 0
+        },set:{ next in
+            if !moving { edit.recordCurve(); moving = true }
+            edit.drawing?.setPosition(i,axis,next)
+        })
+        return HStack {
+            Text(name).foregroundStyle(color)
+            Spacer()
+            NumberField(value:value,range:low...10000,clamp:true) { moving = false }.frame(width:128)
+        }
+    }
+
+    @ViewBuilder private var position: some View {
+        if let i = edit.control, draft.points.indices.contains(i) {
+            VStack(spacing:6) {
+                Text("Point \(i+1) of \(draft.points.count)").font(.caption).foregroundStyle(.secondary)
+                if recipe.lathe {
+                    coordinate(i,0,"Radius",.primary)
+                    coordinate(i,1,"Height",.primary)
+                } else {
+                    coordinate(i,0,"X",.red)
+                    coordinate(i,1,"Y",.green)
+                    coordinate(i,2,"Z",.blue)
+                }
+            }
+            Divider()
+        }
+    }
+
     var body: some View {
-        ScrollView {
+        VStack(spacing:0) {
+            ViewThatFits(in:.vertical) {
+                settings
+                ScrollView { settings }
+            }
+            Divider()
+            HStack {
+                Button("Cancel") { edit.endCurve(save:false) }.buttonStyle(.bordered)
+                Spacer()
+                Button("Done") { edit.endCurve(save:true) }.buttonStyle(.borderedProminent)
+                    .disabled(edit.curvePreview == nil)
+            }.controlSize(.large).padding(12)
+        }.font(.callout).frame(width:232)
+            .background(.regularMaterial,in:RoundedRectangle(cornerRadius:16))
+            .onChange(of:edit.control) { _,_ in moving = false }
+            .sheet(isPresented:$profile) {
+                ProfileEditor(path:recipe.profile ?? CurvePath(smooth:false,closed:true),sources:edit.doc.mesh.objects) { path in
+                    field(\.profile).wrappedValue = path
+                }
+            }
+    }
+
+    private var settings: some View {
             VStack(spacing:12) {
+                position
                 if draft.arraySlot != nil {
                     Text("Array path").font(.headline)
                     Button("Redraw") {
                         edit.recordCurve()
                         var next = draft
                         next.recipe.path.points = []
+                        next.recipe.path.handleOverrides = nil
                         next.recipe.spatial = []
                         edit.control = nil
                         edit.drawing = next
@@ -172,18 +230,18 @@ struct CurveTools: View {
                     }
                     Button(recipe.profile == nil ? "Draw profile" : "Edit profile") { profile = true }
                         .frame(minHeight:40)
-                        .sheet(isPresented:$profile) {
-                            ProfileEditor(path:recipe.profile ?? CurvePath(smooth:false,closed:true),sources:edit.doc.mesh.objects) { path in
-                                field(\.profile).wrappedValue = path
-                            }
-                        }
                     if recipe.profile != nil {
                         Button("Round profile") { field(\.profile).wrappedValue = nil }
                     }
                     }
                 }
-                Toggle("Smooth",isOn:field(\.path.smooth))
-                if recipe.path.smooth { Stepper("Steps  \(recipe.path.steps)",value:field(\.path.steps),in:1...16) }
+                // Sets every point; double-tap one to change just that one.
+                Toggle("Smooth",isOn:Binding(get:{ recipe.path.smooth },set:{ value in
+                    edit.recordCurve()
+                    edit.drawing?.recipe.path.handleOverrides = nil
+                    edit.drawing?.recipe.path.smooth = value
+                }))
+                if recipe.path.points.indices.contains(where:recipe.path.automatic) || recipe.path.smooth { Stepper("Steps  \(recipe.path.steps)",value:field(\.path.steps),in:1...16) }
                 if !recipe.pathOnly && draft.arraySlot == nil && recipe.profile == nil { Stepper("Sides  \(recipe.sides)",value:field(\.sides),in:3...96) }
                 Toggle("Closed",isOn:field(\.path.closed))
                 if !recipe.pathOnly && draft.arraySlot == nil && !recipe.path.closed && recipe.profile == nil && (!recipe.lathe || recipe.degrees == 360) {
@@ -200,13 +258,10 @@ struct CurveTools: View {
                 Button("Delete point",role:.destructive) {
                     guard let i = edit.control, var d = edit.drawing, d.recipe.path.points.indices.contains(i) else { return }
                     edit.recordCurve()
-                    d.recipe.path.points.remove(at:i)
-                    d.recipe.spatial?.remove(at:i)
+                    d.remove(i)
                     edit.control = nil
                     edit.drawing = d
                 }.frame(minHeight:44).disabled(edit.control == nil)
-            }.font(.callout).padding(12)
-                .background(.regularMaterial,in:RoundedRectangle(cornerRadius:16))
-        }.frame(width:192).scrollBounceBehavior(.basedOnSize)
+            }.padding(12)
     }
 }

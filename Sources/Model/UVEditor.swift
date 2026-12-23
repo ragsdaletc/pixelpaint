@@ -12,7 +12,9 @@ final class UVEditor: ObservableObject {
     let doc: PaintDocument
     private(set) var revision:Int
     let model: ModelEdit
-    @Published var chart: UVChart
+    @Published var chart: UVChart { didSet { sheetRevision += 1 } }
+    /// Counts changes to the layout, so the sheet knows when to redraw its outline.
+    private(set) var sheetRevision = 0
     @Published var mode = UVSelection.face { didSet { select([]) } }
     @Published private(set) var selected = Set<Int>()
     @Published var transformTool = UVTransform.select {
@@ -34,7 +36,7 @@ final class UVEditor: ObservableObject {
     @Published var projectionLaidOut = true { didSet { if projectionLaidOut != oldValue { refreshProjection() } } }
     @Published var projectionSeams = true
     @Published var projectionProblem: String?
-    /// The faces it covers; empty means the whole material.
+    /// The faces it covers; empty means everything shown.
     var projectionFaces = Set<Int>()
     var projecting = false
     var projectionStale = false
@@ -43,7 +45,9 @@ final class UVEditor: ObservableObject {
     }
     @Published var processing = false
     @Published var fit = 0
-    @Published var uv: [UVPoint]
+    @Published var uv: [UVPoint] { didSet { sheetRevision += 1 } }
+    /// What the hierarchy had selected when this view opened.
+    let openedWith: Set<UUID>
     private(set) var affected = Set<Int>()
 
     init(_ doc: PaintDocument) {
@@ -52,14 +56,20 @@ final class UVEditor: ObservableObject {
         let m = ModelEdit(doc)
         m.mode = .face
         model = m
-        let c = Self.objectChart(doc,preferred:doc.activeMaterial,topology:m.topology)
+        var shown = Self.startingObjects(doc)
+        if let ids = doc.session.scope {
+            shown = doc.session.objects.filter { ids.contains($0) }
+            shown += ids.subtracting(shown)
+        }
+        m.scope = Set(shown)
+        m.objectOrder = shown
+        openedWith = Set(shown)
+        let c = Self.objectChart(doc,shown:Set(shown),preferred:doc.activeMaterial,topology:m.topology)
         chart = c
         uv = c.coordinates
         m.uvEditor = self
         m.selectionOp = doc.session.operation
-        if let ids = doc.session.scope {
-            m.scope = ids
-            m.objectOrder = doc.session.objects
+        if doc.session.scope != nil {
             m.loadComponents()
             let saved = m.selection
             let type = m.mode
@@ -99,23 +109,38 @@ final class UVEditor: ObservableObject {
         model.objectWillChange.send()
     }
 
-    private static func objectChart(_ doc:PaintDocument,preferred:Int,topology:EditTopology) -> UVChart {
+    /// Every UV of the objects shown, whichever materials they use.
+    private static func objectChart(_ doc:PaintDocument,shown:Set<UUID>,preferred:Int,topology:EditTopology) -> UVChart {
         let mesh = doc.mesh
-        let visible = mesh.submeshes.filter { batch in
-            guard !doc.hiddenMaterials.contains(batch.materialIndex), let owner = mesh.owner(batch) else { return false }
-            let item = mesh.objects[owner]
-            if let scope = doc.session.scope, !scope.contains(item.id) { return false }
-            return item.selectionLocked != true && !item.hidden && !mesh.ancestors(owner).contains { mesh.objects[$0].hidden }
-        }
+        let visible = visibleBatches(doc).filter { batch in mesh.owner(batch).map { shown.contains(mesh.objects[$0].id) } ?? false }
         let slot = visible.contains { $0.materialIndex == preferred } ? preferred :
             (visible.first?.materialIndex ?? doc.activeMaterial)
-        let owners = Set(visible.filter { $0.materialIndex == slot }.compactMap { mesh.owner($0) })
-        let starts = Set(visible.filter { batch in
-            guard let i = mesh.owner(batch) else { return false }
-            if doc.session.scope != nil { return true }
-            return owners.contains(i)
-        }.map { $0.indexStart })
-        return UVChart(mesh,material:slot,topo:topology,batches:starts)
+        return UVChart(mesh,material:slot,topo:topology,batches:Set(visible.map(\.indexStart)))
+    }
+
+    private static func visibleBatches(_ doc:PaintDocument) -> [Submesh] {
+        let mesh = doc.mesh
+        return mesh.submeshes.filter { batch in
+            guard !doc.hiddenMaterials.contains(batch.materialIndex), let owner = mesh.owner(batch) else { return false }
+            let item = mesh.objects[owner]
+            return item.selectionLocked != true && !item.hidden && !mesh.ancestors(owner).contains { mesh.objects[$0].hidden }
+        }
+    }
+
+    /// The Model view's selected objects, or else one that uses the active material.
+    private static func startingObjects(_ doc:PaintDocument) -> [UUID] {
+        let mesh = doc.mesh, batches = visibleBatches(doc)
+        let drawn = Set(batches.compactMap { mesh.owner($0) })
+        var result = [UUID]()
+        for id in doc.session.objects {
+            guard let i = mesh.objects.firstIndex(where:{ $0.id == id }) else { continue }
+            for k in mesh.branch([i]).sorted() where drawn.contains(k) && !result.contains(mesh.objects[k].id) {
+                result.append(mesh.objects[k].id)
+            }
+        }
+        if !result.isEmpty { return result }
+        let batch = batches.first { $0.materialIndex == doc.activeMaterial } ?? batches.first
+        return batch.flatMap { mesh.owner($0) }.map { [mesh.objects[$0].id] } ?? []
     }
 
     func selectAllVisible(invert:Bool = false) {
@@ -136,8 +161,13 @@ final class UVEditor: ObservableObject {
         liveCorners = nil
         model.rebuildScene()
         visibilityRevision = -1
+        // Undo can bring back a scene without any of these objects.
+        if let ids = model.scope, !ids.isEmpty, !doc.mesh.objects.contains(where:{ ids.contains($0.id) }) {
+            model.objectOrder = Self.startingObjects(doc)
+            model.scope = Set(model.objectOrder)
+        }
         let slot = preferred ?? (chart.material == Submesh.unassigned ? Submesh.unassigned : doc.activeMaterial)
-        chart = Self.objectChart(doc,preferred:slot,topology:model.topology)
+        chart = Self.objectChart(doc,shown:model.scope ?? [],preferred:slot,topology:model.topology)
         uv = chart.coordinates
         select([])
     }

@@ -125,7 +125,7 @@ extension UVChart {
 }
 
 extension UVEditor {
-    /// The faces smart unwrap works on; empty means the whole material.
+    /// The faces smart unwrap works on; empty means everything shown.
     var smartFaces: Set<Int> {
         guard mode == .face || mode == .island, !selected.isEmpty else { return [] }
         return Set(affected.map { chart.topo.faceID[$0/3] })

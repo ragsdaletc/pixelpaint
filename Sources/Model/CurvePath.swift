@@ -18,9 +18,17 @@ struct CurvePath: Codable, Equatable {
         }) }
     }
 
+    /// Switch one point between automatic and linear.
+    mutating func toggleHandle(_ i:Int) {
+        guard points.indices.contains(i) else { return }
+        var overrides = handleOverrides ?? []
+        if !overrides.insert(i).inserted { overrides.remove(i) }
+        handleOverrides = overrides
+    }
+
     func samples() throws -> [Point] { try sampled().points }
 
-    private func sampled() throws -> (points:[Point], segments:[Int]) {
+    func sampled() throws -> (points:[Point], segments:[Int]) {
         guard points.count >= (closed ? 3 : 2), points.count <= 128,
               (1...16).contains(steps), (0...2).contains(plane),
               points.allSatisfy({ simd_length_squared($0) <= 1e12 }) else {

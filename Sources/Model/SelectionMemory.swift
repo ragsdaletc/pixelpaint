@@ -55,6 +55,13 @@ extension ModelEdit {
         if uvEditor == nil {
             doc.session.objects = mode == .object ? objectIDs : objectOrder
             doc.session.scope = mode == .object ? nil : scope
+        } else if let uvEditor, let scope, scope != uvEditor.openedWith {
+            // Objects picked in the UV view are the selection everywhere else too.
+            doc.session.objects = objectOrder
+            if doc.session.scope != nil {
+                let meshes = scope.filter { id in doc.mesh.objects.contains { $0.id == id && $0.liveCurve != true } }
+                doc.session.scope = meshes.isEmpty ? nil : meshes
+            }
         }
         rememberComponents()
     }
