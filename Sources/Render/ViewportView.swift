@@ -15,15 +15,18 @@ struct MaterialUniforms {
     var emissiveFill: SIMD4<Float>
     var scalars: SIMD4<Float> // roughness, metallic, opacity, ao fills
     var params: SIMD4<Float>  // height fill, normal strength, emissive strength, material index
-    var view: SIMD4<Float>    // view mode, alpha cutoff, -, -
+    var view: SIMD4<Float>    // view mode, solid from this opacity up, object, 1 = see-through pass
 
-    init(material m: PaintMaterial, index: Int, viewMode: ViewMode) {
+    /// The highest opacity below 255/255 still blends.
+    static let solidOpacity: Float = 254.5 / 255
+
+    init(material m: PaintMaterial, index: Int, viewMode: ViewMode, blended: Bool = false) {
         baseFill = m.fillValue(.baseColor)
         emissiveFill = m.fillValue(.emissive)
         scalars = SIMD4(m.fillValue(.roughness).x, m.fillValue(.metallic).x,
                         m.fillValue(.opacity).x, m.fillValue(.ao).x)
         params = SIMD4(m.fillValue(.height).x, m.normalStrength, m.emissiveStrength, Float(index))
-        view = SIMD4(Float(viewMode.rawValue), 0.5, 0, 0)
+        view = SIMD4(Float(viewMode.rawValue), Self.solidOpacity, 0, blended ? 1 : 0)
     }
 }
 
@@ -489,9 +492,29 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private weak var surfaceBuffer:MTLBuffer?
     private let noSurface = SurfaceProgram()
     private let draftAnalysis = AnalysisCache()
+    /// Middle of each submesh (by first index), for drawing see-through surfaces back to front.
+    private var submeshCenters = [Int:SIMD3<Float>]()
 
+    private func backToFront(_ mesh: MeshData) -> [Submesh] {
+        let camera = basis.forward
+        func depth(_ sub: Submesh) -> Float {
+            if let c = submeshCenters[sub.indexStart] { return simd_dot(c, camera) }
+            var lo = SIMD3<Float>(repeating: .infinity), hi = -lo
+            for i in mesh.indices[sub.indexStart..<(sub.indexStart + sub.indexCount)] {
+                lo = simd_min(lo, mesh.vertices[Int(i)].position)
+                hi = simd_max(hi, mesh.vertices[Int(i)].position)
+            }
+            let c = (lo + hi) * 0.5
+            submeshCenters[sub.indexStart] = c
+            return simd_dot(c, camera)
+        }
+        return mesh.submeshes.filter { $0.indexCount > 0 }.map { ($0, depth($0)) }
+            .sorted { $0.1 > $1.1 }.map { $0.0 }
+    }
+
+    /// `blended` draws only the partly see-through texels, over what's already there.
     private func encodeMesh(_ enc: MTLRenderCommandEncoder, pipeline: MTLRenderPipelineState,
-                            override: MTLTexture? = nil) {
+                            override: MTLTexture? = nil, blended: Bool = false) {
         let evaluated = result(picking: pipeline === pickPipeline)
         let mesh = evaluated?.mesh ?? editor?.preview ?? doc.mesh
         guard let vb = evaluated?.vertices ?? editor?.buffer ?? doc.vertexBuffer, let ib = evaluated?.indices ?? editor?.surfaceIndices ?? doc.indexBuffer else { return }
@@ -503,8 +526,9 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         if doc.display3D == .orientation { frame.params.y = 3 }
         if doc.display3D == .solid { frame.params.y = 1 }
         if doc.display3D == .xray || doc.display3D == .wire { frame.params.y = 2; frame.params.z = doc.xrayOpacity }
+        if blended && (frame.params.y != 0 || !(doc.viewMode == .lit || doc.viewMode == .baseColor)) { return }
         enc.setRenderPipelineState(pipeline)
-        enc.setDepthStencilState(pipeline === xrayPipeline ? overlayDepth : depthState)
+        enc.setDepthStencilState(blended ? wireDepth : (pipeline === xrayPipeline ? overlayDepth : depthState))
         enc.setCullMode(.none)
         // Imported meshes (glTF, OBJ, FBX via ufbx right-handed) wind front faces
         // counter-clockwise; Metal's default is clockwise, which made the shader treat every
@@ -517,13 +541,15 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         enc.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
         if surfaceBuffer !== vb {
             surfaceFrames.removeAll()
+            submeshCenters.removeAll()
             surfaceBuffer = vb
         }
         var programs = [Int:SurfaceProgram]()
-        for sub in mesh.submeshes where sub.indexCount > 0
+        for sub in blended ? backToFront(mesh) : mesh.submeshes where sub.indexCount > 0
             && !doc.hiddenMaterials.contains(sub.materialIndex) {
             let owner = mesh.owner(sub) ?? 0
             let bare = sub.materialIndex == Submesh.unassigned
+            if blended && (bare || (override != nil && sub.materialIndex == overrideMaterial)) { continue }
             var surface = frame
             if bare && frame.params.y == 0 { surface.params.y = 1 }
             enc.setFragmentBytes(&surface,length:MemoryLayout<FrameUniforms>.stride,index:1)
@@ -563,7 +589,9 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
                 continue
             }
             guard let m = bare ? doc.materials.first : (doc.materials.indices.contains(sub.materialIndex) ? doc.materials[sub.materialIndex] : editor?.wallMaterial) else { continue }
-            var mu = MaterialUniforms(material: m, index: sub.materialIndex, viewMode: doc.viewMode)
+            if blended, m.fillValue(.opacity).x >= MaterialUniforms.solidOpacity, m.existingComposite(.opacity) == nil,
+               programs[sub.materialIndex].map({ $0 === noSurface }) ?? true { continue }
+            var mu = MaterialUniforms(material: m, index: sub.materialIndex, viewMode: doc.viewMode, blended: blended)
             mu.view.z = Float(owner)
             enc.setFragmentBytes(&mu, length: MemoryLayout<MaterialUniforms>.stride, index: 2)
             let comp = Compositor.shared
@@ -575,15 +603,21 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             enc.setFragmentTexture(m.existingComposite(.emissive) ?? comp.transparent, index: 5)
             enc.setFragmentTexture(m.existingComposite(.ao) ?? comp.transparent, index: 6)
             enc.setFragmentTexture(m.existingComposite(.height) ?? comp.transparent, index: 7)
-            for range in ranges {
-                if live != nil {
-                    enc.drawPrimitives(type: .triangle, vertexStart: range.lowerBound, vertexCount: range.count)
-                } else {
-                    enc.drawIndexedPrimitives(type: .triangle, indexCount: range.count, indexType: .uint32,
-                                              indexBuffer: ib, indexBufferOffset: range.lowerBound * 4)
+            // The far side of a see-through object goes under its near side.
+            let sides: [MTLCullMode] = blended ? [.front, .back] : [.none]
+            for side in sides {
+                enc.setCullMode(side)
+                for range in ranges {
+                    if live != nil {
+                        enc.drawPrimitives(type: .triangle, vertexStart: range.lowerBound, vertexCount: range.count)
+                    } else {
+                        enc.drawIndexedPrimitives(type: .triangle, indexCount: range.count, indexType: .uint32,
+                                                  indexBuffer: ib, indexBufferOffset: range.lowerBound * 4)
+                    }
                 }
             }
         }
+        enc.setCullMode(.none)
     }
 
     private func objectMask(_ commands:MTLCommandBuffer,_ target:MTLTexture)->MTLTexture? {
@@ -664,11 +698,14 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             return
         }
         updateOverride()
+        let override = editor == nil && doc.display3D == .material ? overrideTexture : nil
         if doc.display3D != .wire || doc.xrayOpacity > 0 {
             encodeMesh(enc, pipeline: (doc.display3D == .xray || doc.display3D == .wire) ? xrayPipeline : mainPipeline,
-                       override: editor == nil && doc.display3D == .material ? overrideTexture : nil)
+                       override: override)
         }
         if doc.showGrid { encodeGrid(enc) }
+        // After the grid, so it shows through.
+        if doc.display3D == .material { encodeMesh(enc, pipeline: xrayPipeline, override: override, blended: true) }
         if !isPreview && doc.display3D != .wire && !doc.hoverPreview.isEmpty { encodeHover(enc) }
         if let editor { encodeEdit(enc, editor) }
         else if doc.show3DWire || doc.display3D == .wire { encodeWireframe(enc) }

@@ -109,6 +109,11 @@ enum Exporter {
         var height: Int
         var rgba: [UInt8]
         var hasAlpha: Bool
+
+        /// True when any alpha is neither empty nor full.
+        var hasPartialAlpha: Bool {
+            hasAlpha && stride(from: 3, to: rgba.count, by: 4).contains { rgba[$0] > 0 && rgba[$0] < 255 }
+        }
     }
 
     /// Builds the images a preset asks for. `opacityInAlpha` adds the opacity channel to
@@ -306,6 +311,7 @@ enum Exporter {
                             emissive: entry.maps.channels[.emissive]!.enumerated()
                                 .contains { $0.offset % 4 != 3 && $0.element > 0 } ? try encode(g[3]) : nil,
                             alphaMask: g[0].hasAlpha,
+                            alphaBlend: g[0].hasPartialAlpha,
                             emissiveStrength: entry.emissiveStrength))
                     }
                 }
