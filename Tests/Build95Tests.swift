@@ -124,10 +124,7 @@ final class Build95Tests:XCTestCase {
             }
         }
         let e = ModelEdit(PaintDocument())
-        e.cameraLocked = true
-        e.focusObject(0)
-        XCTAssertNil(e.focusRequest)
-        e.cameraLocked = false
+        e.rotationLocked = true // turning only: framing still works
         e.focusObject(0)
         XCTAssertEqual(e.focusRequest,e.doc.mesh.objects[0].id)
     }

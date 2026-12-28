@@ -8,7 +8,6 @@ enum Tool: String, Hashable { case brush, eraser, eyedropper, fill, islandFill, 
 
     /// Tools that paint (and so need a paintable layer).
     var paints: Bool { self != .eyedropper }
-    var uvOnly: Bool { ShapeKind(rawValue: rawValue) != nil }
 }
 enum BrushShape: Hashable { case square, round }
 enum ViewLayout: Hashable { case model, split, uv }

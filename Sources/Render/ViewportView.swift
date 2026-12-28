@@ -88,7 +88,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     func updateCamera() {
         let newMesh = doc.meshRevision != seenMeshRevision
         // A view that was just built has no say in framing that was asked for before it.
-        let asked = seenMeshRevision >= 0 && doc.frameRequest != seenFrameRequest && !cameraLocked
+        let asked = seenMeshRevision >= 0 && doc.frameRequest != seenFrameRequest
         seenMeshRevision = doc.meshRevision
         seenFrameRequest = doc.frameRequest
         if !asked, let shared = doc.camera, shared.mesh == doc.meshRevision {
@@ -157,6 +157,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private var seenMeshRevision = -1
     private var seenFrameRequest = -1
     private var strokeActive = false
+    /// The shape being drawn on the model.
+    private var shape: ShapeKind?
     private static let paintLog = OSLog(subsystem: "PixelPaint", category: "Stroke")
     private var pencilSample: TimeInterval?
     private var presentedPreview = 0
@@ -304,7 +306,6 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     }
 
     @objc private func handleFitTap(_ g: UITapGestureRecognizer) {
-        guard !cameraLocked else { return }
         let point = g.location(in:self)
         if let e = editor {
             guard !dial.frame.contains(point), e.drawing == nil else { return }
@@ -385,7 +386,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     private var multiTouchPan = false
     private var axisProjection = AxisProjection()
-    private var cameraLocked: Bool { editor?.cameraLocked == true }
+    /// Stops the view from turning. Panning, zooming and framing still work.
+    private var rotationLocked: Bool { editor?.rotationLocked == true }
     private var usesParallelProjection: Bool {
         axisProjection.usesParallelProjection(orthographic: doc.orthographic)
     }
@@ -414,7 +416,6 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     }
 
     private func frameObject(_ id:UUID) {
-        guard !cameraLocked else { return }
         let mesh = evaluated?.mesh ?? editor?.preview ?? doc.mesh
         guard let i = mesh.objects.firstIndex(where:{ $0.id == id }) else { return }
         let ids:Set<Int> = mesh.objects[i].group ? mesh.branch([i]) : [i]
@@ -458,7 +459,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             setNeedsDisplay()
             return
         }
-        guard !cameraLocked, t != .zero else { g.setTranslation(.zero, in: self); return }
+        guard !rotationLocked, t != .zero else { g.setTranslation(.zero, in: self); return }
         axisProjection.moved()
         yaw -= Float(t.x) * 0.008
         pitch = min(1.5, max(-1.5, pitch + Float(t.y) * 0.008))
@@ -484,7 +485,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             setNeedsDisplay()
             return
         }
-        guard !cameraLocked, t != .zero else { g.setTranslation(.zero, in: self); return }
+        guard t != .zero else { return }
         let worldPerPoint = 2 * distance * tan(fovY * 0.5) / Float(max(bounds.height, 1))
         let b = basis
         target -= b.right * Float(t.x) * worldPerPoint
@@ -505,7 +506,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             setNeedsDisplay()
             return
         }
-        guard !cameraLocked, g.scale != 1 else { g.scale = 1; return }
+        guard g.scale != 1 else { return }
         distance = max(1e-3, distance / Float(max(g.scale, 0.01)))
         g.scale = 1
         cameraChanged()
@@ -1062,10 +1063,6 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             presentedPreview = doc.nodes.previewSerial
             doc.lastPencilPoint = touch.overlayLocation(from: self)
             clearHover()
-            if doc.tool.uvOnly {
-                doc.flash("Line and rectangle work in the UV view.")
-                return
-            }
             if doc.tool.paints, pick(at:touch.location(in:self))?.material == Submesh.unassigned {
                 doc.flash("Assign a material in Model before painting this object.")
                 return
@@ -1076,6 +1073,10 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             }
             if doc.tool == .fill || doc.tool == .islandFill {
                 fillTap(at: touch.location(in: self))
+                return
+            }
+            if let kind = ShapeKind(rawValue: doc.tool.rawValue) {
+                beginShape(kind, at: touch.location(in: self))
                 return
             }
             if doc.tool == .triangleFill {
@@ -1101,6 +1102,52 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         }
     }
 
+    /// A pixel and its neighbors: points on an edge can round to the wrong side of it.
+    private static let nearbyPixels: [SIMD2<Int>] = [SIMD2(0, 0), SIMD2(1, 0), SIMD2(-1, 0), SIMD2(0, 1), SIMD2(0, -1)]
+
+    private func beginShape(_ kind: ShapeKind, at p: CGPoint) {
+        guard let hit = pick(at: p) else { doc.flash("Start the shape on the model."); return }
+        guard let seen = pickPos else { return }
+        // One copy of what the camera sees is much quicker than asking the GPU texel by texel.
+        let w = seen.width, h = seen.height
+        let surface = [SIMD4<Float>](unsafeUninitializedCapacity: w * h) { buffer, count in
+            seen.getBytes(buffer.baseAddress!, bytesPerRow: w * 16, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+            count = w * h
+        }
+        let vp = viewProjection(), scale = contentScaleFactor, camera = basis, flat = usesParallelProjection
+        let pixel = 2 * tan(fovY * 0.5) / Float(h)
+        let started = doc.painter.beginShape(on: hit, view: ShapeView(camera: camera, parallel: flat)) { point, slack in
+            guard let q = screenPoint(point, vp) else { return false }
+            let x = Int(q.x * scale), y = Int(q.y * scale)
+            let depth = flat ? distance : simd_dot(point - camera.eye, camera.forward)
+            let limit = max(slack, 3 * pixel * depth)
+            for d in Self.nearbyPixels {
+                let i = x + d.x, j = y + d.y
+                guard i >= 0, j >= 0, i < w, j < h else { continue }
+                let s = surface[j * w + i]
+                if s.w > 0.5, simd_length(SIMD3(s.x, s.y, s.z) - point) <= limit { return true }
+            }
+            return false
+        }
+        guard started else { doc.flash("Nothing to paint there."); return }
+        strokeActive = true
+        shape = kind
+        moveShape(to: p)
+    }
+
+    private func moveShape(to p: CGPoint) {
+        guard let shape else { return }
+        let camera = basis, flat = usesParallelProjection, vp = viewProjection()
+        let tall = tan(fovY * 0.5), wide = tall * Float(max(bounds.width, 1) / max(bounds.height, 1))
+        let x = Float(p.x / max(bounds.width, 1)) * 2 - 1, y = 1 - Float(p.y / max(bounds.height, 1)) * 2
+        let aside = camera.right * (x * wide) + camera.up * (y * tall)
+        doc.painter.updateShape(kind: shape, origin: flat ? camera.eye + aside * distance : camera.eye,
+                                ray: flat ? camera.forward : camera.forward + aside, filled: doc.shapeFilled) { point in
+            screenPoint(point, vp).flatMap { bounds.contains($0) ? pick(at: $0) : nil }
+        }
+        doc.requestRedraw()
+    }
+
     private func fillTap(at p: CGPoint) {
         guard let hit = pick(at: p), hit.material < doc.materials.count else { return }
         let m = doc.materials[hit.material]
@@ -1118,6 +1165,10 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches where touch.type == .pencil && strokeActive {
             pencilSample = touch.timestamp
+            if shape != nil {
+                moveShape(to: touch.location(in: self))
+                continue
+            }
             if doc.tool == .triangleFill {
                 let samples = event?.coalescedTouches(for: touch) ?? [touch]
                 for sample in samples { fillTriangleSegment(to: sample.location(in: self)) }
@@ -1176,6 +1227,12 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         guard strokeActive, touches.contains(where: { $0.type == .pencil }) else { return }
         strokeActive = false
         lastPoint = nil
+        if shape != nil {
+            shape = nil
+            doc.painter.endStroke()
+            doc.requestRedraw()
+            return
+        }
         if doc.tool == .triangleFill {
             doc.painter.endStroke()
             if !triangleFillAny { doc.flash("Nothing to fill there.") }
@@ -1455,9 +1512,13 @@ extension ViewportView {
                 outline.fillColor = UIColor.systemOrange.withAlphaComponent(0.18).cgColor
                 region?.points.append(point)
                 outline.path = region?.path
-                if g.state == .ended, let path = outline.path { applyRegion(path, e) }
+                if g.state == .ended, let path = outline.path { applyRegion(path, e, toggle: region?.isTap == true) }
             }
             if g.state == .ended || g.state == .cancelled || g.state == .failed {
+                let slide = g.translation(in: self)
+                if g.state == .ended, e.regionTool == .brush, brushed.isEmpty, hypot(slide.x,slide.y) <= 24, pick(at: point) == nil {
+                    e.regionSelection = []
+                }
                 e.endSelection(cancelled: g.state != .ended)
                 outline.path = nil
                 region = nil
@@ -1506,7 +1567,8 @@ extension ViewportView {
         e.update(initialDrag + change * e.range.upperBound)
     }
 
-    private func applyRegion(_ path: CGPath, _ e: ModelEdit, toggle: Bool = false, liveBrush: Bool = false) {
+    @discardableResult
+    private func applyRegion(_ path: CGPath, _ e: ModelEdit, toggle: Bool = false, liveBrush: Bool = false) -> Set<Int> {
         let vp = viewProjection(), box = path.boundingBoxOfPath
         let axis = basis.forward
         let tolerance = distance * 3 / Float(max(1,bounds.height))
@@ -1556,13 +1618,14 @@ extension ViewportView {
             if hits.isEmpty { selectElement(CGPoint(x: box.midX, y: box.midY),e) }
             else { e.regionSelection = e.selectionOp.combine(e.regionSelection,hits) }
         } else { e.regionSelection = e.selectionOp.combine(e.regionSelection,hits) }
+        return hits
     }
 
     @objc private func modelTap(_ g: UITapGestureRecognizer) {
         guard let e = editor else { return }
         let p = g.location(in: self)
         if dial.frame.contains(p) {
-            if !cameraLocked, var i = dial.axis(at: g.location(in: dial)) {
+            if !rotationLocked, var i = dial.axis(at: g.location(in: dial)) {
                 axisProjection.snap(orthographic: doc.orthographic)
                 let v = TransformGizmo.axes[i%3] * Float(i < 3 ? 1 : -1)
                 if simd_dot(v,-basis.forward) > 0.99999 { i = (i+3)%6 }
@@ -1608,7 +1671,9 @@ extension ViewportView {
         defer { e.endSelection() }
         e.releaseIdle()
         if e.regionTool == .brush {
-            applyRegion(RegionStroke(tool: .brush, radius: e.brushRadius, points: [p]).path, e)
+            let hits = applyRegion(RegionStroke(tool: .brush, radius: e.brushRadius, points: [p]).path, e)
+            // Over empty space, adding or subtracting clears the selection too, as replacing does.
+            if hits.isEmpty, pick(at: p) == nil { e.regionSelection = [] }
         } else if e.through {
             let path = UIBezierPath(ovalIn: CGRect(origin: p, size: .zero).insetBy(dx: -12, dy: -12))
             applyRegion(path.cgPath, e, toggle: true)

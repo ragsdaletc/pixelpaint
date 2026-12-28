@@ -19,18 +19,23 @@ struct UVWorkspace: View {
         _edit = StateObject(wrappedValue: UVEditor(doc))
     }
 
+    private func selectionBar(compact: Bool) -> some View {
+        HStack(spacing:4) {
+            Picker("Selection",selection:Binding(get: { edit.mode }, set: { edit.changeComponents($0) })) {
+                ForEach(UVSelection.allCases,id: \.self) { Text($0.rawValue).tag($0) }
+            }.barPicker(width:280,compact:compact)
+            SelectionHeader(edit:edit.model)
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 ribbon.fixedSize(horizontal: true,vertical:false)
-                ScrollView(.horizontal,showsIndicators:false) {
-                    HStack(spacing:4) {
-                        Picker("Selection",selection:Binding(get: { edit.mode }, set: { edit.changeComponents($0) })) {
-                            ForEach(UVSelection.allCases,id: \.self) { Text($0.rawValue).tag($0) }
-                        }.pickerStyle(.segmented).frame(width:280)
-                        SelectionHeader(edit:edit.model)
-                    }
-                }.scrollBounceBehavior(.basedOnSize)
+                ViewThatFits(in:.horizontal) {
+                    selectionBar(compact:false)
+                    selectionBar(compact:true)
+                }.frame(maxWidth:.infinity,alignment:.leading)
                 ToggleIcon(on:panel,systemImage:"square.stack.3d.up",label:"Properties") { panel.toggle() }
                     .padding(.trailing,8)
             }
@@ -426,7 +431,11 @@ final class UVSheetView: UIView, UIGestureRecognizerDelegate {
                         return path.contains(CGPoint(x:(a.x+b.x+c.x)/3,y:(a.y+b.y+c.y)/3)) ? id : nil
                     }
                 })
-                edit.choose(edit.model.selectionOp.combine(edit.selected,hits))
+                if region.isTap && hits.isEmpty {
+                    edit.model.beginSelection()
+                    tap(at:region.points[0])
+                    edit.model.endSelection()
+                } else { edit.choose(edit.model.selectionOp.combine(edit.selected,hits)) }
             }
             if g.state == .ended || g.state == .cancelled || g.state == .failed { region = nil }
             setNeedsDisplay()
@@ -448,6 +457,7 @@ final class UVSheetView: UIView, UIGestureRecognizerDelegate {
                 brushed.formUnion(brushHits(from:previous,to:p))
                 let ids = edit.model.selectionOp.combine(brushBefore,brushed)
                 if ids != edit.selected { edit.select(ids) }
+                if g.state == .ended, brushed.isEmpty, hypot(delta.x,delta.y) <= 24 { edit.select([]) }
                 brushPoint = p
             }
             if g.state == .cancelled || g.state == .failed || g.state == .ended {
@@ -530,6 +540,11 @@ final class UVSheetView: UIView, UIGestureRecognizerDelegate {
             edit.select(hits.isEmpty ? [] : edit.model.selectionOp.combine(edit.selected,hits))
             return
         }
+        tap(at:p)
+    }
+
+    /// Picks what's under a point. Empty space clears the selection, whatever the selection mode.
+    private func tap(at p: CGPoint) {
         if edit.mode == .face || edit.mode == .island {
             edit.tap(edit.visibleTriangles.last(where: { triangle($0).contains(p) }).map { $0*3 })
             return

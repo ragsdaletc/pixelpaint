@@ -134,7 +134,6 @@ enum RadialAction: String, CaseIterable, Identifiable, WheelAction {
         case .shade: doc.tool = .shade
         case .line, .rect, .ellipse, .triangle, .polygon:
             doc.tool = Tool(rawValue: rawValue) ?? .line
-            if doc.layout == .model { doc.flash("Shapes work in the UV view.") }
         case .brushPanel: doc.openPanel(.brush, at: at)
         case .stencil: doc.openPanel(.stencil, at: at)
         case .palette: doc.openPanel(.palette, at: at)

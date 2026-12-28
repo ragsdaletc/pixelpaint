@@ -2,6 +2,16 @@ import SwiftUI
 
 enum WorkspaceMode { case model, uv, paint }
 
+/// How much of Paint's controls the bar has room for. What doesn't fit moves into a More button.
+enum PaintBarFit { case full, compact, small, minimal }
+
+extension View {
+    /// A segmented picker, or a menu where there's no room for one.
+    @ViewBuilder func barPicker(width: CGFloat, compact: Bool) -> some View {
+        if compact { pickerStyle(.menu).fixedSize() } else { pickerStyle(.segmented).frame(width: width) }
+    }
+}
+
 /// The one-row top bar. Tools, brush, color and stencil live in the radial menu.
 struct ToolbarView: View {
     @ObservedObject var doc: PaintDocument
@@ -19,6 +29,7 @@ struct ToolbarView: View {
     @State private var showExport = false
     @State private var showPalette = false
     @State private var showMirror = false
+    @State private var showMore = false
 
     static let textureSizes = [16, 32, 64, 128, 256, 512, 1024, 2048]
 
@@ -46,8 +57,12 @@ struct ToolbarView: View {
                     Text("Split").tag(ViewLayout.split)
                     Text("UV").tag(ViewLayout.uv)
                 }.pickerStyle(.segmented).frame(width:178)
-                ScrollView(.horizontal, showsIndicators: false) { paintControls }
-                    .scrollBounceBehavior(.basedOnSize)
+                ViewThatFits(in: .horizontal) {
+                    paintControls(.full)
+                    paintControls(.compact)
+                    paintControls(.small)
+                    paintControls(.minimal)
+                }.frame(maxWidth: .infinity, alignment: .leading)
                 ToggleIcon(on: doc.showLayers, systemImage: "square.3.stack.3d", label: "Layers") {
                     doc.showLayers.toggle()
                 }
@@ -70,103 +85,154 @@ struct ToolbarView: View {
         .disabled((model != .model && doc.mesh.indices.isEmpty) || (model != .paint && (doc.strokeInProgress || doc.editingNodeLayer != nil)))
     }
 
-    private var paintControls: some View {
+    private func paintControls(_ fit: PaintBarFit) -> some View {
         HStack(spacing: 5) {
-            toolOptions
-            HStack(spacing: 6) {
-                Circle().fill(doc.displayedBrushColor)
-                    .frame(width: 12, height: 12)
-                    .overlay(Circle().stroke(Color.secondary, lineWidth: 1))
-                Slider(value: Binding(get: { Double(doc.brushSize) },
-                                      set: { doc.brushSize = Int($0.rounded()) }),
-                       in: 1...64, step: 1)
-                    .frame(minWidth: 70, maxWidth: 110)
-                Text("\(doc.brushSize)")
-                    .font(.callout.monospacedDigit())
-                    .frame(width: 24, alignment: .leading)
+            if fit != .minimal {
+                toolOptions(compact: fit != .full)
+                brushSize(slider: fit == .full ? 110 : 70)
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("Brush size \(doc.brushSize)")
-
-            Picker("Shape", selection: $doc.brushShape) {
-                Image(systemName: "square.fill").tag(BrushShape.square)
-                Image(systemName: "circle.fill").tag(BrushShape.round)
+            if fit == .full || fit == .compact {
+                brushShape
+                pressure
+                barrelRoll
             }
-            .pickerStyle(.segmented)
-            .frame(width: 70)
-
-            Button {
-                doc.pressureMode = doc.pressureMode.next
-            } label: {
-                Label(doc.pressureMode.label, systemImage: "hand.draw")
-                    .font(.callout).frame(minHeight: 44).contentShape(Rectangle())
+            if fit != .minimal {
+                shade
+                Divider().frame(height: 28)
+                palette(named: fit == .full)
             }
-            .fixedSize()
-            .accessibilityLabel("Pressure: \(doc.pressureMode.label)")
-
-            if #available(iOS 17.5, *) {
-                ToggleIcon(on: doc.barrelRoll, systemImage: "arrow.clockwise.circle",
-                           label: "Barrel roll") { doc.barrelRoll.toggle() }
-            }
-
-            ToggleIcon(on: doc.tool == .shade, systemImage: "circle.lefthalf.filled", label: "Shade") {
-                doc.tool = doc.tool == .shade ? .brush : .shade
-            }
-
-
-            Divider().frame(height: 28)
-
-            Button { showPalette = true } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "swatchpalette")
-                    if doc.restrictToPalette, let p = doc.activePalette {
-                        ViewThatFits(in: .horizontal) {
-                            Text(p.name).font(.caption).lineLimit(1).frame(maxWidth: 90)
-                            EmptyView()
-                        }
-                    }
-                }
-            }
-            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-            .foregroundStyle(doc.restrictToPalette ? Color.accentColor : Color.primary)
-            .accessibilityLabel("Palettes")
-            .popover(isPresented: $showPalette) {
-                PalettePanel(doc: doc).frame(width: 360, height: 560)
-            }
-
-            Menu {
-                Picker("Dither", selection: $doc.dither) {
-                    ForEach(DitherPattern.allCases, id: \.self) { Text($0.label).tag($0) }
-                }
-            } label: {
-                Image(systemName: "checkerboard.rectangle")
-                    .foregroundStyle(doc.dither != .off ? Color.accentColor : Color.primary)
-                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                    .background(doc.dither != .off ? Color.accentColor.opacity(0.2) : Color.clear,
-                                in: RoundedRectangle(cornerRadius: 6))
-            }
-            .accessibilityLabel("Dither: \(doc.dither.label)")
-
-            HStack(spacing: 4) {
-                ToggleText(on: doc.mirrorX, text: "X", label: "Mirror X") { doc.mirrorX.toggle() }
-                ToggleText(on: doc.mirrorY, text: "Y", label: "Mirror Y") { doc.mirrorY.toggle() }
-                ToggleText(on: doc.mirrorZ, text: "Z", label: "Mirror Z") { doc.mirrorZ.toggle() }
-                ToggleIcon(on: false, systemImage: "slider.horizontal.3", label: "Mirror settings") { showMirror = true }
+            if fit == .full || fit == .compact { dither }
+            if fit == .full {
+                mirrorAxes
+            } else if fit != .minimal {
+                ToggleIcon(on: !doc.mirrorAxes.isEmpty, systemImage: RadialAction.mirrorFamily.icon, label: "Mirror") { showMirror = true }
                     .popover(isPresented: $showMirror) { MirrorPanel(doc: doc) }
             }
-        }
+            if fit == .small || fit == .minimal {
+                ToggleIcon(on: false, systemImage: "ellipsis.circle", label: "More") { showMore = true }
+                    .popover(isPresented: $showMore) { more(fit) }
+            }
+        }.fixedSize()
+    }
 
+    /// What the bar has no room for.
+    private func more(_ fit: PaintBarFit) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if fit == .minimal {
+                HStack(spacing: 5) { toolOptions(compact: true) }
+                brushSize(slider: 170)
+            }
+            HStack(spacing: 5) { brushShape; pressure; barrelRoll }
+            HStack(spacing: 5) {
+                dither
+                if fit == .minimal { shade; palette(named: false) }
+            }
+            if fit == .minimal { mirrorAxes }
+        }.padding().frame(minWidth: 280, alignment: .leading).presentationCompactAdaptation(.popover)
+    }
+
+    private func brushSize(slider: CGFloat) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(doc.displayedBrushColor)
+                .frame(width: 12, height: 12)
+                .overlay(Circle().stroke(Color.secondary, lineWidth: 1))
+            Slider(value: Binding(get: { Double(doc.brushSize) },
+                                  set: { doc.brushSize = Int($0.rounded()) }),
+                   in: 1...64, step: 1)
+                .frame(width: slider)
+            Text("\(doc.brushSize)")
+                .font(.callout.monospacedDigit())
+                .frame(width: 24, alignment: .leading)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Brush size \(doc.brushSize)")
+    }
+
+    private var brushShape: some View {
+        Picker("Shape", selection: $doc.brushShape) {
+            Image(systemName: "square.fill").tag(BrushShape.square)
+            Image(systemName: "circle.fill").tag(BrushShape.round)
+        }
+        .pickerStyle(.segmented)
+        .frame(width: 70)
+    }
+
+    private var pressure: some View {
+        Button {
+            doc.pressureMode = doc.pressureMode.next
+        } label: {
+            Label(doc.pressureMode.label, systemImage: "hand.draw")
+                .font(.callout).frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .fixedSize()
+        .accessibilityLabel("Pressure: \(doc.pressureMode.label)")
+    }
+
+    @ViewBuilder
+    private var barrelRoll: some View {
+        if #available(iOS 17.5, *) {
+            ToggleIcon(on: doc.barrelRoll, systemImage: "arrow.clockwise.circle",
+                       label: "Barrel roll") { doc.barrelRoll.toggle() }
+        }
+    }
+
+    private var shade: some View {
+        ToggleIcon(on: doc.tool == .shade, systemImage: "circle.lefthalf.filled", label: "Shade") {
+            doc.tool = doc.tool == .shade ? .brush : .shade
+        }
+    }
+
+    private func palette(named: Bool) -> some View {
+        Button { showPalette = true } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "swatchpalette")
+                if named, doc.restrictToPalette, let p = doc.activePalette {
+                    Text(p.name).font(.caption).lineLimit(1).frame(maxWidth: 90)
+                }
+            }
+        }
+        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        .foregroundStyle(doc.restrictToPalette ? Color.accentColor : Color.primary)
+        .accessibilityLabel("Palettes")
+        .popover(isPresented: $showPalette) {
+            PalettePanel(doc: doc).frame(width: 360, height: 560)
+        }
+    }
+
+    private var dither: some View {
+        Menu {
+            Picker("Dither", selection: $doc.dither) {
+                ForEach(DitherPattern.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+        } label: {
+            Image(systemName: "checkerboard.rectangle")
+                .foregroundStyle(doc.dither != .off ? Color.accentColor : Color.primary)
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                .background(doc.dither != .off ? Color.accentColor.opacity(0.2) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 6))
+        }
+        .accessibilityLabel("Dither: \(doc.dither.label)")
+    }
+
+    private var mirrorAxes: some View {
+        HStack(spacing: 4) {
+            ToggleText(on: doc.mirrorX, text: "X", label: "Mirror X") { doc.mirrorX.toggle() }
+            ToggleText(on: doc.mirrorY, text: "Y", label: "Mirror Y") { doc.mirrorY.toggle() }
+            ToggleText(on: doc.mirrorZ, text: "Z", label: "Mirror Z") { doc.mirrorZ.toggle() }
+            ToggleIcon(on: false, systemImage: "slider.horizontal.3", label: "Mirror settings") { showMirror = true }
+                .popover(isPresented: $showMirror) { MirrorPanel(doc: doc) }
+        }
     }
 
     /// Options that only matter for the current tool.
     @ViewBuilder
-    private var toolOptions: some View {
+    private func toolOptions(compact: Bool) -> some View {
         if [.fill, .islandFill, .triangleFill].contains(doc.tool) {
             Picker("Fill", selection: $doc.tool) {
                 Text("Color").tag(Tool.fill)
                 Text("Island").tag(Tool.islandFill)
                 Text("Triangle").tag(Tool.triangleFill)
-            }.pickerStyle(.segmented).frame(width: 238)
+            }.barPicker(width: 238, compact: compact)
         }
         switch doc.tool {
         case .fill:
@@ -194,7 +260,7 @@ struct ToolbarView: View {
                     Label(item.label, systemImage: item.icon).labelStyle(.iconOnly)
                         .tag(Tool(rawValue: item.rawValue) ?? .line)
                 }
-            }.pickerStyle(.segmented).frame(width: 235)
+            }.barPicker(width: 235, compact: compact)
             if doc.tool != .line {
                 ToggleIcon(on: doc.shapeFilled, systemImage: doc.shapeFilled ? "square.fill" : "square", label: "Filled") {
                     doc.shapeFilled.toggle()

@@ -6,15 +6,15 @@ struct ModelViewport: View {
     var body: some View {
         ModelViewportSurface(edit: edit)
             .overlay(alignment: .topTrailing) {
-                Button { edit.cameraLocked.toggle() } label: {
-                    Image(systemName: edit.cameraLocked ? "lock.fill" : "lock.open")
+                Button { edit.rotationLocked.toggle() } label: {
+                    Image(systemName: edit.rotationLocked ? "lock.fill" : "lock.open")
                         .font(.body.weight(.semibold))
-                        .foregroundStyle(edit.cameraLocked ? Color.orange : Color.white)
+                        .foregroundStyle(edit.rotationLocked ? Color.orange : Color.white)
                         .frame(width: 44, height: 44)
                         .background(.regularMaterial, in: Circle())
                         .contentShape(Rectangle())
                 }
-                .accessibilityLabel(edit.cameraLocked ? "Unlock camera" : "Lock camera")
+                .accessibilityLabel(edit.rotationLocked ? "Unlock view rotation" : "Lock view rotation")
                 .padding(.top, 136)
                 .padding(.trailing, 50)
             }
@@ -47,6 +47,30 @@ struct ModelWorkspace: View {
         _edit = StateObject(wrappedValue: ModelEdit(doc, restoring:true))
     }
 
+    /// Narrow windows get menus in place of the wide pickers, so the bar never needs to scroll.
+    private func selectionBar(compact: Bool) -> some View {
+        HStack(spacing: 4) {
+            Picker("Mode",selection:Binding(get:{ edit.mode != .object },set:{ value in if value != (edit.mode != .object) { switchMode() } })) {
+                Text("Object").tag(false)
+                Text("Edit").tag(true)
+            }.barPicker(width: 145, compact: compact).disabled(!canSwitch)
+            if edit.mode != .object {
+                Picker("Selection", selection: Binding(get: { edit.mode }, set: changeMode)) {
+                    ForEach(MeshMode.allCases.dropFirst(), id: \.self) { Text($0.rawValue).tag($0) }
+                }.barPicker(width: 205, compact: compact).disabled(edit.busy)
+            }
+            Picker("Selection method", selection: Binding(get: { edit.regionTool }, set: { method in
+                edit.releaseIdle()
+                edit.armed = false
+                edit.knife = false
+                edit.regionTool = method
+            })) {
+                ForEach(RegionTool.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.menu).fixedSize()
+            SelectionHeader(edit:edit)
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 2) {
@@ -56,28 +80,10 @@ struct ModelWorkspace: View {
                         .frame(minHeight:44)
                     Spacer()
                 } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
-                        Picker("Mode",selection:Binding(get:{ edit.mode != .object },set:{ value in if value != (edit.mode != .object) { switchMode() } })) {
-                            Text("Object").tag(false)
-                            Text("Edit").tag(true)
-                        }.pickerStyle(.segmented).frame(width:145).disabled(!canSwitch)
-                        if edit.mode != .object {
-                            Picker("Selection", selection: Binding(get: { edit.mode }, set: changeMode)) {
-                                ForEach(MeshMode.allCases.dropFirst(), id: \.self) { Text($0.rawValue).tag($0) }
-                            }.pickerStyle(.segmented).frame(width: 205).disabled(edit.busy)
-                        }
-                        Picker("Selection method", selection: Binding(get: { edit.regionTool }, set: { method in
-                            edit.releaseIdle()
-                            edit.armed = false
-                            edit.knife = false
-                            edit.regionTool = method
-                        })) {
-                            ForEach(RegionTool.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                        }.pickerStyle(.menu)
-                        SelectionHeader(edit:edit)
-                    }
-                }.scrollBounceBehavior(.basedOnSize)
+                ViewThatFits(in: .horizontal) {
+                    selectionBar(compact: false)
+                    selectionBar(compact: true)
+                }.frame(maxWidth: .infinity, alignment: .leading)
                 headerButton("Objects", "square.stack.3d.up") { edit.expandedObjects.toggle() }
                     .padding(.trailing,8)
                 }

@@ -19,6 +19,13 @@ struct RegionStroke {
     let radius: CGFloat
     var points: [CGPoint]
 
+    /// So short that it was meant as a tap: the Pencil always slides a little.
+    var isTap: Bool {
+        let xs = points.map(\.x), ys = points.map(\.y)
+        guard let a = xs.min(), let b = xs.max(), let c = ys.min(), let d = ys.max() else { return true }
+        return b-a <= 24 && d-c <= 24
+    }
+
     var path: CGPath {
         let line = UIBezierPath()
         guard let start = points.first, let end = points.last else { return line.cgPath }

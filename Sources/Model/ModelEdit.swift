@@ -472,10 +472,10 @@ final class ModelEdit: ObservableObject {
         get { doc.faceVisibility }
         set { doc.faceVisibility = newValue }
     }
-    @Published var cameraLocked = false
+    @Published var rotationLocked = false
     var focusRequest:UUID?
     func focusObject(_ index:Int) {
-        guard !cameraLocked, doc.mesh.objects.indices.contains(index), visible(index) else { return }
+        guard doc.mesh.objects.indices.contains(index), visible(index) else { return }
         focusRequest = doc.mesh.objects[index].id
         doc.requestRedraw()
     }

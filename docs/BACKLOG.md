@@ -41,6 +41,11 @@
 ## Build 110 — in progress
 
 - [x] UV Island mode: Align lines up whole islands by their centers, and Distribute makes the gaps between them equal. They used to move the points inside each island, which squashed it. Straighten is off in Island mode for the same reason.
+- [x] A tap on empty space deselects in Add and Subtract too, including a Pencil tap that slides a little with Box, Brush or Lasso.
+- [x] The viewport lock stops rotation only. Panning, zooming and framing still work.
+- [x] Paint shapes on the 3D model. The shape lies on the touched face, lined up with its texels, and is projected from the camera onto what's visible. It mirrors.
+- [x] The top bars no longer scroll. Controls that don't fit become menus or move into a More button.
+- [x] Isolate hides the object's children. A group keeps its contents.
 - [x] Remove Rotate from the UV alignment menu and the wheel. The Rotate tool covers it.
 - [ ] Undecided: size islands by their 3D area without repacking. Pack's "Equalize texel density" does it only as part of a repack.
 
