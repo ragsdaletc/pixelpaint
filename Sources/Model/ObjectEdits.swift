@@ -78,7 +78,7 @@ extension ModelEdit {
         guard let owner = mesh.objects.firstIndex(where: { item in
             !ids.isEmpty && ids.allSatisfy { item.indices.contains($0*3) } && item.indices.count > ids.count*3
         }) else { throw ModelingError.invalid("Choose part of a single mesh.") }
-        var keep = MeshBuilder(mesh,slot:0), extract = MeshBuilder(mesh,slot:0)
+        var keep = MeshBuilder(mesh), extract = MeshBuilder(mesh)
         keep.removed = ids
         extract.removed = Set(mesh.objects[owner].indices.map { $0/3 }).subtracting(ids)
         var out = try keep.build().mesh

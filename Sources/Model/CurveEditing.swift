@@ -300,8 +300,8 @@ extension ModelEdit {
         curveRedo = []
     }
 
-    func convertCurve() {
-        guard let index = selectedCurve else { return }
+    func convertCurve(_ chosen: Int? = nil) {
+        guard let index = chosen ?? selectedCurve, doc.mesh.objects[index].liveCurve == true else { return }
         releaseIdle()
         let object = doc.mesh.objects[index]
         var converted: MeshData?
@@ -316,12 +316,14 @@ extension ModelEdit {
             }
             converted = mesh
         }
-        sceneChange { state in
+        func convert(_ state: inout SceneState) {
             if let converted { state.mesh = converted }
             state.mesh.objects[index].liveCurve = nil
             state.mesh.objects[index].curveRecipe = nil
             state.mesh.objects[index].curveMaterial = nil
         }
+        if let uvEditor { uvEditor.changeObjects(convert); return }
+        sceneChange(convert)
         selection = [index]
     }
 }

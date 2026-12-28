@@ -26,7 +26,7 @@ extension UVEditor {
         switch model.selectionOp {
         case .add: show(current.union(hits))
         case .subtract: show(current.subtracting(hits))
-        case .toggle: show(hits.isSubset(of:current) ? current.subtracting(hits) : current.union(hits))
+        case .replace: show(hits)
         }
     }
 

@@ -30,6 +30,7 @@ final class Build103Tests: XCTestCase {
         let empty = try XCTUnwrap(NodeGPU.shared?.constant(.zero))
         for i in 0..<8 { enc.setFragmentTexture(empty, index: i) }
         SurfaceProgram().bind(enc, frame: nil, empty: empty)
+        ViewportLighting().bind(enc)
         enc.setFrontFacing(.counterClockwise)
         for blended in [false, true] {
             enc.setRenderPipelineState(gpu.makePipeline(vertex: "mesh_vertex", fragment: "mesh_fragment",

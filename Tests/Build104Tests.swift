@@ -68,7 +68,7 @@ final class Build104Tests: XCTestCase {
         XCTAssertEqual(long.count, 12)
         for picked in [long, Set(long.prefix(1))] {
             for steps in [1, 3] {
-                let result = try t.bevel(mesh, selected: picked, width: 0.03, segments: steps, profile: 0.42, slot: 0)
+                let result = try t.bevel(mesh, selected: picked, width: 0.03, segments: steps, profile: 0.42)
                 XCTAssertTrue(result.mesh.validScene())
                 let sides = EditTopology(result.mesh).sideMap()
                 XCTAssertTrue(sides.allSatisfy { $0.count == 1 || $0.count == 2 })
@@ -84,10 +84,10 @@ final class Build104Tests: XCTestCase {
         let t = EditTopology(mesh)
         let long = upright(mesh, t)
         let all = Set(t.edges.indices)
-        let a = try t.bevel(mesh, selected: all, width: 0.03, segments: 2, profile: 0.42, slot: 0)
-        let b = try t.bevel(mesh, selected: long, width: 0.03, segments: 2, profile: 0.42, slot: 0)
+        let a = try t.bevel(mesh, selected: all, width: 0.03, segments: 2, profile: 0.42)
+        let b = try t.bevel(mesh, selected: long, width: 0.03, segments: 2, profile: 0.42)
         XCTAssertEqual(a.mesh.indices.count, b.mesh.indices.count)
-        XCTAssertThrowsError(try t.bevel(mesh, selected: all.subtracting(long), width: 0.03, segments: 1, profile: 0.42, slot: 0))
+        XCTAssertThrowsError(try t.bevel(mesh, selected: all.subtracting(long), width: 0.03, segments: 1, profile: 0.42))
     }
 
     /// Edges that meet on the border of a flat sheet leave a corner that has to be filled.
@@ -106,7 +106,7 @@ final class Build104Tests: XCTestCase {
             }
         }
         for picked in [inner, Set(inner.prefix(1))] {
-            let result = try t.bevel(mesh, selected: picked, width: 0.1, segments: 1, profile: 0.42, slot: 0)
+            let result = try t.bevel(mesh, selected: picked, width: 0.1, segments: 1, profile: 0.42)
             XCTAssertEqual(area(result.mesh), area(mesh), accuracy: 0.001)
         }
     }

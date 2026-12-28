@@ -32,7 +32,7 @@ struct MaterialUniforms {
 }
 
 /// 3D view: PBR preview, finger camera (orbit / pan / pinch), Apple Pencil painting.
-/// As the node workspace's preview (`isPreview`) it only looks: its own camera, no painting,
+/// As the node workspace's preview (`isPreview`) it only looks: the shared camera, no painting,
 /// menus or undo gestures, and it can show a node's result instead (`overrideTexture`).
 final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     private let doc: PaintDocument
@@ -63,6 +63,48 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private var yaw: Float = 0.7
     private var pitch: Float = 0.45
     private let fovY: Float = 45 * .pi / 180
+
+    var camera: ViewCamera {
+        get { ViewCamera(target: target, distance: distance, yaw: yaw, pitch: pitch, axis: axisProjection, mesh: doc.meshRevision) }
+        set {
+            take(newValue)
+            cameraChanged()
+        }
+    }
+
+    private func take(_ other: ViewCamera) {
+        (target, distance, yaw, pitch) = (other.target, other.distance, other.yaw, other.pitch)
+        axisProjection = other.axis
+    }
+
+    /// Model, UV, Paint and the node preview all look through the document's one camera.
+    private func shareCamera() {
+        guard seenMeshRevision == doc.meshRevision else { return }
+        doc.camera = camera
+        doc.redrawViewports(except: self)
+    }
+
+    /// Follows the shared camera, and frames a new model or a requested one.
+    func updateCamera() {
+        let newMesh = doc.meshRevision != seenMeshRevision
+        // A view that was just built has no say in framing that was asked for before it.
+        let asked = seenMeshRevision >= 0 && doc.frameRequest != seenFrameRequest && !cameraLocked
+        seenMeshRevision = doc.meshRevision
+        seenFrameRequest = doc.frameRequest
+        if !asked, let shared = doc.camera, shared.mesh == doc.meshRevision {
+            if shared != camera {
+                take(shared)
+                pickValid = false
+                if !isPreview { doc.publishCamera(basis) }
+            }
+        } else if newMesh || asked { frameModel() }
+        if doc.orthographic, axisProjection.temporary {
+            axisProjection.moved()
+            shareCamera()
+        }
+    }
+
+    private func shown(_ object: Int) -> Bool { editor?.visible(object) ?? doc.objectVisible(object) }
 
     // Picking buffers, re-rendered when the camera or mesh changes.
     private var pickUV: MTLTexture?
@@ -188,7 +230,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         addGestureRecognizer(pan)
         addGestureRecognizer(pinch)
 
-        // Double tap a surface to frame its owner, or empty space for the scene.
+        // A finger double tap on an object frames it. The Pencil and empty space do nothing.
         let fitTap = UITapGestureRecognizer(target: self, action: #selector(handleFitTap(_:)))
         fitTap.numberOfTapsRequired = 2
         fitTap.numberOfTouchesRequired = 1
@@ -271,9 +313,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         if let hit = pick(at:point) {
             let mesh = result(picking:true)?.mesh ?? editor?.preview ?? doc.mesh
             if mesh.objects.indices.contains(hit.objectIndex) { frameObject(mesh.objects[hit.objectIndex].id) }
-            return
         }
-        if isPreview { frameModel() } else { doc.requestFrame() }
     }
 
     @objc private func handleHover(_ g: UIHoverGestureRecognizer) {
@@ -379,7 +419,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         guard let i = mesh.objects.firstIndex(where:{ $0.id == id }) else { return }
         let ids:Set<Int> = mesh.objects[i].group ? mesh.branch([i]) : [i]
         var lo = SIMD3<Float>(repeating:.infinity), hi = -lo
-        for k in ids where editor?.visible(k) != false {
+        for k in ids where shown(k) {
             for v in mesh.vertices[mesh.objects[k].vertices] {
                 lo = simd_min(lo,v.position)
                 hi = simd_max(hi,v.position)
@@ -404,6 +444,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     private func cameraChanged() {
         pickValid = false
+        shareCamera()
         if !isPreview { doc.publishCamera(basis) }
         setNeedsDisplay()
     }
@@ -489,7 +530,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
         let mesh = evaluated?.mesh ?? doc.mesh
         for sub in mesh.submeshes where sub.indexCount > 0 && !doc.hiddenMaterials.contains(sub.materialIndex) {
-            guard let tex = doc.hoverPreview.texture(for: sub.materialIndex) else { continue }
+            guard let tex = doc.hoverPreview.texture(for: sub.materialIndex), shown(mesh.owner(sub) ?? 0) else { continue }
             enc.setFragmentTexture(tex, index: 0)
             for range in doc.faceVisibility.visibleRanges(sub, in: mesh) {
                 enc.drawIndexedPrimitives(type: .triangle, indexCount: range.count, indexType: .uint32,
@@ -549,6 +590,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         enc.setVertexBuffer(live ?? vb, offset: 0, index: 0)
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
         enc.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+        doc.lighting.bind(enc)
         if surfaceBuffer !== vb {
             surfaceFrames.removeAll()
             submeshCenters.removeAll()
@@ -563,7 +605,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             var surface = frame
             if bare && frame.params.y == 0 { surface.params.y = 1 }
             enc.setFragmentBytes(&surface,length:MemoryLayout<FrameUniforms>.stride,index:1)
-            if let editor, !editor.visible(owner) { continue }
+            if !shown(owner) { continue }
             let ranges = doc.faceVisibility.visibleRanges(sub, in: mesh)
             if pipeline !== pickPipeline {
                 let slot = sub.materialIndex
@@ -598,21 +640,23 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
                 enc.setRenderPipelineState(pipeline)
                 continue
             }
-            guard let m = bare ? doc.materials.first : (doc.materials.indices.contains(sub.materialIndex) ? doc.materials[sub.materialIndex] : editor?.wallMaterial) else { continue }
+            guard let m = bare ? doc.materials.first : (doc.materials.indices.contains(sub.materialIndex) ? doc.materials[sub.materialIndex] : nil) else { continue }
             if blended, m.fillValue(.opacity).x >= MaterialUniforms.solidOpacity, m.existingComposite(.opacity) == nil,
                programs[sub.materialIndex].map({ $0 === noSurface }) ?? true { continue }
             var mu = MaterialUniforms(material: m, index: sub.materialIndex, viewMode: doc.viewMode, blended: blended)
             mu.view.z = Float(owner)
             enc.setFragmentBytes(&mu, length: MemoryLayout<MaterialUniforms>.stride, index: 2)
-            let comp = Compositor.shared
-            let order: [Channel] = [.baseColor, .roughness, .metallic, .opacity]
-            for (i, ch) in order.enumerated() {
-                enc.setFragmentTexture(m.existingComposite(ch) ?? comp.transparent, index: i)
+            if pipeline !== pickPipeline { // picking needs no textures
+                let comp = Compositor.shared
+                let order: [Channel] = [.baseColor, .roughness, .metallic, .opacity]
+                for (i, ch) in order.enumerated() {
+                    enc.setFragmentTexture(m.existingComposite(ch) ?? comp.transparent, index: i)
+                }
+                enc.setFragmentTexture(m.normalTexture ?? comp.flatNormal, index: 4)
+                enc.setFragmentTexture(m.existingComposite(.emissive) ?? comp.transparent, index: 5)
+                enc.setFragmentTexture(m.existingComposite(.ao) ?? comp.transparent, index: 6)
+                enc.setFragmentTexture(m.existingComposite(.height) ?? comp.transparent, index: 7)
             }
-            enc.setFragmentTexture(m.normalTexture ?? comp.flatNormal, index: 4)
-            enc.setFragmentTexture(m.existingComposite(.emissive) ?? comp.transparent, index: 5)
-            enc.setFragmentTexture(m.existingComposite(.ao) ?? comp.transparent, index: 6)
-            enc.setFragmentTexture(m.existingComposite(.height) ?? comp.transparent, index: 7)
             // The far side of a see-through object goes under its near side.
             let sides: [MTLCullMode] = blended ? [.front, .back] : [.none]
             for side in sides {
@@ -679,13 +723,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     func draw(in view: MTKView) {
         if !isPreview { doc.viewportSize = bounds.size }
-        if doc.meshRevision != seenMeshRevision || doc.frameRequest != seenFrameRequest {
-            let newMesh = doc.meshRevision != seenMeshRevision
-            seenMeshRevision = doc.meshRevision
-            seenFrameRequest = doc.frameRequest
-            if newMesh || !cameraLocked { frameModel() }
-        }
-        if doc.orthographic { axisProjection.moved() }
+        updateCamera()
         if let editor {
             if let request = editor.focusRequest {
                 editor.focusRequest = nil
@@ -856,7 +894,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         doc.painter.stencilProject = makeStencilProjector()
         var count = 0
         for mi in doc.materials.indices where !doc.hiddenMaterials.contains(mi) {
-            let pm = doc.positionMap(for: mi)
+            let pm = doc.paintMap(for: mi)
             let tolerance = pm.texelWorldSize * 3
             for idx in 0..<(pm.width * pm.height) where pm.covered[idx] {
                 let p = pm.positions[idx], n = pm.normals[idx]
@@ -904,8 +942,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             pickVisibility = doc.faceVisibility.revision
             pickValid = false
         }
-        if pickIsolation != editor?.isolated {
-            pickIsolation = editor?.isolated
+        if pickIsolation != doc.isolated {
+            pickIsolation = doc.isolated
             pickValid = false
         }
         if geometryRevision != doc.geometryRevision {
@@ -945,7 +983,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         pickValid = true
     }
 
-    private func pick(at point: CGPoint) -> PickHit? {
+    func pick(at point: CGPoint) -> PickHit? {
         ensurePickBuffers()
         guard pickValid, let a = pickUV, let b = pickPos else { return nil }
         let s = contentScaleFactor
@@ -1206,9 +1244,6 @@ extension ViewportView: UIPencilInteractionDelegate {
 extension ViewportView {
     func configureEditor(_ model: ModelEdit) {
         editor = model
-        for case let tap as UITapGestureRecognizer in gestureRecognizers ?? [] where tap.numberOfTapsRequired == 2 {
-            tap.allowedTouchTypes = [NSNumber(value:UITouch.TouchType.direct.rawValue),NSNumber(value:UITouch.TouchType.pencil.rawValue)]
-        }
         let hold = UILongPressGestureRecognizer(target:self,action:#selector(handleHold(_:)))
         hold.minimumPressDuration = 0.45
         hold.allowedTouchTypes = [NSNumber(value:UITouch.TouchType.direct.rawValue)]
@@ -1534,9 +1569,10 @@ extension ViewportView {
             let vp = viewProjection()
             var closest: Int?
             var distance: CGFloat = 12
-            for (i,item) in doc.mesh.objects.enumerated() where item.isPath && e.visible(i) && item.selectionLocked != true {
-                for v in item.vertices.dropFirst() {
-                    let a = doc.mesh.vertices[v-1].position, b = doc.mesh.vertices[v].position
+            let mesh = result(picking:true)?.mesh ?? doc.mesh
+            for (i,item) in mesh.objects.enumerated() where item.isPath && e.visible(i) && item.selectionLocked != true {
+                for v in item.pathStrips.flatMap({ $0.dropFirst() }) {
+                    let a = mesh.vertices[v-1].position, b = mesh.vertices[v].position
                     guard let u = screenPoint(a,vp), let w = screenPoint(b,vp) else { continue }
                     let dx = w.x-u.x, dy = w.y-u.y
                     let t = max(0,min(1,((p.x-u.x)*dx+(p.y-u.y)*dy)/max(0.001,dx*dx+dy*dy)))
@@ -1554,14 +1590,17 @@ extension ViewportView {
         return nil
     }
 
-    private func selectElement(_ p: CGPoint, _ e: ModelEdit) {
+    func selectElement(_ p: CGPoint, _ e: ModelEdit) {
         if e.mode == .object, let closest = pathHit(p,e) {
             if e.mode == .object { e.tapSelection(closest) } else { e.beginCurve(index: closest) }
             return
         }
         guard let hit = pick(at: p) else { if let uv = e.uvEditor { uv.tap(nil) } else { e.tapSelection(nil) }; return }
         guard e.canEdit(hit.objectIndex) else {
-            if let uv = e.uvEditor, uv.canShow(hit.objectIndex) { uv.show([hit.objectIndex]) }
+            // Another object: in the UV view it takes over, here it's like tapping empty space.
+            if let uv = e.uvEditor {
+                if uv.canShow(hit.objectIndex) { uv.show([hit.objectIndex]) } else { uv.tap(nil) }
+            } else { e.tapSelection(nil) }
             return
         }
         if doc.mesh.objects.indices.contains(hit.objectIndex), doc.mesh.objects[hit.objectIndex].selectionLocked == true { return }
@@ -1622,7 +1661,9 @@ extension ViewportView {
             enc.setVertexBuffer(vb, offset: 0, index: 0)
             frame.params.x = 1
             enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
-            enc.drawPrimitives(type: .lineStrip, vertexStart: item.vertices.lowerBound, vertexCount: item.vertices.count)
+            for strip in item.pathStrips {
+                enc.drawPrimitives(type: .lineStrip, vertexStart: strip.lowerBound, vertexCount: strip.count)
+            }
         }
         for (index,sub) in mesh.submeshes.enumerated() where !doc.hiddenMaterials.contains(sub.materialIndex) {
             guard let owner = mesh.owner(sub), e.visible(owner), e.canEdit(owner) else { continue }

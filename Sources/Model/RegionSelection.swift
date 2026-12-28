@@ -3,10 +3,11 @@ import simd
 
 enum RegionTool: String, CaseIterable { case tap = "Tap", box = "Box", brush = "Brush", lasso = "Lasso" }
 enum SelectionOp: String, CaseIterable {
-    case toggle = "Toggle", add = "Add", subtract = "Subtract"
+    /// The default: each use of a tool starts a new selection.
+    case replace = "Replace", add = "Add", subtract = "Subtract"
     func combine(_ old: Set<Int>, _ hits: Set<Int>) -> Set<Int> {
         switch self {
-        case .toggle: return old.symmetricDifference(hits)
+        case .replace: return hits
         case .add: return old.union(hits)
         case .subtract: return old.subtracting(hits)
         }
@@ -98,7 +99,7 @@ extension ModelEdit {
         }
         if mode == .object {
             for (i,item) in selectionMesh.objects.enumerated() where item.isPath && visible(i) {
-                for v in item.vertices.dropFirst() {
+                for v in item.pathStrips.flatMap({ $0.dropFirst() }) {
                     let a = vertices[v-1].position, b = vertices[v].position
                     if matches(a) || matches(b) || edgeHit(a,b) { result.insert(i); break }
                 }

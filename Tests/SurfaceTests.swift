@@ -20,7 +20,7 @@ final class SurfaceTests: XCTestCase {
         e.update(0.3)
         e.update(0.5)
         e.finish(true)
-        XCTAssertEqual(doc.materials.count,2)
+        XCTAssertEqual(doc.materials.count,1)
         XCTAssertEqual(doc.mesh.vertices[0].position.z,1,accuracy:0.001)
         let back = try ProjectFile.decode(doc.projectData())
         XCTAssertEqual(back.mesh.quads.count,10)
@@ -36,7 +36,7 @@ final class SurfaceTests: XCTestCase {
         let m = PaintDocument().mesh
         let t = EditTopology(m)
         for individual in [false,true] {
-            let r = try t.extrude(m, mode: .face, selected: [0,2], distance: 0.2, axis: nil, individual: individual, slot: 1)
+            let r = try t.extrude(m, mode: .face, selected: [0,2], distance: 0.2, axis: nil, individual: individual)
             XCTAssertEqual(r.mesh.quads.count, individual ? 14 : 12)
             XCTAssertTrue(r.mesh.validScene())
             XCTAssertEqual(r.selection.count,2)
@@ -47,10 +47,10 @@ final class SurfaceTests: XCTestCase {
         var m = PrimitiveShape.plane.mesh(size: 1, segments: 4)
         m.ensureScene("Plane")
         let t = EditTopology(m)
-        let r = try t.extrude(m,mode: .edge, selected: [0],distance: -1,axis: nil,individual: false,slot: 1)
+        let r = try t.extrude(m,mode: .edge, selected: [0],distance: -1,axis: nil,individual: false)
         XCTAssertEqual(r.mesh.quads.count,2)
         XCTAssertEqual(r.selection.count,1)
-        XCTAssertThrowsError(try t.extrude(m,mode: .edge,selected: [0],distance: 1,axis: 0,individual: false,slot: 1))
+        XCTAssertThrowsError(try t.extrude(m,mode: .edge,selected: [0],distance: 1,axis: 0,individual: false))
     }
 }
 
@@ -58,18 +58,18 @@ extension SurfaceTests {
     func testInsetQuadWidthAndCollapse() throws {
         let m = PaintDocument().mesh
         let t = EditTopology(m)
-        let r = try t.inset(m,selected:[0],width:0.1,individual:false,slot:1)
+        let r = try t.inset(m,selected:[0],width:0.1,individual:false)
         XCTAssertEqual(r.mesh.quads.count,10)
         XCTAssertEqual(r.mesh.vertices[0].position.x,-0.4,accuracy:0.0001)
-        XCTAssertEqual(r.mesh.vertices[0].uv,m.vertices[0].uv)
-        XCTAssertThrowsError(try t.inset(m,selected:[0],width:0.6,individual:false,slot:1))
+        XCTAssertEqual(simd_distance(r.mesh.vertices[0].uv,m.vertices[0].uv),0.025*sqrt(2),accuracy:0.0001,"The painting stays put")
+        XCTAssertThrowsError(try t.inset(m,selected:[0],width:0.6,individual:false))
     }
 
     func testRegionInsetHasNoInternalWall() throws {
         let m = PaintDocument().mesh
         let t = EditTopology(m)
         for separate in [false,true] {
-            let r = try t.inset(m,selected:[0,2],width:0.1,individual:separate,slot:1)
+            let r = try t.inset(m,selected:[0,2],width:0.1,individual:separate)
             XCTAssertEqual(r.mesh.quads.count, separate ? 14 : 12)
             XCTAssertTrue(r.mesh.validScene())
         }
@@ -81,7 +81,7 @@ extension SurfaceTests {
         let m = PaintDocument().mesh
         let t = EditTopology(m)
         XCTAssertEqual(t.ring(0).count,4)
-        let result = try t.cut(m,seed:0,count:2,slide:0.25,slot:1)
+        let result = try t.cut(m,seed:0,count:2,slide:0.25)
         XCTAssertEqual(result.mesh.quads.count,14)
         XCTAssertEqual(result.selection.count,8)
         XCTAssertTrue(result.mesh.validQuads())
@@ -111,7 +111,7 @@ extension SurfaceTests {
         let t = EditTopology(mesh)
         for selected: Set<Int> in [[0],Set(t.edges.indices)] {
             for steps in [1,3] {
-                let result = try t.bevel(mesh,selected:selected,width:0.1,segments:steps,profile:0.42,slot:1)
+                let result = try t.bevel(mesh,selected:selected,width:0.1,segments:steps,profile:0.42)
                 XCTAssertTrue(result.mesh.validScene())
                 XCTAssertEqual(result.mode,.face)
                 XCTAssertTrue(EditTopology(result.mesh).sideMap().allSatisfy { $0.count == 2 })
@@ -122,10 +122,10 @@ extension SurfaceTests {
 
     func testBevelRejectsCollapseAndBoundary() {
         let mesh = PaintDocument().mesh
-        XCTAssertThrowsError(try EditTopology(mesh).bevel(mesh,selected:[0],width:2,segments:1,profile:0.42,slot:1))
+        XCTAssertThrowsError(try EditTopology(mesh).bevel(mesh,selected:[0],width:2,segments:1,profile:0.42))
         var plane = PrimitiveShape.plane.mesh(size:1,segments:4)
         plane.ensureScene("Plane")
-        XCTAssertThrowsError(try EditTopology(plane).bevel(plane,selected:[0],width:0.1,segments:1,profile:0.42,slot:1))
+        XCTAssertThrowsError(try EditTopology(plane).bevel(plane,selected:[0],width:0.1,segments:1,profile:0.42))
     }
 }
 
@@ -134,7 +134,7 @@ extension SurfaceTests {
         let m = PaintDocument().mesh
         let t = EditTopology(m)
         let edge = t.edges[0]
-        let r = try t.merge(m,selected:[edge.x,edge.y],slot:1)
+        let r = try t.merge(m,selected:[edge.x,edge.y])
         XCTAssertEqual(r.mode,.vertex)
         XCTAssertEqual(r.selection.count,1)
         XCTAssertEqual(Set(EditTopology(r.mesh).corner).count,7)
@@ -143,8 +143,8 @@ extension SurfaceTests {
 
     func testDissolveLoopRestoresCube() throws {
         let m = PaintDocument().mesh
-        let cut = try EditTopology(m).cut(m,seed:0,count:1,slide:0,slot:1)
-        let r = try EditTopology(cut.mesh).dissolve(cut.mesh,selected:cut.selection,slot:1)
+        let cut = try EditTopology(m).cut(m,seed:0,count:1,slide:0)
+        let r = try EditTopology(cut.mesh).dissolve(cut.mesh,selected:cut.selection)
         XCTAssertEqual(r.mesh.quads.count,6)
         XCTAssertEqual(EditTopology(r.mesh).edges.count,12)
     }
@@ -158,11 +158,11 @@ extension SurfaceTests {
         m.ensureScene("Two patches")
         let t = EditTopology(m)
         let a = t.sides[4], b = t.sides[6]
-        let r = try t.bridge(m,selected:[a,b],slot:1)
+        let r = try t.bridge(m,selected:[a,b])
         XCTAssertEqual(r.mesh.quads.count,3)
         XCTAssertEqual(r.selection.count,1)
         XCTAssertTrue(r.mesh.validScene())
-        XCTAssertThrowsError(try t.bridge(m,selected:[a],slot:1))
+        XCTAssertThrowsError(try t.bridge(m,selected:[a]))
     }
 }
 
@@ -293,7 +293,7 @@ extension SurfaceTests {
         edit.update(0.4)
         edit.endAdjustment()
         XCTAssertEqual(doc.mesh.quads.count,10)
-        XCTAssertEqual(doc.materials.count,2)
+        XCTAssertEqual(doc.materials.count,1)
         edit.surfaceHistory(redo:false)
         XCTAssertEqual(doc.mesh.vertices[0].position.z,0.7,accuracy:0.0001)
     }

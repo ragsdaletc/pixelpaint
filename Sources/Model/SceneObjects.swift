@@ -25,6 +25,8 @@ struct SceneItem: Codable, Identifiable, Equatable {
     var liveCurve: Bool?
     var curveMaterial: Int?
     var curveRecipe: CurveSurface?
+    /// Where separate lines start in a path that modifiers copied or cut, counted from its first vertex.
+    var pathBreaks: [Int]?
     var curveSource: CurvePath? { curveRecipe?.path }
     var modifiers: [MeshModifier]?
     var transform: ObjectTransform?
@@ -36,6 +38,12 @@ struct SceneItem: Codable, Identifiable, Equatable {
     }
     var isPath: Bool { liveCurve == true && curveRecipe?.pathOnly == true }
     var group: Bool { indices.isEmpty && !isPath }
+    /// The vertices of each separate line in a path.
+    var pathStrips: [Range<Int>] {
+        guard vertices.count > 1 else { return [] }
+        let starts = [0]+(pathBreaks ?? []).filter { (1..<vertices.count).contains($0) }+[vertices.count]
+        return zip(starts,starts.dropFirst()).filter { $1 > $0 }.map { vertices.lowerBound+$0..<vertices.lowerBound+$1 }
+    }
 }
 
 extension MeshData {
@@ -118,22 +126,6 @@ struct SceneState {
         materials = doc.materials
         active = doc.activeMaterial
         hidden = doc.hiddenMaterials
-    }
-
-    mutating func newMaterial(_ name: String) -> Int {
-        if mesh.indices.isEmpty && materials.count == 1 {
-            active = 0
-            hidden.remove(0)
-            return 0
-        }
-        let source = materials[active]
-        let slot = materials.count
-        while mesh.materialNames.count < slot { mesh.materialNames.append(materials[mesh.materialNames.count].name) }
-        let label = "\(name) \(slot + 1)"
-        materials.append(PaintMaterial(name: label, width: source.width, height: source.height))
-        mesh.materialNames.append(label)
-        active = slot
-        return slot
     }
 
     mutating func add(_ shape: PrimitiveShape, size: Float, segments: Int, options: ShapeOptions = ShapeOptions()) {

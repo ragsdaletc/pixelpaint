@@ -12,6 +12,11 @@ struct MaterialUniforms {
     float4 params;    // height fill, normal strength, emissive strength, material index
     float4 view;      // view mode, solid from this opacity up, object, 1 = see-through pass
 };
+struct LightingUniforms {
+    float4 light;       // main light radiance, exposure multiplier
+    float4 environment; // which, strength, sine and cosine of the rotation
+    float4 tone;        // 1 = original curve
+};
 struct UVUniforms { float4 originSize; float4 viewSize; float4 fill; }; // viewSize.z: 1 = show texture raw
 
 // Hard pixels everywhere: nearest filtering, no mipmaps.
@@ -48,6 +53,58 @@ static float4 channelValue(texture2d<float> tex, float2 uv, float4 fill) {
 
 #include "SurfaceShader.h"
 
+// MARK: - Surroundings
+
+// A step and a rectangular lamp, both softened over `blur`.
+static float softStep(float x, float blur) { return 0.5 + 0.5 * tanh(clamp(x / blur, -4.0, 4.0)); }
+static float lamp(float3 dir, float3 toward, float2 halfSize, float blur) {
+    float3 u = normalize(cross(float3(0, 1, 0), toward));
+    float3 v = cross(toward, u);
+    float x = dot(dir, u), y = dot(dir, v);
+    return (softStep(x + halfSize.x, blur) - softStep(x - halfSize.x, blur))
+         * (softStep(y + halfSize.y, blur) - softStep(y - halfSize.y, blur))
+         * softStep(dot(dir, toward), max(blur, 0.05));
+}
+
+/// Light arriving around `dir`, blurred the way a surface this rough would reflect it.
+/// At roughness 1 it's also what a matte surface facing `dir` receives.
+static float3 surroundings(float3 dir, float rough, constant LightingUniforms& light) {
+    float s = light.environment.z, c = light.environment.w;
+    dir = float3(c * dir.x - s * dir.z, dir.y, s * dir.x + c * dir.z);
+    float blur = 0.012 + rough * rough;
+    float up = softStep(dir.y, blur);
+    float high = softStep(dir.y - 0.35, 0.3 + blur);
+    int kind = int(light.environment.x + 0.5);
+    if (kind == 1) { // Outdoor: blue sky, bright toward one side of the horizon
+        float3 sky = mix(float3(0.62, 0.72, 0.85), float3(0.16, 0.32, 0.72), high);
+        float3 glow = float3(1.5, 1.15, 0.8) * lamp(dir, normalize(float3(0.8, 0.22, 0.55)), float2(0.7, 0.2), max(blur, 0.2));
+        return mix(float3(0.13, 0.11, 0.085), sky, up) + glow;
+    }
+    if (kind == 2) { // Overcast: soft and even, brightest overhead
+        return mix(float3(0.16, 0.155, 0.15), mix(float3(0.42, 0.44, 0.47), float3(0.72, 0.74, 0.77), high), up);
+    }
+    // Studio: a dim room with a large soft lamp, a tall strip and a cool one behind
+    float3 room = mix(float3(0.06), mix(float3(0.15), float3(0.10), high), up);
+    room += float3(3.2, 3.1, 3.0) * lamp(dir, normalize(float3(0.45, 0.85, 0.55)), float2(0.42, 0.28), blur);
+    room += float3(2.4, 2.35, 2.3) * lamp(dir, normalize(float3(-0.9, 0.15, 0.45)), float2(0.13, 0.6), blur);
+    room += float3(1.3, 1.5, 1.8) * lamp(dir, normalize(float3(0.35, 0.25, -0.9)), float2(0.5, 0.2), blur);
+    return room;
+}
+
+/// How much of the surroundings a surface reflects (Karis' fit, used by Unreal on mobile).
+static float3 environmentReflectance(float3 F0, float rough, float NdotV) {
+    float4 r = rough * float4(-1.0, -0.0275, -0.572, 0.022) + float4(1.0, 0.0425, 1.04, -0.04);
+    float k = min(r.x * r.x, exp2(-9.28 * NdotV)) * r.x + r.y;
+    float2 ab = float2(-1.04, 1.04) * k + r.zw;
+    return max(F0 * ab.x + ab.y, 0.0);
+}
+
+/// A filmic curve fitted to Unreal's default tone mapper: middle gray stays, highlights roll off.
+static float3 filmic(float3 c) {
+    c *= 0.723;
+    return clamp(c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
+}
+
 fragment float4 mesh_fragment(MeshOut in [[stage_in]],
                               bool front [[front_facing]],
                               texture2d<float> baseTex [[texture(0)]],
@@ -63,6 +120,7 @@ fragment float4 mesh_fragment(MeshOut in [[stage_in]],
                               device const float4 *surfaceCode [[buffer(4)]],
                               device const float4 *surfaceScene [[buffer(5)]],
                               array<texture2d<float>,16> surfaceImages [[texture(8)]],
+                              constant LightingUniforms& lighting [[buffer(6)]],
                               constant MaterialUniforms& mat [[buffer(2)]]) {
     if (frame.params.y > 3.5) {
         float2 cell = floor(in.uv * 16.0);
@@ -150,21 +208,27 @@ fragment float4 mesh_fragment(MeshOut in [[stage_in]],
     float3 F = F0 + (1.0 - F0) * pow(1.0 - VdotH, 5.0);
     float3 spec = D * G * F / (4.0 * NdotV * max(NdotL, 1e-4));
     float3 kd = (1.0 - F) * (1.0 - metal);
-    float3 lightColor = float3(1.0, 0.96, 0.9) * 2.2;
-    float3 direct = (kd * base / M_PI_F + spec) * lightColor * NdotL;
+    float3 direct = (kd * base / M_PI_F + spec) * lighting.light.rgb * NdotL;
 
-    // Simple sky/ground environment for ambient light and reflections, darkened by AO.
-    float3 sky = float3(0.45, 0.50, 0.60);
-    float3 ground = float3(0.18, 0.16, 0.14);
-    float3 ambDiffuse = mix(ground, sky, N.y * 0.5 + 0.5);
+    // Ambient light and reflections from the surroundings, darkened by AO.
     float3 R = reflect(-V, N);
-    float3 env = mix(mix(ground, sky, R.y * 0.5 + 0.5), ambDiffuse, rough);
-    float3 Fr = F0 + (max(float3(1.0 - rough), F0) - F0) * pow(1.0 - NdotV, 5.0);
-    float3 ambient = (ambDiffuse * base * (1.0 - metal) + env * Fr) * ao;
+    float3 ambDiffuse, env, Fr;
+    if (lighting.environment.x > 2.5) { // Simple: plain sky and ground
+        float3 sky = float3(0.45, 0.50, 0.60);
+        float3 ground = float3(0.18, 0.16, 0.14);
+        ambDiffuse = mix(ground, sky, N.y * 0.5 + 0.5);
+        env = mix(mix(ground, sky, R.y * 0.5 + 0.5), ambDiffuse, rough);
+        Fr = F0 + (max(float3(1.0 - rough), F0) - F0) * pow(1.0 - NdotV, 5.0);
+    } else {
+        ambDiffuse = surroundings(N, 1.0, lighting);
+        env = surroundings(R, rough, lighting);
+        Fr = environmentReflectance(F0, rough, NdotV);
+    }
+    float3 ambient = (ambDiffuse * base * (1.0 - metal) + env * Fr) * ao * lighting.environment.y;
 
     float3 emissive = pow(emissiveS, float3(2.2)) * mat.params.z;
-    float3 c = direct + ambient + emissive;
-    c = c / (1.0 + c);
+    float3 c = (direct + ambient + emissive) * lighting.light.w;
+    c = lighting.tone.x > 0.5 ? c / (1.0 + c) : filmic(c);
     return float4(pow(c, float3(1.0 / 2.2)), alpha);
 }
 

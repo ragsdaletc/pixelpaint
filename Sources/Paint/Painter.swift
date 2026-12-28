@@ -326,7 +326,7 @@ final class Painter {
         }
     }
 
-    /// Paints texels near a world point on every visible material. Facing is checked against
+    /// Paints texels near a world point on every visible material, object and face. Facing is checked against
     /// the camera when given, otherwise against a reference normal.
     private func stampSphere(center: SIMD3<Float>, radius: Float, round: Bool, camera: CameraBasis?,
                              normal: SIMD3<Float>?, opacity: Float, nearestOnly: Bool, mirror: [Int]?) {
@@ -337,7 +337,7 @@ final class Painter {
         let alpha = tip
         var best: (mi: Int, idx: Int, d: Float)?
         for mi in doc.materials.indices where !doc.hiddenMaterials.contains(mi) {
-            let pm = doc.positionMap(for: mi)
+            let pm = doc.paintMap(for: mi)
             pm.forEachCandidate(near: center, radius: searchRadius) { idx in
                 let p = pm.positions[idx]
                 let d = p - center
@@ -375,7 +375,7 @@ final class Painter {
             }
         }
         if let b = best {
-            let pm = doc.positionMap(for: b.mi)
+            let pm = doc.paintMap(for: b.mi)
             let p = pm.positions[b.idx]
             let sp = mirror.map { Self.reflect(p, $0, mirrorCenter) } ?? p
             let weight = camera == nil ? 1 : (alpha?.sample(0, 0) ?? 1)

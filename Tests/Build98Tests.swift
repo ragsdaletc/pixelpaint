@@ -153,6 +153,7 @@ func renderSurfacePixels(_ program:SurfaceProgram, mesh:MeshData, material:Paint
         enc.setFragmentBytes(&u,length:MemoryLayout<MaterialUniforms>.stride,index:2)
     }
     program.bind(enc,frame:SurfaceFrame(mesh,mesh.objects[0]),empty:empty,scene:scene)
+    ViewportLighting().bind(enc)
     enc.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:6)
     enc.endEncoding()
     let buffer = try XCTUnwrap(gpu.device.makeBuffer(length:4096,options:.storageModeShared))

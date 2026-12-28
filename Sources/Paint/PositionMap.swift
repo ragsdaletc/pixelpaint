@@ -19,7 +19,13 @@ final class PositionMap {
     private var grid: [SIMD3<Int32>: [Int32]] = [:]
     private var coveredIndices: [Int32] = []
 
-    init(mesh: MeshData, materialIndex: Int, width: Int, height: Int) {
+    /// `parts` limits submeshes (by first index) to these index ranges.
+    init(mesh: MeshData, materialIndex: Int, width: Int, height: Int, parts: [Int: [Range<Int>]]? = nil) {
+        var pieces: [(sub: Submesh, range: Range<Int>)] = []
+        for sub in mesh.submeshes where sub.materialIndex == materialIndex {
+            let whole = sub.indexStart..<(sub.indexStart + sub.indexCount)
+            for range in parts?[sub.indexStart] ?? [whole] { pieces.append((sub, range)) }
+        }
         self.width = width
         self.height = height
         let n = width * height
@@ -48,9 +54,9 @@ final class PositionMap {
             return parent.count - 1
         }
         var triRoots: [Int] = []
-        for sub in mesh.submeshes where sub.materialIndex == materialIndex {
-            var t = sub.indexStart
-            while t + 2 < sub.indexStart + sub.indexCount {
+        for piece in pieces {
+            var t = piece.range.lowerBound
+            while t + 2 < piece.range.upperBound {
                 let a = node(mesh.vertices[Int(mesh.indices[t])].uv)
                 let b = node(mesh.vertices[Int(mesh.indices[t + 1])].uv)
                 let c = node(mesh.vertices[Int(mesh.indices[t + 2])].uv)
@@ -67,10 +73,10 @@ final class PositionMap {
         var coveredCount = 0
         let W = Float(width), H = Float(height)
 
-        for sub in mesh.submeshes where sub.materialIndex == materialIndex {
-            let object = Int32(mesh.owner(sub) ?? -1)
-            var t = sub.indexStart
-            let end = sub.indexStart + sub.indexCount
+        for piece in pieces {
+            let object = Int32(mesh.owner(piece.sub) ?? -1)
+            var t = piece.range.lowerBound
+            let end = piece.range.upperBound
             while t + 2 < end {
                 let a = mesh.vertices[Int(mesh.indices[t])]
                 let b = mesh.vertices[Int(mesh.indices[t + 1])]

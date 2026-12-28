@@ -141,6 +141,13 @@ extension ModelEdit {
                 }
             }
         }
+        if let uv = uvEditor {
+            if mode == .vertex {
+                hits = Set(group.corners.filter { doc.mesh.objects[i].indices.contains(base+$0) }.map { uv.chart.vertex[base+$0] })
+            } else if uv.mode == .island { hits = Set(hits.map { uv.chart.island[$0] }) }
+            uv.choose(hits)
+            return
+        }
         releaseIdle()
         changingSelection { selection = hits }
         retargetIfModeling()

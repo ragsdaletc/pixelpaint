@@ -5,16 +5,27 @@ struct WorkspaceViewMenu: View {
     let workspace: WorkspaceMode
     @State private var open = false
     @State private var radial = false
+    @AppStorage("view.menu.lighting") private var lightingPage = false
 
     var body: some View {
         Button { open = true } label: {
             Text("View").frame(width:48,height:44).contentShape(Rectangle())
         }
         .popover(isPresented:$open) {
-            HStack(alignment:.top,spacing:16) {
-                display.frame(width:278)
-                Divider()
-                channels.frame(width:248)
+            VStack(spacing:14) {
+                Picker("Page",selection:$lightingPage) {
+                    Text("Display").tag(false)
+                    Text("Lighting").tag(true)
+                }.pickerStyle(.segmented).frame(width:264)
+                if lightingPage {
+                    LightingPage(doc:doc).frame(width:300)
+                } else {
+                    HStack(alignment:.top,spacing:16) {
+                        display.frame(width:278)
+                        Divider()
+                        channels.frame(width:248)
+                    }
+                }
             }.fixedSize().padding(18).preferredColorScheme(.dark)
                 .presentationCompactAdaptation(.popover)
         }
@@ -51,7 +62,12 @@ struct WorkspaceViewMenu: View {
                 Text("Perspective").tag(false)
                 Text("Orthographic").tag(true)
             }.pickerStyle(.segmented).frame(height:44)
+            Button("Frame whole model",systemImage:"viewfinder") { open = false; doc.requestFrame() }.frame(height:44)
             Toggle("Show hidden faces",isOn:$doc.faceVisibility.showHidden).frame(height:44)
+            // Model and UV have this above their hierarchies.
+            if workspace == .paint, doc.isolated != nil {
+                Button("Exit isolation") { doc.isolated = nil }.frame(height:44)
+            }
             Divider()
             ColorPicker("WIRE OVERLAYS",selection:$doc.wireColor,supportsOpacity:false)
                 .font(.caption.bold()).foregroundStyle(.secondary).frame(height:44)

@@ -51,7 +51,8 @@ struct UVWorkspace: View {
                 }
             }
             if let shape = edit.projection { UVProjectionPanel(edit:edit,shape:shape) }
-            else if panel { UVProperties(doc:doc,edit:edit,open:$panel,paint:{ doc.showLayers = true; ribbon.modeling = .paint }) }
+            else if panel { UVProperties(doc:doc,edit:edit,open:$panel,paint:{ doc.showLayers = true; ribbon.modeling = .paint },
+                                        model:{ ribbon.modeling = .model }) }
             }
         }
         .overlay {
@@ -70,6 +71,11 @@ struct UVWorkspace: View {
         .preferredColorScheme(.dark)
         .onChange(of:doc.faceVisibility.revision) { _,_ in edit.select(edit.selected) }
         .onChange(of:doc.hiddenMaterials) { _,_ in edit.reload() }
+        .onChange(of:doc.isolated) { _,_ in
+            let kept = edit.selected
+            edit.reload()
+            edit.select(kept)
+        }
         .onChange(of:doc.activeMaterial) { _,m in if m != edit.chart.material, edit.usesMaterial(m) { edit.reload(preferred:m) } }
         .onChange(of:doc.viewMode) { _,_ in edit.inspection = .texture }
         .onChange(of:doc.meshRevision) { _,_ in edit.reload() }
@@ -227,8 +233,9 @@ private struct UVSheet: UIViewRepresentable {
     func updateUIView(_ view: UVSheetView, context: Context) { view.refresh() }
 }
 
-final class UVSheetView: UIView {
+final class UVSheetView: UIView, UIGestureRecognizerDelegate {
     let edit: UVEditor
+    private let move = UIPanGestureRecognizer(), pinch = UIPinchGestureRecognizer()
     private var region:RegionStroke?
     private var brushPoint: CGPoint?
     private var brushBefore = Set<Int>()
@@ -297,10 +304,12 @@ final class UVSheetView: UIView {
         dots.lineCap = .round
         isMultipleTouchEnabled = true
         let finger = [NSNumber(value:UITouch.TouchType.direct.rawValue)]
-        let move = UIPanGestureRecognizer(target:self,action:#selector(scrollSheet(_:)))
+        move.addTarget(self,action:#selector(scrollSheet(_:)))
+        move.delegate = self
         move.allowedTouchTypes = finger
         move.maximumNumberOfTouches = 2
-        let pinch = UIPinchGestureRecognizer(target:self,action:#selector(scaleSheet(_:)))
+        pinch.addTarget(self,action:#selector(scaleSheet(_:)))
+        pinch.delegate = self
         pinch.allowedTouchTypes = finger
         let pencil = UIPanGestureRecognizer(target:self,action:#selector(adjust(_:)))
         pencil.allowedTouchTypes = [NSNumber(value:UITouch.TouchType.pencil.rawValue)]
@@ -324,6 +333,11 @@ final class UVSheetView: UIView {
         }
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    /// Two fingers pan and zoom at once, like the 3D view. Nothing else overlaps.
+    func gestureRecognizer(_ first: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith second: UIGestureRecognizer) -> Bool {
+        (first === move && second === pinch) || (first === pinch && second === move)
+    }
     func refresh() {
         texturePreview()
         if fit != edit.fit { fit = edit.fit; zoom = 1; pan = .zero }

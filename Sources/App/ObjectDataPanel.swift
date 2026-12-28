@@ -6,6 +6,7 @@ struct UVProperties:View {
     @ObservedObject var edit:UVEditor
     @Binding var open:Bool
     let paint:()->Void
+    let model:()->Void
     @State private var collapsed = Set<UUID>()
     @State private var rename:UUID?
     @State private var title = ""
@@ -15,8 +16,14 @@ struct UVProperties:View {
             hierarchy.padding(.horizontal,10)
         } lower: { tab in
             switch tab {
-            case .data: ObjectDataPanel(doc:doc,edit:edit.model,index:object)
-            case .material: MaterialProperties(doc:doc,object:object,paint:paint)
+            case .data:
+                ObjectDataPanel(doc:doc,edit:edit.model,index:object,editCurve:{ i in
+                    doc.curveToEdit = doc.mesh.objects[i].id
+                    model()
+                }).disabled(edit.processing || edit.projection != nil)
+            case .material:
+                MaterialProperties(doc:doc,edit:edit.model,object:object,paint:paint)
+                    .disabled(edit.processing || edit.projection != nil)
             default:
                 ScrollView {
                     VStack(alignment:.leading,spacing:12) {
@@ -59,6 +66,9 @@ struct UVProperties:View {
                 Button("Close",systemImage:"xmark") { open = false }
                     .labelStyle(.iconOnly).frame(width:36,height:40)
             }.frame(minHeight:44)
+            if doc.isolated != nil {
+                Button("Exit isolation") { doc.isolated = nil }.disabled(edit.processing || edit.projection != nil)
+            }
             ScrollView {
                 LazyVStack(spacing:2) {
                     ForEach(doc.mesh.hierarchyOrder(collapsed:collapsed).map { doc.mesh.objects[$0] }) { item in
@@ -75,7 +85,7 @@ struct UVProperties:View {
         return HierarchyRow(item:item,depth:doc.mesh.ancestors(i).count,
                             hasChildren:doc.mesh.objects.contains { $0.parent == item.id },collapsed:collapsed.contains(item.id),
                             selected:shown.contains(i),active:shown.last == i,visible:edit.model.visible(i),
-                            canSelect:!inside.isEmpty && edit.model.visible(i),canHide:true,showsActions:true,
+                            canSelect:!inside.isEmpty && edit.model.visible(i),canHide:doc.isolated == nil,showsActions:true,
                             collapse:{ if !collapsed.insert(item.id).inserted { collapsed.remove(item.id) } },
                             select:{ edit.tapObject(i) },focus:{ edit.model.focusObject(i) },
                             hide:{ edit.changeObjects { $0.mesh.objects[i].hidden.toggle() } }) {
@@ -89,6 +99,8 @@ struct ObjectDataPanel:View {
     @ObservedObject var doc:PaintDocument
     @ObservedObject var edit:ModelEdit
     let index:Int?
+    /// Editing a curve's points happens in the Model view.
+    var editCurve:((Int)->Void)? = nil
     var body:some View {
         if let i = index, edit.canEdit(i), !doc.mesh.objects[i].group {
             ScrollView {
@@ -100,10 +112,8 @@ struct ObjectDataPanel:View {
                             Text("\(curve.path.points.count) points · \(curve.path.closed ? "Cyclic" : "Open")")
                             Text(curve.lathe ? "Lathe · \(Int(curve.degrees))°" : (curve.pathOnly ? "Path" : "Bevel · \(curve.sides) sides"))
                         }
-                        if edit.uvEditor == nil {
-                            Button("Edit points and profile") { edit.beginCurve(index:i) }
-                            Button(item.isPath ? "Sweep to mesh" : "Convert to mesh") { edit.convertCurve() }
-                        }
+                        Button("Edit points and profile") { if let editCurve { editCurve(i) } else { edit.beginCurve(index:i) } }
+                        Button(item.isPath ? "Sweep to mesh" : "Convert to mesh") { edit.convertCurve(i) }
                     } else {
                         MeshProperties(doc:doc,edit:edit,index:i,item:item).id(item.id)
                     }
@@ -133,16 +143,14 @@ private struct MeshProperties:View {
             DisclosureGroup("Geometry") { statistics }
             DisclosureGroup("UV maps",isExpanded:$mapsOpen) { mapList }
             DisclosureGroup("Vertex groups",isExpanded:$groupsOpen) { groupList }
-            if edit.uvEditor == nil {
-                DisclosureGroup("Normals") {
-                    ForEach(NormalEdit.allCases.filter { ($0 == .sharp || $0 == .soften) == (edit.mode == .edge) },id:\.self) { op in
-                        Button(op.rawValue) { edit.performMesh { try edit.shade(op) } }.frame(minHeight:38)
-                    }
-                    if edit.mode == .edge {
-                        Button("Select sharp edges") { edit.selectUsing(.sharp) }
-                    }
-                }.disabled(edit.mode == .vertex)
-            }
+            DisclosureGroup("Normals") {
+                ForEach(NormalEdit.allCases.filter { ($0 == .sharp || $0 == .soften) == (edit.mode == .edge) },id:\.self) { op in
+                    Button(op.rawValue) { edit.changeNormals(op) }.frame(minHeight:38)
+                }
+                if edit.mode == .edge {
+                    Button("Select sharp edges") { edit.selectSharpEdges() }
+                }
+            }.disabled(edit.mode == .vertex)
         }
         .alert(operation,isPresented:Binding(get:{!operation.isEmpty},set:{if !$0 { operation = "" }}),presenting:operation) { op in
             TextField("Name",text:$name)
@@ -195,8 +203,7 @@ private struct MeshProperties:View {
     private func update(_ block:(inout SceneItem)->Void) {
         edit.releaseIdle()
         guard let i = doc.mesh.objects.firstIndex(where:{ $0.id == item.id }) else { return }
-        doc.changeScene { block(&$0.mesh.objects[i]) }
-        edit.retargetIfModeling()
+        edit.changeData { block(&$0.mesh.objects[i]) }
     }
     private func save(_ op:String) {
         let title = trimmed
@@ -278,18 +285,10 @@ private struct MeshProperties:View {
                     Text(groups[k].name).lineLimit(1)
                     Spacer()
                     Menu {
-                        if edit.uvEditor == nil {
-                            Button("Assign vertices") { changeGroup(k,remove:false) }.disabled(edit.mode != .vertex || edit.selection.isEmpty)
-                            Button("Remove vertices") { changeGroup(k,remove:true) }.disabled(edit.mode != .vertex || edit.selection.isEmpty)
-                            Button("Select") { edit.groupSelection(index,group:groups[k],remove:false) }
-                            Button("Deselect") { edit.groupSelection(index,group:groups[k],remove:true) }
-                        } else {
-                            Button("Select UV vertices") {
-                                guard let uv = edit.uvEditor else { return }
-                                let corners = groups[k].corners.map { item.indices.lowerBound+$0 }
-                                uv.choose(Set(corners.filter { item.indices.contains($0) }.map { uv.chart.vertex[$0] }),mode:.vertex)
-                            }
-                        }
+                        Button("Assign vertices") { changeGroup(k,remove:false) }.disabled(edit.mode != .vertex || edit.selection.isEmpty)
+                        Button("Remove vertices") { changeGroup(k,remove:true) }.disabled(edit.mode != .vertex || edit.selection.isEmpty)
+                        Button("Select") { edit.groupSelection(index,group:groups[k],remove:false) }
+                        Button("Deselect") { edit.groupSelection(index,group:groups[k],remove:true) }
                         Button("Rename") { prompt("Rename vertex group",groups[k].name,k) }
                         if groups[k].material == nil {
                             Button("Delete",role:.destructive) { row = k; deleting = "vertex group" }
@@ -308,16 +307,42 @@ private struct MeshProperties:View {
         var list = groups
         if remove { list[k].corners.subtract(hits) } else { list[k].corners.formUnion(hits) }
         if list[k].material != nil {
-            edit.releaseIdle()
-            doc.changeScene { $0.mesh.updateSlot(index,list[k]) }
-            edit.topology = EditTopology(doc.mesh)
-            edit.retargetIfModeling()
+            edit.changeData { $0.mesh.updateSlot(index,list[k]) }
         } else { update { $0.vertexGroups = list } }
     }
 }
 
 extension ModelEdit {
     func retargetIfModeling() { if uvEditor == nil { retarget() } }
+
+    /// Changes that leave the faces alone keep what's selected, in the Model and UV views.
+    func changeData(_ body:(inout SceneState)->Void) {
+        if let uvEditor { uvEditor.changeObjects(body); return }
+        releaseIdle()
+        doc.changeScene(body)
+        topology = EditTopology(doc.mesh)
+        retargetIfModeling()
+    }
+
+    func changeNormals(_ operation:NormalEdit) {
+        guard let uv = uvEditor else { performMesh { try shade(operation) }; return }
+        guard !uv.processing, uv.projection == nil else { return }
+        let kept = uv.selected
+        performMesh { try shade(operation) }
+        uv.reload()
+        uv.select(kept)
+    }
+
+    func selectSharpEdges() {
+        guard let uv = uvEditor else { selectUsing(.sharp); return }
+        var marked = Set<Int>()
+        for item in doc.mesh.objects {
+            for i in item.sharpSides ?? [] where i >= 0 && i < item.indices.count {
+                marked.insert(topology.sides[item.indices.lowerBound+i])
+            }
+        }
+        uv.choose(marked.subtracting([-1]),mode:.edge)
+    }
 }
 
 struct ObjectDimensions:View {

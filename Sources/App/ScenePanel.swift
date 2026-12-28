@@ -34,7 +34,7 @@ struct ScenePanel: View {
     private var items: [SceneItem] { doc.mesh.objects }
     private var selectedMesh: Int? {
         guard edit.mode == .object, edit.selection.count == 1, let i = edit.selection.first,
-              items.indices.contains(i), !items[i].group, items[i].liveCurve != true else { return nil }
+              items.indices.contains(i), !items[i].group else { return nil }
         return i
     }
 
@@ -48,7 +48,7 @@ struct ScenePanel: View {
             case .modifiers:
                 if let i = selectedMesh {
                     ModifierPanel(edit:edit,doc:doc,index:i,subject:items[i]).id(items[i].id).disabled(edit.busy || edit.drawing != nil)
-                } else { Text("Select a mesh in Object mode.").foregroundStyle(.secondary) }
+                } else { Text("Select a mesh or curve in Object mode.").foregroundStyle(.secondary) }
             case .data:
                 ObjectDataPanel(doc:doc,edit:edit,index:inspected)
             case .material:

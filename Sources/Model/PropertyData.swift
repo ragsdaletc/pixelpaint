@@ -199,6 +199,13 @@ extension ModelEdit {
     func groupSelection(_ index:Int, group:PointGroup, remove:Bool) {
         guard canEdit(index), visible(index), !busy else { return }
         let item = doc.mesh.objects[index]
+        if let uv = uvEditor {
+            guard !uv.processing, uv.projection == nil else { return }
+            let hits = Set(group.corners.filter { $0 >= 0 && $0 < item.indices.count }.map { uv.chart.vertex[item.indices.lowerBound+$0] })
+            let current = uv.mode == .vertex ? uv.selected : []
+            uv.choose(remove ? current.subtracting(hits) : current.union(hits),mode:.vertex)
+            return
+        }
         let vertices = Set(group.corners.compactMap { k -> Int? in
             guard k >= 0, k < item.indices.count else { return nil }
             return topology.points[item.indices.lowerBound+k]

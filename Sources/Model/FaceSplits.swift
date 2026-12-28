@@ -1,10 +1,10 @@
 import simd
 
 extension MeshBuilder {
-    mutating func triangulate(_ ids: [UInt32], owner: Int, slot: Int) throws {
+    mutating func triangulate(_ ids: [UInt32], owner: Int, slot: Int, from: Int? = nil) throws {
         let polygon = ids.map { vertices[Int($0)].position }
         for tri in try polygonTriangles(polygon) {
-            insertions[owner,default: []].append(MeshPatch(ids: tri.map { ids[$0] }, slot: slot))
+            insertions[owner,default: []].append(MeshPatch(ids: tri.map { ids[$0] }, slot: slot, from: from))
         }
     }
 }
@@ -12,7 +12,7 @@ extension MeshBuilder {
 extension EditTopology {
     // Fractions always follow the canonical edge order. Each side interpolates its own UVs.
     func splitFaces(_ mesh: MeshData, faces: Set<Int>, fractions: [Int:Float], knifeFaces: Set<Int> = []) throws -> MeshResult {
-        var builder = MeshBuilder(mesh,slot: 0)
+        var builder = MeshBuilder(mesh)
         for sub in mesh.submeshes {
             guard let obj = mesh.owner(sub) else { continue }
             let slot = sub.materialIndex
@@ -41,8 +41,8 @@ extension EditTopology {
                     let right = Array(polygon[b...]) + Array(polygon[...a])
                     for piece in [left,right] {
                         if piece.count == 4 {
-                            builder.insertions[obj,default: []].append(MeshPatch(ids:piece,slot:slot))
-                        } else { try builder.triangulate(piece,owner:obj,slot:slot) }
+                            builder.insertions[obj,default: []].append(MeshPatch(ids:piece,slot:slot,from:3*f))
+                        } else { try builder.triangulate(piece,owner:obj,slot:slot,from:3*f) }
                     }
                 } else if faces.contains(f) && mids.count == path.count {
                     if path.count == 4 {
@@ -54,17 +54,17 @@ extension EditTopology {
                         let c = builder.vertex(Vertex(position: center, normal: .zero, uv: uv))
                         for k in 0..<4 {
                             let ids = [corners[k],mids[k],c,mids[(k+3)%4]]
-                            builder.insertions[obj,default: []].append(MeshPatch(ids: ids,slot: slot))
+                            builder.insertions[obj,default: []].append(MeshPatch(ids: ids,slot: slot,from: 3*f))
                         }
                     } else {
                         for k in 0..<3 {
                             let ids = [corners[k],mids[k],mids[(k+2)%3]]
-                            builder.insertions[obj,default: []].append(MeshPatch(ids: ids,slot: slot))
+                            builder.insertions[obj,default: []].append(MeshPatch(ids: ids,slot: slot,from: 3*f))
                         }
-                        builder.insertions[obj,default: []].append(MeshPatch(ids: mids,slot: slot))
+                        builder.insertions[obj,default: []].append(MeshPatch(ids: mids,slot: slot,from: 3*f))
                     }
                 } else {
-                    try builder.triangulate(polygon,owner: obj,slot: slot)
+                    try builder.triangulate(polygon,owner: obj,slot: slot,from: 3*f)
                 }
             }
         }
