@@ -18,7 +18,13 @@
   - Show the mirror planes on the model while mirroring is on.
   - Today's X/Y/Z buttons already mirror brush strokes in both views, but always around the center of the whole scene, so with several objects the copy usually misses. Replace that center.
   - Match the axis names to the Model view (Z up). The paint buttons currently have Y and Z the other way around.
-  - The fill tools ignore mirroring today. Decide whether they should follow it.
+  - The bucket, island and triangle fills mirror too. They ignore mirroring today.
+- [ ] Remove the Mix node from the node menus and search. Blend covers it. Graphs that already use Mix keep working.
+- [ ] One radial menu for every mode (design not approved yet).
+  - Model Object, Model Edit Vertex/Edge/Face, UV Island/Vertex/Edge/Face and Paint each have their own slots, and every tool of a mode can be reached from its wheel.
+  - Submenus group related tools. Missing from the wheels today: Delete, Hide/Unhide faces, Normals, curve Points and To mesh in Model; Seams and Stack in UV; Mirror Y and Z in Paint.
+  - Use Paint's add, remove and reorder customizer for every mode. Model's page only offers Object today because its mode picker comes up empty, so the Edit wheels can't be customized.
+  - Remove Nodes from the customizer.
 
 ## Deferred — map baking and graph access
 
