@@ -327,8 +327,11 @@ enum NodeCatalog {
                      [vec("Vector"), v("Value")],
                      [p("op", "Operation", .option("add"), options: vectorOps)])
         case .colorLerp:
-            return s("Mix", .math, [col("A"), SocketSpec("B", .color, default: SIMD4<Float>(repeating: 1)),
-                     SocketSpec("Factor", .value, default: SIMD4<Float>(repeating: 0.5))], [col("Color")], [p("clampFactor", "Clamp factor", .bool(true))])
+            // Blend covers this. Kept for graphs that already use it, but no longer offered.
+            return NodeSpec(kind: kind, label: "Mix", category: .math,
+                            inputs: [col("A"), SocketSpec("B", .color, default: SIMD4<Float>(repeating: 1)),
+                                     SocketSpec("Factor", .value, default: SIMD4<Float>(repeating: 0.5))],
+                            outputs: [col("Color")], params: [p("clampFactor", "Clamp factor", .bool(true))], listed: false)
         case .mapRange:
             return s("Map range", .math, [v("Value")], [v("Value")],
                      [f("fromMin", "From min", 0), f("fromMax", "From max", 1),

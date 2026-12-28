@@ -146,14 +146,7 @@ struct ModelWorkspace: View {
 
     }
 
-    private var ringPage: RingSet {
-        switch edit.mode {
-        case .object: return .object
-        case .vertex: return .vertex
-        case .edge: return .edge
-        case .face: return .face
-        }
-    }
+    private var ringPage: RingSet { RingSet(edit.mode) }
 
     private var canSwitch:Bool {
         !edit.busy && (edit.mode != .object || edit.selectedCurve != nil || !edit.editableIDs.isEmpty)
@@ -177,9 +170,11 @@ struct ModelWorkspace: View {
         case .isolate: return edit.isolated != nil || count == 1
         case .duplicate,.slide,.cut,.loop,.ring: return count == 1
         case .quad: return edit.joinPair != nil
+        case .points,.toMesh: return edit.selectedCurve != nil
+        case .unhide: return !edit.faceVisibility.isEmpty
         case .triangulate: return edit.canSplit
         case .extrude,.bevel,.sharp,.soften,.inset,.subdivide,.separate,.group,.dissolve,
-             .clear,.linked,.grow,.shrink,.byNormal: return count > 0
+             .delete,.hideFaces,.recalculate,.flip,.flat3D,.smooth,.deselect,.linked,.grow,.shrink,.byNormal: return count > 0
         default: return true
         }
     }
@@ -236,7 +231,17 @@ struct ModelWorkspace: View {
             if edit.isolated != nil { edit.isolated = nil }
             else if let i = edit.selection.first { edit.isolated = doc.mesh.objects[i].id; edit.select(nil) }
         case .join: edit.performMesh { try edit.joinObjects() }
-        case .clear: edit.changingSelection { edit.select(nil) }
+        case .delete:
+            if edit.mode == .object { edit.deleteObjects(edit.selection) }
+            else { edit.performMesh { try edit.deleteComponents() } }
+        case .points: if let i = edit.selectedCurve { edit.beginCurve(index:i) }
+        case .toMesh: edit.convertCurve()
+        case .hideFaces: edit.hideSelectedFaces()
+        case .unhide: edit.unhideAllFaces()
+        case .recalculate: edit.performMesh { try edit.shade(.recalculate) }
+        case .flip: edit.performMesh { try edit.shade(.flip) }
+        case .flat3D: edit.performMesh { try edit.shade(.flat) }
+        case .smooth: edit.performMesh { try edit.shade(.smooth) }
         case .loop,.ring: expandEdges(action == .ring)
         case .sharp,.soften: edit.performMesh { try edit.shade(action == .sharp ? .sharp : .soften) }
         case .subdivide: edit.performMesh { try edit.subdivide() }

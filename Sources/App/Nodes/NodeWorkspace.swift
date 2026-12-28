@@ -972,7 +972,6 @@ struct NodeWorkspace: View {
 
     // MARK: Top bar
 
-    @State private var customizing = false
     private var topBar: some View {
         HStack(spacing: 8) {
             Button { doc.closeNodeWorkspace() } label: {
@@ -1018,7 +1017,6 @@ struct NodeWorkspace: View {
                 .keyboardShortcut("v", modifiers: .command)
                 .disabled(!model.canPaste)
                 Divider()
-                Button("Customize radial menu…") { customizing = true }
                 Button("Find in graph", systemImage: "magnifyingglass") {
                     model.dismissWheel()
                     browser = .find
@@ -1042,7 +1040,6 @@ struct NodeWorkspace: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 4)
         .background(.bar)
-        .sheet(isPresented:$customizing) { RadialEditor(start:"Nodes") }
     }
 
     /// The layer name and each open group, joined by "›"; tapping one goes back to it.

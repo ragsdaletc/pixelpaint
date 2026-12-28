@@ -29,7 +29,7 @@ struct WorkspaceViewMenu: View {
             }.fixedSize().padding(18).preferredColorScheme(.dark)
                 .presentationCompactAdaptation(.popover)
         }
-        .sheet(isPresented:$radial) { RadialEditor(start:workspace == .model ? "Model" : workspace == .uv ? "UV" : "Paint") }
+        .sheet(isPresented:$radial) { RadialEditor(page:RadialEditor.page(workspace,doc)) }
     }
 
     private func icon(_ mode:ModelEdit.Display,_ symbol:String) -> some View {

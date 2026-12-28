@@ -756,7 +756,10 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         if doc.display3D == .material { encodeMesh(enc, pipeline: xrayPipeline, override: override, blended: true) }
         if !isPreview && doc.display3D != .wire && !doc.hoverPreview.isEmpty { encodeHover(enc) }
         if let editor { encodeEdit(enc, editor) }
-        else if doc.show3DWire || doc.display3D == .wire { encodeWireframe(enc) }
+        else {
+            if doc.show3DWire || doc.display3D == .wire { encodeWireframe(enc) }
+            if !isPreview { encodeMirror(enc) }
+        }
         if let mask {
             enc.setRenderPipelineState(outlinePipeline)
             enc.setDepthStencilState(overlayDepth)
@@ -844,6 +847,56 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             guard let buf = w.buffer, w.count > 0 else { continue }
             enc.setVertexBuffer(buf, offset: 0, index: 0)
             enc.drawPrimitives(type: .line, vertexStart: 0, vertexCount: w.count)
+        }
+    }
+
+    private struct MirrorKey: Equatable {
+        let object: UUID, axes: [Int], frame: MirrorFrame, mesh: Int, geometry: Int
+    }
+    private var mirrorKey: MirrorKey?
+    private var mirrorGuides: [(axis: Int, plane: MTLBuffer?, lines: MTLBuffer?, count: Int)] = []
+
+    /// The mirror planes of the object being painted, and the lines where they cut its surface.
+    private func encodeMirror(_ enc: MTLRenderCommandEncoder) {
+        let axes = doc.mirrorAxes
+        guard !axes.isEmpty, let object = doc.mirrorTarget else { return }
+        let mesh = doc.paintMesh
+        let key = MirrorKey(object: mesh.objects[object].id, axes: axes, frame: doc.mirrorFrame(object),
+                            mesh: doc.meshRevision, geometry: doc.geometryRevision)
+        if key != mirrorKey {
+            mirrorKey = key
+            func buffer(_ points: [SIMD4<Float>]) -> MTLBuffer? {
+                points.isEmpty ? nil : GPU.shared.device.makeBuffer(bytes: points, length: points.count * 16, options: .storageModeShared)
+            }
+            mirrorGuides = axes.map { axis in
+                let guide = MirrorGuide(mesh, object: object, frame: key.frame, axis: axis)
+                let lines = guide.outline + guide.contour
+                return (axis, buffer(guide.plane), buffer(lines), lines.count)
+            }
+        }
+        var frame = FrameUniforms(viewProj: viewProjection(), cameraPos: SIMD4(eye, 1), lightDir: .zero, params: .zero)
+        enc.setRenderPipelineState(wirePipeline)
+        enc.setDepthStencilState(wireDepth)
+        enc.setCullMode(.none)
+        enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+        // Red, green and blue like the gizmo.
+        let colors = [SIMD3<Float>(1, 0.33, 0.32), SIMD3<Float>(0.4, 0.85, 0.35), SIMD3<Float>(0.35, 0.6, 1)]
+        let size = SIMD2(Double(drawableSize.width), Double(drawableSize.height))
+        for guide in mirrorGuides {
+            guard let plane = guide.plane, let lines = guide.lines else { continue }
+            var tint = SIMD4(colors[guide.axis], 0.1)
+            enc.setFragmentBytes(&tint, length: 16, index: 1)
+            enc.setVertexBuffer(plane, offset: 0, index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+            tint.w = 0.9
+            enc.setFragmentBytes(&tint, length: 16, index: 1)
+            enc.setVertexBuffer(lines, offset: 0, index: 0)
+            // Metal lines are one pixel wide; three passes a pixel apart make one that can be seen.
+            for shift in [SIMD2(0.0, 0), SIMD2(1, 0), SIMD2(0, 1)] {
+                enc.setViewport(MTLViewport(originX: shift.x, originY: shift.y, width: size.x, height: size.y, znear: 0, zfar: 1))
+                enc.drawPrimitives(type: .line, vertexStart: 0, vertexCount: guide.count)
+            }
+            enc.setViewport(MTLViewport(originX: 0, originY: 0, width: size.x, height: size.y, znear: 0, zfar: 1))
         }
     }
 
@@ -1055,8 +1108,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         let y = min(m.height - 1, Int((hit.uv.y * Float(m.height)).rounded(.down)))
         doc.painter.beginStroke()
         let ok = doc.tool == .islandFill
-            ? doc.painter.fillIsland(material: hit.material, x: x, y: y)
-            : doc.painter.fill(material: hit.material, x: x, y: y)
+            ? doc.painter.fillIsland(material: hit.material, x: x, y: y, hit: hit)
+            : doc.painter.fill(material: hit.material, x: x, y: y, hit: hit)
         doc.painter.endStroke()
         if !ok { doc.flash("Nothing to fill there.") }
         doc.requestRedraw()

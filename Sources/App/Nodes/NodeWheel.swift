@@ -11,14 +11,6 @@ enum WheelSlice: String, CaseIterable {
         case .myNodes: return "square.stack.3d.up"
         }
     }
-    static func ordered(_ raw:String) -> [WheelSlice] {
-        var result = [WheelSlice]()
-        for item in raw.split(separator:",").compactMap({ WheelSlice(rawValue:String($0)) }) + allCases {
-            if !result.contains(item) { result.append(item) }
-        }
-        return result
-    }
-
     case inputs, generators, math, adjust, myNodes
 
     var title: String {
@@ -103,7 +95,6 @@ enum NodeWheel {
 
 /// The add-node wheel: five slices around a centre; a slice opens its items.
 struct NodeWheelView: View {
-    @AppStorage("ring.nodes") private var order = ""
     let input: RingInput
     let state: WheelState
     let size: CGSize
@@ -126,7 +117,7 @@ struct NodeWheelView: View {
         let layout = RadialLayout(center: state.screen, count: WheelSlice.allCases.count,
                                   bounds: CGRect(origin: .zero, size: size))
         ZStack(alignment: .topLeading) {
-            let categories = WheelSlice.ordered(order).map { category in
+            let categories = WheelSlice.allCases.map { category in
                 RingButton(title:category.title,icon:category.icon,active:slice == category,submenu:true) {
                     slice = category
                 }

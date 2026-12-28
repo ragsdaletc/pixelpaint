@@ -69,7 +69,8 @@ struct CompactRing: View {
     let input: RingInput
     let layout: RadialLayout
     var offset = CGPoint.zero
-    let items: [RingButton]
+    /// Nil is an empty place.
+    let items: [RingButton?]
     var modes: [RingButton] = []
     var centerColor: Color?
     let center: RingButton
@@ -146,7 +147,10 @@ struct CompactRing: View {
             if !modes.isEmpty {
                 Circle().fill(.white.opacity(0.10)).frame(width:154,height:154).position(layout.center)
             }
-            ForEach(items.indices,id:\.self) { i in button(items[i],at:layout.slotCenters[i]) }
+            ForEach(items.indices,id:\.self) { i in
+                if let item = items[i] { button(item,at:layout.slotCenters[i]) }
+                else { Circle().fill(.white.opacity(0.12)).frame(width:6,height:6).position(layout.slotCenters[i]) }
+            }
             ForEach(modes.indices,id:\.self) { i in button(modes[i],at:inner.slotCenters[i]) }
             Button(action:{ invoke(center) }) {
                 VStack(spacing:3) {

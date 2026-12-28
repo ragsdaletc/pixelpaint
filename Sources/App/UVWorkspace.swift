@@ -84,21 +84,16 @@ struct UVWorkspace: View {
         }
     }
 
-    private var ringPage: RingSet {
-        switch edit.mode {
-        case .island: return .island
-        case .vertex: return .uvVertex
-        case .edge: return .uvEdge
-        case .face: return .uvFace
-        }
-    }
+    private var ringPage: RingSet { RingSet(edit.mode) }
 
     private func ringEnabled(_ action: RingAction) -> Bool {
         if edit.projection != nil { return action == .fit }
         switch action {
-        case .stitch: return edit.selected.count == 1
-        case .clear,.mark,.unmark,.split,.pin,.unpin: return !edit.selected.isEmpty
-        case .alignment,.flipU,.flipV,.left90,.right90,.spaceU,.spaceV,.square,.follow,
+        case .stitch: return edit.mode == .edge && edit.selected.count == 1
+        case .mark,.unmark: return edit.mode == .edge && !edit.selected.isEmpty
+        case .split: return (edit.mode == .edge || edit.mode == .face) && !edit.selected.isEmpty
+        case .clear,.deselect,.pin,.unpin: return !edit.selected.isEmpty
+        case .alignment,.flipU,.flipV,.left90,.right90,.spaceU,.spaceV,.square,.follow,.stack,
              .alignU,.alignV,.stretchU,.stretchV,.straighten: return edit.affected.count > 1
         default: return true
         }
@@ -111,13 +106,13 @@ struct UVWorkspace: View {
         switch action {
         case .all,.invert:
             edit.selectAllVisible(invert:action == .invert)
-        case .clear: edit.choose([])
+        case .clear,.deselect: edit.choose([])
         case .fit: edit.fit += 1
         case .pin: edit.commit(pins:edit.chart.pinned.union(edit.affected))
         case .unpin: edit.commit(pins:edit.chart.pinned.subtracting(edit.affected))
         case .mark: edit.commit(seams:edit.chart.markedEdges.union(edit.selected))
         case .unmark: edit.commit(seams:edit.chart.markedEdges.subtracting(edit.selected))
-        case .seams: edit.choose(edit.visibleSeams)
+        case .seams: edit.choose(edit.visibleSeams,mode:.edge)
         case .stitch: edit.stitch()
         case .split: edit.splitUV()
         case .alignU: edit.align(0)
@@ -130,6 +125,7 @@ struct UVWorkspace: View {
         case .left90,.right90: edit.arrange(.quarterTurn(action == .left90 ? -1 : 1))
         case .spaceU,.spaceV: edit.arrange(.distribute(action == .spaceU ? 0 : 1))
         case .square: edit.arrange(.square)
+        case .stack: edit.stackMatching(mirror:false)
         case .follow: edit.arrange(.follow)
         case .unwrap: edit.layout(unwrap:true)
         case .pack: packing = true

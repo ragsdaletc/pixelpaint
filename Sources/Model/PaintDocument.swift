@@ -44,14 +44,10 @@ final class PaintDocument: ObservableObject {
     @Published var tool: Tool = .brush {
         didSet {
             if oldValue != tool { previousTool = oldValue }
-            if tool.uvOnly { lastShape = tool }
-            if [.fill, .islandFill, .triangleFill].contains(tool) { lastFill = tool }
         }
     }
     /// The tool before the current one (Pencil double-tap "switch to previous").
     private(set) var previousTool: Tool = .eraser
-    private(set) var lastShape: Tool = .line
-    private(set) var lastFill: Tool = .fill
     @Published var dynamics = BrushDynamics()
     @Published var brushSize = 1
     @Published var brushShape: BrushShape = .square
@@ -76,9 +72,13 @@ final class PaintDocument: ObservableObject {
 
     // M4 tool settings
     @Published var dither: DitherPattern = .off
-    @Published var mirrorX = false
-    @Published var mirrorY = false
-    @Published var mirrorZ = false
+    /// Mirror axes as the Model view names them (Z is up).
+    @Published var mirrorX = false { didSet { requestRedraw() } }
+    @Published var mirrorY = false { didSet { requestRedraw() } }
+    @Published var mirrorZ = false { didSet { requestRedraw() } }
+    @Published var mirrorAround = MirrorAround.center { didSet { mirrorFrames = [:]; requestRedraw() } }
+    /// Moves the mirror planes along X, Y and Z from there, in meters.
+    @Published var mirrorOffset = SIMD3<Float>.zero { didSet { mirrorFrames = [:]; requestRedraw() } }
     @Published var fillContiguous = true
     @Published var fillAllLayers = true
     @Published var fillTolerance = 0
@@ -159,10 +159,13 @@ final class PaintDocument: ObservableObject {
     /// Size of the 3D view in points (for placing a new stencil).
     var viewportSize = CGSize(width: 800, height: 600)
 
-    /// Center of the model's bounds; mirror planes pass through it.
-    private(set) var mirrorCenter = SIMD3<Float>(repeating: 0)
+    /// Mirror planes by object, worked out when first needed (see MirrorFrame).
+    var mirrorFrames: [Int: MirrorFrame] = [:]
+    /// The object last painted, hovered or picked in the 3D view.
+    var mirrorObject: UUID?
     private var wire3DCache: [Int: (buffer: MTLBuffer?, count: Int)] = [:]
 
+    /// 0 = X, 1 = Y, 2 = Z.
     var mirrorAxes: [Int] {
         var a: [Int] = []
         if mirrorX { a.append(0) }
@@ -233,7 +236,10 @@ final class PaintDocument: ObservableObject {
         }
     }
     @Published var paintObject:UUID? {
-        didSet { if oldValue != paintObject { for m in materials { m.wireframe = nil } } }
+        didSet {
+            if let paintObject { mirrorObject = paintObject }
+            if oldValue != paintObject { for m in materials { m.wireframe = nil } }
+        }
     }
     @Published private(set) var modelName = ""
     @Published private(set) var canUndo = false
@@ -290,6 +296,7 @@ final class PaintDocument: ObservableObject {
     var paintMesh: MeshData { generated?.mesh ?? mesh }
     private func refreshModifiers() {
         generated = nil
+        mirrorFrames = [:]
         guard mesh.hasModifiers else { return }
         do { generated = try GeneratedMesh(mesh.evaluated()) }
         catch { errorMessage = "Cannot preview the modifier stack. Showing the base mesh. Check modifier settings." }
@@ -387,8 +394,8 @@ final class PaintDocument: ObservableObject {
         lightDirection = SunGizmo.defaultDirection
         hiddenMaterials = []
         wire3DCache = [:]
-        let b = mesh.bounds()
-        mirrorCenter = (b.min + b.max) * 0.5
+        mirrorObject = nil
+        mirrorOffset = .zero
 
         let device = GPU.shared.device
         vertexBuffer = mesh.vertices.isEmpty ? nil : device.makeBuffer(
@@ -1418,8 +1425,6 @@ extension PaintDocument {
     func replaceGeometry(_ vertices: [Vertex]) {
         mesh.vertices = vertices
         refreshModifiers()
-        let b = mesh.bounds()
-        mirrorCenter = (b.min + b.max) / 2
         wire3DCache.removeAll()
         vertexBuffer = vertices.isEmpty ? nil : GPU.shared.device.makeBuffer(
             bytes: vertices, length: vertices.count * MemoryLayout<Vertex>.stride, options: .storageModeShared)

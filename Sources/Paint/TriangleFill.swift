@@ -119,6 +119,36 @@ enum TriangleFill {
         return best ?? nearest
     }
 
+    /// The triangle that sits where `t` lands when reflected, facing the reflected way, or nil if the
+    /// surface isn't there. `ranges` are the index ranges that may be painted, with their material.
+    static func mirrored(_ t: Int, in mesh: MeshData, _ frame: MirrorFrame, _ axes: [Int],
+                         among ranges: [(material: Int, range: Range<Int>)]) -> (material: Int, triangle: Int)? {
+        guard let (i0, i1, i2) = corners(t, in: mesh) else { return nil }
+        let a = mesh.vertices[Int(i0)].position, b = mesh.vertices[Int(i1)].position, c = mesh.vertices[Int(i2)].position
+        let normal = simd_cross(b - a, c - a)
+        guard simd_length_squared(normal) > 0 else { return nil }
+        let goal = frame.point((a + b + c) / 3, axes)
+        let facing = frame.direction(simd_normalize(normal), axes)
+        let reach = 0.1 * max(simd_length(b - a), simd_length(c - a), simd_length(c - b))
+        var best: (material: Int, triangle: Int)?
+        var nearest = reach * reach
+        for (material, range) in ranges {
+            for first in stride(from: range.lowerBound, to: range.upperBound - 2, by: 3) {
+                let p = mesh.vertices[Int(mesh.indices[first])].position
+                let q = mesh.vertices[Int(mesh.indices[first + 1])].position
+                let r = mesh.vertices[Int(mesh.indices[first + 2])].position
+                let cross = simd_cross(q - p, r - p)
+                let length = simd_length(cross)
+                // Its plane alone rules out most triangles.
+                guard length > 0, simd_dot(cross, facing) > 0.5 * length,
+                      abs(simd_dot(cross, goal - p)) <= reach * length else { continue }
+                let d = simd_length_squared(closestPoint(goal, p, q, r) - goal)
+                if d < nearest { nearest = d; best = (material, first / 3) }
+            }
+        }
+        return best
+    }
+
     /// Whether the UVs have no area and `uv` lies on them.
     private static func collapsed(_ a: SIMD2<Float>, _ b: SIMD2<Float>, _ c: SIMD2<Float>, at uv: SIMD2<Float>) -> Bool {
         let area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)

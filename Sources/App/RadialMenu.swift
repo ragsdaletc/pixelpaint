@@ -1,19 +1,34 @@
 import SwiftUI
 
 /// Actions that can sit in the radial menu.
-enum RadialAction: String, CaseIterable, Identifiable {
+enum RadialAction: String, CaseIterable, Identifiable, WheelAction {
     case brush, eraser, eyedropper, fill, islandFill, triangleFill, line, rect, shade
-    case fillFamily, shapeFamily, ellipse, triangle, polygon
+    case ellipse, triangle, polygon
+    // Submenus.
+    case fillFamily, shapeFamily, mirrorFamily, panelFamily
     case brushPanel, stencil, palette
     case undo, redo, sizeDown, sizeUp, roundSquare, pressure
-    case mirrorX, dither, wireframe, viewCycle, layers, newLayer, lastColor, shadeFlip
+    case mirrorX, mirrorY, mirrorZ, dither, wireframe, viewCycle, layers, newLayer, lastColor, shadeFlip
 
     var id: Self { self }
 
-    static let defaults: [RadialAction] = [.brush, .eraser, .eyedropper, .fillFamily, .shapeFamily,
-                                           .brushPanel, .stencil, .shade, .palette, .lastColor]
-    static let maxSlots = 10
-    static let storageKey = "radial.items"
+    /// Clockwise from the top.
+    static let defaults: [RadialAction] = [.brush, .fillFamily, .shapeFamily, .mirrorFamily,
+                                           .eyedropper, .panelFamily, .shade, .eraser]
+    static let storageKey = Wheel.key("paint")
+
+    /// What a submenu holds; empty for a plain tool.
+    var children: [RadialAction] {
+        switch self {
+        case .fillFamily: return [.fill, .islandFill, .triangleFill]
+        case .shapeFamily: return [.line, .rect, .ellipse, .triangle, .polygon]
+        case .mirrorFamily: return [.mirrorX, .mirrorY, .mirrorZ]
+        case .panelFamily: return [.brushPanel, .stencil, .palette, .lastColor]
+        default: return []
+        }
+    }
+
+    var title: String { label }
 
     var label: String {
         switch self {
@@ -41,6 +56,10 @@ enum RadialAction: String, CaseIterable, Identifiable {
         case .roundSquare: return "Round / square brush"
         case .pressure: return "Cycle pressure mode"
         case .mirrorX: return "Mirror X"
+        case .mirrorY: return "Mirror Y"
+        case .mirrorZ: return "Mirror Z"
+        case .mirrorFamily: return "Mirror"
+        case .panelFamily: return "Panels"
         case .dither: return "Dither on / off"
         case .wireframe: return "Wireframe"
         case .viewCycle: return "Lit / base color view"
@@ -76,7 +95,11 @@ enum RadialAction: String, CaseIterable, Identifiable {
         case .sizeUp: return "plus.circle"
         case .roundSquare: return "circle.square"
         case .pressure: return "hand.draw"
-        case .mirrorX: return "arrow.left.and.right"
+        case .mirrorX: return "x.circle"
+        case .mirrorY: return "y.circle"
+        case .mirrorZ: return "z.circle"
+        case .mirrorFamily: return "arrow.left.and.right.righttriangle.left.righttriangle.right"
+        case .panelFamily: return "slider.horizontal.3"
         case .dither: return "checkerboard.rectangle"
         case .wireframe: return "cube.transparent"
         case .viewCycle: return "eye"
@@ -87,23 +110,13 @@ enum RadialAction: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Keeps known names in order, drops unknown ones and duplicates, caps at `maxSlots`.
-    static func decode(_ s: String) -> [RadialAction] {
-        var out: [RadialAction] = []
-        for part in s.split(separator: ",") {
-            guard let a = RadialAction(rawValue: String(part)), !out.contains(a) else { continue }
-            out.append(a)
-            if out.count == maxSlots { break }
-        }
-        return out
-    }
-
-    static func encode(_ list: [RadialAction]) -> String {
-        list.map(\.rawValue).joined(separator: ",")
-    }
+    static func decode(_ raw: String) -> [RadialAction?] { Wheel.decode(raw, defaults: defaults, choices: allCases) }
 
     /// Opens a panel instead of acting immediately.
     var opensPanel: Bool { self == .brushPanel || self == .stencil || self == .palette }
+
+    /// Stays open, so several axes can be switched in one go.
+    var keepsOpen: Bool { Self.mirrorFamily.children.contains(self) }
 
     func isDimmed(_ doc: PaintDocument) -> Bool {
         [Self.shapeFamily, .line, .rect, .triangle, .polygon, .ellipse].contains(self) && doc.layout == .model
@@ -115,13 +128,12 @@ enum RadialAction: String, CaseIterable, Identifiable {
         case .brush: doc.tool = .brush
         case .eraser: doc.tool = .eraser
         case .eyedropper: doc.tool = .eyedropper
-        case .fillFamily: doc.tool = doc.lastFill
         case .fill: doc.tool = .fill
         case .islandFill: doc.tool = .islandFill
         case .triangleFill: doc.tool = .triangleFill
         case .shade: doc.tool = .shade
-        case .line, .rect, .ellipse, .triangle, .polygon, .shapeFamily:
-            doc.tool = self == .shapeFamily ? doc.lastShape : Tool(rawValue: rawValue) ?? .line
+        case .line, .rect, .ellipse, .triangle, .polygon:
+            doc.tool = Tool(rawValue: rawValue) ?? .line
             if doc.layout == .model { doc.flash("Shapes work in the UV view.") }
         case .brushPanel: doc.openPanel(.brush, at: at)
         case .stencil: doc.openPanel(.stencil, at: at)
@@ -133,6 +145,9 @@ enum RadialAction: String, CaseIterable, Identifiable {
         case .roundSquare: doc.brushShape = doc.brushShape == .round ? .square : .round
         case .pressure: doc.pressureMode = doc.pressureMode.next
         case .mirrorX: doc.mirrorX.toggle()
+        case .mirrorY: doc.mirrorY.toggle()
+        case .mirrorZ: doc.mirrorZ.toggle()
+        case .fillFamily, .shapeFamily, .mirrorFamily, .panelFamily: break // the wheel opens these
         case .dither: doc.dither = doc.dither == .off ? .checker : .off
         case .wireframe: doc.show3DWire.toggle()
         case .viewCycle: doc.chooseChannel(doc.viewMode == .lit ? .baseColor : .lit)
@@ -151,8 +166,7 @@ enum RadialAction: String, CaseIterable, Identifiable {
         case .brush: return doc.tool == .brush
         case .eraser: return doc.tool == .eraser
         case .eyedropper: return doc.tool == .eyedropper
-        case .fillFamily: return doc.tool == doc.lastFill
-        case .shapeFamily: return doc.tool.uvOnly
+        case .fillFamily, .shapeFamily, .mirrorFamily: return children.contains { $0.isOn(doc) }
         case .ellipse, .triangle, .polygon: return doc.tool.rawValue == rawValue
         case .fill: return doc.tool == .fill
         case .islandFill: return doc.tool == .islandFill
@@ -162,6 +176,8 @@ enum RadialAction: String, CaseIterable, Identifiable {
         case .shade: return doc.tool == .shade
         case .roundSquare: return doc.brushShape == .round
         case .mirrorX: return doc.mirrorX
+        case .mirrorY: return doc.mirrorY
+        case .mirrorZ: return doc.mirrorZ
         case .dither: return doc.dither != .off
         case .wireframe: return doc.show3DWire
         case .viewCycle: return doc.viewMode != .lit
@@ -174,7 +190,8 @@ enum RadialAction: String, CaseIterable, Identifiable {
 /// Full-screen overlay showing the radial menu where it was opened.
 struct RadialMenuOverlay: View {
     @ObservedObject var doc: PaintDocument
-    @AppStorage(RadialAction.storageKey) private var itemsRaw = RadialAction.encode(RadialAction.defaults)
+    @AppStorage(RadialAction.storageKey) private var itemsRaw = ""
+    @State private var submenu: RadialAction?
 
     var body: some View {
         GeometryReader { geo in
@@ -182,18 +199,14 @@ struct RadialMenuOverlay: View {
                 // `at` is in overlay space (SwiftUI `.global`, the root view's space; see
                 // `UIView.overlayPoint`), the same space as this frame.
                 let local = RadialLayout.localCenter(windowPoint: at, overlayFrameInWindow: geo.frame(in: .global))
-                let items = RadialAction.decode(itemsRaw)
+                let items: [RadialAction?] = submenu?.children ?? RadialAction.decode(itemsRaw)
                 let layout = RadialLayout(center: local, count: items.count,
-                                          bounds: CGRect(origin: .zero, size: geo.size))
-                let buttons = items.map { action in
-                    RingButton(title:action.label,icon:action.icon,active:action.isOn(doc),dimmed:action.isDimmed(doc)) {
-                        action.perform(doc)
-                        if !action.opensPanel { doc.closeRadial() }
-                    }
-                }
+                                          bounds: CGRect(origin: .zero, size: geo.size), radius: 102, slot: 46)
+                let buttons = items.map { $0.map(button) }
                 CompactRing(input:doc.ringInput,layout:layout,offset:geo.frame(in:.global).origin,
-                            items:buttons,centerColor:doc.displayedBrushColor,
-                            center:RingButton(title:"Color",icon:"") { doc.openPanel(.color,at:at) },
+                            items:buttons,centerColor:submenu == nil ? doc.displayedBrushColor : nil,
+                            center:submenu == nil ? RingButton(title:"Color",icon:"") { doc.openPanel(.color,at:at) }
+                                : RingButton(title:"Back",icon:"chevron.left") { submenu = nil },
                             dismiss:doc.closeRadial)
                 // Grow from the wheel's own center, not the screen's, so it never slides in
                 // from somewhere else.
@@ -203,6 +216,16 @@ struct RadialMenuOverlay: View {
         .ignoresSafeArea()
         .allowsHitTesting(doc.radialAt != nil)
         .animation(.easeOut(duration: 0.12), value: doc.radialAt)
+        .onChange(of: doc.radialAt) { _, p in if p == nil { submenu = nil } }
+    }
+
+    private func button(_ action: RadialAction) -> RingButton {
+        let nested = !action.children.isEmpty
+        return RingButton(title:action.label,icon:action.icon,active:action.isOn(doc),dimmed:action.isDimmed(doc),submenu:nested) {
+            if nested { submenu = action; return }
+            action.perform(doc)
+            if !action.opensPanel && !action.keepsOpen { doc.closeRadial() }
+        }
     }
 
     private static func anchor(_ p: CGPoint, in size: CGSize) -> UnitPoint {

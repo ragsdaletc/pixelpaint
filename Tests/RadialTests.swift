@@ -32,15 +32,16 @@ final class RadialTests: XCTestCase {
         XCTAssertEqual(l.hit(CGPoint(x: 800, y: 500)), .outside)
     }
 
-    func testDecodeSanitizes() {
-        XCTAssertEqual(RadialAction.decode("brush,nope,brush,eraser"), [.brush, .eraser])
-        XCTAssertEqual(RadialAction.decode(RadialAction.allCases.map(\.rawValue).joined(separator: ",")).count, 10)
-        XCTAssertEqual(RadialAction.decode(""), [])
+    func testDecodeKeepsGapsAndDropsUnknownNames() {
+        XCTAssertEqual(RadialAction.decode("brush,nope,,brush,eraser,,,fill"), [.brush, nil, nil, nil, .eraser, nil, nil, .fill])
+        XCTAssertEqual(RadialAction.decode(",,,,,,,"), Array(repeating: nil, count: 8), "An emptied wheel stays empty")
+        XCTAssertEqual(RadialAction.decode(""), RadialAction.defaults)
+        XCTAssertEqual(RadialAction.decode("brush,eraser"), RadialAction.defaults, "Only eight places count")
     }
 
     func testDefaultsFitAndAreValid() {
-        XCTAssertLessThanOrEqual(RadialAction.defaults.count, RadialAction.maxSlots)
-        XCTAssertEqual(RadialAction.decode(RadialAction.encode(RadialAction.defaults)), RadialAction.defaults)
+        XCTAssertEqual(RadialAction.defaults.count, Wheel.count)
+        XCTAssertEqual(RadialAction.decode(Wheel.encode(RadialAction.defaults)), RadialAction.defaults)
     }
 
     // MARK: - Where the wheel opens

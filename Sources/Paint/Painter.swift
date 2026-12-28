@@ -14,12 +14,12 @@ struct CameraBasis {
     var up: SIMD3<Float>
     var forward: SIMD3<Float>
 
-    /// This camera reflected across the mirror planes in `axes` through `center`.
-    func mirrored(_ axes: [Int], center: SIMD3<Float>) -> CameraBasis {
-        CameraBasis(eye: Painter.reflect(eye, axes, center),
-                    right: Painter.reflectDir(right, axes),
-                    up: Painter.reflectDir(up, axes),
-                    forward: Painter.reflectDir(forward, axes))
+    /// This camera reflected across the mirror planes in `axes`.
+    func mirrored(_ axes: [Int], _ frame: MirrorFrame) -> CameraBasis {
+        CameraBasis(eye: frame.point(eye, axes),
+                    right: frame.direction(right, axes),
+                    up: frame.direction(up, axes),
+                    forward: frame.direction(forward, axes))
     }
 }
 
@@ -67,27 +67,14 @@ final class Painter {
     private var shadeDirection: ShadeDirection = .lighten
     private var shadeTouched = Set<Int>()
 
-    private var mirrorAxes: [Int] = []
+    /// Every combination of the mirror axes that are on; one extra copy each.
     private var mirrorSets: [[Int]] = []
-    private var mirrorCenter = SIMD3<Float>(repeating: 0)
 
     init(doc: PaintDocument) {
         self.doc = doc
     }
 
     // MARK: Mirror math
-
-    static func reflect(_ p: SIMD3<Float>, _ axes: [Int], _ c: SIMD3<Float>) -> SIMD3<Float> {
-        var q = p
-        for a in axes { q[a] = 2 * c[a] - q[a] }
-        return q
-    }
-
-    static func reflectDir(_ v: SIMD3<Float>, _ axes: [Int]) -> SIMD3<Float> {
-        var q = v
-        for a in axes { q[a] = -q[a] }
-        return q
-    }
 
     /// Every non-empty combination of the active mirror axes (up to 7 extra stamps).
     private static func subsets(_ axes: [Int]) -> [[Int]] {
@@ -185,9 +172,7 @@ final class Painter {
             if doc.hiddenMaterials.contains(i) { return [] }
             return shading ? Self.shadeTargets(for: m) : Self.targets(for: m, brush: brush, erasing: erasing)
         }
-        mirrorAxes = doc.mirrorAxes
-        mirrorSets = Self.subsets(mirrorAxes)
-        mirrorCenter = doc.mirrorCenter
+        mirrorSets = Self.subsets(doc.mirrorAxes)
     }
 
     func endStroke() {
@@ -233,10 +218,11 @@ final class Painter {
         guard pm.covered[idx] else { return }
         let p = pm.positions[idx], n = pm.normals[idx]
         let radius = max(Float(size) / 2, 0.5) * pm.texelWorldSize
+        let frame = doc.mirrorFrame(Int(pm.owners[idx]))
         for axes in mirrorSets {
-            stampSphere(center: Self.reflect(p, axes, mirrorCenter), radius: radius,
-                        round: true, camera: nil, normal: Self.reflectDir(n, axes),
-                        opacity: opacity, nearestOnly: size <= 1, mirror: axes)
+            stampSphere(center: frame.point(p, axes), radius: radius,
+                        round: true, camera: nil, normal: frame.direction(n, axes),
+                        opacity: opacity, nearestOnly: size <= 1, mirror: (axes, frame))
         }
     }
 
@@ -273,14 +259,12 @@ final class Painter {
 
     private func collectPreview(_ body: () -> Void) -> [Int: [SIMD2<Int>]] {
         var out: [Int: [SIMD2<Int>]] = [:]
-        let saved = (mirrorAxes, mirrorSets, mirrorCenter, stampID)
-        mirrorAxes = doc.mirrorAxes
-        mirrorSets = Self.subsets(mirrorAxes)
-        mirrorCenter = doc.mirrorCenter
+        let saved = (mirrorSets, stampID)
+        mirrorSets = Self.subsets(doc.mirrorAxes)
         previewSink = { m, x, y in out[m, default: []].append(SIMD2(x, y)) }
         body()
         previewSink = nil
-        (mirrorAxes, mirrorSets, mirrorCenter, stampID) = saved
+        (mirrorSets, stampID) = saved
         return out
     }
 
@@ -318,18 +302,22 @@ final class Painter {
             stampSphere(center: hit.position, radius: radius, round: round, camera: camera,
                         normal: nil, opacity: opacity, nearestOnly: false, mirror: nil)
         }
+        doc.noteMirrorObject(hit.objectIndex)
+        guard !mirrorSets.isEmpty else { return }
+        let frame = doc.mirrorFrame(hit.objectIndex)
         for axes in mirrorSets {
-            stampSphere(center: Self.reflect(hit.position, axes, mirrorCenter),
+            stampSphere(center: frame.point(hit.position, axes),
                         radius: max(radius, 0.5 * tws), round: round,
-                        camera: camera.mirrored(axes, center: mirrorCenter), normal: nil,
-                        opacity: opacity, nearestOnly: size <= 1, mirror: axes)
+                        camera: camera.mirrored(axes, frame), normal: nil,
+                        opacity: opacity, nearestOnly: size <= 1, mirror: (axes, frame))
         }
     }
 
     /// Paints texels near a world point on every visible material, object and face. Facing is checked against
     /// the camera when given, otherwise against a reference normal.
     private func stampSphere(center: SIMD3<Float>, radius: Float, round: Bool, camera: CameraBasis?,
-                             normal: SIMD3<Float>?, opacity: Float, nearestOnly: Bool, mirror: [Int]?) {
+                             normal: SIMD3<Float>?, opacity: Float, nearestOnly: Bool,
+                             mirror: (axes: [Int], frame: MirrorFrame)?) {
         // A rotated square reaches √2 further at its corners.
         let rotated = camera != nil && !round && brushRotation != 0
         let searchRadius = nearestOnly ? radius * 2 : (rotated ? radius * 1.4143 : radius)
@@ -362,7 +350,7 @@ final class Painter {
                     if best == nil || d2 < best!.d { best = (mi, idx, d2) }
                     return
                 }
-                let sp = mirror.map { Self.reflect(p, $0, mirrorCenter) } ?? p
+                let sp = mirror.map { $0.frame.point(p, $0.axes) } ?? p
                 var weight: Float = 1
                 if let alpha, let cam = camera, radius > 0 {
                     let dx = simd_dot(d, cam.right) / radius
@@ -377,7 +365,7 @@ final class Painter {
         if let b = best {
             let pm = doc.paintMap(for: b.mi)
             let p = pm.positions[b.idx]
-            let sp = mirror.map { Self.reflect(p, $0, mirrorCenter) } ?? p
+            let sp = mirror.map { $0.frame.point(p, $0.axes) } ?? p
             let weight = camera == nil ? 1 : (alpha?.sample(0, 0) ?? 1)
             if weight > 0 { applyTexel(b.mi, b.idx % pm.width, b.idx / pm.width, opacity: opacity * weight, stencilPos: sp) }
         }
@@ -394,11 +382,64 @@ final class Painter {
     /// Bucket fill from a texel. Matches the color of the current view's channel (all layers
     /// or just the active one), within the tolerance. Returns false if nothing was filled.
     @discardableResult
-    func fill(material m: Int, x: Int, y: Int) -> Bool {
-        guard m < doc.materials.count else { return false }
+    func fill(material m: Int, x: Int, y: Int, hit: PickHit? = nil) -> Bool {
+        fillMirrored(m, x, y, hit, region: fillRegion)
+    }
+
+    /// Fills the whole UV island under a texel. Returns false if the texel is on no island.
+    @discardableResult
+    func fillIsland(material m: Int, x: Int, y: Int, hit: PickHit? = nil) -> Bool {
+        fillMirrored(m, x, y, hit, region: islandRegion)
+    }
+
+    /// Fills the region at a texel, and the one at each place it mirrors to. `hit` is where the 3D
+    /// view was touched, which settles texels that several faces share. Every region is found
+    /// before anything is painted, so one fill can't change what the next one matches.
+    private func fillMirrored(_ m: Int, _ x: Int, _ y: Int, _ hit: PickHit?,
+                              region: (Int, Int, Int) -> [Int]) -> Bool {
+        if let hit { doc.noteMirrorObject(hit.objectIndex) }
+        var regions = [(material: m, texels: region(m, x, y))]
+        guard !regions[0].texels.isEmpty else { return false }
+        for seed in mirrorSeeds(m, x, y, hit) {
+            let i = seed.y * doc.materials[seed.material].width + seed.x
+            if regions.contains(where: { $0.material == seed.material && $0.texels.contains(i) }) { continue }
+            regions.append((seed.material, region(seed.material, seed.x, seed.y)))
+        }
+        for r in regions { _ = paintList(material: r.material, r.texels, width: doc.materials[r.material].width) }
+        return true
+    }
+
+    /// The texels a fill's starting texel mirrors to. A side with no surface there is left out.
+    private func mirrorSeeds(_ m: Int, _ x: Int, _ y: Int, _ hit: PickHit?) -> [(material: Int, x: Int, y: Int)] {
+        guard !mirrorSets.isEmpty else { return [] }
+        let source = doc.positionMap(for: m)
+        let i = y * source.width + x
+        guard source.covered[i] else { return [] }
+        let p = hit?.position ?? source.positions[i], n = source.normals[i]
+        let frame = doc.mirrorFrame(hit?.objectIndex ?? Int(source.owners[i]))
+        return mirrorSets.compactMap { axes in
+            let goal = frame.point(p, axes), facing = frame.direction(n, axes)
+            var best: (material: Int, index: Int, distance: Float)?
+            for mi in doc.materials.indices where !doc.hiddenMaterials.contains(mi) {
+                let pm = doc.paintMap(for: mi)
+                let radius = 3 * max(source.texelWorldSize, pm.texelWorldSize)
+                pm.forEachCandidate(near: goal, radius: radius) { j in
+                    let d = simd_length_squared(pm.positions[j] - goal)
+                    guard d <= radius * radius, d < best?.distance ?? .greatestFiniteMagnitude,
+                          simd_dot(pm.normals[j], facing) >= 0.3 || simd_length_squared(n) == 0 else { return }
+                    best = (mi, j, d)
+                }
+            }
+            return best.map { ($0.material, $0.index % doc.materials[$0.material].width, $0.index / doc.materials[$0.material].width) }
+        }
+    }
+
+    /// The texels a bucket fill from here would paint.
+    private func fillRegion(_ m: Int, _ x: Int, _ y: Int) -> [Int] {
+        guard m < doc.materials.count else { return [] }
         let mat = doc.materials[m]
         let w = mat.width, h = mat.height
-        guard x >= 0, y >= 0, x < w, y < h else { return false }
+        guard x >= 0, y >= 0, x < w, y < h else { return [] }
         let channel = doc.viewMode.channel
         let allLayers = doc.fillAllLayers
         let activeImage = mat.editingMask ? mat.activeLayer?.resolvedMask : mat.activeLayer?.images[channel]
@@ -441,34 +482,46 @@ final class Painter {
         } else {
             for j in 0..<(w * h) where matches(key(j % w, j / w)) { list.append(j) }
         }
-        return paintList(material: m, list, width: w)
+        return list
     }
 
-    /// Fills the whole UV island under a texel. Returns false if the texel is on no island.
-    @discardableResult
-    func fillIsland(material m: Int, x: Int, y: Int) -> Bool {
-        guard m < doc.materials.count else { return false }
+    private func islandRegion(_ m: Int, _ x: Int, _ y: Int) -> [Int] {
+        guard m < doc.materials.count else { return [] }
         let pm = doc.positionMap(for: m)
-        guard x >= 0, y >= 0, x < pm.width, y < pm.height else { return false }
+        guard x >= 0, y >= 0, x < pm.width, y < pm.height else { return [] }
         let id = pm.islands[y * pm.width + x]
-        guard id >= 0 else { return false }
-        var list: [Int] = []
-        for (i, v) in pm.islands.enumerated() where v == id { list.append(i) }
-        return paintList(material: m, list, width: pm.width)
+        guard id >= 0 else { return [] }
+        return pm.islands.indices.filter { pm.islands[$0] == id }
     }
 
-    /// Fills the UV footprints of mesh triangles (indices into `doc.mesh`). Returns false if nothing was painted.
+    /// Fills the UV footprints of mesh triangles (indices into `doc.paintMesh`) and of the triangles
+    /// they mirror to. Returns false if nothing was painted.
     @discardableResult
     func fillTriangles(material m: Int, _ triangles: [Int]) -> Bool {
         guard m < doc.materials.count, !triangles.isEmpty else { return false }
-        let pm = doc.materials[m]
-        var seen = Set<Int>()
-        var list: [Int] = []
-        for t in triangles {
-            for i in TriangleFill.texels(ofTriangle: t, in: doc.paintMesh, width: pm.width, height: pm.height)
-            where seen.insert(i).inserted { list.append(i) }
+        let mesh = doc.paintMesh
+        var wanted = [m: triangles]
+        if !mirrorSets.isEmpty {
+            let shown = doc.paintableRanges()
+            for t in triangles {
+                let object = mesh.objects.firstIndex { $0.indices.contains(3 * t) } ?? -1
+                doc.noteMirrorObject(object)
+                let frame = doc.mirrorFrame(object)
+                for axes in mirrorSets {
+                    if let twin = TriangleFill.mirrored(t, in: mesh, frame, axes, among: shown) {
+                        wanted[twin.material, default: []].append(twin.triangle)
+                    }
+                }
+            }
         }
-        return paintList(material: m, list, width: pm.width)
+        var painted = false
+        for (mi, list) in wanted {
+            let size = doc.materials[mi]
+            var seen = Set<Int>()
+            for t in list { seen.formUnion(TriangleFill.texels(ofTriangle: t, in: mesh, width: size.width, height: size.height)) }
+            if paintList(material: mi, seen.sorted(), width: size.width) { painted = true }
+        }
+        return painted
     }
 
     private func paintList(material m: Int, _ list: [Int], width w: Int) -> Bool {
