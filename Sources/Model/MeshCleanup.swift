@@ -1,7 +1,7 @@
 import simd
 
 extension EditTopology {
-    func merge(_ mesh: MeshData, selected: Set<Int>, slot: Int, destination: Int? = nil) throws -> MeshResult {
+    func merge(_ mesh: MeshData, selected: Set<Int>, destination: Int? = nil) throws -> MeshResult {
         let bad = ModelingError.invalid("Select connected vertices on a single object.")
         guard selected.count >= 2, let first = selected.min() else { throw bad }
         var reached: Set<Int> = [first]
@@ -17,7 +17,7 @@ extension EditTopology {
         guard reached == selected else { throw bad }
         let mean = selected.sorted().reduce(SIMD3<Float>.zero) { $0+mesh.vertices[$1].position } / Float(selected.count)
         let center = destination.map { mesh.vertices[$0].position } ?? mean
-        var builder = MeshBuilder(mesh,slot:slot)
+        var builder = MeshBuilder(mesh)
         for f in faceID.indices where faceID[f] == f {
             let path = boundary(f)
             guard path.contains(where: { selected.contains(points[$0]) }) else { continue }
@@ -45,7 +45,7 @@ extension EditTopology {
                     throw ModelingError.invalid("Merge would fold or collapse a face.")
                 }
             }
-            builder.insertions[owner,default: []].append(MeshPatch(ids:ids,slot:sub.materialIndex))
+            builder.insertions[owner,default: []].append(MeshPatch(ids:ids,slot:sub.materialIndex,from:3*f))
         }
         var result = try builder.build()
         let t = EditTopology(result.mesh)
@@ -59,7 +59,7 @@ extension EditTopology {
 
     /// Dissolve interior edges in a strip. Remove collinear subdivisions only
     /// when both neighboring polygons also lose the corner.
-    func dissolve(_ mesh: MeshData, selected: Set<Int>, slot: Int) throws -> MeshResult {
+    func dissolve(_ mesh: MeshData, selected: Set<Int>) throws -> MeshResult {
         let map = sideMap()
         let bad = ModelingError.invalid("Choose interior edges that dissolve to triangles or quads.")
         var adjacent = [Int:[Int]](), degree = [Int:Int]()
@@ -78,7 +78,7 @@ extension EditTopology {
                 degree[edges[i].y,default: 0] += 1
             }
         }
-        var builder = MeshBuilder(mesh,slot:slot)
+        var builder = MeshBuilder(mesh)
         var visited = Set<Int>()
         for seed in adjacent.keys.sorted() where visited.insert(seed).inserted {
             var queue = [seed], path = [Int:Int]()
@@ -112,23 +112,24 @@ extension EditTopology {
                 ids.append(mesh.indices[i])
             }
             guard (3...4).contains(ids.count) else { throw bad }
-            builder.insertions[obj,default: []].append(MeshPatch(ids:ids,slot:sub.materialIndex))
+            builder.insertions[obj,default: []].append(MeshPatch(ids:ids,slot:sub.materialIndex,from:3*seed))
         }
         return try builder.build()
     }
 
     /// Pair two disjoint oriented boundary chains, reversing one side to
     /// maintain winding. Closed loops use the nearest cyclic alignment.
-    func bridge(_ mesh: MeshData, selected: Set<Int>, slot: Int) throws -> MeshResult {
+    func bridge(_ mesh: MeshData, selected: Set<Int>) throws -> MeshResult {
         let map = sideMap()
         let bad = ModelingError.invalid("Select two equal open boundary runs or loops on one object.")
-        var links = [Int:Int](), incoming = Set<Int>(), owners = Set<Int>()
+        var links = [Int:Int](), sides = [Int:Int](), incoming = Set<Int>(), owners = Set<Int>()
         for edge in selected {
             guard map[edge].count == 1 else { throw bad }
             let i = map[edge][0], a = points[i], b = points[Self.next(i)]
             guard links[a] == nil, incoming.insert(b).inserted,
                   let obj = mesh.objects.firstIndex(where: { $0.indices.contains(i) }) else { throw bad }
             links[a] = b
+            sides[a] = i
             owners.insert(obj)
         }
         guard owners.count == 1, let owner = owners.first else { throw bad }
@@ -152,9 +153,13 @@ extension EditTopology {
         }
         let existing = Set(edges)
         for i in a.indices where existing.contains(SIMD2(min(a[i],b[i]),max(a[i],b[i]))) { throw bad }
-        var builder = MeshBuilder(mesh,slot:slot)
+        var builder = MeshBuilder(mesh)
         for i in 1..<a.count {
-            try builder.surface([pos(a[i]),pos(a[i-1]),pos(b[i-1]),pos(b[i])],object:owner)
+            guard let near = sides[a[i-1]], let far = sides[b[i]] else { throw bad }
+            let from = builder.grownFrom([near,far])
+            let start = builder.grownUV(from), end = builder.grownUV(Self.next(from))
+            try builder.surface([pos(a[i]),pos(a[i-1]),pos(b[i-1]),pos(b[i])],object:owner,
+                                uvs:from == near ? [end,start,start,end] : [start,end,end,start],from:from)
         }
         return try builder.build(selectWalls:true)
     }

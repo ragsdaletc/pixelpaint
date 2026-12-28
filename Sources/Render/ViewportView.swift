@@ -590,6 +590,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         enc.setVertexBuffer(live ?? vb, offset: 0, index: 0)
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
         enc.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+        doc.lighting.bind(enc)
         if surfaceBuffer !== vb {
             surfaceFrames.removeAll()
             submeshCenters.removeAll()
@@ -639,7 +640,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
                 enc.setRenderPipelineState(pipeline)
                 continue
             }
-            guard let m = bare ? doc.materials.first : (doc.materials.indices.contains(sub.materialIndex) ? doc.materials[sub.materialIndex] : editor?.wallMaterial) else { continue }
+            guard let m = bare ? doc.materials.first : (doc.materials.indices.contains(sub.materialIndex) ? doc.materials[sub.materialIndex] : nil) else { continue }
             if blended, m.fillValue(.opacity).x >= MaterialUniforms.solidOpacity, m.existingComposite(.opacity) == nil,
                programs[sub.materialIndex].map({ $0 === noSurface }) ?? true { continue }
             var mu = MaterialUniforms(material: m, index: sub.materialIndex, viewMode: doc.viewMode, blended: blended)
@@ -980,7 +981,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         pickValid = true
     }
 
-    private func pick(at point: CGPoint) -> PickHit? {
+    func pick(at point: CGPoint) -> PickHit? {
         ensurePickBuffers()
         guard pickValid, let a = pickUV, let b = pickPos else { return nil }
         let s = contentScaleFactor
@@ -1587,14 +1588,17 @@ extension ViewportView {
         return nil
     }
 
-    private func selectElement(_ p: CGPoint, _ e: ModelEdit) {
+    func selectElement(_ p: CGPoint, _ e: ModelEdit) {
         if e.mode == .object, let closest = pathHit(p,e) {
             if e.mode == .object { e.tapSelection(closest) } else { e.beginCurve(index: closest) }
             return
         }
         guard let hit = pick(at: p) else { if let uv = e.uvEditor { uv.tap(nil) } else { e.tapSelection(nil) }; return }
         guard e.canEdit(hit.objectIndex) else {
-            if let uv = e.uvEditor, uv.canShow(hit.objectIndex) { uv.show([hit.objectIndex]) }
+            // Another object: in the UV view it takes over, here it's like tapping empty space.
+            if let uv = e.uvEditor {
+                if uv.canShow(hit.objectIndex) { uv.show([hit.objectIndex]) } else { uv.tap(nil) }
+            } else { e.tapSelection(nil) }
             return
         }
         if doc.mesh.objects.indices.contains(hit.objectIndex), doc.mesh.objects[hit.objectIndex].selectionLocked == true { return }

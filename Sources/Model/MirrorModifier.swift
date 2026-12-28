@@ -15,7 +15,7 @@ extension MeshData {
         var half = self
         if settings.clip {
             let topology = EditTopology(self)
-            var builder = MeshBuilder(self,slot:0)
+            var builder = MeshBuilder(self)
             var crossings = [Int:SIMD3<Float>]()
             for sub in submeshes {
                 for f in sub.indexStart/3..<(sub.indexStart+sub.indexCount)/3 where topology.faceID[f] == f {
@@ -74,7 +74,7 @@ extension MeshData {
                 let old = Int(half.indices[i])-base
                 if seam.contains(old) { half.indices[i] = UInt32(old) }
             }
-            var compact = MeshBuilder(half,slot:0)
+            var compact = MeshBuilder(half)
             return try compact.build().mesh
         }
         return half

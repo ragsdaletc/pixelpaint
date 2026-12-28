@@ -77,7 +77,8 @@ struct UVChart {
         for (edge,list) in uses.enumerated() where list.count == 2 && !cuts.contains(edge) {
             let a = list[0], b = list[1], c = EditTopology.next(a), d = EditTopology.next(b)
             guard topo.points[a] == topo.points[d], topo.points[b] == topo.points[c] else { continue }
-            if respectUV && (simd_distance_squared(uv[a],uv[d]) > 1e-12 || simd_distance_squared(uv[b],uv[c]) > 1e-12) { continue }
+            // Under a texel even at 8K, and wider than `MeshBuilder.grownUV`'s nudge.
+            if respectUV && (simd_distance_squared(uv[a],uv[d]) > 1e-9 || simd_distance_squared(uv[b],uv[c]) > 1e-9) { continue }
             nodes.join(a,d)
             nodes.join(b,c)
             charts.join(a/3,b/3)

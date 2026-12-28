@@ -64,20 +64,26 @@ enum TriangleFill {
     /// `preferring` (the triangle filled last during a drag) is tried first and wins if its UV
     /// triangle contains `uv`, skipping the scan. When no UV triangle contains `uv` (a face whose UVs
     /// collapsed to a line or point can't be hit through UV), the material's triangle whose 3D closest
-    /// point is nearest `position` is returned.
+    /// point is nearest `position` is returned. A face that grew from an edge has its UVs collapsed onto
+    /// the texels of the face beside it, so one of those at `uv` wins when it's nearer.
     /// UV-only input has no depth to disambiguate overlaps. Take the first hit and
     /// never fall back to the nearest surface outside a UV island.
     static func triangle(in mesh: MeshData, material: Int, uv: SIMD2<Float>, position: SIMD3<Float>? = nil,
                          preferring: Int? = nil, object: Int? = nil) -> Int? {
         if let t = preferring, let (i0, i1, i2) = corners(t, in: mesh),
            materialIndex(ofTriangle: t, in: mesh) == material,
-           barycentric(uv, mesh.vertices[Int(i0)].uv, mesh.vertices[Int(i1)].uv, mesh.vertices[Int(i2)].uv) != nil {
-            return t
+           let w = barycentric(uv, mesh.vertices[Int(i0)].uv, mesh.vertices[Int(i1)].uv, mesh.vertices[Int(i2)].uv) {
+            guard let position else { return t }
+            let a = mesh.vertices[Int(i0)].position, b = mesh.vertices[Int(i1)].position, c = mesh.vertices[Int(i2)].position
+            let size = max(simd_length_squared(b - a), simd_length_squared(c - a))
+            if simd_length_squared(a * w.x + b * w.y + c * w.z - position) < size * 1e-6 { return t }
         }
         var best: Int?
         var bestDistance = Float.greatestFiniteMagnitude
         var nearest: Int?
         var nearestDistance = Float.greatestFiniteMagnitude
+        var grown: Int?
+        var grownDistance = Float.greatestFiniteMagnitude
         for sub in mesh.submeshes where sub.materialIndex == material {
             if let object, mesh.owner(sub) != object { continue }
             let first = sub.indexStart / 3
@@ -94,8 +100,14 @@ enum TriangleFill {
                         bestDistance = d
                         best = t
                     }
-                } else if best == nil, let position {
+                } else if let position {
+                    let onto = collapsed(v0.uv, v1.uv, v2.uv, at: uv)
+                    guard onto || best == nil else { continue }
                     let d = simd_length_squared(closestPoint(position, v0.position, v1.position, v2.position) - position)
+                    if onto, d < grownDistance {
+                        grownDistance = d
+                        grown = t
+                    }
                     if d < nearestDistance {
                         nearestDistance = d
                         nearest = t
@@ -103,7 +115,16 @@ enum TriangleFill {
                 }
             }
         }
+        if let grown, grownDistance < bestDistance { return grown }
         return best ?? nearest
+    }
+
+    /// Whether the UVs have no area and `uv` lies on them.
+    private static func collapsed(_ a: SIMD2<Float>, _ b: SIMD2<Float>, _ c: SIMD2<Float>, at uv: SIMD2<Float>) -> Bool {
+        let area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)
+        guard abs(area) <= 1e-12 else { return false }
+        let lo = simd_min(a, simd_min(b, c)) - 1e-4, hi = simd_max(a, simd_max(b, c)) + 1e-4
+        return uv.x >= lo.x && uv.y >= lo.y && uv.x <= hi.x && uv.y <= hi.y
     }
 
     private static func materialIndex(ofTriangle t: Int, in mesh: MeshData) -> Int? {

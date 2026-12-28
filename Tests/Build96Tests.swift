@@ -123,7 +123,7 @@ final class Build96Tests:XCTestCase {
     func testEdgeRimCanMoveAlone() throws {
         var mesh = PrimitiveShape.plane.mesh(size:2,segments:4)
         mesh.ensureScene("Plane")
-        let added = try EditTopology(mesh).extrude(mesh,mode:.edge,selected:[0],distance:0,axis:nil,individual:false,slot:0)
+        let added = try EditTopology(mesh).extrude(mesh,mode:.edge,selected:[0],distance:0,axis:nil,individual:false)
         let topo = EditTopology(added.mesh)
         let ids = topo.targets(.edge,added.selection)
         XCTAssertEqual(ids.count,2)

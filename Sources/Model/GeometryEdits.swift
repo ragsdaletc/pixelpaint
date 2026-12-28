@@ -9,9 +9,6 @@ extension ModelEdit {
             let r = try operation()
             guard r.mesh.validScene(), r.mesh.validQuads() else { throw ModelingError.invalid("Invalid mesh.") }
             doc.changeScene { state in
-                if r.mesh.submeshes.contains(where: { $0.materialIndex == state.materials.count }) {
-                    _ = state.newMaterial("Fill")
-                }
                 state.mesh = r.mesh
                 while state.mesh.materialNames.count < state.materials.count {
                     state.mesh.materialNames.append(state.materials[state.mesh.materialNames.count].name)
@@ -25,7 +22,7 @@ extension ModelEdit {
     }
 
     func deleteComponents() throws -> MeshResult {
-        var b = MeshBuilder(doc.mesh, slot: doc.materials.count)
+        var b = MeshBuilder(doc.mesh)
         for f in topology.faceID.indices where topology.faceID[f] == f {
             let remove = mode == .face ? selection.contains(f) : topology.boundary(f).contains {
                 selection.contains(mode == .vertex ? topology.points[$0] : topology.sides[$0])
@@ -40,25 +37,41 @@ extension ModelEdit {
         let bad = ModelingError.invalid("Select one closed boundary loop on a single object.")
         var next = [Int:Int]()
         var owners = Set<Int>()
+        var starts = [Int:Int](), ends = [Int:Int]()
         for e in selection {
             guard map[e].count == 1, let i = map[e].first,
                   let owner = mesh.objects.firstIndex(where: { $0.indices.contains(i) }) else { throw bad }
             let a = t.points[EditTopology.next(i)]
             guard next[a] == nil else { throw bad }
             next[a] = t.points[i]
+            starts[t.points[i]] = i
+            ends[a] = EditTopology.next(i)
             owners.insert(owner)
         }
         guard owners.count == 1, let owner = owners.first, let first = next.keys.min() else { throw bad }
         var loop = [first]
         while let v = next.removeValue(forKey: loop.last!) { loop.append(v) }
         guard next.isEmpty, loop.removeLast() == first, loop.count >= 3 else { throw bad }
-        let bare = mesh.submeshes.allSatisfy { !mesh.objects[owner].indices.contains($0.indexStart) || $0.materialIndex == Submesh.unassigned }
-        var b = MeshBuilder(mesh, slot: bare ? Submesh.unassigned : doc.materials.count)
+        var b = MeshBuilder(mesh)
+        let around = loop.compactMap { starts[$0] }
+        let from = b.grownFrom(around)
+        // A hole in the middle of an island still has its place in the texture. Anything else
+        // continues the color beside it.
+        var uvs = around.map(b.uv)
+        let whole = loop.allSatisfy { v in
+            guard let i = starts[v], let j = ends[v] else { return false }
+            return simd_distance(b.uv(i),b.uv(j)) < 3e-5 && b.slot(i) == b.slot(from)
+        }
+        let area = uvs.indices.dropFirst(2).reduce(Float(0)) { $0+uvCross(uvs[$1-1]-uvs[0],uvs[$1]-uvs[0]) }
+        let c = from-from%3
+        if !whole || area*uvCross(b.uv(c+1)-b.uv(c),b.uv(c+2)-b.uv(c)) <= 0 {
+            uvs = [UVPoint](repeating: b.grownUV(from),count: loop.count)
+        }
         let polygon = loop.map { mesh.vertices[$0].position }
         if loop.count == 4 {
-            try b.surface(polygon, object: owner)
+            try b.surface(polygon, object: owner, uvs: uvs, from: from)
         } else {
-            for tri in try polygonTriangles(polygon) { try b.surface(tri.map { polygon[$0] }, object: owner) }
+            for tri in try polygonTriangles(polygon) { try b.surface(tri.map { polygon[$0] }, object: owner, uvs: tri.map { uvs[$0] }, from: from) }
         }
         return try b.build(selectWalls: true)
     }
@@ -99,10 +112,9 @@ enum MergeTarget: String, CaseIterable {
 extension ModelEdit {
     func mergeSelection() throws -> MeshResult {
         let mesh = doc.mesh
-        let slot = doc.materials.count
         if mergeTarget != .distance && mergeTarget != .collapse {
             let target = mergeTarget == .center ? nil : (mergeTarget == .first ? selectionOrder.first : selectionOrder.last)
-            return try topology.merge(mesh, selected: selection, slot: slot, destination: target)
+            return try topology.merge(mesh, selected: selection, destination: target)
         }
         // Collapse each connected island separately. Distance welding also includes disconnected seams.
         let ids = selection.sorted()
@@ -137,7 +149,7 @@ extension ModelEdit {
             for v in group { moved[v] = center }
         }
         guard !moved.isEmpty else { throw ModelingError.invalid("No vertices match this merge.") }
-        var b = MeshBuilder(mesh, slot: slot)
+        var b = MeshBuilder(mesh)
         for i in mesh.vertices.indices {
             if let p = moved[topology.corner[i]] {
                 b.vertices[i].position = p

@@ -79,7 +79,7 @@ extension ModelEdit {
                 for id in Set(topo.faceVertices(f)) { smooth[id,default:.zero] += n }
             }
         }
-        var builder = MeshBuilder(mesh,slot:0)
+        var builder = MeshBuilder(mesh)
         for f in faces.sorted() {
             let n = simd_normalize(topo.normal(f,in:mesh)) * Float(flip.contains(f) ? -1 : 1)
             var remap = [UInt32:UInt32]()

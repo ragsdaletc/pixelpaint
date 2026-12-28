@@ -203,6 +203,16 @@ final class PaintDocument: ObservableObject {
             sunChanged.send()
         }
     }
+    /// A curve the Model view should open for editing when it appears.
+    var curveToEdit: UUID?
+    /// Shared by every 3D view and remembered on this iPad.
+    @Published var lighting = ViewportLighting.load() {
+        didSet {
+            guard lighting != oldValue else { return }
+            lighting.save()
+            requestRedraw()
+        }
+    }
     /// The main 3D view's camera, kept current for the sun gizmo.
     private(set) var cameraBasis = CameraBasis(eye: .zero, right: SIMD3<Float>(1, 0, 0),
                                                up: SIMD3<Float>(0, 1, 0), forward: SIMD3<Float>(0, 0, -1))

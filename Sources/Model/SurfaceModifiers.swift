@@ -34,11 +34,12 @@ extension MeshData {
         outer.appendItem(inner.objects[0],from:inner)
         outer.collapseCopies()
         guard settings.caps else { return outer }
-        var builder = MeshBuilder(outer,slot:submeshes.first?.materialIndex ?? 0)
+        var builder = MeshBuilder(outer)
         for side in map where side.count == 1 {
             let i = side[0], a = topo.points[i], b = topo.points[EditTopology.next(i)]
+            let ua = builder.grownUV(i), ub = builder.grownUV(EditTopology.next(i))
             try builder.surface([outer.vertices[b].position,outer.vertices[a].position,
-                                 inner.vertices[a].position,inner.vertices[b].position],object:0)
+                                 inner.vertices[a].position,inner.vertices[b].position],object:0,uvs:[ub,ua,ua,ub],from:i)
         }
         return try builder.build().mesh
     }
@@ -57,6 +58,6 @@ extension MeshData {
         }
         if selected.isEmpty { return self }
         return try topo.bevel(self,selected:selected,width:settings.distance,segments:settings.segments,
-                              profile:settings.profile,slot:submeshes.first?.materialIndex ?? 0).mesh
+                              profile:settings.profile).mesh
     }
 }

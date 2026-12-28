@@ -156,7 +156,7 @@ extension Build94Tests {
         let data = mesh.currentUV(0)
         mesh.objects[0].otherUVs = [data]
         mesh.objects[0].vertexGroups = [PointGroup(name:"Test",corners:[0,6,7])]
-        var builder = MeshBuilder(mesh,slot:0)
+        var builder = MeshBuilder(mesh)
         builder.removed = [0,1]
         let result = try builder.build().mesh
         XCTAssertEqual(result.objects[0].otherUVs?.first?.coordinates,Array(data.coordinates.dropFirst(6)))

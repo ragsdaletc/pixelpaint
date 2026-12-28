@@ -219,7 +219,6 @@ final class ModelEdit: ObservableObject {
     private var surfaceTopology: EditTopology?
     private(set) var surfaceIndices: MTLBuffer?
     private(set) var surfaceResult: MeshResult?
-    private(set) var wallMaterial: PaintMaterial?
     @Published var surfaceTool: SurfaceTool?
     @Published var segments = 1
     @Published var profile: Float = 0.42
@@ -289,13 +288,6 @@ final class ModelEdit: ObservableObject {
         }
         if let result = surfaceResult {
             next.mesh = result.mesh
-            if let wallMaterial, next.mesh.submeshes.contains(where: { $0.materialIndex == next.materials.count }) {
-                while next.mesh.materialNames.count < next.materials.count {
-                    next.mesh.materialNames.append(next.materials[next.mesh.materialNames.count].name)
-                }
-                next.mesh.materialNames.append(wallMaterial.name)
-                next.materials.append(wallMaterial)
-            }
         }
         guard next.mesh.validScene(), next.mesh.validQuads() else {
             restoreSurface(previous)
@@ -345,10 +337,8 @@ final class ModelEdit: ObservableObject {
         baseVertices = doc.vertexBuffer
         baseIndices = doc.indexBuffer
         savedSurface = surfaceValues
-        let current = doc.activeMaterialObject
         if tool == .slide { return }
         if tool == .cut || tool == .merge || tool == .dissolve { refreshSurface(); return }
-        wallMaterial = PaintMaterial(name: "Sides \(doc.materials.count+1)", width: current.width, height: current.height)
         if tool == .bridge { refreshSurface() }
     }
 
@@ -384,33 +374,22 @@ final class ModelEdit: ObservableObject {
             case .merge:
                 r = try mergeSelection()
             case .bridge:
-                r = try topology.bridge(base.mesh, selected: selection, slot: base.materials.count)
+                r = try topology.bridge(base.mesh, selected: selection)
             case .dissolve:
-                r = try topology.dissolve(base.mesh, selected: selection, slot: base.materials.count)
+                r = try topology.dissolve(base.mesh, selected: selection)
             case .bevel:
                 r = try topology.bevel(base.mesh, selected: selection, width: value, segments: segments,
-                                       profile: profile, slot: base.materials.count)
+                                       profile: profile)
             case .cut:
                 guard let seed = selection.first else { return }
-                r = try topology.cut(base.mesh, seed: seed, count: cutCount, slide: value, slot: base.materials.count)
+                r = try topology.cut(base.mesh, seed: seed, count: cutCount, slide: value)
             case .inset:
-                r = try topology.inset(base.mesh, selected: selection, width: value, individual: individual, slot: base.materials.count)
+                r = try topology.inset(base.mesh, selected: selection, width: value, individual: individual)
             case .extrude:
                 r = try topology.extrude(base.mesh, mode: mode, selected: selection, distance: value,
-                                         axis: surfaceAxis < 0 ? nil : surfaceAxis, individual: individual, slot: base.materials.count)
+                                         axis: surfaceAxis < 0 ? nil : surfaceAxis, individual: individual)
             }
-            var mesh = r.mesh
-            // New side faces of an unassigned mesh stay unassigned.
-            for j in mesh.submeshes.indices where mesh.submeshes[j].materialIndex == base.materials.count {
-                if let owner = mesh.owner(mesh.submeshes[j]), base.mesh.objects.indices.contains(owner) {
-                    let source = base.mesh.objects[owner]
-                    if !base.mesh.submeshes.contains(where: { source.indices.contains($0.indexStart) && $0.materialIndex != Submesh.unassigned }) {
-                        mesh.submeshes[j].materialIndex = Submesh.unassigned
-                    }
-                }
-            }
-            var output = r
-            output.mesh = mesh
+            let mesh = r.mesh
             let device = GPU.shared.device
             guard let vb = device.makeBuffer(bytes: mesh.vertices, length: mesh.vertices.count * MemoryLayout<Vertex>.stride, options: .storageModeShared),
                   let ib = device.makeBuffer(bytes: mesh.indices, length: mesh.indices.count * 4, options: .storageModeShared) else {
@@ -420,7 +399,7 @@ final class ModelEdit: ObservableObject {
             surfaceIndices = ib
             buffer = vb
             preview = mesh
-            surfaceResult = output
+            surfaceResult = r
             surfaceTopology = EditTopology(mesh)
             issue = r.notice
         } catch ModelingError.invalid(let message) { issue = message }
@@ -434,7 +413,7 @@ final class ModelEdit: ObservableObject {
         endSurface(false)
         do {
             let output = try topology.extrude(doc.mesh,mode:mode,selected:selection,distance:0,
-                                              axis:nil,individual:separate,slot:Submesh.unassigned)
+                                              axis:nil,individual:separate)
             doc.changeScene { $0.mesh = output.mesh }
             topology = EditTopology(doc.mesh)
             mode = output.mode
@@ -457,20 +436,12 @@ final class ModelEdit: ObservableObject {
                 mode = result.mode
             }
         } else if apply, let result = surfaceResult {
-            doc.changeScene { state in
-                state.mesh = result.mesh
-                if state.mesh.submeshes.contains(where: { $0.materialIndex == state.materials.count }) {
-                    let active = state.active
-                    _ = state.newMaterial("Sides")
-                    state.active = active
-                }
-            }
+            doc.changeScene { $0.mesh = result.mesh }
             if let surfaceTopology { topology = surfaceTopology }
             selection = result.selection
             mode = result.mode
         }
         clearSurface()
-        wallMaterial = nil
         surfaceBase = nil
         baseVertices = nil
         baseIndices = nil

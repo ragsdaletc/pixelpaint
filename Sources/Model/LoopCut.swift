@@ -40,12 +40,12 @@ extension EditTopology {
 
     /// Propagate the direction of the seed across quads so a noncentral slide
     /// lands on the same point of the shared edge from both adjacent faces.
-    func cut(_ mesh: MeshData, seed: Int, count: Int, slide: Float, slot: Int) throws -> MeshResult {
+    func cut(_ mesh: MeshData, seed: Int, count: Int, slide: Float) throws -> MeshResult {
         let map = sideMap()
         var origins = [seed: edges[seed].x], queue = [seed]
         var visited = Set<Int>()
         var positions: [SIMD2<Int>: SIMD3<Float>] = [:]
-        var builder = MeshBuilder(mesh,slot: slot)
+        var builder = MeshBuilder(mesh)
         let invalid = ModelingError.invalid("Choose an edge along a continuous quad strip.")
         guard (1...16).contains(count), abs(slide) <= 0.95 else { throw invalid }
         while let edge = queue.popLast() {
@@ -87,7 +87,7 @@ extension EditTopology {
                     }
                     let a = end ? mesh.indices[ordered[1]] : builder.vertex(cutVertex(edge,v[0],v[1]))
                     let b = end ? mesh.indices[ordered[2]] : builder.vertex(cutVertex(opposite,v[3],v[2]))
-                    builder.insertions[owner,default: []].append(MeshPatch(ids:[low,a,b,high],slot:sub.materialIndex,edge:end ? nil : 1))
+                    builder.insertions[owner,default: []].append(MeshPatch(ids:[low,a,b,high],slot:sub.materialIndex,edge:end ? nil : 1,from:3*face))
                     low = a
                     high = b
                 }

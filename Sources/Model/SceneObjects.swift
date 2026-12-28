@@ -128,22 +128,6 @@ struct SceneState {
         hidden = doc.hiddenMaterials
     }
 
-    mutating func newMaterial(_ name: String) -> Int {
-        if mesh.indices.isEmpty && materials.count == 1 {
-            active = 0
-            hidden.remove(0)
-            return 0
-        }
-        let source = materials[active]
-        let slot = materials.count
-        while mesh.materialNames.count < slot { mesh.materialNames.append(materials[mesh.materialNames.count].name) }
-        let label = "\(name) \(slot + 1)"
-        materials.append(PaintMaterial(name: label, width: source.width, height: source.height))
-        mesh.materialNames.append(label)
-        active = slot
-        return slot
-    }
-
     mutating func add(_ shape: PrimitiveShape, size: Float, segments: Int, options: ShapeOptions = ShapeOptions()) {
         let slot = Submesh.unassigned
         appendPrimitive(shape, size: size, segments: segments, options: options, slot: slot)

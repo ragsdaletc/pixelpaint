@@ -6,8 +6,8 @@ enum SurfaceTool: String { case slide = "Slide", extrude = "Extrude", inset = "I
 
 extension EditTopology {
     func extrude(_ mesh: MeshData, mode: MeshMode, selected: Set<Int>, distance: Float,
-                 axis: Int?, individual: Bool, slot: Int) throws -> MeshResult {
-        var builder = MeshBuilder(mesh,slot: slot)
+                 axis: Int?, individual: Bool) throws -> MeshResult {
+        var builder = MeshBuilder(mesh)
         let map = sideMap()
         guard !selected.isEmpty else { throw ModelingError.invalid("Select faces or edges first.") }
         var layer = (mesh.objects.compactMap { $0.rimLayers?.values.max() }.max() ?? 0) + 1
@@ -38,8 +38,11 @@ extension EditTopology {
                 let i = map[edge][0], j = Self.next(i)
                 let a = point(i), b = point(j)
                 let da = try direction(normals[points[i]]!), db = try direction(normals[points[j]]!)
-                if distance == 0 { builder.coincidentWall(b,a,object:try owner(i),start:j,end:i,layer:layer) }
-                else { try builder.surface([b,a,a+da,b+db],object: owner(i)) }
+                let from = builder.grownFrom(map[edge]), same = points[from] == points[i]
+                let ua = builder.grownUV(same ? from : Self.next(from)), ub = builder.grownUV(same ? Self.next(from) : from)
+                let uvs = [ub,ua,ua,ub]
+                if distance == 0 { builder.coincidentWall(b,a,object:try owner(i),start:j,end:i,layer:layer,uvs:uvs,from:from) }
+                else { try builder.surface([b,a,a+da,b+db],object: owner(i),uvs: uvs,from: from) }
             }
             var result = try builder.build(selectOuterEdges: true)
             if shared { result.notice = "Shared edges will have more than two faces." }
@@ -69,8 +72,10 @@ extension EditTopology {
                     let adjacent = map[sides[i]]
                     if !individual && adjacent.contains(where: { $0 != i && selected.contains(faceID[$0/3]) }) { continue }
                     let a = point(i), b = point(Self.next(i))
-                    if distance == 0 { builder.coincidentWall(a,b,object:try owner(i),start:i,end:Self.next(i),layer:layer) }
-                    else { try builder.surface([a,b,b+delta,a+delta],object: owner(i)) }
+                    let ua = builder.grownUV(i), ub = builder.grownUV(Self.next(i))
+                    let uvs = [ua,ub,ub,ua]
+                    if distance == 0 { builder.coincidentWall(a,b,object:try owner(i),start:i,end:Self.next(i),layer:layer,uvs:uvs,from:i) }
+                    else { try builder.surface([a,b,b+delta,a+delta],object: owner(i),uvs: uvs,from: i) }
                     walls += 1
                 }
             }

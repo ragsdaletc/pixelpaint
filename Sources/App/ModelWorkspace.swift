@@ -131,7 +131,13 @@ struct ModelWorkspace: View {
         .onChange(of: edit.armed && edit.action == nil) { _, ready in
             if ready { edit.retarget() }
         }
-        .onAppear { doc.currentEditor = edit }
+        .onAppear {
+            doc.currentEditor = edit
+            if let id = doc.curveToEdit {
+                doc.curveToEdit = nil
+                if let i = doc.mesh.objects.firstIndex(where:{ $0.id == id }) { edit.beginCurve(index:i) }
+            }
+        }
         .onChange(of:doc.geometryRevision) { _,revision in
             if let creation = edit.creation,creation.revision != revision { edit.creation = nil }
         }

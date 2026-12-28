@@ -83,13 +83,7 @@ struct MaterialProperties:View {
     }
 
     private func change(_ operation:(inout SceneState)->Void) {
-        edit?.releaseIdle()
-        doc.changeScene(operation)
-        if let edit {
-            edit.topology = EditTopology(doc.mesh)
-            edit.retargetIfModeling()
-            edit.uvEditor?.reload()
-        }
+        if let edit { edit.changeData(operation) } else { doc.changeScene(operation) }
     }
 
     @ViewBuilder private func slotList(_ i:Int,_ list:[PointGroup])->some View {
@@ -124,7 +118,7 @@ struct MaterialProperties:View {
             }.background(active ? Color.accentColor.opacity(0.3) : Color.clear,in:RoundedRectangle(cornerRadius:8))
         }
         if let slot {
-            if let edit, edit.mode != .object && edit.uvEditor == nil {
+            if let edit, edit.mode != .object {
                 HStack(spacing:5) {
                     Button("Select") { edit.selectSlot(i,slot) }
                     Button("Add") { membership(i,slot,remove:false) }.disabled(edit.selection.isEmpty)
@@ -132,7 +126,7 @@ struct MaterialProperties:View {
                 }.buttonStyle(.bordered).controlSize(.small)
             }
             HStack {
-                if edit?.mode == .object || edit == nil {
+                if edit?.mode == .object || edit == nil || edit?.uvEditor != nil {
                     Button("Assign whole object") { membership(i,slot,remove:false,whole:true) }
                 } else if let edit {
                     let count = Set(slot.corners.compactMap { c -> Int? in

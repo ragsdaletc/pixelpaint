@@ -13,11 +13,21 @@ enum ModelingError: Error {
 }
 
 /// Assemble edits in object order. Preserve original material slots and UV corners,
-/// compact orphan vertices, then append generated surfaces in a separate UV atlas.
+/// compact orphan vertices, then append generated surfaces. Those take the material of the
+/// face they grew from.
 struct MeshPatch {
     let ids: [UInt32]
     let slot: Int
     var edge: Int? = nil
+    /// A corner of the face it replaces.
+    var from: Int? = nil
+}
+
+struct MeshWall {
+    let corners: [SIMD3<Float>]
+    let uvs: [UVPoint]
+    /// A corner of the face it grew from.
+    let from: Int
 }
 
 struct MeshBuilder {
@@ -28,30 +38,45 @@ struct MeshBuilder {
     var indices: [UInt32]
     var removed = Set<Int>()
     var selected = Set<Int>()
-    var walls: [Int:[[P]]] = [:]
-    var wallSlot: Int
+    var walls: [Int:[MeshWall]] = [:]
     var capLayer = [Int:Int]()
     var rimWalls = [Int:[[Int]]]()
     // Only this operation may create zero-area walls. The two ends remain
     // independent until the user moves or scales the freshly selected end.
-    mutating func coincidentWall(_ a:P,_ b:P,object:Int,start:Int,end:Int,layer:Int) {
+    mutating func coincidentWall(_ a:P,_ b:P,object:Int,start:Int,end:Int,layer:Int,uvs:[UVPoint],from:Int) {
         let item = source.objects[object]
         let x = item.rimLayers?[start-item.indices.lowerBound] ?? 0
         let y = item.rimLayers?[end-item.indices.lowerBound] ?? 0
-        walls[object,default:[]].append([a,b,b,a])
+        walls[object,default:[]].append(MeshWall(corners:[a,b,b,a],uvs:uvs,from:from))
         rimWalls[object,default:[]].append([x,y,layer,x,layer,layer])
     }
-    init(_ mesh: MeshData, slot: Int) {
+    init(_ mesh: MeshData) {
         source = mesh
         vertices = mesh.vertices
         indices = mesh.indices
-        wallSlot = slot
     }
     mutating func vertex(_ v: Vertex) -> UInt32 {
         vertices.append(v)
         return UInt32(vertices.count-1)
     }
-    mutating func surface(_ polygon: [P], object: Int) throws {
+    /// The material of the face a corner belongs to.
+    func slot(_ corner: Int) -> Int {
+        source.submeshes.first { $0.indexStart <= corner && corner < $0.indexStart+$0.indexCount }?.materialIndex ?? Submesh.unassigned
+    }
+    /// The first of these corners whose face has a material.
+    func grownFrom(_ corners: [Int]) -> Int {
+        corners.first { slot($0) != Submesh.unassigned } ?? corners[0]
+    }
+    func uv(_ corner: Int) -> UVPoint { source.vertices[Int(source.indices[corner])].uv }
+    /// Where a new face starts: on the edge it grew from, a hair inside that face. Exactly on the
+    /// edge it could show the texel next door. The gap is too small to count as a seam.
+    func grownUV(_ corner: Int) -> UVPoint {
+        let t = corner-corner%3, at = uv(corner)
+        let inward = (uv(t)+uv(t+1)+uv(t+2))/3-at
+        let length = simd_length(inward)
+        return length > 2e-5 ? at+inward*(1e-5/length) : at
+    }
+    mutating func surface(_ polygon: [P], object: Int, uvs: [UVPoint], from: Int) throws {
         guard (3...4).contains(polygon.count), polygon.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite }) else {
             throw ModelingError.invalid("Invalid surface")
         }
@@ -61,7 +86,7 @@ struct MeshBuilder {
                 throw ModelingError.invalid("Choose a direction away from the edge.")
             }
         }
-        walls[object,default: []].append(polygon)
+        walls[object,default: []].append(MeshWall(corners:polygon,uvs:uvs,from:from))
     }
     mutating func build(selectWalls: Bool = false, selectOuterEdges: Bool = false) throws -> MeshResult {
         var out = MeshData()
@@ -69,9 +94,6 @@ struct MeshBuilder {
         out.hasUVs = source.hasUVs
         var faces = Set<Int>(), rims = [Int]()
         var remap = [Int:Int]()
-        let total = walls.values.reduce(0) { $0+$1.count }
-        let grid = max(1,Int(ceil(sqrt(Double(total)))))
-        var tile = 0
         for (object,var item) in source.objects.enumerated() {
             if item.isPath {
                 out.appendItem(item, from: source)
@@ -79,6 +101,12 @@ struct MeshBuilder {
             }
             let v0 = out.vertices.count, t0 = out.indices.count
             var local: [UInt32:UInt32] = [:]
+            var grown = [(corners:Range<Int>,from:Int)]()
+            func finish(_ start: Int, _ slot: Int) {
+                let count = out.indices.count-start
+                if start > t0, out.submeshes.last?.materialIndex == slot { out.submeshes[out.submeshes.count-1].indexCount += count }
+                else if count > 0 { out.submeshes.append(Submesh(indexStart: start,indexCount: count,materialIndex: slot)) }
+            }
             for sub in source.submeshes where item.indices.contains(sub.indexStart) {
                 let start = out.indices.count
                 for i in stride(from: sub.indexStart,to: sub.indexStart+sub.indexCount,by: 3) where !removed.contains(i/3) {
@@ -113,33 +141,33 @@ struct MeshBuilder {
                     out.quads.append(SIMD2(start/3,start/3+1))
                 }
                 if let k = patch.edge { rims.append(start+k) }
-                if out.indices.count-start > 0, start > t0, out.submeshes.last?.materialIndex == patch.slot {
-                    let last = out.submeshes.count-1
-                    out.submeshes[last].indexCount += out.indices.count-start
-                } else {
-                    out.submeshes.append(Submesh(indexStart: start,indexCount: out.indices.count-start,materialIndex: patch.slot))
-                }
+                finish(start,patch.slot)
+                if let from = patch.from { grown.append((start..<out.indices.count,from)) }
             }
-            let start = out.indices.count
-            for poly in walls[object] ?? [] {
-                let first = out.indices.count/3
-                if selectWalls { faces.insert(first) }
-                let base = UInt32(out.vertices.count)
-                let uv = [SIMD2<Float>(0.04,0.96),SIMD2(0.96,0.96),SIMD2(0.96,0.04),SIMD2(0.04,0.04)]
-                let origin = SIMD2<Float>(Float(tile%grid),Float(tile/grid))
-                for k in poly.indices {
-                    out.vertices.append(Vertex(position: poly[k],normal: .zero,uv: (origin+uv[k])/Float(grid)))
+            // One run per material. Keep where each wall went, in the order they were added.
+            let list = walls[object] ?? []
+            let slots = list.map { slot($0.from) }
+            var starts = [Int](repeating: 0,count: list.count)
+            for slot in Set(slots).sorted() {
+                let start = out.indices.count
+                for n in list.indices where slots[n] == slot {
+                    let wall = list[n]
+                    let first = out.indices.count
+                    starts[n] = first
+                    if selectWalls { faces.insert(first/3) }
+                    let base = UInt32(out.vertices.count)
+                    for k in wall.corners.indices {
+                        out.vertices.append(Vertex(position: wall.corners[k],normal: .zero,uv: wall.uvs[k]))
+                    }
+                    out.indices += [base,base+1,base+2]
+                    if wall.corners.count == 4 {
+                        out.quads.append(SIMD2(first/3,first/3+1))
+                        rims.append(out.indices.count+1)
+                        out.indices += [base,base+2,base+3]
+                    }
+                    grown.append((first..<out.indices.count,wall.from))
                 }
-                tile += 1
-                out.indices += [base,base+1,base+2]
-                if poly.count == 4 {
-                    out.quads.append(SIMD2(first,first+1))
-                    rims.append(out.indices.count+1)
-                    out.indices += [base,base+2,base+3]
-                }
-            }
-            if out.indices.count > start {
-                out.submeshes.append(Submesh(indexStart: start,indexCount: out.indices.count-start,materialIndex: wallSlot))
+                finish(start,slot)
             }
             if let marks = item.sharpSides {
                 let kept = Set(marks.compactMap { offset -> Int? in
@@ -152,6 +180,14 @@ struct MeshBuilder {
             if item.indices.count != out.indices.count-t0 || !removed.isEmpty {
                 item.remapCornerData(after:remap,start:t0,mesh:out)
             }
+            // New faces join the material slot of the face they grew from.
+            if let groups = source.objects[object].vertexGroups {
+                for piece in grown {
+                    let corner = piece.from-piece.from%3-source.objects[object].indices.lowerBound
+                    guard let k = groups.firstIndex(where: { $0.material != nil && $0.covers(corner) }) else { continue }
+                    item.vertexGroups?[k].corners.formUnion(piece.corners.map { $0-t0 })
+                }
+            }
             if let wallTags = rimWalls[object] {
                 var tags = item.rimLayers ?? [:]
                 for t in item.indices.lowerBound/3..<item.indices.upperBound/3 {
@@ -160,12 +196,9 @@ struct MeshBuilder {
                     }
                 }
                 for (n,row) in wallTags.enumerated() {
-                    for (k,layer) in row.enumerated() where layer != 0 { tags[start-t0+n*6+k] = layer }
+                    for (k,layer) in row.enumerated() where layer != 0 { tags[starts[n]-t0+k] = layer }
                 }
                 item.rimLayers = tags
-                if let material = source.submeshes.first(where:{ item.indices.contains($0.indexStart) })?.materialIndex {
-                    out.submeshes[out.submeshes.count-1].materialIndex = material
-                }
             }
             item.vertices = v0..<out.vertices.count
             item.indices = t0..<out.indices.count
