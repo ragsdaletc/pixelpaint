@@ -1,4 +1,5 @@
 import XCTest
+import simd
 @testable import PixelPaint
 
 final class Build110Tests: XCTestCase {
