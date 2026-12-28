@@ -11,7 +11,7 @@
 - [x] Add **Clear Sharp** alongside **Mark Sharp** in Edge mode → Normals. Remove the sharp marking and cyan highlight from selected edges.
 - [x] Keep sharp edges and UV seams independent. Marking or clearing sharp edges must never add or remove UV seams.
 
-## Build 109 — built, waiting for the user to test
+## Build 109 — done
 
 - [x] Mirror paint in the 3D view, across X, Y and/or Z in any combination.
   - Mirror around the painted object's origin or the center of its mesh, with an offset per axis.
