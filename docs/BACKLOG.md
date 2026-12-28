@@ -11,6 +11,15 @@
 - [x] Add **Clear Sharp** alongside **Mark Sharp** in Edge mode → Normals. Remove the sharp marking and cyan highlight from selected edges.
 - [x] Keep sharp edges and UV seams independent. Marking or clearing sharp edges must never add or remove UV seams.
 
+## Build 109 — planned
+
+- [ ] Mirror paint in the 3D view, across X, Y and/or Z in any combination.
+  - Mirror around the painted object's origin or the center of its mesh, with an offset per axis.
+  - Show the mirror planes on the model while mirroring is on.
+  - Today's X/Y/Z buttons already mirror brush strokes in both views, but always around the center of the whole scene, so with several objects the copy usually misses. Replace that center.
+  - Match the axis names to the Model view (Z up). The paint buttons currently have Y and Z the other way around.
+  - The fill tools ignore mirroring today. Decide whether they should follow it.
+
 ## Deferred — map baking and graph access
 
 - [ ] Add a per-material Bake Maps panel with selectable outputs. Group related methods under one map entry. Support the current mesh and high-poly sources projected onto a UV-mapped target.
