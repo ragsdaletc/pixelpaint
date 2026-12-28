@@ -93,8 +93,9 @@ struct UVWorkspace: View {
         case .mark,.unmark: return edit.mode == .edge && !edit.selected.isEmpty
         case .split: return (edit.mode == .edge || edit.mode == .face) && !edit.selected.isEmpty
         case .clear,.deselect,.pin,.unpin: return !edit.selected.isEmpty
-        case .alignment,.flipU,.flipV,.left90,.right90,.spaceU,.spaceV,.square,.follow,.stack,
-             .alignU,.alignV,.stretchU,.stretchV,.straighten: return edit.affected.count > 1
+        case .alignment,.flipU,.flipV,.spaceU,.spaceV,.square,.follow,.stack,
+             .alignU,.alignV,.stretchU,.stretchV: return edit.affected.count > 1
+        case .straighten: return edit.mode != .island && edit.affected.count > 1
         default: return true
         }
     }
@@ -122,7 +123,6 @@ struct UVWorkspace: View {
         case .straighten: edit.align(nil)
         case .alignment: alignment = true
         case .flipU,.flipV: edit.arrange(.flip(action == .flipU ? 0 : 1))
-        case .left90,.right90: edit.arrange(.quarterTurn(action == .left90 ? -1 : 1))
         case .spaceU,.spaceV: edit.arrange(.distribute(action == .spaceU ? 0 : 1))
         case .square: edit.arrange(.square)
         case .stack: edit.stackMatching(mirror:false)
@@ -680,24 +680,23 @@ private struct UVAlignmentPanel: View {
             axis("Align") { edit.align($0) }
             axis("Stretch to Fit") { edit.stretchToFit($0) }
             axis("Flip") { edit.arrange(.flip($0)) }
-            axis("Rotate","−90°","+90°") { edit.arrange(.quarterTurn($0 == 0 ? -1 : 1)) }
             axis("Distribute") { edit.arrange(.distribute($0)) }
             Divider()
             HStack {
                 Button("Stack") { edit.stackMatching(mirror:mirror) }
                 Toggle("Allow mirroring",isOn:$mirror).font(.subheadline)
             }
-            Button("Straighten") { edit.align(nil) }
+            Button("Straighten") { edit.align(nil) }.disabled(edit.mode == .island)
             Button("Square Selection") { edit.arrange(.square) }
             Button("Follow Active Quads") { edit.arrange(.follow) }.disabled(edit.mode != .face)
         }.buttonStyle(.bordered).controlSize(.large).padding().frame(width:350)
     }
-    private func axis(_ title:String, _ first:String = "U", _ second:String = "V", action:@escaping (Int)->Void) -> some View {
+    private func axis(_ title:String, action:@escaping (Int)->Void) -> some View {
         HStack {
             Text(title)
             Spacer()
-            Button { action(0) } label: { Text(first).frame(width:48) }
-            Button { action(1) } label: { Text(second).frame(width:48) }
+            Button { action(0) } label: { Text("U").frame(width:48) }
+            Button { action(1) } label: { Text("V").frame(width:48) }
         }
     }
 }

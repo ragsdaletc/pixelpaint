@@ -15,7 +15,14 @@ extension UVEditor {
         commit(values)
     }
 
+    /// Lines the selection up along U or V, or along its own slant when `axis` is nil. Island mode
+    /// moves whole islands; the other modes move points.
     func align(_ axis: Int?) {
+        if mode == .island {
+            guard let axis else { doc.errorMessage = "Straighten works on vertices, edges or faces."; return }
+            alignIslands(axis)
+            return
+        }
         let movable = affected.subtracting(chart.pinned)
         let ids = Set(affected.map { chart.vertex[$0] })
         guard ids.count > 1 else { return }
@@ -92,11 +99,60 @@ extension UVEditor {
 }
 
 extension UVEditor {
+    private struct IslandSpan {
+        let corners: [Int]
+        let low: Float, high: Float
+        let pinned: Bool
+        var middle: Float { (low+high)/2 }
+    }
+
+    /// Where each selected island sits along an axis, in order.
+    private func islandSpans(_ axis: Int) -> [IslandSpan] {
+        let groups = chart.groups
+        return Set(affected.map { chart.island[$0/3] }).sorted().compactMap { id -> IslandSpan? in
+            guard let corners = groups[id] else { return nil }
+            let places = corners.map { uv[$0][axis] }
+            guard let low = places.min(), let high = places.max() else { return nil }
+            return IslandSpan(corners:corners,low:low,high:high,pinned:!chart.pinned.isDisjoint(with:corners))
+        }.sorted { $0.middle < $1.middle }
+    }
+
+    /// Puts the islands' centers in line: with the pinned ones if there are any, since those can't move.
+    private func alignIslands(_ axis: Int) {
+        let islands = islandSpans(axis)
+        guard islands.count > 1 else { doc.errorMessage = "Select two or more islands."; return }
+        let pinned = islands.filter(\.pinned)
+        let guides = (pinned.isEmpty ? islands : pinned).map(\.middle)
+        let goal = guides.reduce(0,+)/Float(guides.count)
+        var values = uv
+        for island in islands where !island.pinned {
+            for i in island.corners { values[i][axis] += goal-island.middle }
+        }
+        if values != uv { commit(values) }
+    }
+
+    /// Leaves the first and last island in place and makes the gaps between all of them equal.
+    private func distributeIslands(_ axis: Int) {
+        let islands = islandSpans(axis)
+        guard islands.count > 2 else { doc.errorMessage = "Select three or more islands."; return }
+        let between = islands.dropFirst().dropLast()
+        guard !between.contains(where:\.pinned) else { doc.errorMessage = "Unpin the islands between the first and last."; return }
+        let filled = between.reduce(Float(0)) { $0+$1.high-$1.low }
+        let gap = (islands.last!.low-islands[0].high-filled)/Float(islands.count-1)
+        var values = uv, edge = islands[0].high
+        for island in between {
+            for i in island.corners { values[i][axis] += edge+gap-island.low }
+            edge += gap+island.high-island.low
+        }
+        if values != uv { commit(values) }
+    }
+
     enum Alignment {
-        case flip(Int), quarterTurn(Int), distribute(Int), square, follow
+        case flip(Int), distribute(Int), square, follow
     }
 
     func arrange(_ operation: Alignment) {
+        if mode == .island, case .distribute(let axis) = operation { distributeIslands(axis); return }
         let ids = Set(affected.map { chart.vertex[$0] })
         guard ids.count > 1 else { return }
         var values = uv
@@ -107,11 +163,6 @@ extension UVEditor {
         switch operation {
         case .flip(let axis):
             for i in ids { var p = uv[i]; p[axis] = 2*mid[axis]-p[axis]; targets[i] = p }
-        case .quarterTurn(let sign):
-            for i in ids {
-                let p = uv[i]-mid
-                targets[i] = mid + UVPoint(-p.y,p.x)*Float(sign)
-            }
         case .distribute(let axis):
             let positions = Set(ids.map { uv[$0][axis] }).sorted()
             guard positions.count > 2 else { return }

@@ -53,7 +53,6 @@ enum RingAction: String, CaseIterable, WheelAction {
     case straighten = "Straighten"
     case alignment = "UV Alignment"
     case flipU = "Flip U", flipV = "Flip V"
-    case left90 = "Rotate −90°", right90 = "Rotate +90°"
     case spaceU = "Distribute U", spaceV = "Distribute V"
     case square = "Square Selection", follow = "Follow Active Quads"
     case sharpEdges = "Sharp edges", seamEdges = "Seams", boundary = "Boundary edges"
@@ -165,8 +164,6 @@ enum RingAction: String, CaseIterable, WheelAction {
         case .alignment: return "align.horizontal.center"
         case .flipU: return "arrow.left.and.right.righttriangle.left.righttriangle.right"
         case .flipV: return "arrow.up.and.down.righttriangle.up.righttriangle.down"
-        case .left90: return "rotate.left"
-        case .right90: return "rotate.right"
         case .spaceU: return "distribute.horizontal.center"
         case .spaceV: return "distribute.vertical.center"
         case .square: return "square"
@@ -282,7 +279,7 @@ enum RingSet: String, CaseIterable {
         case .project: return [.view,.flat,.cube,.cylinder,.sphere]
         case .aligning: return [.alignU,.alignV,.straighten,.flipU,.flipV,.stack,.alignMore]
         case .alignMore:
-            let tools: [RingAction] = [.stretchU,.stretchV,.left90,.right90,.spaceU,.spaceV,.square,.follow,.alignment]
+            let tools: [RingAction] = [.stretchU,.stretchV,.spaceU,.spaceV,.square,.follow,.alignment]
             return tools.filter { $0 != .follow || self == .uvFace }
         case .pinning: return [.pin,.unpin]
         case .seaming: return [.mark,.unmark,.seams,.stitch,.split]

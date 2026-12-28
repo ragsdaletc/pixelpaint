@@ -38,6 +38,12 @@
     | Left | Origin | Linked | Sharp ▸ | Normals ▸ | Pack | Shade |
     | Top left | Delete | Delete | Delete | Delete | Clear | Eraser |
 
+## Build 110 — in progress
+
+- [x] UV Island mode: Align lines up whole islands by their centers, and Distribute makes the gaps between them equal. They used to move the points inside each island, which squashed it. Straighten is off in Island mode for the same reason.
+- [x] Remove Rotate from the UV alignment menu and the wheel. The Rotate tool covers it.
+- [ ] Undecided: size islands by their 3D area without repacking. Pack's "Equalize texel density" does it only as part of a repack.
+
 ## Deferred — map baking and graph access
 
 - [ ] Add a per-material Bake Maps panel with selectable outputs. Group related methods under one map entry. Support the current mesh and high-poly sources projected onto a UV-mapped target.
