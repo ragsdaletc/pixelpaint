@@ -20,11 +20,23 @@
   - Match the axis names to the Model view (Z up). The paint buttons currently have Y and Z the other way around.
   - The bucket, island and triangle fills mirror too. They ignore mirroring today.
 - [ ] Remove the Mix node from the node menus and search. Blend covers it. Graphs that already use Mix keep working.
-- [ ] One radial menu for every mode (design not approved yet).
+- [ ] One radial menu for every mode. A submenu replaces the ring and the center goes Back (chosen by the user).
   - Model Object, Model Edit Vertex/Edge/Face, UV Island/Vertex/Edge/Face and Paint each have their own slots, and every tool of a mode can be reached from its wheel.
   - Submenus group related tools. Missing from the wheels today: Delete, Hide/Unhide faces, Normals, curve Points and To mesh in Model; Seams and Stack in UV; Mirror Y and Z in Paint.
   - Use Paint's add, remove and reorder customizer for every mode. Model's page only offers Object today because its mode picker comes up empty, so the Edit wheels can't be customized.
   - Remove Nodes from the customizer.
+  - Eight fixed positions, so tools with the same job sit in the same place in every mode. An empty position stays empty instead of moving the others. Proposed defaults, clockwise from the top (▸ is a submenu):
+
+    | Position | Object | Vertex | Edge | Face | UV | Paint |
+    |---|---|---|---|---|---|---|
+    | Top | Gizmo | Gizmo | Gizmo | Gizmo | Transform ▸ | Brush |
+    | Top right | Add ▸ | Grow | Extrude | Extrude | Unwrap ▸ | Fill ▸ |
+    | Right | Duplicate | Merge | Bevel | Inset | Align ▸ | Shape ▸ |
+    | Bottom right | Combine ▸ | Slide | Slide | Separate | Pin ▸ | Mirror ▸ |
+    | Bottom | Select ▸ | Select ▸ | Select ▸ | Select ▸ | Select ▸ | Eyedropper |
+    | Bottom left | Isolate | Shrink | Cut & join ▸ | Cut & join ▸ | Seams ▸ | Panels ▸ |
+    | Left | Origin | Linked | Sharp ▸ | Normals ▸ | Pack | Shade |
+    | Top left | Delete | Delete | Delete | Delete | Clear | Eraser |
 
 ## Deferred — map baking and graph access
 
