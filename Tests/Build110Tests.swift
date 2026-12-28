@@ -121,8 +121,8 @@ final class Build110Tests: XCTestCase {
     // MARK: Shapes on the model
 
     /// Looks straight at the sample cube's front face, which covers texels 8...15 both ways.
-    private func front(_ parallel: Bool) -> ShapeView {
-        ShapeView(camera:CameraBasis(eye:[0,0,4],right:[1,0,0],up:[0,1,0],forward:[0,0,-1]),parallel:parallel)
+    private func front(_ parallel: Bool) -> ShapeCamera {
+        ShapeCamera(camera:CameraBasis(eye:[0,0,4],right:[1,0,0],up:[0,1,0],forward:[0,0,-1]),parallel:parallel)
     }
     private func paintable() -> PaintDocument {
         let doc = PaintDocument()

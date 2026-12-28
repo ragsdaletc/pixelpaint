@@ -602,7 +602,7 @@ final class Painter {
     /// Starts a shape on the model. It lies flat on the touched face, lined up with that face's
     /// texels, and lands on whatever the camera sees behind it. `sees` says whether nothing hides a
     /// point, give or take a distance. Returns false if the touch has no material to paint.
-    func beginShape(on hit: PickHit, view: ShapeView, sees: (SIMD3<Float>, Float) -> Bool) -> Bool {
+    func beginShape(on hit: PickHit, view: ShapeCamera, sees: (SIMD3<Float>, Float) -> Bool) -> Bool {
         guard doc.materials.indices.contains(hit.material) else { return false }
         beginShape()
         brushRotation = 0

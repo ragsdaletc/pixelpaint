@@ -1,7 +1,7 @@
 import simd
 
 /// How the 3D view looks at the model while a shape is drawn.
-struct ShapeView {
+struct ShapeCamera {
     var camera: CameraBasis
     /// Without perspective every line of sight runs straight ahead.
     var parallel: Bool
@@ -49,7 +49,7 @@ struct ShapePlane {
     }
 
     /// The texel of the sheet that covers a world point on screen.
-    func cell(_ p: SIMD3<Float>, _ view: ShapeView) -> SIMD2<Int>? {
+    func cell(_ p: SIMD3<Float>, _ view: ShapeCamera) -> SIMD2<Int>? {
         let ray = view.ray(to: p)
         // The nudge settles points that fall exactly between two texels.
         guard let at = texel(view.parallel ? p : view.camera.eye, ray, bothWays: view.parallel) else { return nil }
@@ -62,13 +62,13 @@ struct ShapeSheet {
     struct Spot { let material, index, x, y: Int32 }
 
     let plane: ShapePlane
-    let view: ShapeView
+    let view: ShapeCamera
     let material: Int
     let start: SIMD2<Int>
     var end: SIMD2<Int>
     let spots: [Spot]
 
-    init(plane: ShapePlane, view: ShapeView, material: Int, start: SIMD2<Int>, spots: [Spot]) {
+    init(plane: ShapePlane, view: ShapeCamera, material: Int, start: SIMD2<Int>, spots: [Spot]) {
         self.plane = plane
         self.view = view
         self.material = material

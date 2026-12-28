@@ -1116,7 +1116,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         }
         let vp = viewProjection(), scale = contentScaleFactor, camera = basis, flat = usesParallelProjection
         let pixel = 2 * tan(fovY * 0.5) / Float(h)
-        let started = doc.painter.beginShape(on: hit, view: ShapeView(camera: camera, parallel: flat)) { point, slack in
+        let started = doc.painter.beginShape(on: hit, view: ShapeCamera(camera: camera, parallel: flat)) { point, slack in
             guard let q = screenPoint(point, vp) else { return false }
             let x = Int(q.x * scale), y = Int(q.y * scale)
             let depth = flat ? distance : simd_dot(point - camera.eye, camera.forward)
