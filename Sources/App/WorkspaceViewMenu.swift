@@ -51,6 +51,7 @@ struct WorkspaceViewMenu: View {
                 Text("Perspective").tag(false)
                 Text("Orthographic").tag(true)
             }.pickerStyle(.segmented).frame(height:44)
+            Button("Frame whole model",systemImage:"viewfinder") { open = false; doc.requestFrame() }.frame(height:44)
             Toggle("Show hidden faces",isOn:$doc.faceVisibility.showHidden).frame(height:44)
             // Model and UV have this above their hierarchies.
             if workspace == .paint, doc.isolated != nil {

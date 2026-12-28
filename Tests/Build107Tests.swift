@@ -18,68 +18,6 @@ final class Build107Tests: XCTestCase {
         return doc
     }
 
-    private func paintView(_ doc: PaintDocument) -> ViewportView {
-        let view = ViewportView(doc: doc)
-        view.updateCamera()
-        return view
-    }
-
-    private func editView(_ doc: PaintDocument, _ edit: ModelEdit) -> ViewportView {
-        let view = ViewportView(doc: doc, preview: true)
-        view.configureEditor(edit)
-        view.updateCamera()
-        return view
-    }
-
-    // MARK: Cameras
-
-    func testEachWorkspaceKeepsItsOwnCamera() {
-        let doc = twoCubes()
-        let model = editView(doc, ModelEdit(doc))
-        let firstUV = UVEditor(doc), uvEditor = UVEditor(doc)
-        let uv = editView(doc, firstUV.model)
-        let paint = paintView(doc)
-        let views: [(ViewportView, Float)] = [(model, 1), (uv, 2), (paint, 3)]
-        for (view, yaw) in views {
-            view.camera.yaw = yaw
-            view.camera.target = [yaw,0,0]
-            view.camera.distance = yaw*2
-        }
-        // Another view's framing doesn't move the rest.
-        doc.requestFrame()
-        let rebuilt: [(ViewportView, Float)] = [(editView(doc, ModelEdit(doc)), 1), (editView(doc, uvEditor.model), 2), (paintView(doc), 3)]
-        for (view, yaw) in rebuilt {
-            XCTAssertEqual(view.camera.yaw, yaw)
-            XCTAssertEqual(view.camera.target, [yaw,0,0])
-            XCTAssertEqual(view.camera.distance, yaw*2)
-        }
-        withExtendedLifetime((firstUV, uvEditor)) {}
-    }
-
-    func testTheNodePreviewDoesNotMoveAnyCamera() {
-        let doc = twoCubes()
-        paintView(doc).camera.yaw = 2
-        let preview = ViewportView(doc: doc, preview: true)
-        preview.updateCamera()
-        preview.camera.yaw = 1
-        XCTAssertEqual(doc.cameras[.paint]?.yaw, 2)
-        XCTAssertEqual(doc.cameras.count, 1)
-    }
-
-    func testANewModelIsFramedAgain() {
-        let doc = twoCubes()
-        let first = paintView(doc)
-        let framed = first.camera.distance
-        first.camera.distance = framed*5
-        doc.requestFrame()
-        first.updateCamera()
-        XCTAssertEqual(first.camera.distance, framed, accuracy: 0.0001, "Asking to frame still works")
-        first.camera.distance = framed*5
-        doc.load(mesh: .sampleCube(), name: "Next", width: 32, height: 32)
-        XCTAssertTrue(doc.cameras.isEmpty)
-        XCTAssertEqual(paintView(doc).camera.distance, framed, accuracy: 0.0001)
-    }
-
     // MARK: Hidden parts
 
     func testHiddenObjectsAreHiddenEverywhere() {

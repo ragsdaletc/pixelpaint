@@ -40,12 +40,14 @@ final class Build106Tests: XCTestCase {
         let uv = UVEditor(doc)
         uv.tap(0)
         let face = uv.selected
+        uv.model.selectionOp = .add
         uv.tapObject(1)
         XCTAssertEqual(uv.shownObjects, [0, 1])
         XCTAssertEqual(uv.selected, face, "Showing more keeps what was selected")
         XCTAssertEqual(uv.chart.material, 1)
         XCTAssertEqual(doc.activeMaterial, 1)
         XCTAssertEqual(uv.visibleTriangles.count, 24)
+        uv.model.selectionOp = .subtract
         uv.tapObject(0)
         XCTAssertEqual(uv.shownObjects, [1])
         XCTAssertTrue(uv.selected.isEmpty)

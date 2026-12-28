@@ -33,6 +33,7 @@ final class Build97Tests:XCTestCase {
         let doc = PaintDocument()
         let e = ModelEdit(doc)
         e.addPrimitive(.cube,size:1,segments:12)
+        e.selectionOp = .add
         e.selectHierarchyItem(0)
         e.switchEditing()
         let a = e.topology.points[0]
@@ -40,7 +41,8 @@ final class Build97Tests:XCTestCase {
         e.selection = [a,b]
         e.switchEditing()
         XCTAssertEqual(e.selectionOrder,[1,0])
-        e.selectHierarchyItem(1)
+        e.selectionOp = .replace
+        e.selectHierarchyItem(0)
         e.switchEditing()
         XCTAssertEqual(e.selection,[a])
         e.selection = []

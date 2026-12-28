@@ -1,7 +1,7 @@
 import simd
 
-/// Where a workspace's 3D view was left. Only good for the model it was looking at.
-struct ViewCamera {
+/// Where the 3D views look from. Only good for the model it was looking at.
+struct ViewCamera: Equatable {
     var target: SIMD3<Float>
     var distance: Float
     var yaw: Float

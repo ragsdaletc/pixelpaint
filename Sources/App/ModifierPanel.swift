@@ -13,9 +13,11 @@ struct ModifierPanel: View {
         VStack(spacing: 6) {
             Text(subject.name).lineLimit(1).font(.headline)
             Menu("Add modifier", systemImage: "plus") {
-                ForEach(MeshModifier.Kind.allCases, id: \.self) { kind in
+                ForEach(MeshModifier.Kind.allCases.filter { !subject.isPath || $0.worksOnPaths }, id: \.self) { kind in
                     Button(kind.rawValue) {
                         var item = MeshModifier(kind: kind)
+                        // A curve can be drawn anywhere, so its mirror starts as a whole copy.
+                        if subject.liveCurve == true { item.clip = false }
                         let mesh = doc.mesh
                         guard mesh.objects.indices.contains(index), mesh.objects[index].id == subject.id else { return }
                         let range = subject.vertices
@@ -51,7 +53,8 @@ struct ModifierPanel: View {
                     }
                 }
             }
-            Text("Enabled modifiers preview live. Edit the original mesh in component modes. Copies share UVs.")
+            Text(subject.liveCurve == true ? "Enabled modifiers preview live and follow the curve’s points. Copies share UVs."
+                 : "Enabled modifiers preview live. Edit the original mesh in component modes. Copies share UVs.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -82,11 +85,14 @@ struct ModifierPanel: View {
                             copy.id = UUID()
                             edit.changeModifiers(index) { $0.insert(copy,at:i+1) }
                         }
-                        Button(i == 0 ? "Apply" : "Apply through here") {
+                        Button((i == 0 ? "Apply" : "Apply through here")+(subject.liveCurve == true ? " and convert to mesh" : "")) {
                             edit.changeModifiers(index,apply:i) { _ in }
-                        }.disabled(!item.enabled)
+                        }.disabled(!item.enabled || subject.isPath)
                         Button("Remove",role:.destructive) { edit.changeModifiers(index) { $0.remove(at:i) } }
                     } label: { Image(systemName:"ellipsis").frame(width:40,height:44) }
+                }
+                if subject.isPath && !item.kind.worksOnPaths {
+                    Text("Needs a bevel. Turn on Bevel in the curve’s settings to use this.").font(.caption).foregroundStyle(.secondary)
                 }
                 if expanded == item.id {
                     ModifierSettings(item: item, preview: { edit.previewModifier(index, $0) }, editPath:{ edit.beginArrayPath(index,item) }, groups:subject.vertexGroups ?? [], sources:doc.mesh.objects.filter { !$0.group && $0.id != subject.id }) { changed in

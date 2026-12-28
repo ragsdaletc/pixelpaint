@@ -11,7 +11,7 @@ struct SelectionSession {
     var objects = [UUID]()
     var scope: Set<UUID>?
     var memory = [UUID:ComponentMemory]()
-    var operation = SelectionOp.toggle
+    var operation = SelectionOp.replace
 }
 
 extension ModelEdit {

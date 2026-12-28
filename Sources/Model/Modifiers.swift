@@ -60,7 +60,7 @@ struct MeshModifier: Codable, Identifiable, Equatable {
               angle.isFinite, profile.isFinite else { throw ModelingError.invalid("Invalid modifier parameters.") }
         let direction = item.rotation.act(TransformGizmo.axes[axis])
         switch kind {
-        case .curve, .simple: return try input.deformed(self)
+        case .curve, .simple: return try (item.isPath ? input.densePath() : input).deformed(self)
         case .boolean, .decimate, .remesh: return try input.solidEdit(self,operand:operand)
         case .subdivision:
             let levels = exporting ? exportLevel : segments
@@ -71,7 +71,7 @@ struct MeshModifier: Codable, Identifiable, Equatable {
         case .solidify: return try input.solidified(self)
         case .bevel: return try input.beveled(self)
         case .mirror:
-            return try input.mirrored(axis: direction, settings: self)
+            return try item.isPath ? input.mirroredPath(axis: direction, settings: self) : input.mirrored(axis: direction, settings: self)
         case .array:
             guard (1...128).contains(count) else { throw ModelingError.invalid("Invalid array count.") }
             try input.checkGrowth(count)
@@ -134,6 +134,10 @@ extension MeshData {
         if copies > 1 {
             item.combineCornerData(objects,mesh:self)
         }
+        if item.isPath {
+            let starts = objects.flatMap { $0.pathStrips.map(\.lowerBound) }
+            item.pathBreaks = starts.count > 1 ? Array(starts.dropFirst()) : nil
+        }
         item.vertices = vertices.indices
         item.indices = indices.indices
         objects = [item]
@@ -194,7 +198,7 @@ extension MeshData {
             let center = part.modifierOrigin
             part.objects[0].origin = center
             let limit = applying.map { $0.through+1 } ?? stack.count
-            for var modifier in stack.prefix(limit) where modifier.enabled {
+            for var modifier in stack.prefix(limit) where modifier.enabled && (!item.isPath || modifier.kind.worksOnPaths) {
                 if modifier.kind == .curve || (modifier.kind == .array && modifier.usePath == true) {
                     let id = modifier.pathObjectID
                     if let source = objects.first(where: { $0.id == id && $0.id != item.id && $0.liveCurve == true }),
@@ -232,7 +236,7 @@ extension MeshData {
             out.appendItem(generated,from:part)
             if out.indices.count > indices.count + 1_500_000 { throw ModelingError.invalid("Reduce the total modifier count.") }
         }
-        guard !out.indices.isEmpty else { throw ModelingError.invalid("Keep at least one object visible. Check Boolean tools.") }
+        guard !out.indices.isEmpty || out.objects.contains(where: { $0.isPath && !$0.vertices.isEmpty }) else { throw ModelingError.invalid("Keep at least one object visible. Check Boolean tools.") }
         out.computeTangents()
         return out
     }
@@ -271,12 +275,17 @@ extension ModelEdit {
         do {
             if let apply {
                 guard stack.indices.contains(apply) else { return }
+                guard !mesh.objects[index].isPath else { throw ModelingError.invalid("Sweep the curve to a mesh before applying modifiers.") }
                 for m in stack.prefix(apply+1) where m.enabled && m.kind == .boolean {
                     guard mesh.objects.contains(where: { $0.id == m.operandID && !$0.group && $0.id != mesh.objects[index].id }) else {
                         throw ModelingError.invalid("Choose a Boolean tool before applying.")
                     }
                 }
                 mesh = try mesh.evaluated(applying: (index,apply))
+                // The points can't describe the applied shape, so a curve becomes a mesh.
+                mesh.objects[index].liveCurve = nil
+                mesh.objects[index].curveRecipe = nil
+                mesh.objects[index].curveMaterial = nil
             }
             _ = try mesh.evaluated()
             doc.changeScene { $0.mesh = mesh }

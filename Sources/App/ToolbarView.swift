@@ -316,20 +316,17 @@ struct ToggleText: View {
     }
 }
 
-/// The second tap restores the workspace's normal selection behavior.
+/// With neither button on, each selection replaces the last.
 struct SelectionHeader: View {
     @ObservedObject var edit: ModelEdit
 
     var body: some View {
         HStack(spacing:2) {
-            ToggleIcon(on:edit.selectionOp == .toggle,systemImage:"plusminus",label:"Toggle selection") {
-                edit.selectionOp = .toggle
-            }
             ToggleIcon(on:edit.selectionOp == .add,systemImage:"plus",label:"Add to selection") {
-                edit.selectionOp = edit.selectionOp == .add ? .toggle : .add
+                edit.selectionOp = edit.selectionOp == .add ? .replace : .add
             }
             ToggleIcon(on:edit.selectionOp == .subtract,systemImage:"minus",label:"Subtract from selection") {
-                edit.selectionOp = edit.selectionOp == .subtract ? .toggle : .subtract
+                edit.selectionOp = edit.selectionOp == .subtract ? .replace : .subtract
             }
             if edit.regionTool == .brush {
                 Image(systemName:"paintbrush").accessibilityHidden(true)

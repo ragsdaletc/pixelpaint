@@ -8,9 +8,9 @@ func parallelProjection(height: Float, aspect: Float, near: Float, far: Float) -
         SIMD4(0,0,z,0), SIMD4(0,0,z*near,1)))
 }
 
-// A dial snap only overrides perspective in this viewport. The document's
-// projection preference remains unchanged, including in other workspaces.
-struct AxisProjection {
+// A dial snap overrides perspective until the camera next moves. The document's
+// projection preference remains unchanged.
+struct AxisProjection: Equatable {
     private(set) var temporary = false
 
     mutating func snap(orthographic: Bool) {

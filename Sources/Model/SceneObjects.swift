@@ -25,6 +25,8 @@ struct SceneItem: Codable, Identifiable, Equatable {
     var liveCurve: Bool?
     var curveMaterial: Int?
     var curveRecipe: CurveSurface?
+    /// Where separate lines start in a path that modifiers copied or cut, counted from its first vertex.
+    var pathBreaks: [Int]?
     var curveSource: CurvePath? { curveRecipe?.path }
     var modifiers: [MeshModifier]?
     var transform: ObjectTransform?
@@ -36,6 +38,12 @@ struct SceneItem: Codable, Identifiable, Equatable {
     }
     var isPath: Bool { liveCurve == true && curveRecipe?.pathOnly == true }
     var group: Bool { indices.isEmpty && !isPath }
+    /// The vertices of each separate line in a path.
+    var pathStrips: [Range<Int>] {
+        guard vertices.count > 1 else { return [] }
+        let starts = [0]+(pathBreaks ?? []).filter { (1..<vertices.count).contains($0) }+[vertices.count]
+        return zip(starts,starts.dropFirst()).filter { $1 > $0 }.map { vertices.lowerBound+$0..<vertices.lowerBound+$1 }
+    }
 }
 
 extension MeshData {

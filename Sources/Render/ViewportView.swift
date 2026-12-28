@@ -32,7 +32,7 @@ struct MaterialUniforms {
 }
 
 /// 3D view: PBR preview, finger camera (orbit / pan / pinch), Apple Pencil painting.
-/// As the node workspace's preview (`isPreview`) it only looks: its own camera, no painting,
+/// As the node workspace's preview (`isPreview`) it only looks: the shared camera, no painting,
 /// menus or undo gestures, and it can show a node's result instead (`overrideTexture`).
 final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     private let doc: PaintDocument
@@ -64,38 +64,43 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private var pitch: Float = 0.45
     private let fovY: Float = 45 * .pi / 180
 
-    /// Which workspace this view belongs to. The node preview window belongs to none.
-    private var workspace: WorkspaceMode?
-
     var camera: ViewCamera {
         get { ViewCamera(target: target, distance: distance, yaw: yaw, pitch: pitch, axis: axisProjection, mesh: doc.meshRevision) }
         set {
-            (target, distance, yaw, pitch) = (newValue.target, newValue.distance, newValue.yaw, newValue.pitch)
-            axisProjection = newValue.axis
+            take(newValue)
             cameraChanged()
         }
     }
 
-    /// Switching workspaces rebuilds this view, so the document keeps each one's camera.
-    private func rememberCamera() {
-        guard let workspace, seenMeshRevision == doc.meshRevision else { return }
-        doc.cameras[workspace] = camera
+    private func take(_ other: ViewCamera) {
+        (target, distance, yaw, pitch) = (other.target, other.distance, other.yaw, other.pitch)
+        axisProjection = other.axis
     }
 
-    /// Frames a new model or a requested one. A view that was just rebuilt goes back to where it was.
+    /// Model, UV, Paint and the node preview all look through the document's one camera.
+    private func shareCamera() {
+        guard seenMeshRevision == doc.meshRevision else { return }
+        doc.camera = camera
+        doc.redrawViewports(except: self)
+    }
+
+    /// Follows the shared camera, and frames a new model or a requested one.
     func updateCamera() {
-        if doc.meshRevision != seenMeshRevision || doc.frameRequest != seenFrameRequest {
-            let newMesh = doc.meshRevision != seenMeshRevision
-            let rebuilt = seenMeshRevision < 0
-            seenMeshRevision = doc.meshRevision
-            seenFrameRequest = doc.frameRequest
-            if rebuilt, let saved = workspace.flatMap({ doc.cameras[$0] }), saved.mesh == doc.meshRevision {
-                camera = saved
-            } else if newMesh || !cameraLocked { frameModel() }
-        }
+        let newMesh = doc.meshRevision != seenMeshRevision
+        // A view that was just built has no say in framing that was asked for before it.
+        let asked = seenMeshRevision >= 0 && doc.frameRequest != seenFrameRequest && !cameraLocked
+        seenMeshRevision = doc.meshRevision
+        seenFrameRequest = doc.frameRequest
+        if !asked, let shared = doc.camera, shared.mesh == doc.meshRevision {
+            if shared != camera {
+                take(shared)
+                pickValid = false
+                if !isPreview { doc.publishCamera(basis) }
+            }
+        } else if newMesh || asked { frameModel() }
         if doc.orthographic, axisProjection.temporary {
             axisProjection.moved()
-            rememberCamera()
+            shareCamera()
         }
     }
 
@@ -169,7 +174,6 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     init(doc: PaintDocument, preview: Bool = false) {
         self.doc = doc
         isPreview = preview
-        workspace = preview ? nil : .paint
         let gpu = GPU.shared
         mainPipeline = gpu.makePipeline(vertex: "mesh_vertex", fragment: "mesh_fragment",
                                         colorFormats: [.bgra8Unorm], depth: .depth32Float)
@@ -226,7 +230,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         addGestureRecognizer(pan)
         addGestureRecognizer(pinch)
 
-        // Double tap a surface to frame its owner, or empty space for the scene.
+        // A finger double tap on an object frames it. The Pencil and empty space do nothing.
         let fitTap = UITapGestureRecognizer(target: self, action: #selector(handleFitTap(_:)))
         fitTap.numberOfTapsRequired = 2
         fitTap.numberOfTouchesRequired = 1
@@ -309,9 +313,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         if let hit = pick(at:point) {
             let mesh = result(picking:true)?.mesh ?? editor?.preview ?? doc.mesh
             if mesh.objects.indices.contains(hit.objectIndex) { frameObject(mesh.objects[hit.objectIndex].id) }
-            return
         }
-        if isPreview { frameModel() } else { doc.requestFrame() }
     }
 
     @objc private func handleHover(_ g: UIHoverGestureRecognizer) {
@@ -442,7 +444,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     private func cameraChanged() {
         pickValid = false
-        rememberCamera()
+        shareCamera()
         if !isPreview { doc.publishCamera(basis) }
         setNeedsDisplay()
     }
@@ -1239,10 +1241,6 @@ extension ViewportView: UIPencilInteractionDelegate {
 extension ViewportView {
     func configureEditor(_ model: ModelEdit) {
         editor = model
-        workspace = model.uvEditor == nil ? .model : .uv
-        for case let tap as UITapGestureRecognizer in gestureRecognizers ?? [] where tap.numberOfTapsRequired == 2 {
-            tap.allowedTouchTypes = [NSNumber(value:UITouch.TouchType.direct.rawValue),NSNumber(value:UITouch.TouchType.pencil.rawValue)]
-        }
         let hold = UILongPressGestureRecognizer(target:self,action:#selector(handleHold(_:)))
         hold.minimumPressDuration = 0.45
         hold.allowedTouchTypes = [NSNumber(value:UITouch.TouchType.direct.rawValue)]
@@ -1568,9 +1566,10 @@ extension ViewportView {
             let vp = viewProjection()
             var closest: Int?
             var distance: CGFloat = 12
-            for (i,item) in doc.mesh.objects.enumerated() where item.isPath && e.visible(i) && item.selectionLocked != true {
-                for v in item.vertices.dropFirst() {
-                    let a = doc.mesh.vertices[v-1].position, b = doc.mesh.vertices[v].position
+            let mesh = result(picking:true)?.mesh ?? doc.mesh
+            for (i,item) in mesh.objects.enumerated() where item.isPath && e.visible(i) && item.selectionLocked != true {
+                for v in item.pathStrips.flatMap({ $0.dropFirst() }) {
+                    let a = mesh.vertices[v-1].position, b = mesh.vertices[v].position
                     guard let u = screenPoint(a,vp), let w = screenPoint(b,vp) else { continue }
                     let dx = w.x-u.x, dy = w.y-u.y
                     let t = max(0,min(1,((p.x-u.x)*dx+(p.y-u.y)*dy)/max(0.001,dx*dx+dy*dy)))
@@ -1656,7 +1655,9 @@ extension ViewportView {
             enc.setVertexBuffer(vb, offset: 0, index: 0)
             frame.params.x = 1
             enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
-            enc.drawPrimitives(type: .lineStrip, vertexStart: item.vertices.lowerBound, vertexCount: item.vertices.count)
+            for strip in item.pathStrips {
+                enc.drawPrimitives(type: .lineStrip, vertexStart: strip.lowerBound, vertexCount: strip.count)
+            }
         }
         for (index,sub) in mesh.submeshes.enumerated() where !doc.hiddenMaterials.contains(sub.materialIndex) {
             guard let owner = mesh.owner(sub), e.visible(owner), e.canEdit(owner) else { continue }

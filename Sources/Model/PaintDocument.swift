@@ -103,8 +103,8 @@ final class PaintDocument: ObservableObject {
             requestRedraw()
         }
     }
-    /// Where each workspace's 3D view was left.
-    var cameras = [WorkspaceMode: ViewCamera]()
+    /// Where every 3D view is looking from.
+    var camera: ViewCamera?
     @Published var hiddenMaterials: Set<Int> = []
     // View preferences belong to the session, shared by Model, UV and Paint.
     @Published var display3D = ModelEdit.Display.material
@@ -335,7 +335,7 @@ final class PaintDocument: ObservableObject {
         mesh.computeTangents()
         faceVisibility = FaceVisibility()
         isolated = nil
-        cameras = [:]
+        camera = nil
         currentEditor = nil
         session = SelectionSession()
         for item in mesh.objects { session.memory[item.id] = item.components }
@@ -1339,6 +1339,10 @@ final class PaintDocument: ObservableObject {
 
     func register(_ view: UIView) {
         redrawTargets.add(view)
+    }
+
+    func redrawViewports(except view: UIView) {
+        for v in redrawTargets.allObjects where v !== view && v is ViewportView { v.setNeedsDisplay() }
     }
 
     func requestRedraw() {
