@@ -646,15 +646,17 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             var mu = MaterialUniforms(material: m, index: sub.materialIndex, viewMode: doc.viewMode, blended: blended)
             mu.view.z = Float(owner)
             enc.setFragmentBytes(&mu, length: MemoryLayout<MaterialUniforms>.stride, index: 2)
-            let comp = Compositor.shared
-            let order: [Channel] = [.baseColor, .roughness, .metallic, .opacity]
-            for (i, ch) in order.enumerated() {
-                enc.setFragmentTexture(m.existingComposite(ch) ?? comp.transparent, index: i)
+            if pipeline !== pickPipeline { // picking needs no textures
+                let comp = Compositor.shared
+                let order: [Channel] = [.baseColor, .roughness, .metallic, .opacity]
+                for (i, ch) in order.enumerated() {
+                    enc.setFragmentTexture(m.existingComposite(ch) ?? comp.transparent, index: i)
+                }
+                enc.setFragmentTexture(m.normalTexture ?? comp.flatNormal, index: 4)
+                enc.setFragmentTexture(m.existingComposite(.emissive) ?? comp.transparent, index: 5)
+                enc.setFragmentTexture(m.existingComposite(.ao) ?? comp.transparent, index: 6)
+                enc.setFragmentTexture(m.existingComposite(.height) ?? comp.transparent, index: 7)
             }
-            enc.setFragmentTexture(m.normalTexture ?? comp.flatNormal, index: 4)
-            enc.setFragmentTexture(m.existingComposite(.emissive) ?? comp.transparent, index: 5)
-            enc.setFragmentTexture(m.existingComposite(.ao) ?? comp.transparent, index: 6)
-            enc.setFragmentTexture(m.existingComposite(.height) ?? comp.transparent, index: 7)
             // The far side of a see-through object goes under its near side.
             let sides: [MTLCullMode] = blended ? [.front, .back] : [.none]
             for side in sides {

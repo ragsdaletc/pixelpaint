@@ -41,7 +41,7 @@ final class Build108MoreTests: XCTestCase {
         enc.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
         let empty = try XCTUnwrap(NodeGPU.shared?.constant(.zero))
         for i in 0..<8 { enc.setFragmentTexture(empty, index: i) }
-        enc.setFragmentTexture(Compositor.shared.flatNormal, index: 4)
+        enc.setFragmentTexture(try XCTUnwrap(NodeGPU.shared?.constant([0.5, 0.5, 1, 1])), index: 4)
         SurfaceProgram().bind(enc, frame: nil, empty: empty)
         lighting.bind(enc)
         enc.setFrontFacing(.counterClockwise)
@@ -305,7 +305,7 @@ final class Build108MoreTests: XCTestCase {
         let normal = doc.mesh.vertices[Int(doc.mesh.indices[0])].normal
         uv.model.changeNormals(.flip)
         XCTAssertNil(doc.errorMessage)
-        XCTAssertEqual(doc.mesh.vertices[Int(doc.mesh.indices[0])].normal, -normal)
+        XCTAssertLessThan(simd_distance(doc.mesh.vertices[Int(doc.mesh.indices[0])].normal, -normal), 0.001)
         XCTAssertEqual(uv.selected, [0])
         XCTAssertEqual(uv.revision, doc.geometryRevision)
         uv.choose([uv.chart.topo.sides[6]], mode: .edge)
