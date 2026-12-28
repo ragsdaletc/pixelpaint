@@ -182,7 +182,7 @@ struct ToolbarView: View {
                 }
                 .pickerStyle(.menu)
             } label: {
-                Label("Fill", systemImage: "paintbucket")
+                Label("Fill", systemImage: "drop")
                     .labelStyle(.iconOnly)
                     .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     .background(Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))

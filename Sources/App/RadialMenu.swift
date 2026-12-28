@@ -75,7 +75,7 @@ enum RadialAction: String, CaseIterable, Identifiable, WheelAction {
         case .brush: return "paintbrush.pointed"
         case .eraser: return "eraser"
         case .eyedropper: return "eyedropper"
-        case .fillFamily: return "paintbucket"
+        case .fillFamily: return "drop"
         case .shapeFamily: return "square.on.circle"
         case .ellipse: return "oval"
         case .triangle: return "triangle"
