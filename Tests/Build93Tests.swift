@@ -23,16 +23,15 @@ final class Build93Tests: XCTestCase {
         XCTAssertEqual(editor.uv, turned)
     }
 
-    func testFamilyMemoryAndDirectActions() {
+    func testDirectActionsLightTheirSubmenu() {
         let doc = PaintDocument()
         RadialAction.triangleFill.perform(doc)
-        RadialAction.ellipse.perform(doc)
-        RadialAction.fillFamily.perform(doc)
         XCTAssertEqual(doc.tool, .triangleFill)
-        RadialAction.shapeFamily.perform(doc)
+        XCTAssertTrue(RadialAction.fillFamily.isOn(doc))
+        RadialAction.ellipse.perform(doc)
         XCTAssertEqual(doc.tool, .ellipse)
-        RadialAction.fill.perform(doc)
-        XCTAssertEqual(doc.tool, .fill)
+        XCTAssertTrue(RadialAction.shapeFamily.isOn(doc))
+        XCTAssertFalse(RadialAction.fillFamily.isOn(doc))
     }
 
     func testMixTypes() throws {

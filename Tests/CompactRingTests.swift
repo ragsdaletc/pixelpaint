@@ -5,7 +5,6 @@ import XCTest
 
 final class CompactRingTests: XCTestCase {
     func testModesAndCustomSlots() {
-        XCTAssertEqual(RingSet.model.map(\.title),["Object","Vertex","Edge","Face"])
         XCTAssertEqual(RingSet.uv.map(\.title),["Island","Vertex","Edge","Face"])
         XCTAssertEqual(Set(RingSet.allCases.map(\.key)).count,8)
         for page in RingSet.allCases {
@@ -13,12 +12,10 @@ final class CompactRingTests: XCTestCase {
             XCTAssertEqual(Set(items).count,8)
             XCTAssertEqual(page.decode("bad"),items)
             XCTAssertTrue(items.allSatisfy(page.choices.contains))
-            let swap = page.decode(page.replacing(items,at:0,with:items[7]))
-            XCTAssertEqual(swap[7],items[0])
-            XCTAssertEqual(swap[0],items[7])
-            let nested = page.decode(page.replacing(items,at:0,with:.selection))
-            XCTAssertEqual(nested.first,.selection)
-            XCTAssertTrue((1...8).contains(page.children(.selection).count))
+            var custom: [RingAction?] = items
+            custom.swapAt(0,7)
+            custom[3] = nil
+            XCTAssertEqual(page.decode(Wheel.encode(custom)),custom)
         }
         XCTAssertEqual(RingSet.object.children(.add).count,8)
         XCTAssertEqual(RingSet.uvFace.children(.project).count,5)
@@ -36,12 +33,6 @@ final class CompactRingTests: XCTestCase {
         XCTAssertEqual(layout.ringHit(.zero,modeCount:4),.none)
     }
 
-    func testCategoryOrderAlwaysPreservesNodeAccess() {
-        let result = WheelSlice.ordered("math,math,unknown,adjust")
-        XCTAssertEqual(Array(result.prefix(2)),[.math,.adjust])
-        XCTAssertEqual(result.count,5)
-        XCTAssertEqual(Set(result),Set(WheelSlice.allCases))
-    }
 }
 
 extension CompactRingTests {
@@ -95,14 +86,10 @@ extension CompactRingTests {
         token.cancel()
     }
 
-    func testSelectionShortcutReplacesOnlyDefaultSelectAll() {
+    func testSelectSitsInTheSamePlaceEverywhere() {
         for page in RingSet.allCases {
-            XCTAssertFalse(page.defaults.contains(.all))
+            XCTAssertEqual(page.defaults[4],.selection)
             XCTAssertTrue(page.children(.selection).contains(.all))
-            if page == .edge || page == .uvVertex { continue }
-            XCTAssertEqual(page.defaults.last,.selection)
-            let custom = page.replacing(page.defaults,at:7,with:.all)
-            XCTAssertEqual(page.decode(custom).last,.all)
         }
     }
 }

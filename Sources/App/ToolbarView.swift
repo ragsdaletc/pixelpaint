@@ -18,6 +18,7 @@ struct ToolbarView: View {
     }
     @State private var showExport = false
     @State private var showPalette = false
+    @State private var showMirror = false
 
     static let textureSizes = [16, 32, 64, 128, 256, 512, 1024, 2048]
 
@@ -150,6 +151,8 @@ struct ToolbarView: View {
                 ToggleText(on: doc.mirrorX, text: "X", label: "Mirror X") { doc.mirrorX.toggle() }
                 ToggleText(on: doc.mirrorY, text: "Y", label: "Mirror Y") { doc.mirrorY.toggle() }
                 ToggleText(on: doc.mirrorZ, text: "Z", label: "Mirror Z") { doc.mirrorZ.toggle() }
+                ToggleIcon(on: false, systemImage: "slider.horizontal.3", label: "Mirror settings") { showMirror = true }
+                    .popover(isPresented: $showMirror) { MirrorPanel(doc: doc) }
             }
         }
 
@@ -179,7 +182,7 @@ struct ToolbarView: View {
                 }
                 .pickerStyle(.menu)
             } label: {
-                Label("Fill", systemImage: "paintbucket")
+                Label("Fill", systemImage: "drop")
                     .labelStyle(.iconOnly)
                     .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     .background(Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))

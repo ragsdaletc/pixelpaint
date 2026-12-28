@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum RingAction: String, CaseIterable {
+enum RingAction: String, CaseIterable, WheelAction {
     case gizmo = "Gizmo"
     case add = "Add"
     case duplicate = "Duplicate"
@@ -75,6 +75,40 @@ enum RingAction: String, CaseIterable {
     case lathe = "Lathe"
     case view = "From view"
     case flat = "Flat"
+    case delete = "Delete"
+    case points = "Points", toMesh = "To mesh"
+    case hideFaces = "Hide faces", unhide = "Unhide all"
+    case recalculate = "Recalculate outside", flip = "Flip normals", flat3D = "Shade flat", smooth = "Shade smooth"
+    case stack = "Stack"
+    case deselect = "Select none"
+    // Submenus.
+    case combine = "Combine", cutJoin = "Cut & join", sharpness = "Sharp", normals = "Normals"
+    case selectMore = "More selection"
+    case transform = "Transform", unwrapping = "Unwrapping", aligning = "Aligning", alignMore = "More alignment"
+    case pinning = "Pinning", seaming = "Seam tools"
+
+    /// The name on the wheel; some raw values also name commands elsewhere and read too long here.
+    var title: String {
+        switch self {
+        case .selection: return "Select"
+        case .all: return "All"
+        case .deselect: return "None"
+        case .linked: return "Linked"
+        case .loop: return "Edge loop"
+        case .ring: return "Edge ring"
+        case .selectMore, .alignMore: return "More"
+        case .unwrapping: return "Unwrap"
+        case .aligning: return "Align"
+        case .pinning: return "Pin"
+        case .seaming: return "Seams"
+        case .seamEdges: return "Seam edges"
+        case .byMaterial: return "Same material"
+        case .byNormal: return "Same direction"
+        case .sharp: return "Mark sharp"
+        case .soften: return "Clear sharp"
+        default: return rawValue
+        }
+    }
 
     var icon: String {
         switch self {
@@ -159,6 +193,27 @@ enum RingAction: String, CaseIterable {
         case .lathe: return "rotate.3d"
         case .view: return "eye"
         case .flat: return "rectangle.on.rectangle"
+        case .delete: return "trash"
+        case .points: return "point.topleft.down.to.point.bottomright.curvepath"
+        case .toMesh: return "cube"
+        case .hideFaces: return "eye.slash"
+        case .unhide: return "eye"
+        case .recalculate: return "arrow.up.right.circle"
+        case .flip: return "arrow.up.arrow.down"
+        case .flat3D: return "cube"
+        case .smooth: return "circle.fill"
+        case .stack: return "square.stack"
+        case .deselect: return "xmark"
+        case .combine: return "square.stack.3d.up"
+        case .cutJoin: return "scissors"
+        case .sharpness: return "triangle"
+        case .normals: return "circle.lefthalf.filled"
+        case .selectMore, .alignMore: return "ellipsis"
+        case .transform: return "move.3d"
+        case .unwrapping: return "map"
+        case .aligning: return "align.horizontal.center"
+        case .pinning: return "pin"
+        case .seaming: return "scissors"
         }
     }
 }
@@ -166,7 +221,6 @@ enum RingAction: String, CaseIterable {
 enum RingSet: String, CaseIterable {
     case object, vertex, edge, face, island, uvVertex, uvEdge, uvFace
 
-    static let model: [Self] = [.object,.vertex,.edge,.face]
     static let uv: [Self] = [.island,.uvVertex,.uvEdge,.uvFace]
     var isUV: Bool { Self.uv.contains(self) }
     var modes: [Self] { isUV ? Self.uv : (self == .object ? [] : [.vertex,.edge,.face]) }
@@ -189,58 +243,84 @@ enum RingSet: String, CaseIterable {
         }
     }
 
+    /// Clockwise from the top. The same job keeps the same place from mode to mode.
     var defaults: [RingAction] {
         switch self {
-        case .object: return [.gizmo,.add,.duplicate,.join,.origin,.isolate,.group,.selection]
-        case .vertex: return [.gizmo,.merge,.slide,.grow,.shrink,.linked,.box,.selection]
-        case .edge: return [.gizmo,.extrude,.bevel,.loop,.cut,.slide,.sharp,.selection]
-        case .face: return [.gizmo,.extrude,.inset,.knife,.subdivide,.separate,.linked,.selection]
-        case .island: return [.move,.rotate,.scale,.pack,.unwrap,.pin,.unpin,.selection]
-        case .uvVertex: return [.move,.rotate,.scale,.alignU,.alignV,.straighten,.pin,.selection]
-        case .uvEdge: return [.move,.rotate,.scale,.mark,.unmark,.stitch,.split,.selection]
-        case .uvFace: return [.move,.rotate,.scale,.project,.unwrap,.split,.pin,.selection]
+        case .object: return [.gizmo,.add,.duplicate,.combine,.selection,.isolate,.origin,.delete]
+        case .vertex: return [.gizmo,.grow,.merge,.slide,.selection,.shrink,.linked,.delete]
+        case .edge: return [.gizmo,.extrude,.bevel,.slide,.selection,.cutJoin,.sharpness,.delete]
+        case .face: return [.gizmo,.extrude,.inset,.separate,.selection,.cutJoin,.normals,.delete]
+        case .island,.uvVertex,.uvEdge,.uvFace:
+            return [.transform,.unwrapping,.aligning,.pinning,.selection,.seaming,.pack,.clear]
         }
     }
 
+    /// What a submenu holds on this page; empty for a plain tool.
     func children(_ action: RingAction) -> [RingAction] {
         switch action {
         case .selection:
-            if isUV { return [.select,.box,.brush,.lasso,.all,.clear,.invert,self == .uvEdge ? .seams : .fit] }
-            if self == .object { return [.tap,.box,.brush,.lasso,.all,.clear,.invert] }
-            return [.tap,.box,.lasso,.brush,.all,.clear,.invert,.linked]
+            if isUV { return [.select,.box,.brush,.lasso,.all,.deselect,.invert,.fit] }
+            let common: [RingAction] = [.tap,.box,.brush,.lasso,.all,.deselect,.invert]
+            switch self {
+            case .edge: return common + [.loop,.ring,.selectMore]
+            case .face: return common + [.hideFaces,.unhide,.selectMore]
+            default: return common + [.byMaterial]
+            }
+        case .selectMore:
+            switch self {
+            case .edge: return [.linked,.grow,.shrink,.sharpEdges,.seamEdges,.boundary,.byMaterial]
+            case .face: return [.linked,.grow,.shrink,.byNormal,.byMaterial]
+            default: return []
+            }
         case .add: return [.cube,.plane,.cylinder,.cone,.sphere,.torus,.curve,.lathe]
+        case .combine: return [.join,.group,.toMesh]
+        case .cutJoin: return self == .edge ? [.cut,.subdivide,.bridge,.fill,.dissolve] : [.knife,.subdivide,.triangulate,.quad]
+        case .sharpness: return [.sharp,.soften]
+        case .normals: return [.recalculate,.flip,.flat3D,.smooth]
+        case .transform: return [.move,.rotate,.scale]
+        case .unwrapping: return [.unwrap,.smart,.project]
         case .project: return [.view,.flat,.cube,.cylinder,.sphere]
+        case .aligning: return [.alignU,.alignV,.straighten,.flipU,.flipV,.stack,.alignMore]
+        case .alignMore:
+            let tools: [RingAction] = [.stretchU,.stretchV,.left90,.right90,.spaceU,.spaceV,.square,.follow,.alignment]
+            return tools.filter { $0 != .follow || self == .uvFace }
+        case .pinning: return [.pin,.unpin]
+        case .seaming: return [.mark,.unmark,.seams,.stitch,.split]
         default: return []
         }
     }
 
+    /// Every tool of this mode: the default wheel, and everything inside its submenus.
     var choices: [RingAction] {
-        var extras: [RingAction] = [.selection,.all,.clear,.invert]
-        if isUV {
-            extras += [.select,.box,.brush,.lasso,.fit,.pack,.unwrap,.smart,.pin,.unpin,.alignU,.alignV,.stretchU,.stretchV,.straighten,.project]
-            extras += [.alignment,.flipU,.flipV,.left90,.right90,.spaceU,.spaceV,.square]
-            if self == .uvFace { extras += [.follow] }
-            if self == .uvEdge { extras += [.seams] }
-        } else {
-            extras += [.tap,.box,.brush,.lasso,.byMaterial]
-            if self != .object { extras += [.grow,.shrink,.linked] }
-            if self == .edge { extras += [.ring,.sharpEdges,.seamEdges,.boundary,.soften,.dissolve,.bridge,.fill,.subdivide] }
-            if self == .face { extras += [.triangulate,.quad,.byNormal] }
+        var found = [RingAction]()
+        func visit(_ action: RingAction) {
+            guard !found.contains(action) else { return }
+            found.append(action)
+            children(action).forEach(visit)
         }
-        return RingAction.allCases.filter { defaults.contains($0) || extras.contains($0) }
+        defaults.forEach(visit)
+        if self == .object { visit(.points) }
+        return found
     }
 
-    var key: String { "ring." + rawValue }
-    func decode(_ raw: String) -> [RingAction] {
-        let items = raw.split(separator:",").compactMap { RingAction(rawValue: $0 == "Smooth edges" ? "Clear Sharp" : $0 == "Mark sharp" ? "Mark Sharp" : String($0)) }
-        guard items.count == 8, Set(items).count == 8, items.allSatisfy(choices.contains) else { return defaults }
-        return items
+    var key: String { Wheel.key(rawValue) }
+    func decode(_ raw: String) -> [RingAction?] { Wheel.decode(raw,defaults:defaults,choices:choices) }
+
+    init(_ mode: MeshMode) {
+        switch mode {
+        case .object: self = .object
+        case .vertex: self = .vertex
+        case .edge: self = .edge
+        case .face: self = .face
+        }
     }
-    func replacing(_ items:[RingAction], at index:Int, with action:RingAction) -> String {
-        var list = items
-        if let old = list.firstIndex(of:action) { list.swapAt(index,old) }
-        else { list[index] = action }
-        return list.map(\.rawValue).joined(separator:",")
+    init(_ mode: UVSelection) {
+        switch mode {
+        case .island: self = .island
+        case .vertex: self = .uvVertex
+        case .edge: self = .uvEdge
+        case .face: self = .uvFace
+        }
     }
 }
 
@@ -253,13 +333,14 @@ struct EditingRing: View {
     let perform: (RingAction) -> Void
     var switchMode: (() -> Void)? = nil
     var canSwitch = true
-    @State private var submenu: RingAction?
+    /// The open submenu, and the ones it was opened from.
+    @State private var path: [RingAction] = []
 
     private func button(_ action: RingAction) -> RingButton {
         let nested = !page.children(action).isEmpty
-        return RingButton(title:action.rawValue,icon:action.icon,active:active(action),
+        return RingButton(title:action.title,icon:action.icon,active:active(action),
                           enabled:nested || enabled(action),submenu:nested) {
-            if nested { submenu = action }
+            if nested { path.append(action) }
             else { doc.closeRadial(); perform(action) }
         }
     }
@@ -268,25 +349,25 @@ struct EditingRing: View {
         GeometryReader { geo in
             if let at = doc.radialAt {
                 let frame = geo.frame(in:.global)
-                let actions = submenu.map(page.children) ?? page.decode(UserDefaults.standard.string(forKey:page.key) ?? "")
+                let actions: [RingAction?] = path.last.map { page.children($0) } ?? page.decode(UserDefaults.standard.string(forKey:page.key) ?? "")
                 let layout = RadialLayout(center:RadialLayout.localCenter(windowPoint:at,overlayFrameInWindow:frame),
                                           count:actions.count,bounds:CGRect(origin:.zero,size:geo.size),radius:102,slot:46)
                 let modes = page.modes.map { mode in
                     RingButton(title:mode.title,icon:mode.icon,active:mode == page) {
-                        submenu = nil
+                        path = []
                         if mode != page { change(mode) }
                     }
                 }
-                CompactRing(input:doc.ringInput,layout:layout,offset:frame.origin,items:actions.map(button),modes:modes,
-                            center:RingButton(title:submenu != nil ? "Back" : page.isUV ? "Close" : page == .object ? "Edit Mode" : "Object Mode",
-                                              icon:submenu != nil ? "chevron.left" : page.isUV ? "xmark" : page == .object ? "pencil" : "cube",
-                                              enabled:submenu != nil || canSwitch) {
-                    if submenu != nil { submenu = nil }
+                CompactRing(input:doc.ringInput,layout:layout,offset:frame.origin,items:actions.map { $0.map(button) },modes:modes,
+                            center:RingButton(title:!path.isEmpty ? "Back" : page.isUV ? "Close" : page == .object ? "Edit Mode" : "Object Mode",
+                                              icon:!path.isEmpty ? "chevron.left" : page.isUV ? "xmark" : page == .object ? "pencil" : "cube",
+                                              enabled:!path.isEmpty || canSwitch) {
+                    if !path.isEmpty { path.removeLast() }
                     else { doc.closeRadial(); switchMode?() }
                 },dismiss:doc.closeRadial)
             }
         }
         .allowsHitTesting(doc.radialAt != nil)
-        .onChange(of:doc.radialAt) { _,p in if p == nil { submenu = nil } }
+        .onChange(of:doc.radialAt) { _,p in if p == nil { path = [] } }
     }
 }

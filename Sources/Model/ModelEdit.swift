@@ -963,14 +963,22 @@ extension ModelEdit {
     }
 
     func deleteObject(_ id:UUID) {
-        guard !busy, drawing == nil, let index = doc.mesh.objects.firstIndex(where:{ $0.id == id }) else { return }
+        guard let index = doc.mesh.objects.firstIndex(where:{ $0.id == id }) else { return }
+        deleteObjects([index])
+    }
+
+    /// One undo step. Children and paint materials are kept.
+    func deleteObjects(_ chosen:Set<Int>) {
+        let indices = chosen.filter { doc.mesh.objects.indices.contains($0) }.sorted(by:>)
+        guard !busy, drawing == nil, !indices.isEmpty else { return }
         // Dismiss the old selection before publishing any shorter geometry arrays.
         releaseIdle()
         selection = []
         creation = nil
         focusRequest = nil
-        previewModifier(index,nil)
-        sceneChange { $0.remove(index) }
+        for i in indices { previewModifier(i,nil) }
+        // Last first, so the earlier ones keep their places.
+        sceneChange { for i in indices { $0.remove(i) } }
     }
 
     func sceneChange(_ body: (inout SceneState) -> Void) {

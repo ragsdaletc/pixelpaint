@@ -1,82 +1,47 @@
 import SwiftUI
 
-/// Choose and order the radial menu's slots.
+/// Chooses what sits in each of the wheel's eight places, for every mode.
 struct RadialEditor: View {
-    @AppStorage(RadialAction.storageKey) private var itemsRaw = RadialAction.encode(RadialAction.defaults)
+    enum Group: String, CaseIterable { case object = "Object", edit = "Edit", uv = "UV", paint = "Paint" }
+
     @Environment(\.dismiss) private var dismiss
+    @State private var group: Group
+    @State private var edit: RingSet
+    @State private var uv: RingSet
 
-    private var items: [RadialAction] { RadialAction.decode(itemsRaw) }
-
-    @ViewBuilder private var paintOrder: some View {
-        Section {
-            ForEach(items) { a in
-                Label(a.label, systemImage: a.icon)
-            }
-            .onMove { from, to in
-                var list = items
-                list.move(fromOffsets: from, toOffset: to)
-                itemsRaw = RadialAction.encode(list)
-            }
-            .onDelete { offsets in
-                var list = items
-                list.remove(atOffsets: offsets)
-                itemsRaw = RadialAction.encode(list)
-            }
-        } header: {
-            Text("In the menu (\(items.count) of \(RadialAction.maxSlots))")
-        } footer: {
-            Text("The first one sits at the top; the rest go clockwise. Drag to reorder; swipe to remove. "
-                 + "Squeeze the Pencil or press and hold a finger on the canvas to open the menu.")
-        }
-        Section("Add") {
-            ForEach(RadialAction.allCases.filter { !items.contains($0) }) { a in
-                Button {
-                    itemsRaw = RadialAction.encode(items + [a])
-                } label: {
-                    Label(a.label, systemImage: a.icon)
-                }
-                .disabled(items.count >= RadialAction.maxSlots)
-            }
-        }
-        Section {
-            Button("Reset to defaults") { itemsRaw = RadialAction.encode(RadialAction.defaults) }
-        }
+    /// Opens on the wheel being used; nil is Paint.
+    init(page: RingSet?) {
+        _group = State(initialValue:page.map { $0.isUV ? .uv : $0 == .object ? .object : .edit } ?? .paint)
+        _edit = State(initialValue:page.flatMap { $0.isUV || $0 == .object ? nil : $0 } ?? .vertex)
+        _uv = State(initialValue:page.flatMap { $0.isUV ? $0 : nil } ?? .island)
     }
 
-    @State private var workspace: String
-    @State private var model = RingSet.object
-    @State private var uv = RingSet.island
-    @AppStorage("ring.nodes") private var order = ""
-
-    init(start:String = "Paint") { _workspace = State(initialValue:start) }
-
-    @ViewBuilder private var nodeOrder: some View {
-        let slices = WheelSlice.ordered(order)
-        Section("Categories clockwise from the top") {
-            ForEach(slices,id:\.self) { slice in Label(slice.title,systemImage:slice.icon) }
-                .onMove { from,to in
-                    var changed = slices
-                    changed.move(fromOffsets:from,toOffset:to)
-                    order = changed.map(\.rawValue).joined(separator:",")
-                }
-            Button("Reset to defaults") { order = "" }
+    /// The wheel a workspace is showing now.
+    static func page(_ workspace: WorkspaceMode, _ doc: PaintDocument) -> RingSet? {
+        switch workspace {
+        case .paint: return nil
+        case .model: return RingSet(doc.currentEditor?.mode ?? .object)
+        case .uv: return RingSet(doc.currentEditor?.uvEditor?.mode ?? .island)
         }
     }
 
     var body: some View {
         NavigationStack {
             List {
-                Picker("Workspace",selection:$workspace) {
-                    ForEach(["Paint","Nodes","Model","UV"],id:\.self) { Text($0) }
+                Picker("Mode",selection:$group) {
+                    ForEach(Group.allCases,id:\.self) { Text($0.rawValue).tag($0) }
                 }.pickerStyle(.segmented)
-                if workspace == "Nodes" { nodeOrder }
-                else if workspace == "Paint" { paintOrder }
-                else {
-                    let page = workspace == "Model" ? model : uv
-                    Picker("Selection",selection:workspace == "Model" ? $model : $uv) {
-                        ForEach(page.modes,id:\.self) { Text($0.title) }
-                    }.pickerStyle(.segmented)
-                    RingSlots(page:page).id(page)
+                switch group {
+                case .object: ring(.object)
+                case .edit:
+                    components(RingSet.vertex.modes,$edit)
+                    ring(edit)
+                case .uv:
+                    components(RingSet.uv,$uv)
+                    ring(uv)
+                case .paint:
+                    WheelEditor(key:RadialAction.storageKey,defaults:RadialAction.defaults,
+                                choices:RadialAction.allCases,children:\.children)
                 }
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -88,30 +53,85 @@ struct RadialEditor: View {
             }
         }
     }
+
+    private func components(_ pages: [RingSet], _ choice: Binding<RingSet>) -> some View {
+        Picker("Selection",selection:choice) {
+            ForEach(pages,id:\.self) { Text($0.title).tag($0) }
+        }.pickerStyle(.segmented)
+    }
+
+    private func ring(_ page: RingSet) -> some View {
+        WheelEditor(key:page.key,defaults:page.defaults,choices:page.choices,children:page.children).id(page)
+    }
 }
 
-private struct RingSlots: View {
-    let page: RingSet
-    @AppStorage private var order: String
-    init(page:RingSet) {
-        self.page = page
-        _order = AppStorage(wrappedValue:"",page.key)
+private struct WheelEditor<Action: WheelAction>: View {
+    private struct Row: Identifiable {
+        let id: String
+        let place: Int
+        let action: Action?
     }
+    let defaults: [Action]
+    let choices: [Action]
+    let children: (Action) -> [Action]
+    @AppStorage private var raw: String
+
+    init(key: String, defaults: [Action], choices: [Action], children: @escaping (Action) -> [Action]) {
+        self.defaults = defaults
+        self.choices = choices
+        self.children = children
+        _raw = AppStorage(wrappedValue:"",key)
+    }
+
+    private var slots: [Action?] { Wheel.decode(raw,defaults:defaults,choices:choices) }
+
     var body: some View {
-        let items = page.decode(order)
+        let slots = self.slots
+        let rows = slots.enumerated().map { Row(id:$1?.rawValue ?? "empty \($0)",place:$0,action:$1) }
+        let spare = choices.filter { !slots.contains($0) }
+        let full = !slots.contains(nil)
         Section {
-            ForEach(items.indices,id:\.self) { i in
-                Picker(selection:Binding(get:{ items[i] },set:{ order = page.replacing(items,at:i,with:$0) })) {
-                    ForEach(page.choices,id:\.self) { action in
-                        Label(action.rawValue,systemImage:action.icon).tag(action)
-                    }
-                } label: {
-                    Text(["Top","Top right","Right","Bottom right","Bottom","Bottom left","Left","Top left"][i])
-                }.pickerStyle(.menu)
+            ForEach(rows) { row in
+                HStack {
+                    Text(Wheel.positions[row.place]).foregroundStyle(.secondary).frame(width:110,alignment:.leading)
+                    if let action = row.action { label(action) } else { Text("Empty").foregroundStyle(.tertiary) }
+                }.deleteDisabled(row.action == nil)
             }
-            Button("Reset this mode") { order = "" }
-        } header: { Text("Outer ring") } footer: {
-            Text("Choosing a tool already on the ring swaps positions. Tap the center for Selection and again to go back.")
+            .onMove { from,to in
+                var next = slots
+                next.move(fromOffsets:from,toOffset:to)
+                raw = Wheel.encode(next)
+            }
+            .onDelete { places in
+                var next = slots
+                for i in places { next[i] = nil }
+                raw = Wheel.encode(next)
+            }
+        } header: { Text("On the wheel") } footer: {
+            Text("Drag to reorder. Removing a tool leaves its place empty. "
+                 + "Squeeze the Pencil or press and hold a finger to open the wheel.")
         }
+        Section {
+            ForEach(spare,id:\.self) { action in
+                Button { raw = Wheel.encode(Wheel.adding(action,to:slots)) } label: { label(action) }.disabled(full)
+            }
+        } header: { Text("Add") } footer: {
+            Text(full ? "The wheel is full. Remove a tool to make room." : "Goes in the first empty place.")
+        }
+        Section {
+            Button("Reset to defaults") { raw = "" }.disabled(raw.isEmpty)
+        }
+    }
+
+    private func label(_ action: Action) -> some View {
+        let inside = children(action)
+        return Label {
+            VStack(alignment:.leading,spacing:2) {
+                Text(action.title)
+                if !inside.isEmpty {
+                    Text(inside.map(\.title).joined(separator:", ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+        } icon: { Image(systemName:action.icon) }
     }
 }
