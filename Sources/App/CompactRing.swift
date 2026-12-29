@@ -72,7 +72,6 @@ struct CompactRing: View {
     /// Nil is an empty place.
     let items: [RingButton?]
     var modes: [RingButton] = []
-    var centerColor: Color?
     let center: RingButton
     let dismiss: () -> Void
     @State private var highlight: String?
@@ -155,9 +154,7 @@ struct CompactRing: View {
             Button(action:{ invoke(center) }) {
                 VStack(spacing:3) {
                     if highlight == nil {
-                        if let color = centerColor {
-                            Circle().fill(color).overlay(Circle().stroke(.white.opacity(0.6))).frame(width:36,height:36)
-                        } else if !center.icon.isEmpty {
+                        if !center.icon.isEmpty {
                             Image(systemName:center.icon).font(.system(size:15))
                         }
                     }

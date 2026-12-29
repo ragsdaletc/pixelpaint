@@ -53,10 +53,10 @@ struct ToolbarView: View {
             Divider().frame(height: 28)
             if modeling == .paint {
                 Picker("Paint layout",selection:$doc.layout) {
-                    Text("Model").tag(ViewLayout.model)
-                    Text("Split").tag(ViewLayout.split)
-                    Text("UV").tag(ViewLayout.uv)
-                }.pickerStyle(.segmented).frame(width:178)
+                    ForEach(ViewLayout.allCases,id:\.self) { layout in
+                        Image(systemName:layout.icon).accessibilityLabel(layout.label).tag(layout)
+                    }
+                }.pickerStyle(.segmented).frame(width:144)
                 ViewThatFits(in: .horizontal) {
                     paintControls(.full)
                     paintControls(.compact)
@@ -105,7 +105,7 @@ struct ToolbarView: View {
             if fit == .full {
                 mirrorAxes
             } else if fit != .minimal {
-                ToggleIcon(on: !doc.mirrorAxes.isEmpty, systemImage: RadialAction.mirrorFamily.icon, label: "Mirror") { showMirror = true }
+                ToggleIcon(on: !doc.mirrorAxes.isEmpty, systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right", label: "Mirror") { showMirror = true }
                     .popover(isPresented: $showMirror) { MirrorPanel(doc: doc) }
             }
             if fit == .small || fit == .minimal {

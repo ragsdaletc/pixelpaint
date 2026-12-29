@@ -54,10 +54,10 @@ enum NodeSockets {
         return out
     }
 
-    /// Outputs in spec order; a split pin is replaced by its component value sockets.
+    /// Outputs in spec order, without those of channels that are off; a split pin is replaced by its component value sockets.
     static func visibleOutputs(_ n: GraphNode) -> [SocketSpec] {
         var out: [SocketSpec] = []
-        for s in n.spec.outputs {
+        for s in n.spec.outputs where !n.hidesOutput(s.name) {
             let comps = components(s.type)
             guard !comps.isEmpty, n.split.contains("out:" + s.name) else {
                 out.append(s)

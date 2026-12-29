@@ -61,21 +61,20 @@
 - [x] Fix Open project and image layers failing with "Pick a .glb, .gltf, .obj or .fbx file."
 - [x] Hide the UV node from the node menus. Remove the descriptions under node settings.
 
-## Build 112 — planned, not started (wait for the user's go-ahead)
+## Build 112 — in progress
 
-- [ ] UV editor: a Snap to pixels button in the Align menu. It moves the selected points to the nearest pixel corner. In Island mode each whole island shifts so its lower corner lands on the grid, keeping its shape.
-- [ ] UV editor: a Pixel snap switch for dragging. Move keeps selected points on pixel corners, Scale lands the selection's edges on them, and Rotate keeps its degree steps.
+- [x] UV editor: Snap to pixels in the Alignment menu. It moves the selected points to the nearest pixel corner. In Island mode each whole island shifts so its lower corner lands on the grid, keeping its shape.
+- [x] UV editor: a Pixel snap switch in the tool rail for dragging. Move keeps selected points on pixel corners. Scale lands only the outer edges of the selection on pixels, so inside points keep their proportions. Rotate keeps its degree steps.
   - Both use the material's texture width and height as the grid.
-- [ ] Remove the Duplicate button at the bottom of Paint's layers panel.
-- [ ] Turning a layer's channel off hides that channel's output on the layer's Paint node.
-- [ ] Paint's Model / Split / UV switch uses icons instead of labels.
-- [ ] Denser brush menu:
-  - "Channels this brush paints" moves to the top.
-  - The brush and eraser section and the pressure curve start minimized.
-  - The whole brush menu gets wider, in columns like the View window, so it needs little or no scrolling.
-  - Presets and My presets become one dropdown, next to a "Save current brush as preset" button.
-- [ ] Paint's radial wheel: the center opens the brush settings instead of the color picker.
-- [ ] Paint's radial wheel: Palette replaces the Mirror submenu (bottom right) and Stencil replaces the Panels submenu (bottom left). Previous color and Brush panel leave the wheel. Mirror stays in the top bar.
+- [x] Remove the Duplicate button at the bottom of Paint's layers panel. Swipe and the context menu still have it.
+- [x] Turning a layer's channel off hides that output on the layer's Paint node, with its wires. What it fed acts as if nothing is connected. Turning the channel on brings both back.
+- [x] Paint's Model / Split / UV switch uses icons instead of labels.
+- [x] Wider, denser brush menu in two columns:
+  - One Preset dropdown (saved favorites, other saved brushes, built-in ones) and a Save button. Saved brushes have a star and a trash. A filter box appears with more than ten saved brushes.
+  - Channels this brush paints on the left, with number fields instead of sliders.
+  - Stroke preview on the right, then Brush & eraser and Pressure curve, both minimized at the start.
+  - The side panel's Brush tab has the same sections in one column, or two when it's wide enough.
+- [x] Paint's radial wheel: the center opens the brush settings. Palette replaces the Mirror submenu and Stencil replaces the Panels submenu. Previous color and Brush panel left the wheel. Customized wheels keep everything else.
 
 ## Deferred — map baking and graph access
 

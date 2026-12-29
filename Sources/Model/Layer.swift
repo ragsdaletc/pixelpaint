@@ -127,7 +127,7 @@ struct LayerNode: Identifiable {
     var lockAlpha = false
     /// Full lock (see LayerLock.swift). Duplicates start unlocked.
     var locked = false
-    var enabledChannels: Set<Channel> = Set(Channel.allCases)
+    var enabledChannels: Set<Channel> = Set(Channel.allCases) { didSet { syncPaintOutputs() } }
     var isExpanded = true
     /// Set for a fill layer: this material everywhere, shown where its mask is painted.
     var fillMaterial: BrushMaterial?
@@ -136,7 +136,7 @@ struct LayerNode: Identifiable {
     /// Set for a node layer: its pixels come from this graph. Keep last (memberwise init).
     var processed: [Channel: PixelImage] = [:]
     var processedMask: PixelImage?
-    var nodeGraph: NodeGraph?
+    var nodeGraph: NodeGraph? { didSet { syncPaintOutputs() } }
 
     // Native-resolution sources are immutable. images holds the material-sized result.
     var sources: [Channel: PixelImage] = [:]

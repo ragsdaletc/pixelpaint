@@ -38,9 +38,11 @@ extension NodeGraph {
         return link(into: mask, socket: "Base") == nil && node(mask)?.params["corrections"] != .bool(true)
     }
 
-    /// Bypass passthrough wires in the evaluator only. The editor retains every wire.
+    /// Bypass passthrough wires, and those of channels that are off, in the evaluator only.
+    /// The editor retains every wire.
     var processingGraph: NodeGraph {
         var g = self
+        if nodes.contains(where: { !$0.hiddenOutputs.isEmpty }) { g.links.removeAll { hides($0) } }
         guard let output = outputNode?.id, let paint = paintID else { return g }
         let mask = maskID
         let directMask = directPaintMask
@@ -61,6 +63,14 @@ extension NodeGraph {
 extension LayerNode {
     var adjustsStack: Bool { nodeGraph?.outputNode?.params["preserveAlpha"] == .bool(true) }
     var hasPaintSource: Bool { nodeGraph?.paintID != nil }
+
+    /// Hides the Paint node's outputs for channels that are off here, with their wires.
+    mutating func syncPaintOutputs() {
+        guard let i = nodeGraph?.nodes.firstIndex(where: { $0.kind == .paint }) else { return }
+        let off = Set(Self.socketChannels.filter { !enabledChannels.contains($0.1) }.map { $0.0 })
+        if nodeGraph?.nodes[i].hiddenOutputs != off { nodeGraph?.nodes[i].hiddenOutputs = off }
+    }
+
     func displayImage(_ channel: Channel) -> PixelImage? {
         guard let graph = nodeGraph, let paint = graph.paintID else { return images[channel] }
         guard let output = graph.outputNode?.id,
@@ -68,7 +78,7 @@ extension LayerNode {
         if let wire = graph.link(into: output, socket: name) {
             return wire.from == paint && wire.fromSocket == name ? images[channel] : processed[channel]
         }
-        return graph.links.contains { $0.to == output && $0.toSocket.hasPrefix(name + ".") } ? processed[channel] : nil
+        return graph.links.contains { $0.to == output && $0.toSocket.hasPrefix(name + ".") && !graph.hides($0) } ? processed[channel] : nil
     }
 
     var displayImages: [Channel: PixelImage] {
@@ -78,7 +88,7 @@ extension LayerNode {
         for (name, ch) in Self.socketChannels {
             if let wire = g.link(into: output, socket: name), wire.from == paint, wire.fromSocket == name {
                 result[ch] = images[ch]
-            } else if g.links.contains(where: { $0.to == output && ($0.toSocket == name || $0.toSocket.hasPrefix(name + ".")) }) {
+            } else if g.links.contains(where: { $0.to == output && ($0.toSocket == name || $0.toSocket.hasPrefix(name + ".")) && !g.hides($0) }) {
                 result[ch] = processed[ch]
             }
         }

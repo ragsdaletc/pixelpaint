@@ -10,7 +10,11 @@ enum Tool: String, Hashable { case brush, eraser, eyedropper, fill, islandFill, 
     var paints: Bool { self != .eyedropper }
 }
 enum BrushShape: Hashable { case square, round }
-enum ViewLayout: Hashable { case model, split, uv }
+enum ViewLayout: CaseIterable, Hashable {
+    case model, split, uv
+    var label: String { self == .model ? "Model" : (self == .split ? "Split" : "UV") }
+    var icon: String { self == .model ? "cube" : (self == .split ? "rectangle.split.2x1" : "grid") }
+}
 
 enum PressureMode: String, CaseIterable, Identifiable {
     case size, opacity, off
@@ -652,8 +656,7 @@ final class PaintDocument: ObservableObject {
         var p = brush
         p.id = UUID()
         p.name = trimmed
-        p.setup = BrushSetup(dynamics: dynamics, size: brushSize, round: brushShape == .round,
-                             pressure: pressureMode.rawValue, curve: pressureCurve)
+        p.setup = brushSetup
         savedPresets.append(p)
         BrushPresetStore.save(savedPresets)
     }

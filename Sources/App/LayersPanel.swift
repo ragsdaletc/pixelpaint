@@ -90,8 +90,6 @@ struct LayersPanel: View {
                     } label: {
                         Image(systemName: "square.stack.3d.down.right")
                     }
-                    Button { doc.duplicateActive() } label: { Image(systemName: "plus.square.on.square") }
-                        .disabled(m.activeLayer == nil || m.baseSelected)
                     Button(role: .destructive) { doc.deleteActive() } label: { Image(systemName: "trash") }
                         .disabled(m.activeLayer == nil || m.baseSelected
                                   || m.activeLayerID.map { m.layers.isLocked($0) } == true)

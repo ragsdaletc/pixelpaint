@@ -98,7 +98,8 @@ struct UVWorkspace: View {
         case .mark,.unmark: return edit.mode == .edge && !edit.selected.isEmpty
         case .split: return (edit.mode == .edge || edit.mode == .face) && !edit.selected.isEmpty
         case .clear,.deselect,.pin,.unpin: return !edit.selected.isEmpty
-        case .alignment,.flipU,.flipV,.spaceU,.spaceV,.square,.follow,.stack,
+        case .alignment: return !edit.affected.isEmpty
+        case .flipU,.flipV,.spaceU,.spaceV,.square,.follow,.stack,
              .alignU,.alignV,.stretchU,.stretchV: return edit.affected.count > 1
         case .straighten: return edit.mode != .island && edit.affected.count > 1
         default: return true
@@ -156,7 +157,13 @@ struct UVWorkspace: View {
                     } label: { label(edit.transformTool.rawValue,edit.transformTool.icon) }
                     if [UVTransform.move,.rotate,.scale].contains(edit.transformTool) {
                         Button { precision.toggle() } label: { label("Precision","slider.horizontal.3") }.disabled(edit.affected.isEmpty)
-
+                    }
+                    if edit.transformTool == .move || edit.transformTool == .scale {
+                        Button { edit.pixelSnap.toggle() } label: {
+                            label("Pixel snap","squareshape.split.3x3")
+                                .foregroundStyle(edit.pixelSnap ? Color.white : Color.accentColor)
+                                .background(edit.pixelSnap ? Color.accentColor : Color.clear,in:RoundedRectangle(cornerRadius:9))
+                        }.buttonStyle(.plain).accessibilityAddTraits(edit.pixelSnap ? .isSelected : [])
                     }
                     Menu {
                         Picker("Display",selection:$edit.inspection) {
@@ -200,7 +207,7 @@ struct UVWorkspace: View {
         } label: { label("Edit UVs","pencil") }
         .disabled(edit.selected.isEmpty)
         Button { alignment = true } label: { label("Alignment","align.horizontal.center") }
-            .disabled(edit.affected.count < 2)
+            .disabled(edit.affected.isEmpty)
             .popover(isPresented: $alignment) { UVAlignmentPanel(edit:edit) }
         Button { edit.layout(unwrap:true) } label: { label("Unwrap","map") }
         Button { smart = true } label: { label("Smart","wand.and.stars") }
@@ -472,12 +479,12 @@ final class UVSheetView: UIView, UIGestureRecognizerDelegate {
         guard edit.transformTool != .select, !edit.affected.isEmpty else { return }
         let delta = g.translation(in:self)
         switch edit.transformTool {
-        case .move: edit.transform(by:UVPoint(Float(delta.x/size),Float(delta.y/size)))
+        case .move: edit.transform(by:UVPoint(Float(delta.x/size),Float(delta.y/size)),snapping:edit.pixelSnap)
         case .rotate:
             let angle = Float(delta.x-delta.y)*0.5
             let snap = edit.angleStep
             edit.transform(by:UVPoint(snap > 0 ? (angle/snap).rounded()*snap : angle,0))
-        case .scale: edit.transform(by:UVPoint(repeating:expf(Float(delta.x-delta.y)/180)))
+        case .scale: edit.transform(by:UVPoint(repeating:expf(Float(delta.x-delta.y)/180)),snapping:edit.pixelSnap)
         case .select,.box,.lasso,.brush: break
         }
         if g.state == .ended { edit.commit(edit.uv) }
@@ -696,6 +703,7 @@ private struct UVAlignmentPanel: View {
             axis("Stretch to Fit") { edit.stretchToFit($0) }
             axis("Flip") { edit.arrange(.flip($0)) }
             axis("Distribute") { edit.arrange(.distribute($0)) }
+            Button("Snap to pixels") { edit.snapToPixels() }
             Divider()
             HStack {
                 Button("Stack") { edit.stackMatching(mirror:mirror) }

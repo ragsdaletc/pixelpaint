@@ -119,7 +119,7 @@ struct PaintProperties:View {
             switch tab {
             case .projection: ProjectionTab(doc:doc)
             case .material: MaterialProperties(doc:doc)
-            case .brush: BrushPanel(doc:doc).listStyle(.plain)
+            case .brush: BrushPanel(doc:doc)
             default:
                 let m = doc.activeMaterialObject
                 ScrollView {

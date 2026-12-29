@@ -4,6 +4,12 @@ import Foundation
 protocol WheelAction: RawRepresentable, Hashable where RawValue == String {
     var title: String { get }
     var icon: String { get }
+    /// Names that left the wheel, and what takes their place in a saved layout.
+    static var replaced: [String: String] { get }
+}
+
+extension WheelAction {
+    static var replaced: [String: String] { [:] }
 }
 
 /// Every mode's wheel has the same eight places, so tools with the same job can sit in the same
@@ -19,7 +25,13 @@ enum Wheel {
         guard names.count == count else { return defaults }
         var seen = Set<A>()
         return names.map { name -> A? in
-            guard let action = A(rawValue: String(name)), choices.contains(action), seen.insert(action).inserted else { return nil }
+            var name = String(name)
+            if let next = A.replaced[name] {
+                // Already on this wheel: it stays where the user put it.
+                if names.contains(where: { $0 == next }) { return nil }
+                name = next
+            }
+            guard let action = A(rawValue: name), choices.contains(action), seen.insert(action).inserted else { return nil }
             return action
         }
     }

@@ -1,91 +1,48 @@
 import SwiftUI
 
-/// The brush as a small material: which channels a stroke writes, each one's value,
-/// and built-in or saved presets.
+/// The brush menu: presets, the channels a stroke writes, the tip, stroke settings and pressure curve.
+/// Two columns where there's room, as in the View window.
 struct BrushPanel: View {
     @ObservedObject var doc: PaintDocument
-    @State private var filter = ""
-    @State private var favoritesOnly = false
-    private var matches: [BrushMaterial] {
-        doc.savedPresets.filter { p in
-            (!favoritesOnly || p.favorite == true) && (filter.isEmpty || p.name.localizedCaseInsensitiveContains(filter))
+
+    var body: some View {
+        GeometryReader { geo in
+            ScrollView {
+                BrushMenu(doc: doc, wide: geo.size.width >= BrushMenu.wideWidth)
+            }
+            .reportsPanelHeight()
         }
     }
+}
+
+struct BrushMenu: View {
+    /// The narrowest panel that shows two columns.
+    static let wideWidth: CGFloat = 430
+    @ObservedObject var doc: PaintDocument
+    let wide: Bool
+    @State private var showStroke = false
+    @State private var showCurve = false
     @State private var naming = false
     @State private var newName = ""
 
     var body: some View {
-        List {
-            BrushStrokeControls(doc: doc)
-            Section {
-                PressureCurveEditor(curve: $doc.pressureCurve)
-            } header: {
-                Text("Pressure curve (\(doc.pressureMode.label))")
-            }
-            if doc.tool == .shade {
-                Section {
-                    Picker("Shade direction", selection: $doc.shadeDirection) {
-                        Text("Lighten").tag(ShadeDirection.lighten)
-                        Text("Darken").tag(ShadeDirection.darken)
-                    }
-                    .pickerStyle(.segmented)
-                } header: {
-                    Text("Shading")
-                } footer: {
-                    Text("Each stroke moves pixels one step along the active palette, from first (dark) to last (light).")
+        VStack(alignment: .leading, spacing: 12) {
+            presets
+            Divider()
+            if wide {
+                HStack(alignment: .top, spacing: 14) {
+                    channels.frame(maxWidth: .infinity)
+                    Divider()
+                    stroke.frame(maxWidth: .infinity)
                 }
-            }
-            Section("Channels this brush paints") {
-                ForEach(Channel.allCases) { ch in
-                    channelRow(ch)
-                }
-            }
-
-            Section {
-                ForEach(BrushMaterial.builtIn) { p in
-                    presetRow(p)
-                }
-            } header: {
-                Text("Presets")
-            }
-
-            Section {
-                if !doc.savedPresets.isEmpty {
-                    HStack {
-                        TextField("Filter saved brushes", text: $filter)
-                        Button { favoritesOnly.toggle() } label: {
-                            Image(systemName: favoritesOnly ? "star.fill" : "star")
-                        }.buttonStyle(.borderless).accessibilityLabel("Favorites only")
-                    }
-                    if matches.isEmpty { Text("No matching brushes").foregroundStyle(.secondary) }
-                }
-                ForEach(matches) { p in
-                    presetRow(p)
-                        .swipeActions(edge: .leading) {
-                            Button { doc.toggleBrushFavorite(p.id) } label: {
-                                Label(p.favorite == true ? "Unfavorite" : "Favorite", systemImage: "star")
-                            }.tint(.orange)
-                        }
-                        .swipeActions {
-                            Button(role: .destructive) { doc.deletePreset(p.id) } label: {
-                                Label("Delete", systemImage: "trash")
-                            }
-                        }
-                }
-                Button {
-                    newName = ""
-                    naming = true
-                } label: {
-                    Label("Save current brush as preset", systemImage: "plus")
-                }
-            } header: {
-                Text("My presets")
-            } footer: {
-                Text("Swipe right to favorite a brush. Saved brushes include the tip, size, pressure curve, stroke settings and material channels.")
+            } else {
+                channels
+                Divider()
+                stroke
             }
         }
-        .listStyle(.insetGrouped)
-        .reportsPanelHeight()
+        .font(.subheadline)
+        .padding(wide ? 14 : 10)
         .alert("Save preset", isPresented: $naming) {
             TextField("Name", text: $newName)
             Button("Save") { doc.savePreset(named: newName) }
@@ -93,72 +50,67 @@ struct BrushPanel: View {
         }
     }
 
-    @ViewBuilder
-    private func channelRow(_ ch: Channel) -> some View {
-        let on = Binding(get: { doc.brush.channels.contains(ch) },
-                         set: { doc.setBrushChannel(ch, $0) })
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Toggle(isOn: on) { Text(ch.label) }
-                    .toggleStyle(.button)
-                    .buttonStyle(.bordered)
-                    .tint(on.wrappedValue ? .accentColor : .gray)
-                Spacer()
-                if ch == .baseColor {
-                    ColorWell("", doc.brushColorBinding.rgba)
-                } else if ch == .emissive {
-                    ColorWell("", emissiveBinding.rgba)
-                } else {
-                    Text(String(format: "%.2f", scalar(ch).wrappedValue))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                }
-            }
-            if !ch.isColor {
-                Slider(value: scalar(ch), in: 0...1)
-                    .disabled(!on.wrappedValue)
-            }
-        }
-    }
+    // MARK: Presets
 
-    private func presetRow(_ p: BrushMaterial) -> some View {
-        Button {
-            doc.applyPreset(p)
+    @ViewBuilder private var presets: some View {
+        let save = Button {
+            newName = ""
+            naming = true
         } label: {
-            HStack {
-                if let setup = p.setup {
-                    BrushSample(setup: setup).frame(width: 58, height: 28)
-                }
-                if p.favorite == true { Image(systemName: "star.fill").foregroundStyle(.orange) }
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(swatch(p))
-                    .frame(width: 22, height: 22)
-                    .overlay(RoundedRectangle(cornerRadius: 3).stroke(.secondary.opacity(0.5)))
-                VStack(alignment: .leading) {
-                    Text(p.name).foregroundStyle(.primary)
-                    if let setup = p.setup {
-                        Text("\(setup.size) px · \(setup.dynamics.tip == nil ? (setup.round ? "Round" : "Square") : "Image tip")")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                Spacer()
-                Text(p.channels.count == 1 ? (p.channels.first?.label ?? "") : "\(p.channels.count) channels")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            Label("Save current brush as preset", systemImage: "plus")
+                .lineLimit(1).minimumScaleFactor(0.7).frame(minHeight: 32)
+        }.buttonStyle(.bordered)
+        if wide {
+            HStack(spacing: 10) {
+                BrushPresetMenu(doc: doc).frame(maxWidth: .infinity)
+                save.fixedSize(horizontal: false, vertical: true)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                BrushPresetMenu(doc: doc)
+                save
             }
         }
     }
 
-    private func swatch(_ p: BrushMaterial) -> Color {
-        if p.channels.contains(.baseColor) {
-            return Color(red: Double(p.color.x) / 255, green: Double(p.color.y) / 255, blue: Double(p.color.z) / 255)
+    // MARK: Channels
+
+    private var channels: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            BrushMenuTitle("Channels this brush paints")
+            ForEach(Channel.allCases) { channelRow($0) }
         }
-        let ch = p.channels.first ?? .baseColor
-        let c = p.sourceColor(ch)
-        return Color(red: Double(c.x) / 255, green: Double(c.y) / 255, blue: Double(c.z) / 255)
     }
 
-    private var emissiveBinding: Binding<Color> {
+    private func channelRow(_ ch: Channel) -> some View {
+        let on = doc.brush.channels.contains(ch)
+        return HStack(spacing: 6) {
+            Button { doc.setBrushChannel(ch, !on) } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(on ? Color.accentColor : Color.secondary)
+                    Text(ch.label).foregroundStyle(on ? Color.primary : Color.secondary)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                    Spacer(minLength: 0)
+                }
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(ch.label)
+            .accessibilityAddTraits(on ? .isSelected : [])
+            if ch == .baseColor {
+                ColorWell("", doc.brushColorBinding.rgba)
+            } else if ch == .emissive {
+                ColorWell("", emissive.rgba)
+            } else {
+                NumberField(value: scalar(ch), range: 0...1, clamp: true, width: 92)
+                    .disabled(!on).opacity(on ? 1 : 0.4)
+                    .accessibilityLabel(ch.label)
+            }
+        }
+    }
+
+    private var emissive: Binding<Color> {
         Binding(
             get: {
                 let e = doc.brush.emissive
@@ -167,29 +119,200 @@ struct BrushPanel: View {
             set: { doc.brush.emissive = PaintDocument.rgba8(from: $0) })
     }
 
-    private func scalar(_ ch: Channel) -> Binding<Double> {
-        Binding(
-            get: {
-                let b = doc.brush
-                switch ch {
-                case .roughness: return Double(b.roughness)
-                case .metallic: return Double(b.metallic)
-                case .opacity: return Double(b.opacity)
-                case .height: return Double(b.height)
-                case .ao: return Double(b.ao)
-                default: return 0
+    private func scalar(_ ch: Channel) -> Binding<Float> {
+        switch ch {
+        case .metallic: return $doc.brush.metallic
+        case .opacity: return $doc.brush.opacity
+        case .height: return $doc.brush.height
+        case .ao: return $doc.brush.ao
+        default: return $doc.brush.roughness
+        }
+    }
+
+    // MARK: Stroke
+
+    private var stroke: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if doc.tool == .shade {
+                Picker("Shade direction", selection: $doc.shadeDirection) {
+                    Text("Lighten").tag(ShadeDirection.lighten)
+                    Text("Darken").tag(ShadeDirection.darken)
+                }.pickerStyle(.segmented)
+            }
+            BrushSample(setup: doc.brushSetup)
+                .aspectRatio(8.0 / 3.0, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            section("Brush & eraser", $showStroke) { BrushStrokeControls(doc: doc) }
+            Divider()
+            section("Pressure curve (\(doc.pressureMode.label))", $showCurve) {
+                PressureCurveEditor(curve: $doc.pressureCurve).controlSize(.small)
+            }
+        }
+    }
+
+    private func section<Content: View>(_ title: String, _ open: Binding<Bool>,
+                                        @ViewBuilder content: @escaping () -> Content) -> some View {
+        DisclosureGroup(isExpanded: open) {
+            content().padding(.top, 4)
+        } label: {
+            Text(title).fontWeight(.semibold).foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+        }
+    }
+}
+
+struct BrushMenuTitle: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text.uppercased()).font(.caption.bold()).foregroundStyle(.secondary)
+            .lineLimit(1).minimumScaleFactor(0.7).accessibilityLabel(text)
+    }
+}
+
+// MARK: - Presets
+
+extension PaintDocument {
+    /// The brush's tip, size and stroke settings as a preset would save them.
+    var brushSetup: BrushSetup {
+        BrushSetup(dynamics: dynamics, size: brushSize, round: brushShape == .round,
+                   pressure: pressureMode.rawValue, curve: pressureCurve)
+    }
+
+    /// Every preset: saved favorites, other saved brushes, then the built-in ones.
+    var orderedPresets: [BrushMaterial] {
+        savedPresets.filter { $0.favorite == true } + savedPresets.filter { $0.favorite != true } + BrushMaterial.builtIn
+    }
+
+    /// The preset the brush matches now, if any.
+    var currentPreset: BrushMaterial? {
+        orderedPresets.first { p in
+            var plain = p
+            plain.setup = nil
+            plain.favorite = nil
+            plain.id = brush.id
+            plain.name = brush.name
+            return plain == brush && (p.setup == nil || p.setup == brushSetup)
+        }
+    }
+}
+
+/// One dropdown for saved and built-in brushes.
+struct BrushPresetMenu: View {
+    /// Saved brushes it takes for the filter box to appear.
+    static let filterAfter = 10
+    @ObservedObject var doc: PaintDocument
+    @State private var open = false
+
+    var body: some View {
+        Button { open = true } label: {
+            HStack(spacing: 8) {
+                Text("Preset").foregroundStyle(.secondary)
+                if let p = doc.currentPreset {
+                    BrushSwatch(preset: p)
+                    Text(p.name).foregroundStyle(.primary).lineLimit(1)
+                } else {
+                    Text("Choose…").foregroundStyle(.primary)
                 }
-            },
-            set: { v in
-                let f = Float(v)
-                switch ch {
-                case .roughness: doc.brush.roughness = f
-                case .metallic: doc.brush.metallic = f
-                case .opacity: doc.brush.opacity = f
-                case .height: doc.brush.height = f
-                case .ao: doc.brush.ao = f
-                default: break
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up.chevron.down").font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 44)
+            .background(Color.secondary.opacity(0.18), in: RoundedRectangle(cornerRadius: 9))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $open) {
+            BrushPresetList(doc: doc) { open = false }
+                .presentationCompactAdaptation(.popover)
+        }
+    }
+}
+
+private struct BrushSwatch: View {
+    let preset: BrushMaterial
+    var body: some View {
+        let ch = preset.channels.contains(.baseColor) ? Channel.baseColor : preset.channels.first ?? .baseColor
+        let c = preset.sourceColor(ch)
+        RoundedRectangle(cornerRadius: 3)
+            .fill(Color(red: Double(c.x) / 255, green: Double(c.y) / 255, blue: Double(c.z) / 255))
+            .frame(width: 20, height: 20)
+            .overlay(RoundedRectangle(cornerRadius: 3).stroke(.secondary.opacity(0.5)))
+    }
+}
+
+struct BrushPresetList: View {
+    @ObservedObject var doc: PaintDocument
+    let done: () -> Void
+    @State private var filter = ""
+    /// The saved brush whose trash was tapped; the next tap deletes it.
+    @State private var deleting: UUID?
+
+    private var filters: Bool { doc.savedPresets.count > BrushPresetMenu.filterAfter }
+
+    var body: some View {
+        let shown = doc.orderedPresets.filter {
+            !filters || filter.isEmpty || $0.name.localizedCaseInsensitiveContains(filter)
+        }
+        let mine = Set(doc.savedPresets.map(\.id))
+        VStack(spacing: 8) {
+            if filters {
+                TextField("Filter brushes", text: $filter).textFieldStyle(.roundedBorder)
+            }
+            FittedScroll {
+                VStack(alignment: .leading, spacing: 0) {
+                    if shown.isEmpty { Text("No matching brushes").foregroundStyle(.secondary).frame(height: 44) }
+                    if shown.contains(where: { mine.contains($0.id) }) { BrushMenuTitle("Saved") }
+                    ForEach(shown.filter { mine.contains($0.id) }) { row($0, saved: true) }
+                    if shown.contains(where: { !mine.contains($0.id) }) { BrushMenuTitle("Built in").padding(.top, 6) }
+                    ForEach(shown.filter { !mine.contains($0.id) }) { row($0, saved: false) }
                 }
-            })
+            }
+        }
+        .font(.subheadline).padding(14).frame(width: 360)
+    }
+
+    private func row(_ p: BrushMaterial, saved: Bool) -> some View {
+        HStack(spacing: 4) {
+            Button {
+                doc.applyPreset(p)
+                done()
+            } label: {
+                HStack(spacing: 8) {
+                    if let setup = p.setup { BrushSample(setup: setup).frame(width: 58, height: 28) }
+                    BrushSwatch(preset: p)
+                    VStack(alignment: .leading) {
+                        Text(p.name).foregroundStyle(.primary).lineLimit(1)
+                        Text(detail(p)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .frame(minHeight: 48).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            if saved {
+                Button { doc.toggleBrushFavorite(p.id) } label: {
+                    Image(systemName: p.favorite == true ? "star.fill" : "star")
+                        .foregroundStyle(.orange).frame(width: 40, height: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel(p.favorite == true ? "Unfavorite" : "Favorite")
+                if deleting == p.id {
+                    Button("Delete", role: .destructive) {
+                        deleting = nil
+                        doc.deletePreset(p.id)
+                    }.buttonStyle(.borderedProminent).tint(.red)
+                } else {
+                    Button { deleting = p.id } label: {
+                        Image(systemName: "trash").foregroundStyle(.secondary)
+                            .frame(width: 40, height: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityLabel("Delete")
+                }
+            }
+        }
+    }
+
+    private func detail(_ p: BrushMaterial) -> String {
+        let paints = p.channels.count == 1 ? (p.channels.first?.label ?? "") : "\(p.channels.count) channels"
+        guard let setup = p.setup else { return paints }
+        let tip = setup.dynamics.tip != nil ? "Image tip" : (setup.round ? "Round" : "Square")
+        return "\(setup.size) px · \(tip) · \(paints)"
     }
 }
