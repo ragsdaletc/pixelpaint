@@ -13,7 +13,7 @@ enum BrushShape: Hashable { case square, round }
 enum ViewLayout: CaseIterable, Hashable {
     case model, split, uv
     var label: String { self == .model ? "Model" : (self == .split ? "Split" : "UV") }
-    var icon: String { self == .model ? "cube" : (self == .split ? "rectangle.split.2x1" : "square.grid.3x3") }
+    var icon: String { self == .model ? "cube" : (self == .split ? "split" : "uv") }
 }
 
 enum PressureMode: String, CaseIterable, Identifiable {
@@ -108,7 +108,6 @@ final class PaintDocument: ObservableObject {
     }
     /// Where every 3D view is looking from.
     var camera: ViewCamera?
-    @Published var hiddenMaterials: Set<Int> = []
     // View preferences belong to the session, shared by Model, UV and Paint.
     @Published var display3D = ModelEdit.Display.material
     @Published var orthographic = false
@@ -403,7 +402,6 @@ final class PaintDocument: ObservableObject {
         projectURL = nil
         paintObject = nil
         lightDirection = SunGizmo.defaultDirection
-        hiddenMaterials = []
         wire3DCache = [:]
         mirrorObject = nil
         mirrorOffset = .zero
@@ -702,7 +700,6 @@ final class PaintDocument: ObservableObject {
         if layer.isGroup { return "Select a paint layer, not a group." }
         if m.layers.isLocked(layer.id) { return Self.lockedMessage }
         if !m.layers.isEffectivelyVisible(layer.id) { return "This layer is hidden." }
-        if hiddenMaterials.contains(activeMaterial) { return "This material is hidden." }
         if layer.requiresFlatten && !m.editingMask { return Self.mappedMessage }
         if layer.isNodeLayer && !m.editingMask {
             return "This is a node layer. Tap its mask to paint it, or open it to edit nodes."
@@ -1459,7 +1456,6 @@ extension PaintDocument {
         for i in state.materials.indices where state.mesh.materialNames.indices.contains(i) { state.materials[i].name = state.mesh.materialNames[i] }
         materials = state.materials
         activeMaterial = state.active
-        hiddenMaterials = state.hidden
         for m in materials { m.wireframe = nil }
         indexBuffer = mesh.indices.isEmpty ? nil : GPU.shared.device.makeBuffer(
             bytes: mesh.indices, length: mesh.indices.count * MemoryLayout<UInt32>.stride, options: .storageModeShared)

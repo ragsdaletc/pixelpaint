@@ -176,3 +176,26 @@ extension UVEditor {
         choose(next,mode:type)
     }
 }
+
+extension ModelEdit {
+    /// Undo or redo, the way whatever is open needs it: a curve being drawn has its own steps, a
+    /// surface tool stays open, and a placed UV projection is cancelled first.
+    func history(redo: Bool) {
+        if drawing != nil { curveHistory(redo); return }
+        if surfaceTool != nil { surfaceHistory(redo: redo); return }
+        if let uvEditor {
+            guard !uvEditor.processing, uvEditor.projection != nil || (redo ? doc.canRedo : doc.canUndo) else { return }
+            uvEditor.history(redo)
+            return
+        }
+        modelHistory(redo)
+    }
+}
+
+extension PaintDocument {
+    func history(redo: Bool, in workspace: WorkspaceMode) {
+        guard !isLoading, !strokeInProgress, editingNodeLayer == nil else { return }
+        if workspace != .paint, let editor = currentEditor { editor.history(redo: redo) }
+        else if redo { performRedo() } else { performUndo() }
+    }
+}

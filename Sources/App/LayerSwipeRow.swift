@@ -34,7 +34,7 @@ struct LayerSwipeRow<Content: View>: View {
         let off = offset
         // The buttons sit behind the row, sized from it, so they always match its height.
         content()
-            .background(Color(uiColor: .secondarySystemBackground))
+            .background(Theme.panel)
             .overlay { closeCatcher }
             .offset(x: off)
             .background(alignment: .trailing) {
@@ -60,11 +60,11 @@ struct LayerSwipeRow<Content: View>: View {
 
     private var actions: some View {
         HStack(spacing: 0) {
-            actionButton(ownLock ? "Unlock" : "Lock", ownLock ? "lock.open.fill" : "lock.fill", .gray) {
+            actionButton(ownLock ? "Unlock" : "Lock", ownLock ? "unlock" : "lock", Theme.well) {
                 onLock()
             }
-            actionButton("Duplicate", "plus.square.on.square", .blue) { onDuplicate() }
-            actionButton("Delete", "trash.fill", .red) { onDelete() }
+            actionButton("Duplicate", "duplicate", Theme.fill) { onDuplicate() }
+            actionButton("Delete", "trash", Theme.danger) { onDelete() }
         }
         .frame(width: LayerSwipe.revealWidth)
     }
@@ -76,10 +76,10 @@ struct LayerSwipeRow<Content: View>: View {
             close()
         } label: {
             VStack(spacing: 3) {
-                Image(systemName: icon).font(.system(size: 15, weight: .semibold))
-                Text(title).font(.caption2)
+                Icon(icon, size: 16)
+                Text(title).font(.note)
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(tint == Theme.danger ? Theme.onAccent : Theme.ink)
             .frame(width: LayerSwipe.buttonWidth)
             .frame(maxHeight: .infinity)
             .background(tint)

@@ -11,8 +11,8 @@ struct ModifierPanel: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            Text(subject.name).lineLimit(1).font(.headline)
-            Menu("Add modifier", systemImage: "plus") {
+            Text(subject.name).lineLimit(1).font(.panelTitle)
+            Menu("Add modifier", icon: "plus") {
                 ForEach(MeshModifier.Kind.allCases.filter { !subject.isPath || $0.worksOnPaths }, id: \.self) { kind in
                     Button(kind.rawValue) {
                         var item = MeshModifier(kind: kind)
@@ -55,7 +55,7 @@ struct ModifierPanel: View {
             }
             Text(subject.liveCurve == true ? "Enabled modifiers preview live and follow the curve’s points. Copies share UVs."
                  : "Enabled modifiers preview live. Edit the original mesh in component modes. Copies share UVs.")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.note).foregroundStyle(Theme.dim)
         }
     }
 
@@ -63,17 +63,17 @@ struct ModifierPanel: View {
         if let i = stack.firstIndex(where: { $0.id == item.id }) {
             VStack {
                 HStack(spacing:3) {
-                    Image(systemName:"line.3.horizontal").foregroundStyle(.secondary)
+                    Icon("grip").foregroundStyle(Theme.dim)
                         .frame(width:28,height:44).draggable(item.id.uuidString)
                         .accessibilityLabel("Drag to reorder")
                     Button {
                         expanded = expanded == item.id ? nil : item.id
                     } label: {
-                        Label(item.kind.rawValue, systemImage: expanded == item.id ? "chevron.down" : "chevron.right")
+                        Label(item.kind.rawValue, icon: expanded == item.id ? "down" : "right")
                     }
                     Spacer()
                     Button { edit.changeModifiers(index) { $0[i].enabled.toggle() } } label: {
-                        Image(systemName: item.enabled ? "eye" : "eye.slash").frame(width: 40,height: 44)
+                        Icon(item.enabled ? "eye" : "eyeoff").frame(width: 40,height: 44)
                     }.accessibilityLabel(item.enabled ? "Disable" : "Enable")
                     Menu {
                         Toggle("Include in export",isOn:Binding(get:{ item.exportEnabled ?? item.enabled },
@@ -89,10 +89,10 @@ struct ModifierPanel: View {
                             edit.changeModifiers(index,apply:i) { _ in }
                         }.disabled(!item.enabled || subject.isPath)
                         Button("Remove",role:.destructive) { edit.changeModifiers(index) { $0.remove(at:i) } }
-                    } label: { Image(systemName:"ellipsis").frame(width:40,height:44) }
+                    } label: { Icon("more").frame(width:40,height:44) }
                 }
                 if subject.isPath && !item.kind.worksOnPaths {
-                    Text("Needs a bevel. Turn on Bevel in the curve’s settings to use this.").font(.caption).foregroundStyle(.secondary)
+                    Text("Needs a bevel. Turn on Bevel in the curve’s settings to use this.").font(.note).foregroundStyle(Theme.dim)
                 }
                 if expanded == item.id {
                     ModifierSettings(item: item, preview: { edit.previewModifier(index, $0) }, editPath:{ edit.beginArrayPath(index,item) }, groups:subject.vertexGroups ?? [], sources:doc.mesh.objects.filter { !$0.group && $0.id != subject.id }) { changed in
@@ -101,7 +101,7 @@ struct ModifierPanel: View {
                         }
                     }
                 }
-            }.padding(8).background(.thinMaterial,in:RoundedRectangle(cornerRadius:10))
+            }.padding(8).background(Theme.well.opacity(0.45),in:Stepped(.medium))
         }
     }
 }
@@ -139,7 +139,7 @@ private struct ModifierSettings: View {
                 ForEach(groups,id:\.name) { Text($0.name).tag(Optional($0.name)) }
             }
         }
-        Text("Add loop cuts along the chosen axis for smoother bends.").font(.caption).foregroundStyle(.secondary)
+        Text("Add loop cuts along the chosen axis for smoother bends.").font(.note).foregroundStyle(Theme.dim)
     }
 
     private var pattern: Binding<Int> {
@@ -170,6 +170,19 @@ private struct ModifierSettings: View {
                               commit: { commit(changed($0)) })
     }
 
+    /// A whole number. Slow modifiers wait until the drag ends.
+    private func whole(_ title: String, _ value: Int, _ range: ClosedRange<Int>, step: Int = 1, live: Bool = true,
+                       _ change: @escaping (inout MeshModifier, Int) -> Void) -> some View {
+        func changed(_ n: Float) -> MeshModifier {
+            var updated = item
+            change(&updated, Int((n / Float(step)).rounded()) * step)
+            return updated
+        }
+        return ModifierNumber(title: title, value: Float(value), range: Float(range.lowerBound)...Float(range.upperBound),
+                              step: Float(step), preview: { if live { preview($0.map(changed)) } },
+                              commit: { commit(changed($0)) })
+    }
+
     private func field<T>(_ key: WritableKeyPath<MeshModifier,T>) -> Binding<T> {
         Binding(get: { item[keyPath:key] }, set: { value in
             var changed = item
@@ -181,11 +194,7 @@ private struct ModifierSettings: View {
     var body: some View {
         VStack(spacing: 10) {
             if item.kind == .mirror || item.kind == .array || item.kind == .simple || item.kind == .curve {
-            Picker("Axis",selection:field(\.axis)) {
-                Text("X").tag(0)
-                Text("Y").tag(1)
-                Text("Z").tag(2)
-            }.pickerStyle(.segmented)
+            Segments("Axis",selection:field(\.axis),[(0,"X"),(1,"Y"),(2,"Z")])
             }
             if item.kind == .curve || item.kind == .simple {
                 deformationControls
@@ -193,13 +202,13 @@ private struct ModifierSettings: View {
             switch item.kind {
             case .curve,.simple: EmptyView()
             case .remesh:
-                Stepper("Voxels  \(item.resolution ?? 24)",value:Binding(get:{ item.resolution ?? 24 },set:{ field(\.resolution).wrappedValue = $0 }),in:8...64,step:4)
-                Stepper("Smooth  \(item.smoothingPasses ?? 1)",value:Binding(get:{ item.smoothingPasses ?? 1 },set:{ field(\.smoothingPasses).wrappedValue = $0 }),in:0...4)
-                Text("Closed solids only. Rebuilds UVs and uses the first material. Existing paint may shift.").font(.caption).foregroundStyle(.orange)
+                whole("Voxels",item.resolution ?? 24,8...64,step:4,live:false) { $0.resolution = $1 }
+                whole("Smooth",item.smoothingPasses ?? 1,0...4,live:false) { $0.smoothingPasses = $1 }
+                Text("Closed solids only. Rebuilds UVs and uses the first material. Existing paint may shift.").font(.note).foregroundStyle(Theme.warning)
             case .decimate:
                 number("Keep (%)", nil, 1...100)
                 Toggle("Lock open borders",isOn:Binding(get:{ item.lockBorder ?? true },set:{ field(\.lockBorder).wrappedValue = $0 }))
-                Text("UV seams and material borders can limit reduction.").font(.caption)
+                Text("UV seams and material borders can limit reduction.").font(.note)
             case .boolean:
                 Picker("Operation",selection:Binding(get:{ item.operation ?? .difference },set:{ field(\.operation).wrappedValue = $0 })) {
                     ForEach(SolidOperation.allCases,id:\.self) { op in Text(op.title).tag(op) }
@@ -209,10 +218,10 @@ private struct ModifierSettings: View {
                     ForEach(sources) { obj in Text(obj.name).tag(Optional(obj.id)) }
                 }
                 Toggle("Hide tool in result",isOn:Binding(get:{ item.hideTool ?? true },set:{ field(\.hideTool).wrappedValue = $0 }))
-                Text("Uses the tool’s base mesh. Applying keeps the tool as a separate object.").font(.caption)
+                Text("Uses the tool’s base mesh. Applying keeps the tool as a separate object.").font(.note)
             case .subdivision:
-                Stepper("Viewport  \(item.segments)",value:field(\.segments),in:0...4)
-                Stepper("GLB export  \(item.exportLevel)",value:field(\.exportLevel),in:0...4)
+                whole("Viewport",item.segments,0...4,live:false) { $0.segments = $1 }
+                whole("GLB export",item.exportLevel,0...4,live:false) { $0.exportLevel = $1 }
             case .solidify:
                 number("Thickness", \.distance, 0.00001...1000)
                 number("Offset (−1 to 1)", \.profile, -1...1)
@@ -220,7 +229,7 @@ private struct ModifierSettings: View {
             case .bevel:
                 number("Width", \.distance, 0.00001...1000)
                 number("Angle limit (°)", \.angle, 0...180)
-                Stepper("Segments  \(item.segments)",value:field(\.segments),in:1...12)
+                whole("Segments",item.segments,1...12) { $0.segments = $1 }
                 if item.segments > 1 { number("Profile", \.profile, 0.05...0.8) }
             case .mirror:
                 number("Plane offset", \.distance, -1000...1000)
@@ -229,15 +238,11 @@ private struct ModifierSettings: View {
                 Toggle("Weld center",isOn:field(\.weld))
                 if item.weld { number("Tolerance", \.threshold, 0...1) }
             case .array:
-                Picker("Pattern",selection:pattern) {
-                    Text("Linear").tag(0)
-                    Text("Radial").tag(1)
-                    Text("Path").tag(2)
-                }.pickerStyle(.segmented)
-                Stepper("Count  \(item.count)",value:field(\.count),in:2...128)
+                Segments("Pattern",selection:pattern,[(0,"Linear"),(1,"Radial"),(2,"Path")])
+                whole("Count",item.count,2...128) { $0.count = $1 }
                 if item.usePath == true, item.arrayPath != nil {
                     if let source = sources.first(where: { $0.id == item.pathObjectID && $0.liveCurve == true }) {
-                        Label(source.name, systemImage: "link")
+                        Label(source.name, icon: "linked")
                         Button("Unlink path") {
                             var changed = item
                             changed.pathObjectID = nil
@@ -278,26 +283,25 @@ private struct ModifierNumber: View {
     let title: String
     let value: Float
     let range: ClosedRange<Float>
+    /// Whole steps only, when set.
+    var step: Float?
     let preview: (Float?) -> Void
     let commit: (Float) -> Void
     @State private var draft: Float?
     var body: some View {
-        HStack {
-            Text(title)
-            Spacer()
-            NumberField(value: Binding(get: { draft ?? value }, set: { proposed in
-                let n = min(range.upperBound, max(range.lowerBound, proposed))
+        Bar(title, Binding(get: { draft ?? value }, set: { proposed in
+                var n = min(range.upperBound, max(range.lowerBound, proposed))
+                if let step { n = (n / step).rounded() * step }
+                guard n != draft ?? value else { return }
                 draft = n
                 preview(n)
-            }), range: range, clamp: true) {
+            }), range, integer: step != nil, onEnd: {
                 preview(nil)
                 if let draft, draft != value { commit(draft) }
                 draft = nil
-            }
-            .frame(width: 106)
+            })
             .onDisappear {
                 if draft != nil { preview(nil); draft = nil }
             }
-        }
     }
 }

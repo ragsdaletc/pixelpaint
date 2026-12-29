@@ -14,41 +14,41 @@ struct LightingPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if !shown {
-                Button("Show the lit material", systemImage: "circle.lefthalf.filled") {
+                Button("Show the lit material", icon: "ball") {
                     doc.display3D = .material
                     doc.viewMode = .lit
-                }.buttonStyle(.bordered).frame(height: 44)
-                Text("Lighting only shows on the lit material.").font(.caption).foregroundStyle(.secondary)
-                Divider()
+                }.buttonStyle(.panel)
+                Text("Lighting only shows on the lit material.").font(.note).foregroundStyle(Theme.dim)
+                Theme.line.frame(height: 1)
             }
-            title("MAIN LIGHT")
+            Text("Main light").font(.section)
             HStack(spacing: 14) {
                 LightBall(doc: doc, light: light, camera: camera ?? doc.cameraBasis)
                 VStack(spacing: 0) {
-                    angle("Direction °", around, 0...360) { doc.lightDirection = SunGizmo.direction(around: $0, height: height) }
-                    angle("Height °", height, -90...90) { doc.lightDirection = SunGizmo.direction(around: around, height: $0) }
+                    angle("Direction", around, 0...360) { doc.lightDirection = SunGizmo.direction(around: $0, height: height) }
+                    angle("Height", height, -90...90) { doc.lightDirection = SunGizmo.direction(around: around, height: $0) }
                 }
             }
-            slider("Strength", $doc.lighting.strength, 0...5) { String(format: "%.2f×", $0) }
-            ColorWell("Color", color.rgba).font(.subheadline)
-            Divider()
-            title("ENVIRONMENT")
+            Bar("Strength", $doc.lighting.strength, 0...5, unit: "×")
+            ColorWell("Color", color.rgba)
+            Theme.line.frame(height: 1)
+            Text("Environment").font(.section)
             Grid(horizontalSpacing: 6, verticalSpacing: 5) {
                 GridRow { choice(.studio); choice(.outdoor) }
                 GridRow { choice(.overcast); choice(.simple) }
             }
-            slider("Strength", $doc.lighting.environmentStrength, 0...3) { String(format: "%.2f×", $0) }
-            slider("Rotate", $doc.lighting.rotation, 0...360) { "\(Int($0.rounded()))°" }
+            Bar("Strength", $doc.lighting.environmentStrength, 0...3, unit: "×")
+            Bar("Rotate", $doc.lighting.rotation, 0...360, integer: true, unit: "°")
                 .disabled(doc.lighting.environment == .simple)
-            Divider()
-            title("COLOR")
-            slider("Exposure", $doc.lighting.exposure, -4...4) { String(format: "%+.1f", $0) }
-            Divider()
-            Button("Reset lighting", systemImage: "arrow.counterclockwise") {
+            Theme.line.frame(height: 1)
+            Text("Color").font(.section)
+            Bar("Exposure", $doc.lighting.exposure, -4...4)
+            Theme.line.frame(height: 1)
+            Button("Reset lighting", icon: "reset") {
                 doc.lighting = ViewportLighting()
                 doc.lightDirection = SunGizmo.defaultDirection
             }.frame(height: 44).disabled(doc.lighting == ViewportLighting() && light == SunGizmo.defaultDirection)
-        }.font(.callout)
+        }.font(.item)
             .onAppear(perform: follow)
             .onReceive(doc.sunChanged) { follow() }
     }
@@ -67,36 +67,19 @@ struct LightingPage: View {
 
     private func angle(_ label: String, _ value: Float, _ range: ClosedRange<Float>,
                        _ set: @escaping (Float) -> Void) -> some View {
-        HStack {
-            Text(label).fixedSize()
-            Spacer(minLength: 4)
-            NumberField(value: Binding(get: { value }, set: { v in
-                if range.lowerBound == 0 { around = v }
-                set(v)
-            }), range: range, clamp: true)
-        }.font(.subheadline)
-    }
-
-    private func title(_ text: String) -> some View {
-        Text(text).font(.caption.bold()).foregroundStyle(.secondary)
+        Bar(label, Binding(get: { value }, set: { v in
+            if range.lowerBound == 0 { around = v }
+            set(v)
+        }), range, unit: "°")
     }
 
     private func choice(_ environment: ViewportLighting.Environment) -> some View {
         let selected = doc.lighting.environment == environment
         return Button { doc.lighting.environment = environment } label: {
-            Text(environment.rawValue).frame(maxWidth: .infinity, minHeight: 44)
-                .background(selected ? Color.accentColor : Color.secondary.opacity(0.2), in: RoundedRectangle(cornerRadius: 9))
+            Text(environment.rawValue).foregroundStyle(selected ? Theme.onAccent : Theme.ink)
+                .frame(maxWidth: .infinity, minHeight: 44).wellStyle(on: selected)
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private func slider(_ label: String, _ value: Binding<Float>, _ range: ClosedRange<Float>,
-                        _ text: (Float) -> String) -> some View {
-        HStack {
-            Text(label).fixedSize()
-            Slider(value: value, in: range).accessibilityLabel(label)
-            Text(text(value.wrappedValue)).monospacedDigit().frame(width: 52, alignment: .trailing)
-        }.font(.subheadline).frame(minHeight: 44)
     }
 
     /// The light is stored linear; the picker works in display colors.

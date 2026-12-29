@@ -36,7 +36,7 @@
     | Bottom | Select ▸ | Select ▸ | Select ▸ | Select ▸ | Select ▸ | Eyedropper |
     | Bottom left | Isolate | Shrink | Cut & join ▸ | Cut & join ▸ | Seams ▸ | Panels ▸ |
     | Left | Origin | Linked | Sharp ▸ | Normals ▸ | Pack | Shade |
-    | Top left | Delete | Delete | Delete | Delete | Clear | Eraser |
+    | Top left | Delete | Delete | Delete | Delete | Fit (Clear before build 113) | Eraser |
 
 ## Build 110 — done, tested on the iPad and merged 2026-12-29
 
@@ -47,7 +47,7 @@
 - [x] The top bars no longer scroll. Controls that don't fit become menus or move into a More button.
 - [x] Isolate hides the object's children. A group keeps its contents.
 - [x] Remove Rotate from the UV alignment menu and the wheel. The Rotate tool covers it.
-- [ ] Undecided: size islands by their 3D area without repacking. Pack's "Equalize texel density" does it only as part of a repack.
+- Sizing islands by their 3D area without repacking came in build 113 (Match 3D size).
 
 ## Build 111 — done, tested on the iPad and merged 2026-12-29
 
@@ -75,6 +75,29 @@
   - Stroke preview on the right, then Brush & eraser and Pressure curve, both minimized at the start.
   - The side panel's Brush tab has the same sections in one column, or two when it's wide enough.
 - [x] Paint's radial wheel: the center opens the brush settings. Palette replaces the Mirror submenu and Stencil replaces the Panels submenu. Previous color and Brush panel left the wheel. Customized wheels keep everything else.
+
+## Build 113 — written, waiting for the iPad test
+
+From the audit of 2026-12-29. Builds 113, 114 and 115 hold the whole plan, combined to need fewer Mac runs.
+
+- [x] One look everywhere: plum panels, blue accent, stepped corners and the app's own pixel icons. The area around a model or texture stays graphite.
+- [x] No tool rail. Its commands are in the top bar, the wheels and small cards over the canvas. A badge at the bottom names the tool and opens the wheel.
+- [x] UV: Match 3D size (wheel, Transform submenu) resizes islands to match their size on the model without packing. Pinned islands stay and set the size for the others.
+- [x] Sliders and steppers are bars: drag sideways or tap to type. A drag in a modifier is one undo step.
+- [x] Undo, redo and messages work the same in Model, UV, Paint and the node view.
+- [x] Objects list: swipe for Lock, Duplicate and Delete; hold a row to move it or put it inside another object.
+- [x] The material picker sits above the layers. Paint's Material tab only has the texture setup.
+- [x] Node lists have headings and pictures. Clamp is now an operation of Math; graphs that use the old Clamp node keep working.
+- [x] View menu: a readout of how long drawing takes.
+- [x] Remove hiding whole materials, which no button used any more.
+
+## Build 114 — next
+
+- [ ] Motion, speed, a pixel selection and gradients.
+
+## Build 115 — after that
+
+- [ ] Start screen, library and reference picture. Soft selection, snapping and radial symmetry in Model. Clone, smudge and blur, and four new nodes.
 
 ## Deferred — map baking and graph access
 

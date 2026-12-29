@@ -107,9 +107,9 @@ struct NodePreviewWindow: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: f.width, height: f.height)
-        .background(Color.black)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.secondary.opacity(0.5), lineWidth: 1))
+        .background(Theme.canvas)
+        .clipShape(Stepped(.large))
+        .overlay(Stepped(.large).stroke(Theme.line, lineWidth: 1))
         .overlay(alignment: .topLeading) { resizeHandle(base) }
         .shadow(radius: 10)
         .offset(x: f.minX, y: f.minY)
@@ -122,7 +122,7 @@ struct NodePreviewWindow: View {
             HStack(spacing: 8) {
                 Color.clear.frame(width: 28, height: 1)
                 Text("Preview")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.section)
                 Spacer(minLength: 4)
             }
             .frame(maxHeight: .infinity)
@@ -132,23 +132,18 @@ struct NodePreviewWindow: View {
                 .onEnded { g in finish(PreviewPlacement.moved(base, by: g.translation, in: container)) })
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Preview window. Drag to move.")
-            Picker("Preview", selection: $mode) {
-                Text("Model").tag(PreviewMode.model)
-                Text("UV").tag(PreviewMode.uv)
-            }
-            .pickerStyle(.segmented)
+            Segments("Preview", selection: $mode, [(PreviewMode.model, "Model"), (.uv, "UV")])
             .frame(width: 128)
         }
         .padding(.horizontal, 8)
         .frame(height: Self.titleHeight)
-        .background(.regularMaterial)
+        .background(Theme.bar)
     }
 
     private func resizeHandle(_ base: CGRect) -> some View {
-        Image(systemName: "arrow.up.left.and.arrow.down.right")
-            .font(.system(size: 12, weight: .semibold))
+        Icon("expand", size: 16)
             .frame(width: 28, height: 28)
-            .background(.thinMaterial, in: Circle())
+            .chipStyle()
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)

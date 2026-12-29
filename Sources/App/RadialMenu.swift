@@ -60,7 +60,7 @@ enum RadialAction: String, CaseIterable, Identifiable, WheelAction {
         case .dither: return "Dither on / off"
         case .wireframe: return "Wireframe"
         case .viewCycle: return "Lit / base color view"
-        case .layers: return "Layers panel"
+        case .layers: return "Panels"
         case .newLayer: return "New layer"
         case .shadeFlip: return "Lighten/Darken"
         }
@@ -68,37 +68,37 @@ enum RadialAction: String, CaseIterable, Identifiable, WheelAction {
 
     var icon: String {
         switch self {
-        case .brush: return "paintbrush.pointed"
+        case .brush: return "brush"
         case .eraser: return "eraser"
-        case .eyedropper: return "eyedropper"
+        case .eyedropper: return "picker"
         case .fillFamily: return "drop"
-        case .shapeFamily: return "square.on.circle"
-        case .ellipse: return "oval"
+        case .shapeFamily: return "shape"
+        case .ellipse: return "ellipse"
         case .triangle: return "triangle"
-        case .polygon: return "hexagon"
-        case .fill: return "drop.fill"
-        case .islandFill: return "puzzlepiece"
-        case .triangleFill: return "triangle"
-        case .line: return "line.diagonal"
-        case .rect: return "rectangle"
-        case .shade: return "circle.lefthalf.filled"
-        case .stencil: return "photo.on.rectangle"
-        case .palette: return "swatchpalette"
-        case .undo: return "arrow.uturn.backward"
-        case .redo: return "arrow.uturn.forward"
-        case .sizeDown: return "minus.circle"
-        case .sizeUp: return "plus.circle"
-        case .roundSquare: return "circle.square"
-        case .pressure: return "hand.draw"
-        case .mirrorX: return "x.circle"
-        case .mirrorY: return "y.circle"
-        case .mirrorZ: return "z.circle"
-        case .dither: return "checkerboard.rectangle"
-        case .wireframe: return "cube.transparent"
-        case .viewCycle: return "eye"
-        case .layers: return "square.3.stack.3d"
-        case .newLayer: return "plus.square"
-        case .shadeFlip: return "circle.righthalf.filled"
+        case .polygon: return "polygon"
+        case .fill: return "bucket"
+        case .islandFill: return "islandfill"
+        case .triangleFill: return "trianglefill"
+        case .line: return "line"
+        case .rect: return "rect"
+        case .shade: return "half"
+        case .stencil: return "stencil"
+        case .palette: return "palette"
+        case .undo: return "undo"
+        case .redo: return "redo"
+        case .sizeDown: return "smaller"
+        case .sizeUp: return "larger"
+        case .roundSquare: return "roundsquare"
+        case .pressure: return "pressure"
+        case .mirrorX: return "mirrorx"
+        case .mirrorY: return "mirrory"
+        case .mirrorZ: return "mirrorz"
+        case .dither: return "dither"
+        case .wireframe: return "wireframe"
+        case .viewCycle: return "bulb"
+        case .layers: return "layers"
+        case .newLayer: return "newlayer"
+        case .shadeFlip: return "halfflip"
         }
     }
 
@@ -109,10 +109,6 @@ enum RadialAction: String, CaseIterable, Identifiable, WheelAction {
 
     /// Stays open, so several axes can be switched in one go.
     var keepsOpen: Bool { [.mirrorX, .mirrorY, .mirrorZ].contains(self) }
-
-    func isDimmed(_ doc: PaintDocument) -> Bool {
-        [Self.shapeFamily, .line, .rect, .triangle, .polygon, .ellipse].contains(self) && doc.layout == .model
-    }
 
     func perform(_ doc: PaintDocument) {
         let at = doc.radialAt ?? doc.lastPencilPoint
@@ -193,8 +189,8 @@ struct RadialMenuOverlay: View {
                 let buttons = items.map { $0.map(button) }
                 CompactRing(input:doc.ringInput,layout:layout,offset:geo.frame(in:.global).origin,
                             items:buttons,
-                            center:submenu == nil ? RingButton(title:"Brush settings",icon:"slider.horizontal.3") { doc.openPanel(.brush,at:at) }
-                                : RingButton(title:"Back",icon:"chevron.left") { submenu = nil },
+                            center:submenu == nil ? RingButton(title:"Brush settings",icon:"sliders") { doc.openPanel(.brush,at:at) }
+                                : RingButton(title:"Back",icon:"left") { submenu = nil },
                             dismiss:doc.closeRadial)
                 // Grow from the wheel's own center, not the screen's, so it never slides in
                 // from somewhere else.
@@ -209,7 +205,7 @@ struct RadialMenuOverlay: View {
 
     private func button(_ action: RadialAction) -> RingButton {
         let nested = !action.children.isEmpty
-        return RingButton(title:action.label,icon:action.icon,active:action.isOn(doc),dimmed:action.isDimmed(doc),submenu:nested) {
+        return RingButton(title:action.label,icon:action.icon,active:action.isOn(doc),submenu:nested) {
             if nested { submenu = action; return }
             action.perform(doc)
             if !action.opensPanel && !action.keepsOpen { doc.closeRadial() }

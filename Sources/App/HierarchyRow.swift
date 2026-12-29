@@ -2,6 +2,7 @@ import SwiftUI
 
 /// One object in a hierarchy. The Model and UV views share it so they look the same.
 struct HierarchyRow<Actions: View>: View {
+    static var height: CGFloat { 46 }
     let item: SceneItem
     let depth: Int
     let hasChildren: Bool
@@ -17,35 +18,42 @@ struct HierarchyRow<Actions: View>: View {
     let select: () -> Void
     let focus: () -> Void
     let hide: () -> Void
-    var lift: (() -> NSItemProvider)?
     @ViewBuilder let actions: () -> Actions
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 0) {
             if hasChildren {
                 Button(action: collapse) {
-                    Image(systemName: collapsed ? "chevron.right" : "chevron.down").frame(width: 28,height: 44)
+                    Icon(collapsed ? "right" : "down", size: 16).frame(width: 36, height: 44).contentShape(Rectangle())
                 }.accessibilityLabel(collapsed ? "Expand" : "Collapse")
             }
-            if let lift { name.onDrag(lift) } else { name }
-            Button(action: hide) {
-                Image(systemName: visible ? "eye" : "eye.slash").frame(width: 40,height: 44)
-            }.disabled(!canHide).accessibilityLabel("Toggle visibility")
-            Menu { actions() } label: {
-                Image(systemName: "ellipsis").frame(width: 40,height: 44).contentShape(Rectangle())
-            }.disabled(!showsActions)
-        }
-        .buttonStyle(.plain)
-        .padding(.leading, CGFloat(min(4,depth))*12)
-        .background(selected ? Color.orange.opacity(active ? 0.65 : 0.27) : Color.clear, in: RoundedRectangle(cornerRadius: 10))
-    }
-
-    private var name: some View {
-        Button(action: select) {
-            Label(item.name, systemImage: item.group ? "folder" : (item.liveCurve == true ? "scribble" : "cube"))
-                .lineLimit(1).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            Button(action: select) {
+                HStack(spacing: 8) {
+                    Icon(item.group ? "folder" : (item.liveCurve == true ? "curve" : "cube"))
+                    Text(item.name).lineLimit(1)
+                    Spacer(minLength: 0)
+                    if item.selectionLocked == true {
+                        Icon("lock", size: 16).foregroundStyle(Theme.dim).accessibilityHidden(false).accessibilityLabel("Locked")
+                    }
+                }
+                .padding(.leading, hasChildren ? 0 : 8)
+                .opacity(visible ? 1 : 0.5)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
-        }.disabled(!canSelect)
-            .simultaneousGesture(TapGesture(count:2).onEnded { focus() })
+            }.disabled(!canSelect)
+                .simultaneousGesture(TapGesture(count: 2).onEnded { focus() })
+            Button(action: hide) {
+                Icon(visible ? "eye" : "eyeoff").foregroundStyle(visible ? Theme.ink : Theme.dim)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }.disabled(!canHide).accessibilityLabel(visible ? "Hide object" : "Show object")
+            Menu { actions() } label: {
+                Icon("more").foregroundStyle(Theme.dim).frame(width: 44, height: 44).contentShape(Rectangle())
+            }.disabled(!showsActions).accessibilityLabel("Object actions")
+        }
+        .font(.item)
+        .buttonStyle(.plain)
+        .padding(.leading, CGFloat(min(4, depth)) * 12)
+        .frame(height: Self.height)
+        .background(selected ? Theme.accent.opacity(active ? 0.42 : 0.2) : Color.clear, in: Stepped(.small))
     }
 }

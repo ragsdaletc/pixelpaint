@@ -53,8 +53,8 @@ struct GraphCanvas: View {
                 .allowsHitTesting(false)
                 if let box = canvas.box {
                     Rectangle()
-                        .fill(Color.accentColor.opacity(0.08))
-                        .overlay(Rectangle().stroke(Color.accentColor,
+                        .fill(Theme.accent.opacity(0.08))
+                        .overlay(Rectangle().stroke(Theme.accent,
                                                     style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
                         .frame(width: box.width, height: box.height)
                         .offset(x: box.minX, y: box.minY)
@@ -63,7 +63,7 @@ struct GraphCanvas: View {
                 GraphGestureView(handlers: handlers(size: geo.size))
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
-            .background(Color(uiColor: .secondarySystemBackground))
+            .background(Theme.canvas)
         }
     }
 
@@ -122,7 +122,7 @@ private struct DotGrid: View {
                 }
                 y += spacing
             }
-            ctx.fill(path, with: .color(.secondary.opacity(0.35)))
+            ctx.fill(path, with: .color(Theme.grid))
         }
     }
 }
@@ -201,10 +201,10 @@ private struct NodeView: View {
             HStack(spacing: 6) {
                 if role != .reference { Circle().fill(color).frame(width: 14, height: 14) }
                 if role == .junction {
-                    Image(systemName: "arrow.triangle.branch").foregroundStyle(color)
+                    Icon("splitout").foregroundStyle(color)
                         .frame(maxWidth: .infinity)
                 } else {
-                    Image(systemName: role == .declaration ? "arrow.up.to.line" : "arrow.down.to.line")
+                    Icon(role == .declaration ? "up" : "down")
                         .foregroundStyle(color)
                     Text(node.name ?? "Signal").lineLimit(1).font(.system(size: 13, weight: .semibold))
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -212,8 +212,8 @@ private struct NodeView: View {
                 Circle().fill(color).frame(width: 14, height: 14)
             }
             .frame(width: NodeGeometry.size(node).width, height: 42)
-            .background(Color(white: 0.12), in: Capsule())
-            .overlay(Capsule().stroke(outline, lineWidth: selected || unresolved ? 3 : 1))
+            .background(Theme.panel, in: Stepped(.medium))
+            .overlay(Stepped(.medium).stroke(outline, lineWidth: selected || unresolved ? 3 : 1))
         } else {
             regularCard
         }
@@ -246,16 +246,16 @@ private struct NodeView: View {
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
-        .background(Color(uiColor: .systemBackground).opacity(0.95), in: RoundedRectangle(cornerRadius: 10))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(outline, lineWidth: unresolved || selected ? 3 : 1))
+        .background(Theme.panel, in: Stepped(.medium))
+        .clipShape(Stepped(.medium))
+        .overlay(Stepped(.medium).stroke(outline, lineWidth: unresolved || selected ? 3 : 1))
         .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
     }
 
     private var outline: Color {
-        if unresolved { return .orange }
-        if selected { return .accentColor }
-        return Color.secondary.opacity(0.4)
+        if unresolved { return Theme.warning }
+        if selected { return Theme.accent }
+        return Theme.line
     }
 
     private var thumb: some View {
@@ -265,19 +265,18 @@ private struct NodeView: View {
                     .resizable()
                     .interpolation(.none)
             } else {
-                Color.secondary.opacity(0.15)
+                Theme.line
             }
         }
         .frame(width: 48, height: 48)
-        .clipShape(RoundedRectangle(cornerRadius: 4))
-        .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.accentColor, lineWidth: inspected ? 3 : 0))
+        .clipShape(Stepped(.small))
+        .overlay(Stepped(.small).stroke(Theme.accent, lineWidth: inspected ? 3 : 0))
         .overlay(alignment: .topTrailing) {
             if inspected {
-                Image(systemName: "eye.fill")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.white)
-                    .padding(3)
-                    .background(Color.accentColor, in: Circle())
+                Icon("eye", size: 16)
+                    .foregroundStyle(Theme.onAccent)
+                    .padding(2)
+                    .background(Theme.accent, in: Stepped(.small))
                     .offset(x: 6, y: -6)
             }
         }
@@ -297,15 +296,15 @@ private struct NodeView: View {
         let dot: CGFloat = isComponent ? 8 : 12
         return ZStack {
             Circle()
-                .fill(wired ? SocketStyle.color(s.type) : Color(uiColor: .systemBackground))
+                .fill(wired ? SocketStyle.color(s.type) : Theme.panel)
                 .overlay(Circle().stroke(SocketStyle.color(s.type), lineWidth: isComponent ? 1.5 : 2))
                 .frame(width: dot, height: dot)
-                .overlay(Circle().stroke(Color.accentColor, lineWidth: 2.5).padding(-4)
+                .overlay(Circle().stroke(Theme.accent, lineWidth: 2.5).padding(-4)
                     .opacity(!isInput && s.name == previewedSocket ? 1 : 0))
                 .position(x: c.x, y: c.y)
             Text(label(s))
                 .font(.system(size: isComponent ? 10 : 11))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.dim)
                 .lineLimit(1)
                 .frame(width: labelWidth, alignment: isInput ? .leading : .trailing)
                 .position(x: isInput ? 12 + labelWidth / 2 : NodeGeometry.width - 12 - labelWidth / 2, y: c.y)
@@ -326,7 +325,7 @@ struct PinMenuView: View {
                     if menu.canSplit { model.splitPin(menu) } else { model.combinePin(menu) }
                 } label: {
                     Label(menu.canSplit ? "Split" : "Combine",
-                          systemImage: menu.canSplit ? "arrow.triangle.branch" : "arrow.triangle.merge")
+                          icon: menu.canSplit ? "splitout" : "combinein")
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
             }
@@ -335,14 +334,14 @@ struct PinMenuView: View {
                 Button {
                     model.preview(menu)
                 } label: {
-                    Label("Preview", systemImage: "eye")
+                    Label("Preview", icon: "eye")
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
             }
         }
         .padding(.horizontal, 14)
         .frame(width: 200)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .panelStyle()
         .shadow(radius: 10)
     }
 }
@@ -359,7 +358,7 @@ struct NodeMenu: View {
                     model.menu = nil
                     model.copyNodes([node.id])
                 } label: {
-                    Label("Copy", systemImage: "doc.on.doc")
+                    Label("Copy", icon: "duplicate")
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }.disabled(GraphEditing.isFixed(node.kind))
                 Divider()
@@ -367,7 +366,7 @@ struct NodeMenu: View {
                     model.menu = nil
                     model.duplicate(node.id)
                 } label: {
-                    Label("Duplicate", systemImage: "plus.square.on.square")
+                    Label("Duplicate", icon: "duplicate")
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
                 Divider()
@@ -375,19 +374,19 @@ struct NodeMenu: View {
                     model.menu = nil
                     model.delete([node.id])
                 } label: {
-                    Label("Delete", systemImage: "trash")
+                    Label("Delete", icon: "trash")
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
             } else {
                 Text(node.kind.isPaintSource ? "This source belongs to the layer." : "The Output node cannot be removed.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .font(.item)
+                    .foregroundStyle(Theme.dim)
                     .frame(minHeight: 44)
             }
         }
         .padding(.horizontal, 14)
         .frame(width: 200)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .panelStyle()
         .shadow(radius: 10)
     }
 }
@@ -399,31 +398,31 @@ struct SelectionBar: View {
     var body: some View {
         HStack(spacing: 4) {
             Button { model.copyNodes(model.copyIDs) } label: {
-                Label("Copy", systemImage: "doc.on.doc")
+                Label("Copy", icon: "duplicate")
                     .padding(.horizontal, 10).frame(minHeight: 44)
             }.disabled(model.copyIDs.isEmpty)
             Divider().frame(height: 24)
             Button { model.duplicateBoxSelection() } label: {
-                Label("Duplicate", systemImage: "plus.square.on.square")
+                Label("Duplicate", icon: "duplicate")
                     .padding(.horizontal, 10)
                     .frame(minHeight: 44)
             }
             Divider().frame(height: 24)
             Button(role: .destructive) { model.deleteBoxSelection() } label: {
-                Label("Delete", systemImage: "trash")
+                Label("Delete", icon: "trash")
                     .padding(.horizontal, 10)
                     .frame(minHeight: 44)
             }
             Divider().frame(height: 24)
             Button { model.groupBoxSelection() } label: {
-                Label("Group", systemImage: "square.on.square.dashed")
+                Label("Group", icon: "join")
                     .padding(.horizontal, 10)
                     .frame(minHeight: 44)
             }
         }
         .labelStyle(.titleAndIcon)
         .padding(.horizontal, 8)
-        .background(.regularMaterial, in: Capsule())
+        .panelStyle()
         .shadow(radius: 8)
     }
 }

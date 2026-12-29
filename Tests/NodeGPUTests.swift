@@ -29,7 +29,7 @@ final class NodeGPUTests: XCTestCase {
     func testMathOpsMatchSpec() {
         XCTAssertEqual(NodeCatalog.mathOps, ["add", "subtract", "multiply", "divide", "min", "max", "power",
                                              "abs", "floor", "modulo", "step", "smoothstep",
-                                             "sin", "cos", "fraction", "lerp", "sign", "negate"])
+                                             "sin", "cos", "fraction", "lerp", "sign", "negate", "clamp"])
     }
 
     func testBlendPacksRawModeAndSkipsStackOnlyModes() {

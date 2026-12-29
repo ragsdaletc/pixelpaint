@@ -9,26 +9,29 @@ struct NodePresetPicker: View {
     var body: some View {
         NavigationStack {
             List {
+                Group {
                 Section("Starters") {
                     ForEach(presets.filter { $0.builtIn }) { p in
-                        row(p.name, systemImage: "sparkles", subtitle: nil) { pick(p) }
+                        row(p.name, icon: "library", subtitle: nil) { pick(p) }
                     }
                 }
                 Section("My presets") {
                     let mine = presets.filter { !$0.builtIn }
                     if mine.isEmpty {
                         Text("Save a graph preset from the workspace.")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
+                            .font(.item)
+                            .foregroundStyle(Theme.dim)
                     }
                     ForEach(mine) { p in
-                        row(p.name, systemImage: "point.3.connected.trianglepath.dotted", subtitle: nil) { pick(p) }
+                        row(p.name, icon: "graph", subtitle: nil) { pick(p) }
                             .contextMenu {
-                                Button("Delete", systemImage: "trash", role: .destructive) { delete(p) }
+                                Button("Delete", icon: "trash", role: .destructive) { delete(p) }
                             }
                     }
                 }
+                }.listRowBackground(Theme.well)
             }
+            .sheetStyle()
             .scrollBounceBehavior(.basedOnSize)
             .navigationTitle("Graph presets")
             .navigationBarTitleDisplayMode(.inline)
@@ -43,17 +46,17 @@ struct NodePresetPicker: View {
         }
     }
 
-    private func row(_ title: String, systemImage: String, subtitle: String?,
+    private func row(_ title: String, icon: String, subtitle: String?,
                      action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                Image(systemName: systemImage)
+                Icon(icon)
                     .frame(width: 28)
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(Theme.accent)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).foregroundStyle(Color.primary)
+                    Text(title).foregroundStyle(Theme.ink)
                     if let subtitle {
-                        Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                        Text(subtitle).font(.note).foregroundStyle(Theme.dim)
                     }
                 }
                 Spacer()

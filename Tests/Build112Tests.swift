@@ -147,26 +147,6 @@ final class Build112Tests: XCTestCase {
                        [.palette, nil, nil, nil, nil, nil, nil, nil], "Never on the wheel twice")
     }
 
-    @MainActor func testLayoutSwitchShowsIcons() throws {
-        for layout in ViewLayout.allCases { XCTAssertNotNil(UIImage(systemName: layout.icon)) }
-        XCTAssertNotNil(UIImage(systemName: "squareshape.split.3x3"))
-        let doc = PaintDocument()
-        doc.load(mesh: .sampleCube(), name: "Cube", width: 16, height: 16)
-        let bar = ToolbarView(doc: doc, importMode: .constant(nil), onSaveProject: { _ in }, modeling: .constant(.paint))
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1376, height: 200))
-        window.rootViewController = UIHostingController(rootView: bar)
-        window.isHidden = false
-        window.layoutIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-        func find(_ v: UIView) -> UISegmentedControl? {
-            (v as? UISegmentedControl) ?? v.subviews.lazy.compactMap(find).first
-        }
-        let control = try XCTUnwrap(find(window))
-        XCTAssertEqual(control.numberOfSegments, 3)
-        for i in 0..<3 { XCTAssertNotNil(control.imageForSegment(at: i)) }
-        window.isHidden = true
-    }
-
     // MARK: Brush menu
 
     func testPresetOrderAndMatch() throws {

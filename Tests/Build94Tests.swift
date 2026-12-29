@@ -42,11 +42,9 @@ final class Build94Tests:XCTestCase {
             $0.createMaterial("Plastic")
             $0.createMaterial("Glass")
             $0.assign(0,slot:2)
-            $0.hidden = [2]
         }
         doc.changeScene { $0.removeMaterial(0,replacingWith:1) }
         XCTAssertEqual(doc.activeMaterial,1)
-        XCTAssertEqual(doc.hiddenMaterials,[1])
         XCTAssertEqual(doc.mesh.submeshes.first?.materialIndex,1)
         doc.performUndo()
         XCTAssertEqual(doc.materials.map(\.name),["Metal","Plastic","Glass"])

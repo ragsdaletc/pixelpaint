@@ -83,6 +83,6 @@ final class Build89Tests: XCTestCase {
     }
 
     func testMathOpensAsList() {
-        XCTAssertTrue(NodeWheel.opensAsList(.math, count: 4))
+        XCTAssertTrue(NodeWheel.opensAsList(.math, count: 3))
     }
 }

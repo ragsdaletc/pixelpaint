@@ -28,9 +28,8 @@ struct RadialEditor: View {
     var body: some View {
         NavigationStack {
             List {
-                Picker("Mode",selection:$group) {
-                    ForEach(Group.allCases,id:\.self) { Text($0.rawValue).tag($0) }
-                }.pickerStyle(.segmented)
+                Segments("Mode",selection:$group,Group.allCases.map { ($0,$0.rawValue) })
+                    .listRowBackground(Color.clear)
                 switch group {
                 case .object: ring(.object)
                 case .edit:
@@ -45,6 +44,7 @@ struct RadialEditor: View {
                 }
             }
             .scrollBounceBehavior(.basedOnSize)
+            .sheetStyle()
             .environment(\.editMode, .constant(.active))
             .navigationTitle("Radial menu")
             .navigationBarTitleDisplayMode(.inline)
@@ -55,9 +55,7 @@ struct RadialEditor: View {
     }
 
     private func components(_ pages: [RingSet], _ choice: Binding<RingSet>) -> some View {
-        Picker("Selection",selection:choice) {
-            ForEach(pages,id:\.self) { Text($0.title).tag($0) }
-        }.pickerStyle(.segmented)
+        Segments("Selection",selection:choice,pages.map { ($0,$0.title) }).listRowBackground(Color.clear)
     }
 
     private func ring(_ page: RingSet) -> some View {
@@ -90,11 +88,12 @@ private struct WheelEditor<Action: WheelAction>: View {
         let rows = slots.enumerated().map { Row(id:$1?.rawValue ?? "empty \($0)",place:$0,action:$1) }
         let spare = choices.filter { !slots.contains($0) }
         let full = !slots.contains(nil)
+        Group {
         Section {
             ForEach(rows) { row in
                 HStack {
-                    Text(Wheel.positions[row.place]).foregroundStyle(.secondary).frame(width:110,alignment:.leading)
-                    if let action = row.action { label(action) } else { Text("Empty").foregroundStyle(.tertiary) }
+                    Text(Wheel.positions[row.place]).foregroundStyle(Theme.dim).frame(width:110,alignment:.leading)
+                    if let action = row.action { label(action) } else { Text("Empty").foregroundStyle(Theme.dim) }
                 }.deleteDisabled(row.action == nil)
             }
             .onMove { from,to in
@@ -121,6 +120,7 @@ private struct WheelEditor<Action: WheelAction>: View {
         Section {
             Button("Reset to defaults") { raw = "" }.disabled(raw.isEmpty)
         }
+        }.listRowBackground(Theme.well)
     }
 
     private func label(_ action: Action) -> some View {
@@ -129,9 +129,9 @@ private struct WheelEditor<Action: WheelAction>: View {
             VStack(alignment:.leading,spacing:2) {
                 Text(action.title)
                 if !inside.isEmpty {
-                    Text(inside.map(\.title).joined(separator:", ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(inside.map(\.title).joined(separator:", ")).font(.note).foregroundStyle(Theme.dim).lineLimit(1)
                 }
             }
-        } icon: { Image(systemName:action.icon) }
+        } icon: { Icon(action.icon) }
     }
 }

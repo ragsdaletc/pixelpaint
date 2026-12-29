@@ -127,6 +127,7 @@ struct NodeBrowser: View {
             Group {
                 if mode == .add { catalog } else { finder }
             }
+            .sheetStyle()
             .navigationTitle(mode == .add ? "Add node" : "Find in graph")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
@@ -138,13 +139,10 @@ struct NodeBrowser: View {
     private var catalog: some View {
         let rows = visible
         return List {
-            Picker("Show", selection: $filter) {
-                Text("All").tag(0)
-                Text("Favorites").tag(1)
-                Text("Recent").tag(2)
-            }.pickerStyle(.segmented)
-            if model.wheel?.wire != nil { Text("Compatible with this wire").font(.caption) }
-            if rows.isEmpty { Text("No matching nodes").foregroundStyle(.secondary) }
+            Segments("Show", selection: $filter, [(0, "All"), (1, "Favorites"), (2, "Recent")])
+                .listRowBackground(Color.clear)
+            if model.wheel?.wire != nil { Text("Compatible with this wire").font(.note) }
+            if rows.isEmpty { Text("No matching nodes").foregroundStyle(Theme.dim) }
             ForEach(rows, id: \.browserKey) { item in
                 HStack {
                     Button {
@@ -153,10 +151,11 @@ struct NodeBrowser: View {
                         model.add(item, at: drop?.graph ?? model.centerPoint(in: size), wire: drop?.wire)
                         dismiss()
                     } label: {
-                        HStack {
+                        HStack(spacing: 10) {
+                            Icon(item.icon).foregroundStyle(Theme.accent)
                             Text(item.title)
                             Spacer()
-                            Text(category(item)).font(.caption).foregroundStyle(.secondary)
+                            Text(category(item)).font(.note).foregroundStyle(Theme.dim)
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain)
                     Button {
@@ -164,10 +163,10 @@ struct NodeBrowser: View {
                         if !keys.insert(item.browserKey).inserted { keys.remove(item.browserKey) }
                         favorites = keys.sorted().joined(separator: "|")
                     } label: {
-                        Image(systemName: stars.contains(item.browserKey) ? "star.fill" : "star")
+                        Icon(stars.contains(item.browserKey) ? "starfull" : "star")
                             .frame(width: 44, height: 44)
                     }.buttonStyle(.borderless).accessibilityLabel("Toggle favorite for " + item.title)
-                }
+                }.listRowBackground(Theme.well)
             }
         }
     }
@@ -181,7 +180,7 @@ struct NodeBrowser: View {
         let rows = locations.filter { (!issuesOnly || $0.missing) && NodeLocation.matches(query, in: $0.keywords) }
         return List {
             Toggle("Unresolved inputs only", isOn: $issuesOnly)
-            if rows.isEmpty { Text("No matching nodes").foregroundStyle(.secondary) }
+            if rows.isEmpty { Text("No matching nodes").foregroundStyle(Theme.dim) }
             ForEach(rows) { row in
                 Button {
                     model.reveal(row, in: size)
@@ -191,13 +190,13 @@ struct NodeBrowser: View {
                         VStack(alignment: .leading) {
                             Text(row.title)
                             Text(row.trail.isEmpty ? model.layerName : row.trail)
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.note).foregroundStyle(Theme.dim)
                         }
                         Spacer()
-                        if row.missing { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
-                        Image(systemName: "scope")
+                        if row.missing { Icon("warning").foregroundStyle(Theme.warning) }
+                        Icon("aim")
                     }
-                }
+                }.listRowBackground(Theme.well)
             }
         }
     }

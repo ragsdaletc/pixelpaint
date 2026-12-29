@@ -86,10 +86,10 @@ struct Checker: View {
             for j in 0..<n {
                 for i in 0..<n where (i + j) % 2 == 0 {
                     ctx.fill(Path(CGRect(x: CGFloat(i) * cell, y: CGFloat(j) * cell, width: cell, height: cell)),
-                             with: .color(.gray.opacity(0.35)))
+                             with: .color(Theme.dim.opacity(0.35)))
                 }
             }
         }
-        .background(Color.gray.opacity(0.12))
+        .background(Theme.canvas)
     }
 }

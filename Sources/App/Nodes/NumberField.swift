@@ -11,16 +11,24 @@ struct NumberField: View {
     let clamp: Bool
     let limits: ClosedRange<Float>?
     let integer: Bool
-    let width: CGFloat
+    /// Nil fills the space there is.
+    let width: CGFloat?
+    /// Shown inside the box, on the left.
+    let label: String?
+    let unit: String
+    /// Called before the first change of a drag, or before a keypad value.
+    let onStart: () -> Void
     /// Called when a drag ends or a keypad value is committed (one undo step).
     let onEnd: () -> Void
+    @Environment(\.isEnabled) private var enabled
 
     @State private var pad: KeypadEntry?
     @State private var showPad = false
     @State private var drag: Scrub?
 
     init(value: Binding<Float>, range: ClosedRange<Float>?, clamp: Bool,
-         limits: ClosedRange<Float>? = nil, integer: Bool = false, width: CGFloat = 120,
+         limits: ClosedRange<Float>? = nil, integer: Bool = false, width: CGFloat? = 120,
+         label: String? = nil, unit: String = "", onStart: @escaping () -> Void = {},
          onEnd: @escaping () -> Void = {}) {
         self._value = value
         self.range = range
@@ -28,6 +36,9 @@ struct NumberField: View {
         self.limits = limits
         self.integer = integer
         self.width = width
+        self.label = label
+        self.unit = unit
+        self.onStart = onStart
         self.onEnd = onEnd
     }
 
@@ -115,14 +126,20 @@ struct NumberField: View {
     // MARK: View
 
     var body: some View {
-        Text(Self.display(value, integer: integer))
-            .monospacedDigit()
-            .foregroundStyle(.primary)
+        HStack(spacing: 8) {
+            if let label {
+                Text(label).lineLimit(1).minimumScaleFactor(0.75)
+                Spacer(minLength: 0)
+            }
+            Text(Self.display(value, integer: integer) + unit).monospacedDigit().lineLimit(1).layoutPriority(1)
+        }
+            .font(.item)
+            .foregroundStyle(Theme.ink)
             .padding(.horizontal, 10)
             .frame(width: width, height: 34, alignment: .trailing)
             .background(fillBar)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.35)))
+            .clipShape(Stepped(.small))
+            .opacity(enabled ? 1 : 0.4)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
             .onTapGesture { openPad() }
@@ -132,22 +149,31 @@ struct NumberField: View {
                                             set: { pad = $0 }),
                              integer: integer,
                              done: { applyPad(); showPad = false })
-                    .presentationCompactAdaptation(.popover)
             }
             // Tapping outside the pad dismisses it; that also commits.
             .onChange(of: showPad) { _, isShown in
                 if !isShown { applyPad() }
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label ?? "")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAdjustableAction { direction in
+                let step = max(Self.scrubStep(range: range, integer: integer, start: value) * 4, integer ? 1 : 0)
+                let raw = value + (direction == .increment ? step : -step)
+                onStart()
+                value = Self.limit(raw, range: limits ?? range, clamp: clamp || limits != nil, integer: integer)
+                onEnd()
+            }
             .accessibilityValue(Self.display(value, integer: integer))
     }
 
-    /// Box background, with an accent tint from the left showing the value's place in its range.
+    /// Box background, with a bar from the left showing the value's place in its range.
     private var fillBar: some View {
         let fraction = CGFloat(Self.fillFraction(value, range: range) ?? 0)
         return GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Color(.tertiarySystemFill)
-                Color.accentColor.opacity(0.3)
+                Theme.well
+                Theme.fill
                     .frame(width: geo.size.width * fraction)
             }
         }
@@ -157,6 +183,7 @@ struct NumberField: View {
         DragGesture(minimumDistance: 6)
             .onChanged { g in
                 guard var move = drag else {
+                    onStart()
                     drag = Scrub(start: value, x: g.translation.width, time: g.time)
                     return
                 }
@@ -182,6 +209,7 @@ struct NumberField: View {
         guard let entry = pad else { return }
         pad = nil
         if let v = entry.result(range: limits ?? range, clamp: clamp || limits != nil), v != value {
+            onStart()
             value = v
             onEnd()
         }
@@ -252,7 +280,7 @@ struct NumberKeypad: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.horizontal, 12)
                 .frame(height: 48)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color(.tertiarySystemFill)))
+                .background(Theme.well, in: Stepped(.small))
             ForEach(0..<Self.rows.count, id: \.self) { r in
                 HStack(spacing: 8) {
                     ForEach(0..<Self.rows[r].count, id: \.self) { c in
@@ -264,16 +292,18 @@ struct NumberKeypad: View {
                 key(.clear)
                 key(.backspace)
                 Button(action: done) {
-                    Text("Done").font(.headline).foregroundStyle(.white)
+                    Text("Done").font(.panelTitle).foregroundStyle(Theme.onAccent)
                         .frame(width: 64, height: 48)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor))
+                        .background(Theme.accent, in: Stepped(.small))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
         }
+        .foregroundStyle(Theme.ink)
         .padding(12)
         .frame(width: 232)
+        .popoverStyle()
     }
 
     @ViewBuilder
@@ -284,7 +314,7 @@ struct NumberKeypad: View {
             Button { entry.press(k) } label: {
                 Text(Self.label(k)).font(.title3)
                     .frame(width: 64, height: 48)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Color(.tertiarySystemFill)))
+                    .background(Theme.well, in: Stepped(.small))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

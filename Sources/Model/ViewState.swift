@@ -26,7 +26,7 @@ extension PaintDocument {
     func paintableRanges() -> [(material: Int, range: Range<Int>)] {
         let mesh = paintMesh
         return mesh.submeshes.flatMap { sub -> [(material: Int, range: Range<Int>)] in
-            guard materials.indices.contains(sub.materialIndex), !hiddenMaterials.contains(sub.materialIndex),
+            guard materials.indices.contains(sub.materialIndex),
                   mesh.owner(sub).map(objectVisible) ?? true else { return [] }
             return faceVisibility.visibleRanges(sub, in: mesh).map { (sub.materialIndex, $0) }
         }

@@ -1,12 +1,9 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct ScenePanel: View {
     static let panelWidth: CGFloat = 320
     @ObservedObject var edit: ModelEdit
     @ObservedObject var doc: PaintDocument
-    @State private var lifted = Set<Int>()
-    @State private var hint:HierarchyHint?
     @State private var proportional = false
     @State private var scrubStart:Float?
     @State private var scrubScene:SceneState?
@@ -38,8 +35,6 @@ struct ScenePanel: View {
         return i
     }
 
-    private var order: [Int] { doc.mesh.hierarchyOrder(collapsed:collapsed) }
-
     var body: some View {
         PropertyDock("model",tabs:[.object,.modifiers,.data,.material]) {
             hierarchy.padding(.horizontal,10)
@@ -48,7 +43,7 @@ struct ScenePanel: View {
             case .modifiers:
                 if let i = selectedMesh {
                     ModifierPanel(edit:edit,doc:doc,index:i,subject:items[i]).id(items[i].id).disabled(edit.busy || edit.drawing != nil)
-                } else { Text("Select a mesh or curve in Object mode.").foregroundStyle(.secondary) }
+                } else { Text("Select a mesh or curve in Object mode.").foregroundStyle(Theme.dim) }
             case .data:
                 ObjectDataPanel(doc:doc,edit:edit,index:inspected)
             case .material:
@@ -66,7 +61,7 @@ struct ScenePanel: View {
     private var hierarchy:some View {
         VStack(spacing: 6) {
             HStack {
-                Text("Objects").font(.headline)
+                Text("Objects").font(.panelTitle)
                 Spacer()
                 Menu {
                     Section("Mesh") {
@@ -75,41 +70,30 @@ struct ScenePanel: View {
                         }
                     }
                     Section("Curve") {
-                        Button("Draw curve",systemImage:"scribble") { edit.beginCurve() }
+                        Button("Draw curve",icon:"curve") { edit.beginCurve() }
                         ForEach(CurvePreset.allCases, id: \.self) { preset in
                             Button(preset.rawValue) { edit.beginCurve(preset:preset) }
                         }
-                        Button("Curve defaults…",systemImage:"slider.horizontal.3") { curveDefaults = true }
-                        Button("Lathe",systemImage:"rotate.3d") { edit.beginCurve(lathe:true) }
+                        Button("Curve defaults…",icon:"sliders") { curveDefaults = true }
+                        Button("Lathe",icon:"lathe") { edit.beginCurve(lathe:true) }
                     }
-                    Button("Group selection",systemImage:"folder.badge.plus") {
+                    Button("Group selection",icon:"foldernew") {
                         let ids = edit.selection
                         edit.sceneChange { $0.group(ids) }
                         edit.selection = [items.count-1]
                     }.disabled(edit.mode != .object || edit.selection.isEmpty)
                 } label: {
-                    Image(systemName:"plus").frame(width:44,height:44).contentShape(Rectangle())
+                    Icon("plus").foregroundStyle(Theme.accent).frame(width:44,height:44).contentShape(Rectangle())
                 }.disabled(edit.mode != .object || edit.busy || edit.drawing != nil).accessibilityLabel("Add to scene")
-                Button("Close", systemImage: "xmark") { edit.expandedObjects = false }
-                    .labelStyle(.iconOnly).frame(width: 36,height: 40)
+                Button { edit.expandedObjects = false } label: {
+                    Icon("close").foregroundStyle(Theme.dim).frame(width: 44,height: 44)
+                }.accessibilityLabel("Close panels")
             }
             if edit.isolated != nil {
                 Button("Exit isolation") { edit.releaseIdle(); edit.isolated = nil; edit.select(nil) }.disabled(edit.busy)
             }
-            ScrollView {
-                LazyVStack(spacing:2) {
-                    ForEach(order.map { items[$0] }) { item in
-                        if let i = items.firstIndex(where:{ $0.id == item.id }) {
-                            row(i).overlay {
-                                if let hint,hint.target == i {
-                                    if hint.zone == 0 { RoundedRectangle(cornerRadius:8).stroke(Color.accentColor,lineWidth:2) }
-                                    else { Rectangle().fill(Color.accentColor).frame(height:3).frame(maxHeight:.infinity,alignment:hint.zone < 0 ? .top : .bottom) }
-                                }
-                            }.onDrop(of:[UTType.text],delegate:HierarchyDrop(edit:edit,target:i,lifted:$lifted,hint:$hint))
-                        }
-                    }
-                }
-            }.disabled(edit.busy || edit.drawing != nil)
+            ObjectList(edit:edit,doc:doc,collapsed:collapsed,duplicate:duplicate,delete:{ deleting = $0 }) { row($0) }
+                .disabled(edit.busy || edit.drawing != nil)
         }
         .sheet(isPresented: $curveDefaults) { CurveDefaultsPanel() }
         .alert("Rename", isPresented: Binding(get: { rename != nil }, set: { if !$0 { rename = nil } })) {
@@ -135,34 +119,24 @@ struct ScenePanel: View {
 
     private var details: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Transform").font(.subheadline.bold())
-                Spacer()
-                if edit.mode == .object && !edit.selection.isEmpty {
-                    Menu {
-                        Button("Apply transforms") { edit.performMesh { try edit.objectTransforms(reset: false) } }
-                        Button("Reset transforms") { edit.performMesh { try edit.objectTransforms(reset: true) } }
-                    } label: {
-                        Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
-                    }.accessibilityLabel("Object transforms")
-                }
-            }
+            Text("Transform").font(.section)
             if edit.mode == .object, edit.selection.count == 1, let i = edit.selection.first,
                items.indices.contains(i) {
                 let target = items[i]
                 let values = edit.objectDetails(i)
-                Text(items[i].name).lineLimit(1).foregroundStyle(.secondary)
+                Text(items[i].name).lineLimit(1).foregroundStyle(Theme.dim)
                 Grid(horizontalSpacing: 5, verticalSpacing: 12) {
                     GridRow {
                         Color.clear.frame(width: 74, height: 1)
-                        Text("X").foregroundStyle(.red)
-                        Text("Y").foregroundStyle(.green)
-                        Text("Z").foregroundStyle(.blue)
+                        Text("X").foregroundStyle(Theme.color(0xff7a7a))
+                        Text("Y").foregroundStyle(Theme.color(0x8fdd7f))
+                        Text("Z").foregroundStyle(Theme.color(0x8fb0ff))
                     }.bold()
                     components(items[i].id, .move, "Position", values.position, "m")
                     components(items[i].id, .rotate, "Rotation", values.degrees, "°")
                     components(items[i].id, .scale, "Scale", values.scale, "")
-                }.font(.caption.monospacedDigit())
+                }.font(.note.monospacedDigit())
+                transformButtons
                 DisclosureGroup("Axis locks") {
                     ForEach([MeshAction.move,.rotate,.scale],id:\.self) { op in
                         HStack {
@@ -179,9 +153,10 @@ struct ScenePanel: View {
                                     doc.changeScene { $0.mesh.objects[i].axisLocks = locks }
                                     edit.retarget()
                                 } label: {
-                                    Label(["X","Y","Z"][axis],systemImage:locked ? "lock.fill" : "lock.open")
-                                        .font(.caption).frame(width:46,height:44)
-                                }.foregroundStyle(locked ? Color.orange : Color.secondary)
+                                    Label(["X","Y","Z"][axis],icon:locked ? "lock" : "unlock")
+                                        .font(.note).foregroundStyle(locked ? Theme.accent : Theme.dim)
+                                        .frame(width:46,height:44)
+                                }.buttonStyle(.plain)
                             }
                         }
                     }
@@ -190,7 +165,7 @@ struct ScenePanel: View {
                 if !items[i].group {
                     ObjectDimensions(edit:edit,doc:doc,index:i,objectID:target.id).id(items[i].id)
                     Button("Set origin…") { origin = true }.frame(minHeight:44)
-                        .popover(isPresented:$origin) { OriginPanel(edit:edit) }
+                        .popover(isPresented:$origin) { OriginPanel(edit:edit) { origin = false }.popoverStyle() }
                 }
                 DisclosureGroup("Relations") {
                     Menu("Parent · " + (items.first(where:{ $0.id == items[i].parent })?.name ?? "None")) {
@@ -207,9 +182,17 @@ struct ScenePanel: View {
 
                 }
             } else {
-                Text("Select one object to view its transforms.").foregroundStyle(.secondary)
+                Text("Select one object to view its transforms.").foregroundStyle(Theme.dim)
+                if edit.mode == .object, !edit.selection.isEmpty { transformButtons }
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var transformButtons: some View {
+        HStack {
+            Button("Apply transforms") { edit.performMesh { try edit.objectTransforms(reset: false) } }
+            Button("Reset transforms") { edit.performMesh { try edit.objectTransforms(reset: true) } }
+        }.buttonStyle(.panel)
     }
 
     private func components(_ id: UUID, _ action: MeshAction, _ name: String, _ vector: SIMD3<Float>, _ unit: String) -> some View {
@@ -218,7 +201,7 @@ struct ScenePanel: View {
                 Text(name)
                 if action == .scale {
                     Button { proportional.toggle() } label: {
-                        Image(systemName:proportional ? "lock.fill" : "lock.open").frame(width:32,height:40)
+                        Icon(proportional ? "lock" : "unlock",size:16).frame(width:32,height:44)
                     }.accessibilityLabel("Proportional scale")
                 }
             }.gridColumnAlignment(.leading)
@@ -232,7 +215,7 @@ struct ScenePanel: View {
                     Text(value.formatted(.number.precision(.fractionLength(0...3))) + unit)
                         .lineLimit(1).minimumScaleFactor(0.55)
                         .frame(maxWidth: .infinity, minHeight: 40)
-                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
+                        .wellStyle()
                 }
                 .buttonStyle(.plain)
                 .highPriorityGesture(DragGesture(minimumDistance:5).onChanged { drag in
@@ -260,7 +243,7 @@ struct ScenePanel: View {
                         if !entry.fresh, let number = entry.result(range: nil, clamp: false) {
                             edit.setDetail(id, action, axis: axis, value: number, uniform:proportional)
                         }
-                    }.presentationCompactAdaptation(.popover)
+                    }
                 }
             }
         }
@@ -276,12 +259,14 @@ struct ScenePanel: View {
                             canHide:edit.isolated == nil,showsActions:edit.mode == .object,
                             collapse:{ if !collapsed.insert(item.id).inserted { collapsed.remove(item.id) } },
                             select:{ edit.selectHierarchyItem(i) },focus:{ edit.focusObject(i) },
-                            hide:{ edit.toggleVisibility(i) },lift:{
-            guard edit.mode == .object,!edit.busy else { return NSItemProvider() }
-            if !edit.selection.contains(i) { edit.changingSelection { edit.selection = [i] } }
-            lifted = edit.selection
-            return NSItemProvider(object:item.id.uuidString as NSString)
-        }) { actions(i,item) }
+                            hide:{ edit.toggleVisibility(i) }) { actions(i,item) }
+    }
+
+    private func duplicate(_ i:Int) {
+        let old = items.count
+        let index = doc.mesh.branch([i]).sorted().firstIndex(of: i) ?? 0
+        edit.sceneChange { $0.duplicate(i) }
+        if items.indices.contains(old+index) { edit.selection = [old+index] }
     }
 
     @ViewBuilder private func parentOptions(_ i:Int) -> some View {
@@ -296,14 +281,9 @@ struct ScenePanel: View {
     }
 
     @ViewBuilder private func actions(_ i: Int, _ item: SceneItem) -> some View {
-        Button("Rename", systemImage: "pencil") { title = item.name; rename = item.id }
-        Button("Duplicate", systemImage: "plus.square.on.square") {
-            let old = items.count
-            let index = doc.mesh.branch([i]).sorted().firstIndex(of: i) ?? 0
-            edit.sceneChange { $0.duplicate(i) }
-            if items.indices.contains(old+index) { edit.selection = [old+index] }
-        }
-        Button("Isolate", systemImage: "scope") { edit.select(nil); edit.isolated = item.id }
+        Button("Rename", icon: "pencil") { title = item.name; rename = item.id }
+        Button("Duplicate", icon: "duplicate") { duplicate(i) }
+        Button("Isolate", icon: "isolate") { edit.select(nil); edit.isolated = item.id }
         Menu("Parent") { parentOptions(i) }
         Button("Delete", role: .destructive) { deleting = item.id }
     }
@@ -327,67 +307,26 @@ struct PrimitivePanel: View {
     var body: some View {
         VStack(spacing: 6) {
             HStack {
-                Text(shape.rawValue).font(.headline)
+                Text(shape.rawValue).font(.panelTitle)
                 Spacer()
                 Button { edit.creation = nil } label: {
-                    Image(systemName:"xmark").frame(width:44,height:44)
-                }.accessibilityLabel("Close object settings")
+                    Icon("close").foregroundStyle(Theme.dim).frame(width:44,height:44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel("Close object settings")
             }
-            HStack {
-                Text(shape.round ? "Diameter (m)" : "Size (m)")
-                Spacer()
-                NumberField(value: $settings.size, range: 0.001...10000, clamp: true, integer: false)
-                    .frame(width: 125)
-            }
-            if depth {
-                HStack {
-                    Text("Height (m)")
-                    Spacer()
-                    NumberField(value: $settings.height, range: 0.001...10000, clamp: true, integer: false).frame(width: 125)
-                }
-            }
-            if shape == .plane { Stepper("Divisions  \(settings.divisions)", value: $settings.divisions, in: 1...64) }
-            if shape == .sphere || shape == .torus { Stepper("Rings  \(settings.rings)", value: $settings.rings, in: 3...64) }
-            if shape == .torus { HStack { Text("Tube"); Slider(value: $settings.tube, in: 0.02...0.48) } }
-            if shape == .cone || shape == .cylinder { Toggle("Caps", isOn: $settings.caps) }
-            if shape.round { Stepper("Segments  \(settings.segments)", value: $settings.segments, in: 3...128) }
+            Bar(shape.round ? "Diameter" : "Size", $settings.size, 0.001...10000, unit: " m")
+            if depth { Bar("Height", $settings.height, 0.001...10000, unit: " m") }
+            if shape == .plane { Bar("Divisions", $settings.divisions, 1...64) }
+            if shape == .sphere || shape == .torus { Bar("Rings", $settings.rings, 3...64) }
+            if shape == .torus { Bar("Tube", $settings.tube, 0.02...0.48) }
+            if shape == .cone || shape == .cylinder { Toggle("Caps", isOn: $settings.caps).font(.item) }
+            if shape.round { Bar("Segments", $settings.segments, 3...128) }
         }
         .padding(.horizontal,16).padding(.bottom,12).frame(width:320)
-        .background(.regularMaterial,in:RoundedRectangle(cornerRadius:16))
+        .panelStyle()
         .onChange(of:settings) { _, value in
             let options = ShapeOptions(height: depth ? value.height : nil, rings: value.rings,
                                        tube: value.tube, caps: value.caps, divisions: value.divisions)
             edit.adjustPrimitive(id:id, size:value.size, segments:value.segments, options:options)
         }
-    }
-}
-
-private struct HierarchyHint {
-    var target:Int
-    var zone:Int
-}
-
-private struct HierarchyDrop:DropDelegate {
-    let edit:ModelEdit
-    let target:Int
-    @Binding var lifted:Set<Int>
-    @Binding var hint:HierarchyHint?
-    func validateDrop(info:DropInfo)->Bool {
-        edit.mode == .object && !edit.busy && !lifted.isEmpty && !edit.doc.mesh.branch(lifted).contains(target)
-    }
-    func dropUpdated(info:DropInfo)->DropProposal? {
-        let y = info.location.y
-        hint = HierarchyHint(target:target,zone:y < 12 ? -1 : (y > 32 ? 1 : 0))
-        return DropProposal(operation:.move)
-    }
-    func dropExited(info:DropInfo) { if hint?.target == target { hint = nil } }
-    func performDrop(info:DropInfo)->Bool {
-        defer { hint = nil; lifted = [] }
-        guard validateDrop(info:info) else { return false }
-        let zone = hint?.zone ?? 0
-        edit.releaseIdle()
-        edit.doc.changeScene { $0.mesh.placeObjects(lifted,by:target,zone:zone) }
-        edit.retarget()
-        return true
     }
 }

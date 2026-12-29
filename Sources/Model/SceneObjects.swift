@@ -119,13 +119,11 @@ struct SceneState {
     var mesh: MeshData
     var materials: [PaintMaterial]
     var active: Int
-    var hidden: Set<Int>
 
     init(_ doc: PaintDocument) {
         mesh = doc.mesh
         materials = doc.materials
         active = doc.activeMaterial
-        hidden = doc.hiddenMaterials
     }
 
     mutating func add(_ shape: PrimitiveShape, size: Float, segments: Int, options: ShapeOptions = ShapeOptions()) {

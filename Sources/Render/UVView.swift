@@ -1,4 +1,5 @@
 import MetalKit
+import QuartzCore
 import UIKit
 import simd
 
@@ -152,7 +153,7 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         super.init(frame: .zero, device: gpu.device)
 
         colorPixelFormat = .bgra8Unorm
-        clearColor = MTLClearColor(red: 0.09, green: 0.09, blue: 0.10, alpha: 1)
+        clearColor = MTLClearColor(red: 27.0 / 255, green: 27.0 / 255, blue: 29.0 / 255, alpha: 1)
         isMultipleTouchEnabled = true
         enableSetNeedsDisplay = true
         isPaused = true
@@ -300,6 +301,8 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     // MARK: Rendering
 
     func draw(in view: MTKView) {
+        let started = CACurrentMediaTime()
+        defer { Timing.add("Texture view", CACurrentMediaTime() - started) }
         guard !doc.materials.isEmpty, bounds.width > 0, bounds.height > 0 else { return }
         let mi = min(max(doc.activeMaterial, 0), doc.materials.count - 1)
         let m = doc.materials[mi]
@@ -313,7 +316,10 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         guard let pass = currentRenderPassDescriptor,
               let drawable = currentDrawable,
               let commands = GPU.shared.queue.makeCommandBuffer() else { return }
+        let mixing = CACurrentMediaTime()
         doc.prepareFrame(commands)
+        Timing.add("Layers", CACurrentMediaTime() - mixing)
+        Timing.watch("Texture view, graphics chip", commands)
         guard let enc = commands.makeRenderCommandEncoder(descriptor: pass) else {
             commands.commit()
             return

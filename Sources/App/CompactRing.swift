@@ -60,7 +60,6 @@ struct RingButton {
     let icon: String
     var active = false
     var enabled = true
-    var dimmed = false
     var submenu = false
     let run: () -> Void
 }
@@ -120,19 +119,17 @@ struct CompactRing: View {
     private func button(_ item: RingButton, at point: CGPoint) -> some View {
         let lit = highlight == item.title || item.active
         return Button(action:{ invoke(item) }) {
-            Image(systemName:item.icon)
-                .font(.system(size:20,weight:.medium))
-                .foregroundStyle(lit ? Color.black : Color.white)
+            Icon(item.icon)
+                .foregroundStyle(lit ? Theme.onAccent : Theme.ink)
                 .frame(width:44,height:44)
-                .background(lit ? Color.orange : Color.clear,in:Circle())
+                .background(lit ? Theme.accent : Color.clear,in:Stepped(.medium))
                 .overlay(alignment:.bottomTrailing) {
                     if item.submenu {
-                        Image(systemName:"chevron.right").font(.system(size:9,weight:.bold))
-                            .foregroundStyle(.orange).padding(3).background(.black,in:Circle())
+                        Icon("right",size:8).foregroundStyle(Theme.accent).padding(2).background(Theme.wheel,in:Stepped(.small))
                     }
                 }.contentShape(Circle())
         }
-        .buttonStyle(.plain).disabled(!item.enabled).opacity(item.enabled && !item.dimmed ? 1 : 0.32)
+        .buttonStyle(.plain).disabled(!item.enabled).opacity(item.enabled ? 1 : 0.32)
         .accessibilityLabel(item.title).accessibilityAddTraits(item.active ? .isSelected : [])
         .position(point)
     }
@@ -140,29 +137,29 @@ struct CompactRing: View {
     var body: some View {
         ZStack(alignment:.topLeading) {
             Color.black.opacity(0.001).contentShape(Rectangle()).onTapGesture { dismiss() }
-            Circle().fill(Color(white:0.09).opacity(0.96))
-                .overlay(Circle().stroke(.white.opacity(0.25)))
+            Circle().fill(Theme.wheel.opacity(0.97))
+                .overlay(Circle().stroke(Theme.line,lineWidth:2))
                 .frame(width:radius*2,height:radius*2).shadow(radius:9,y:4).position(layout.center)
             if !modes.isEmpty {
-                Circle().fill(.white.opacity(0.10)).frame(width:154,height:154).position(layout.center)
+                Circle().fill(Theme.panel).frame(width:154,height:154).position(layout.center)
             }
             ForEach(items.indices,id:\.self) { i in
                 if let item = items[i] { button(item,at:layout.slotCenters[i]) }
-                else { Circle().fill(.white.opacity(0.12)).frame(width:6,height:6).position(layout.slotCenters[i]) }
+                else { Rectangle().fill(Theme.line).frame(width:6,height:6).position(layout.slotCenters[i]) }
             }
             ForEach(modes.indices,id:\.self) { i in button(modes[i],at:inner.slotCenters[i]) }
             Button(action:{ invoke(center) }) {
                 VStack(spacing:3) {
                     if highlight == nil {
                         if !center.icon.isEmpty {
-                            Image(systemName:center.icon).font(.system(size:15))
+                            Icon(center.icon,size:16)
                         }
                     }
                     Text(caption).font(.system(size:12,weight:.semibold))
                         .lineLimit(2).minimumScaleFactor(0.65).multilineTextAlignment(.center)
                 }.padding(4).frame(width:modes.isEmpty ? 88 : 60,height:modes.isEmpty ? 88 : 60)
-                    .foregroundStyle(.orange).background(Color(white:0.14),in:Circle())
-                    .overlay(Circle().stroke(.white.opacity(0.18))).contentShape(Circle())
+                    .foregroundStyle(Theme.accent).background(Theme.well,in:Circle())
+                    .overlay(Circle().stroke(Theme.line)).contentShape(Circle())
             }.buttonStyle(.plain).disabled(!center.enabled).opacity(center.enabled ? 1 : 0.4).accessibilityLabel(center.title).position(layout.center)
         }
         .onReceive(input.events) { track($0) }

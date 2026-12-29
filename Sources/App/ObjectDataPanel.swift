@@ -27,21 +27,10 @@ struct UVProperties:View {
             default:
                 ScrollView {
                     VStack(alignment:.leading,spacing:12) {
-                        Text("\(edit.chart.groups.count) islands · \(edit.chart.pinned.count) pinned corners").font(.caption)
-                        Picker("Display",selection:$edit.inspection) {
-                            ForEach(UVInspection.allCases,id:\.self) { Text($0.rawValue).tag($0) }
-                        }
-                        Button("Select overlaps") {
-                            let hits = edit.chart.overlaps(edit.uv,visible:edit.visibleTriangles)
-                            edit.choose(Set(hits.map { edit.chart.topo.faceID[$0] }),mode:.face)
-                        }
-                        Stepper("Margin · \(edit.margin) px",value:$edit.margin,in:0...128)
-                        Toggle("Equalize texel density",isOn:$edit.equalDensity)
-                        HStack {
-                            Button("Unwrap") { edit.layout(unwrap:true) }
-                            Button("Smart unwrap") { edit.smartUnwrap() }
-                            Button("Pack islands") { edit.layout(unwrap:false) }
-                        }.buttonStyle(.bordered)
+                        Text("\(edit.chart.groups.count) islands · \(edit.chart.pinned.count) pinned corners").foregroundStyle(Theme.dim)
+                        Bar("Margin",$edit.margin,0...128,unit:" px")
+                        Toggle("Same texel density for every island",isOn:$edit.equalDensity)
+                        Text("Both are used when you unwrap or pack.").font(.note).foregroundStyle(Theme.dim)
                     }
                 }
             }
@@ -61,16 +50,17 @@ struct UVProperties:View {
     private var hierarchy:some View {
         VStack(spacing:6) {
             HStack {
-                Text("Objects").font(.headline)
+                Text("Objects").font(.panelTitle)
                 Spacer()
-                Button("Close",systemImage:"xmark") { open = false }
-                    .labelStyle(.iconOnly).frame(width:36,height:40)
+                Button { open = false } label: {
+                    Icon("close").foregroundStyle(Theme.dim).frame(width:44,height:44)
+                }.accessibilityLabel("Close panels")
             }.frame(minHeight:44)
             if doc.isolated != nil {
                 Button("Exit isolation") { doc.isolated = nil }.disabled(edit.processing || edit.projection != nil)
             }
             ScrollView {
-                LazyVStack(spacing:2) {
+                LazyVStack(spacing:0) {
                     ForEach(doc.mesh.hierarchyOrder(collapsed:collapsed).map { doc.mesh.objects[$0] }) { item in
                         if let i = doc.mesh.objects.firstIndex(where:{ $0.id == item.id }) { row(i,item) }
                     }
@@ -89,8 +79,8 @@ struct UVProperties:View {
                             collapse:{ if !collapsed.insert(item.id).inserted { collapsed.remove(item.id) } },
                             select:{ edit.tapObject(i) },focus:{ edit.model.focusObject(i) },
                             hide:{ edit.changeObjects { $0.mesh.objects[i].hidden.toggle() } }) {
-            Button("Select UVs",systemImage:"checkmark.square") { edit.selectUVs(i) }.disabled(!edit.canShow(i))
-            Button("Rename",systemImage:"pencil") { title = item.name; rename = item.id }
+            Button("Select UVs",icon:"all") { edit.selectUVs(i) }.disabled(!edit.canShow(i))
+            Button("Rename",icon: "pencil") { title = item.name; rename = item.id }
         }
     }
 }
@@ -106,7 +96,7 @@ struct ObjectDataPanel:View {
             ScrollView {
                 let item = doc.mesh.objects[i]
                 VStack(alignment:.leading,spacing:12) {
-                    Text(item.name).font(.subheadline.bold())
+                    Text(item.name).font(.panelTitle)
                     if item.liveCurve == true {
                         if let curve = item.curveRecipe {
                             Text("\(curve.path.points.count) points · \(curve.path.closed ? "Cyclic" : "Open")")
@@ -119,7 +109,7 @@ struct ObjectDataPanel:View {
                     }
                 }.padding(.bottom,24)
             }.disabled(edit.busy || edit.drawing != nil)
-        } else { Text("Select an object to edit its data.").foregroundStyle(.secondary) }
+        } else { Text("Select an object to edit its data.").foregroundStyle(Theme.dim) }
     }
 }
 
@@ -192,7 +182,7 @@ private struct MeshProperties:View {
             Text("\(faces.count) faces · \(ids.count/3) triangles")
             Text("\(result/3) evaluated triangles")
             Text("\(edit.selection.count) selected · \(edit.mode.rawValue)")
-        }.font(.caption).frame(maxWidth:.infinity,alignment:.leading)
+        }.font(.note).frame(maxWidth:.infinity,alignment:.leading)
     }
 
     private func prompt(_ op:String,_ title:String,_ k:Int? = nil) {
@@ -258,23 +248,23 @@ private struct MeshProperties:View {
         VStack(alignment:.leading) {
             mapRow(item.uvName ?? "UVMap",nil)
             ForEach(maps.indices,id:\.self) { k in mapRow(maps[k].name,k) }
-            Menu("Add UV map",systemImage:"plus") {
+            Menu("Add UV map",icon: "plus") {
                 Button("New from coordinates") { prompt("New UV map","UVMap \(maps.count+2)") }
                 Button("Duplicate active with pins and seams") { prompt("Duplicate UV map",(item.uvName ?? "UVMap")+" copy") }
             }.frame(minHeight:40)
-            Text("Tap a map to use it for painting and preview.").font(.caption).foregroundStyle(.secondary)
+            Text("Tap a map to use it for painting and preview.").font(.note).foregroundStyle(Theme.dim)
         }
     }
     private func mapRow(_ title:String,_ k:Int?)->some View {
         HStack {
             Button { if let k { activate(k) } } label: {
-                Label(title,systemImage:k == nil ? "checkmark.circle.fill" : "circle")
+                Label(title,icon: k == nil ? "choiceon" : "choiceoff")
                     .frame(maxWidth:.infinity,minHeight:42,alignment:.leading)
             }
             Menu {
                 Button("Rename") { prompt("Rename UV map",title,k) }
                 Button("Delete",role:.destructive) { row = k; deleting = "UV map" }.disabled(maps.isEmpty)
-            } label: { Image(systemName:"ellipsis").frame(width:44,height:44) }
+            } label: { Icon("more").frame(width:44,height:44) }
         }
     }
 
@@ -295,10 +285,10 @@ private struct MeshProperties:View {
                         } else {
                             Text("Delete this slot in Materials")
                         }
-                    } label: { Image(systemName:"ellipsis").frame(width:44,height:44) }
+                    } label: { Icon("more").frame(width:44,height:44) }
                 }
             }
-            Button("New vertex group",systemImage:"plus") { prompt("New vertex group","Group \(groups.count+1)") }
+            Button("New vertex group",icon: "plus") { prompt("New vertex group","Group \(groups.count+1)") }
                 .frame(minHeight:40)
         }
     }
@@ -370,22 +360,18 @@ struct ObjectDimensions:View {
     var body:some View {
         DisclosureGroup("Dimensions") {
             let d = dimensions
-            Picker("Units",selection:$unit) {
-                Text("m").tag(Float(1))
-                Text("cm").tag(Float(100))
-                Text("mm").tag(Float(1000))
-            }.pickerStyle(.segmented)
+            Segments("Units",selection:$unit,[(Float(1),"m"),(Float(100),"cm"),(Float(1000),"mm")])
             Toggle("Link proportions",isOn:$linked)
             ForEach(0..<3,id:\.self) { axis in
                 HStack {
                     Text(["Width","Depth","Height"][axis])
                     Spacer()
                     NumberField(value:Binding(get:{ pending[axis] ?? d[axis] },set:{ pending[axis] = $0 }),
-                                range:0.00001...1000000,clamp:true) {
+                                range:0.00001...1000000,clamp:true,onEnd:{
                         guard doc.mesh.objects.indices.contains(index), doc.mesh.objects[index].id == objectID, let value = pending.removeValue(forKey:axis), d[axis] > 0 else { return }
                         let scale = edit.objectDetails(index).scale[axis]*value/d[axis]
                         edit.setDetail(doc.mesh.objects[index].id,.scale,axis:axis,value:scale,uniform:linked)
-                    }.frame(width:132).disabled(d[axis] <= 0)
+                    }).frame(width:132).disabled(d[axis] <= 0)
                 }
             }
         }

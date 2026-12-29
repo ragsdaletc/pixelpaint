@@ -27,17 +27,21 @@ struct SmartMaterialLibrary: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
+                if !failure.isEmpty { Text(failure).foregroundStyle(Theme.danger) }
                 if filtered.isEmpty {
-                    ContentUnavailableView("No matching materials", systemImage: "square.stack.3d.up",
-                        description: Text("Change filters or save a layer from its … menu."))
+                    VStack(spacing: 8) {
+                        Icon("library")
+                        Text("No matching materials").font(.panelTitle)
+                        Text("Change filters or save a layer from its … menu.").font(.note).foregroundStyle(Theme.dim)
+                    }.padding(.vertical, 60)
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 176), spacing: 14)], spacing: 14) {
                     ForEach(filtered) { item in card(item) }
                 }.padding()
                 Text("Tap a sphere to add an editable group. Surface effects adapt to your model.")
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.note).foregroundStyle(Theme.dim)
             }
+            .sheetStyle()
             .navigationTitle("Smart materials")
             .searchable(text: $search)
             .toolbar {
@@ -46,11 +50,11 @@ struct SmartMaterialLibrary: View {
                         ForEach(["All"] + SmartMaterial.categories, id: \.self) { Text($0) }
                     }.pickerStyle(.menu)
                     Button { favorites.toggle() } label: {
-                        Image(systemName: favorites ? "star.fill" : "star")
+                        Icon(favorites ? "starfull" : "star")
                     }.accessibilityLabel("Favorites only")
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button("Import", systemImage: "square.and.arrow.down") { importing = true }
+                    Button("Import", icon: "import") { importing = true }
                     Button("Done") { dismiss() }
                 }
             }
@@ -83,7 +87,7 @@ struct SmartMaterialLibrary: View {
         VStack(spacing: 6) {
             HStack {
                 Button { item.favorite.toggle(); reload() } label: {
-                    Image(systemName: item.favorite ? "star.fill" : "star")
+                    Icon(item.favorite ? "starfull" : "star")
                 }.accessibilityLabel(item.favorite ? "Unfavorite" : "Favorite")
                 Spacer()
                 Menu {
@@ -91,26 +95,26 @@ struct SmartMaterialLibrary: View {
                         set: { item.category = $0; reload() })) {
                         ForEach(SmartMaterial.categories, id: \.self) { Text($0) }
                     }
-                    ShareLink(item: item.id) { Label("Export material", systemImage: "square.and.arrow.up") }
+                    ShareLink(item: item.id) { Label("Export material", icon: "export") }
                     if !item.builtIn {
                         Button("Delete", role: .destructive) { deleting = item }
                     }
-                } label: { Image(systemName: "ellipsis.circle") }
-            }.font(.title3)
+                } label: { Icon("more") }
+            }
             Button {
                 do { try doc.applySmartMaterial(item); dismiss() }
                 catch { failure = error.localizedDescription }
             } label: {
                 VStack {
                     MaterialSphere(item: item).frame(width: 108, height: 108)
-                    Text(item.name).font(.headline).lineLimit(2)
+                    Text(item.name).font(.panelTitle).lineLimit(2)
                     Text(item.category + (item.builtIn ? " · Starter" : ""))
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.note).foregroundStyle(Theme.dim)
                 }
             }.buttonStyle(.plain)
         }
         .padding(14)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 16))
+        .background(Theme.well, in: Stepped(.large))
     }
 }
 
@@ -121,7 +125,7 @@ private struct MaterialSphere: View {
     var body: some View {
         Group {
             if let image { Image(uiImage: image).resizable() }
-            else if failed { Image(systemName: "exclamationmark.triangle") }
+            else if failed { Icon("warning") }
             else { ProgressView() }
         }
         .task(id: item.id) {

@@ -13,6 +13,7 @@ struct TextureSetupSheet: View {
         let m = doc.activeMaterialObject
         NavigationStack {
             Form {
+                Group {
                 Section {
                     HStack {
                         Picker("Width", selection: $width) {
@@ -35,8 +36,8 @@ struct TextureSetupSheet: View {
                     let density = doc.texelDensity
                     Text(density > 0 ? String(format: "%.1f px per unit (1 unit = 1 m in most engines)", density)
                                      : "Needs UVs to measure.")
-                        .foregroundStyle(.secondary)
-                    Stepper("Target: \(targetDensity) px/m", value: $targetDensity, in: 4...512, step: 4)
+                        .foregroundStyle(Theme.dim)
+                    Bar("Target", $targetDensity, 4...512, step: 4, unit: " px/m")
                     if let s = doc.suggestedSize(forDensity: Float(targetDensity)) {
                         Button("Resize to \(s.0) × \(s.1) for about \(targetDensity) px/m") {
                             doc.resizeActive(width: s.0, height: s.1)
@@ -52,7 +53,7 @@ struct TextureSetupSheet: View {
                 }
 
                 Section {
-                    Button("Make UVs automatically (box projection)", systemImage: "cube.transparent") {
+                    Button("Make UVs automatically (box projection)", icon: "project") {
                         if doc.mesh.hasUVs { confirmUV = true } else { doc.generateBoxUVs() }
                     }
                     .confirmationDialog("Replace this model's UVs?", isPresented: $confirmUV, titleVisibility: .visible) {
@@ -63,7 +64,9 @@ struct TextureSetupSheet: View {
                 } header: {
                     Text("UVs")
                 }
+                }.listRowBackground(Theme.well)
             }
+            .sheetStyle()
             .scrollBounceBehavior(.basedOnSize)
             .navigationTitle("Texture setup: \(m.name)")
             .navigationBarTitleDisplayMode(.inline)

@@ -43,7 +43,7 @@ struct BrushMenu: View {
                 stroke
             }
         }
-        .font(.subheadline)
+        .font(.item)
         .padding(wide ? 14 : 10)
         .alert("Save preset", isPresented: $naming) {
             TextField("Name", text: $newName)
@@ -59,9 +59,9 @@ struct BrushMenu: View {
             newName = ""
             naming = true
         } label: {
-            Label("Save current brush as preset", systemImage: "plus")
+            Label("Save current brush as preset", icon: "plus")
                 .lineLimit(1).minimumScaleFactor(0.7).frame(minHeight: 32)
-        }.buttonStyle(.bordered)
+        }.buttonStyle(.panel)
         if wide {
             HStack(spacing: 10) {
                 BrushPresetMenu(doc: doc).frame(maxWidth: .infinity)
@@ -89,9 +89,9 @@ struct BrushMenu: View {
         return HStack(spacing: 6) {
             Button { doc.setBrushChannel(ch, !on) } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: on ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(on ? Color.accentColor : Color.secondary)
-                    Text(ch.label).foregroundStyle(on ? Color.primary : Color.secondary)
+                    Icon(on ? "choiceon" : "choiceoff")
+                        .foregroundStyle(on ? Theme.accent : Theme.dim)
+                    Text(ch.label).foregroundStyle(on ? Theme.ink : Theme.dim)
                         .lineLimit(1).minimumScaleFactor(0.8)
                     Spacer(minLength: 0)
                 }
@@ -136,14 +136,12 @@ struct BrushMenu: View {
     private var stroke: some View {
         VStack(alignment: .leading, spacing: 8) {
             if doc.tool == .shade {
-                Picker("Shade direction", selection: $doc.shadeDirection) {
-                    Text("Lighten").tag(ShadeDirection.lighten)
-                    Text("Darken").tag(ShadeDirection.darken)
-                }.pickerStyle(.segmented)
+                Segments("Shade direction", selection: $doc.shadeDirection,
+                         [(ShadeDirection.lighten, "Lighten"), (ShadeDirection.darken, "Darken")])
             }
             BrushSample(setup: doc.brushSetup)
                 .aspectRatio(8.0 / 3.0, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .clipShape(Stepped(.small))
             section("Brush & eraser", $showStroke) { BrushStrokeControls(doc: doc) }
             Divider()
             section("Pressure curve (\(doc.pressureMode.label))", $showCurve) {
@@ -157,7 +155,7 @@ struct BrushMenu: View {
         DisclosureGroup(isExpanded: open) {
             content().padding(.top, 4)
         } label: {
-            Text(title).fontWeight(.semibold).foregroundStyle(Color.primary)
+            Text(title).font(.section).foregroundStyle(Theme.ink)
                 .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
         }
     }
@@ -167,8 +165,8 @@ struct BrushMenuTitle: View {
     let text: String
     init(_ text: String) { self.text = text }
     var body: some View {
-        Text(text.uppercased()).font(.caption.bold()).foregroundStyle(.secondary)
-            .lineLimit(1).minimumScaleFactor(0.7).accessibilityLabel(text)
+        Text(text).font(.section).foregroundStyle(Theme.dim)
+            .lineLimit(1).minimumScaleFactor(0.7)
     }
 }
 
@@ -209,7 +207,7 @@ struct BrushPresetMenu: View {
     var body: some View {
         Button { open = true } label: {
             HStack(spacing: 8) {
-                Text("Preset").foregroundStyle(.secondary)
+                Text("Preset").foregroundStyle(Theme.dim)
                 if let p = doc.currentPreset {
                     BrushSwatch(preset: p)
                     Text(p.name).foregroundStyle(.primary).lineLimit(1)
@@ -217,16 +215,16 @@ struct BrushPresetMenu: View {
                     Text("Choose…").foregroundStyle(.primary)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.up.chevron.down").font(.caption).foregroundStyle(.secondary)
+                Icon("down", size: 16).foregroundStyle(Theme.dim)
             }
             .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 44)
-            .background(Color.secondary.opacity(0.18), in: RoundedRectangle(cornerRadius: 9))
+            .wellStyle()
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .popover(isPresented: $open) {
             BrushPresetList(doc: doc) { open = false }
-                .presentationCompactAdaptation(.popover)
+                .popoverStyle()
         }
     }
 }
@@ -236,10 +234,10 @@ private struct BrushSwatch: View {
     var body: some View {
         let ch = preset.channels.contains(.baseColor) ? Channel.baseColor : preset.channels.first ?? .baseColor
         let c = preset.sourceColor(ch)
-        RoundedRectangle(cornerRadius: 3)
+        Stepped(.small)
             .fill(Color(red: Double(c.x) / 255, green: Double(c.y) / 255, blue: Double(c.z) / 255))
             .frame(width: 20, height: 20)
-            .overlay(RoundedRectangle(cornerRadius: 3).stroke(.secondary.opacity(0.5)))
+            .overlay(Stepped(.small).stroke(Theme.line))
     }
 }
 
@@ -259,11 +257,11 @@ struct BrushPresetList: View {
         let mine = Set(doc.savedPresets.map(\.id))
         VStack(spacing: 8) {
             if filters {
-                TextField("Filter brushes", text: $filter).textFieldStyle(.roundedBorder)
+                TextField("Filter brushes", text: $filter).textFieldStyle(.plain).padding(.horizontal, 8).frame(height: 36).wellStyle()
             }
             FittedScroll {
                 VStack(alignment: .leading, spacing: 0) {
-                    if shown.isEmpty { Text("No matching brushes").foregroundStyle(.secondary).frame(height: 44) }
+                    if shown.isEmpty { Text("No matching brushes").foregroundStyle(Theme.dim).frame(height: 44) }
                     if shown.contains(where: { mine.contains($0.id) }) { BrushMenuTitle("Saved") }
                     ForEach(shown.filter { mine.contains($0.id) }) { row($0, saved: true) }
                     if shown.contains(where: { !mine.contains($0.id) }) { BrushMenuTitle("Built in").padding(.top, 6) }
@@ -271,7 +269,7 @@ struct BrushPresetList: View {
                 }
             }
         }
-        .font(.subheadline).padding(14).frame(width: 360)
+        .font(.item).padding(14).frame(width: 360)
     }
 
     private func row(_ p: BrushMaterial, saved: Bool) -> some View {
@@ -285,7 +283,7 @@ struct BrushPresetList: View {
                     BrushSwatch(preset: p)
                     VStack(alignment: .leading) {
                         Text(p.name).foregroundStyle(.primary).lineLimit(1)
-                        Text(detail(p)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(detail(p)).font(.note).foregroundStyle(Theme.dim).lineLimit(1)
                     }
                     Spacer(minLength: 0)
                 }
@@ -293,17 +291,17 @@ struct BrushPresetList: View {
             }.buttonStyle(.plain)
             if saved {
                 Button { doc.toggleBrushFavorite(p.id) } label: {
-                    Image(systemName: p.favorite == true ? "star.fill" : "star")
-                        .foregroundStyle(.orange).frame(width: 40, height: 44).contentShape(Rectangle())
+                    Icon(p.favorite == true ? "starfull" : "star")
+                        .foregroundStyle(Theme.warning).frame(width: 40, height: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel(p.favorite == true ? "Unfavorite" : "Favorite")
                 if deleting == p.id {
                     Button("Delete", role: .destructive) {
                         deleting = nil
                         doc.deletePreset(p.id)
-                    }.buttonStyle(.borderedProminent).tint(.red)
+                    }.buttonStyle(.main)
                 } else {
                     Button { deleting = p.id } label: {
-                        Image(systemName: "trash").foregroundStyle(.secondary)
+                        Icon("trash").foregroundStyle(Theme.dim)
                             .frame(width: 40, height: 44).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityLabel("Delete")
                 }

@@ -170,9 +170,8 @@ final class Painter {
         shadeTouched.removeAll(keepingCapacity: true)
         shadeRamp = shading ? (doc.activePalette?.colors ?? []) : []
         shadeDirection = doc.shadeDirection
-        strokeTargets = doc.materials.enumerated().map { (i, m) -> [PaintTarget] in
-            if doc.hiddenMaterials.contains(i) { return [] }
-            return shading ? Self.shadeTargets(for: m) : Self.targets(for: m, brush: brush, erasing: erasing)
+        strokeTargets = doc.materials.map { m in
+            shading ? Self.shadeTargets(for: m) : Self.targets(for: m, brush: brush, erasing: erasing)
         }
         mirrorSets = Self.subsets(doc.mirrorAxes)
     }
@@ -327,7 +326,7 @@ final class Painter {
         let cosR = cos(brushRotation), sinR = sin(brushRotation)
         let alpha = tip
         var best: (mi: Int, idx: Int, d: Float)?
-        for mi in doc.materials.indices where !doc.hiddenMaterials.contains(mi) {
+        for mi in doc.materials.indices {
             let pm = doc.paintMap(for: mi)
             pm.forEachCandidate(near: center, radius: searchRadius) { idx in
                 let p = pm.positions[idx]
@@ -423,7 +422,7 @@ final class Painter {
         return mirrorSets.compactMap { axes in
             let goal = frame.point(p, axes), facing = frame.direction(n, axes)
             var best: (material: Int, index: Int, distance: Float)?
-            for mi in doc.materials.indices where !doc.hiddenMaterials.contains(mi) {
+            for mi in doc.materials.indices {
                 let pm = doc.paintMap(for: mi)
                 let radius = 3 * max(source.texelWorldSize, pm.texelWorldSize)
                 pm.forEachCandidate(near: goal, radius: radius) { j in

@@ -12,15 +12,8 @@ struct PressureCurveEditor: View {
             box
                 .frame(width: boxW, height: boxH)
                 .frame(maxWidth: .infinity)
-            HStack {
-                ForEach([PressureCurve.Preset.default, .soft, .linear, .firm], id: \.self) { p in
-                    Button(p.label) { curve = .preset(p) }
-                        .buttonStyle(.bordered)
-                        .tint(curve.preset == p ? .accentColor : .gray)
-                        .font(.caption)
-                }
-            }
-            .frame(maxWidth: .infinity)
+            Segments("Pressure curve", selection: Binding(get: { curve.preset }, set: { curve = .preset($0) }),
+                     [PressureCurve.Preset.default, .soft, .linear, .firm].map { ($0, $0.label) })
         }
     }
 
@@ -28,22 +21,22 @@ struct PressureCurveEditor: View {
         // Control points as drawn: default shows the legacy ramp via sampling.
         let shown = curve.preset == .default ? PressureCurve.preset(.linear) : curve
         return ZStack(alignment: .topLeading) {
-            Rectangle().fill(Color.secondary.opacity(0.12))
-            gridPath.stroke(Color.secondary.opacity(0.3), lineWidth: 1)
+            Rectangle().fill(Theme.canvas)
+            gridPath.stroke(Theme.line, lineWidth: 1)
             Path { path in
                 path.move(to: point(SIMD2<Float>(0, 0)))
                 path.addLine(to: point(shown.c1))
                 path.move(to: point(SIMD2<Float>(1, 1)))
                 path.addLine(to: point(shown.c2))
             }
-            .stroke(Color.secondary.opacity(0.6), lineWidth: 1)
-            curvePath.stroke(Color.accentColor, lineWidth: 2)
+            .stroke(Theme.line, lineWidth: 1)
+            curvePath.stroke(Theme.accent, lineWidth: 2)
             handle(shown.c1, isFirst: true)
             handle(shown.c2, isFirst: false)
         }
         .coordinateSpace(name: "pressureBox")
         .clipShape(Rectangle())
-        .overlay(Rectangle().stroke(Color.secondary.opacity(0.5)))
+        .overlay(Rectangle().stroke(Theme.line))
     }
 
     private var gridPath: Path {
@@ -77,7 +70,7 @@ struct PressureCurveEditor: View {
     private func handle(_ v: SIMD2<Float>, isFirst: Bool) -> some View {
         let c = point(v)
         return Circle()
-            .fill(Color.accentColor)
+            .fill(Theme.accent)
             .overlay(Circle().stroke(Color.white, lineWidth: 2))
             .frame(width: 16, height: 16)
             .position(x: c.x, y: c.y)

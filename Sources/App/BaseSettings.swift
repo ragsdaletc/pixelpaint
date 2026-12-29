@@ -8,10 +8,10 @@ struct BaseSettings: View {
     var body: some View {
         let m = doc.activeMaterialObject
         VStack(alignment: .leading, spacing: 12) {
-            Text("Base").font(.headline)
+            Text("Base").font(.panelTitle)
             Text("Values shown where no layer has paint for that channel.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(.note)
+                .foregroundStyle(Theme.dim)
 
             ForEach(Channel.allCases) { ch in
                 if ch.isColor {
@@ -39,9 +39,7 @@ struct ValueSlider: View {
     var range: ClosedRange<Double> = 0...1
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("\(label) \(value, specifier: "%.2f")")
-            Slider(value: $value, in: range)
-        }
+        Bar(label, Binding(get: { Float(value) }, set: { value = Double($0) }),
+            Float(range.lowerBound)...Float(range.upperBound))
     }
 }

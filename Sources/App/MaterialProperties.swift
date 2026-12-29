@@ -5,6 +5,8 @@ struct MaterialProperties:View {
     var edit:ModelEdit? = nil
     var object:Int? = nil
     var paint:(()->Void)? = nil
+    /// Only the button that names the material and lists the others, for above the layers.
+    var pickerOnly = false
     @State private var setup = false
     @State private var action = ""
     @State private var title = ""
@@ -31,29 +33,11 @@ struct MaterialProperties:View {
         return m
     }
 
+    private var painting:Bool { object == nil && edit == nil }
+
     var body:some View {
-        ScrollView {
-            VStack(alignment:.leading,spacing:8) {
-                if let i = owner {
-                    slotList(i,slots)
-                } else if edit != nil {
-                    Text("Select an object to edit its material slots.").foregroundStyle(.secondary)
-                }
-                if current != nil || (object == nil && edit == nil) {
-                    materialField
-                    if let m = bound, m == doc.activeMaterial {
-                        DisclosureGroup("Base material",isExpanded:$base) { BaseSettings(doc:doc).padding(.top,6) }
-                        Button { setup = true } label: {
-                            let mat = doc.activeMaterialObject
-                            Label("Texture setup · \(mat.width) × \(mat.height)",systemImage:"square.resize")
-                        }.frame(minHeight:44)
-                        if let paint {
-                            Button("Edit in Paint",action:paint).buttonStyle(.borderedProminent)
-                                .disabled(doc.mesh.indices.isEmpty)
-                        }
-                    }
-                }
-            }.padding(.bottom,24)
+        Group {
+            if pickerOnly { chooser(bound) } else { settings }
         }
         .onChange(of:bound,initial:true) { _,m in
             if let m, doc.activeMaterial != m { doc.activeMaterial = m }
@@ -82,6 +66,40 @@ struct MaterialProperties:View {
         }
     }
 
+    private var settings:some View {
+        ScrollView {
+            VStack(alignment:.leading,spacing:8) {
+                if let i = owner {
+                    slotList(i,slots)
+                } else if edit != nil {
+                    Text("Select an object to edit its material slots.").foregroundStyle(Theme.dim)
+                }
+                if painting {
+                    Text(materialName(bound)).font(.section).lineLimit(1)
+                    let count = doc.mesh.materialUsers(doc.activeMaterial).count
+                    Text(count == 1 ? "Used by 1 object" : "Used by \(count) objects").font(.note).foregroundStyle(Theme.dim)
+                    setupButton
+                } else if current != nil {
+                    Text("Material").font(.section)
+                    chooser(bound)
+                    if let m = bound, m == doc.activeMaterial {
+                        DisclosureGroup("Base material",isExpanded:$base) { BaseSettings(doc:doc).padding(.top,6) }
+                        setupButton
+                        if let paint {
+                            Button("Edit in Paint",action:paint).buttonStyle(.main)
+                                .disabled(doc.mesh.indices.isEmpty)
+                        }
+                    }
+                }
+            }.padding(.bottom,24)
+        }
+    }
+
+    private var setupButton:some View {
+        Button("Texture setup · \(doc.activeMaterialObject.width) × \(doc.activeMaterialObject.height)",icon:"scale") { setup = true }
+            .buttonStyle(.panel)
+    }
+
     private func change(_ operation:(inout SceneState)->Void) {
         if let edit { edit.changeData(operation) } else { doc.changeScene(operation) }
     }
@@ -91,13 +109,13 @@ struct MaterialProperties:View {
         let mates = doc.mesh.slotPartners(i)
         let slot = list.first(where:{ $0.name == selected }) ?? list.first
         HStack {
-            Text(item.name).font(.headline).lineLimit(1)
-            Text("Slots").font(.caption).foregroundStyle(.secondary)
+            Text(item.name).font(.section).lineLimit(1)
+            Text("Slots").font(.note).foregroundStyle(Theme.dim)
             Spacer()
-            Button { addSlot(i,list) } label: { Image(systemName:"plus").frame(width:44,height:44) }
+            Button { addSlot(i,list) } label: { Icon("plus").frame(width:44,height:44) }
                 .accessibilityLabel("Add material slot")
         }
-        if list.isEmpty { Text("No slots. Tap + to create one.").font(.subheadline).foregroundStyle(.secondary) }
+        if list.isEmpty { Text("No slots. Tap + to create one.").font(.item).foregroundStyle(Theme.dim) }
         ForEach(list,id:\.name) { group in
             let active = group.name == slot?.name
             HStack(spacing:0) {
@@ -108,14 +126,14 @@ struct MaterialProperties:View {
                     VStack(alignment:.leading,spacing:2) {
                         Text(group.name).lineLimit(1)
                         let count = group.faceCount(mates)
-                        Text(materialName(group.material)+" · \(count) faces").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(materialName(group.material)+" · \(count) faces").font(.note).foregroundStyle(Theme.dim).lineLimit(1)
                     }.frame(maxWidth:.infinity,minHeight:48,alignment:.leading).padding(.leading,8).contentShape(Rectangle())
                 }.buttonStyle(.plain)
                 if active {
-                    Button { prompt("Rename slot",group.name) } label: { Image(systemName:"pencil").frame(width:44,height:44) }
+                    Button { prompt("Rename slot",group.name) } label: { Icon("pencil").frame(width:44,height:44) }
                         .accessibilityLabel("Rename slot")
                 }
-            }.background(active ? Color.accentColor.opacity(0.3) : Color.clear,in:RoundedRectangle(cornerRadius:8))
+            }.background(active ? Theme.selected : Color.clear,in:Stepped(.small))
         }
         if let slot {
             if let edit, edit.mode != .object {
@@ -123,20 +141,20 @@ struct MaterialProperties:View {
                     Button("Select") { edit.selectSlot(i,slot) }
                     Button("Add") { membership(i,slot,remove:false) }.disabled(edit.selection.isEmpty)
                     Button("Remove") { membership(i,slot,remove:true) }.disabled(edit.selection.isEmpty)
-                }.buttonStyle(.bordered).controlSize(.small)
+                }.buttonStyle(.panel).controlSize(.small)
             }
             HStack {
                 if edit?.mode == .object || edit == nil || edit?.uvEditor != nil {
-                    Button("Assign whole object") { membership(i,slot,remove:false,whole:true) }
+                    Button("Assign whole object") { membership(i,slot,remove:false,whole:true) }.buttonStyle(.panel)
                 } else if let edit {
                     let count = Set(slot.corners.compactMap { c -> Int? in
                         let k = item.indices.lowerBound+c
                         return item.indices.contains(k) && edit.topology.points.indices.contains(k) ? edit.topology.points[k] : nil
                     }).count
-                    Text("\(count) vertices").font(.caption).foregroundStyle(.secondary)
+                    Text("\(count) vertices").font(.note).foregroundStyle(Theme.dim)
                 }
                 Spacer()
-                Button(role:.destructive) { deleting = true } label: { Image(systemName:"trash").frame(width:44,height:44) }
+                Button(role:.destructive) { deleting = true } label: { Icon("trash").frame(width:44,height:44) }
                     .accessibilityLabel("Delete slot")
             }
             Divider()
@@ -169,30 +187,28 @@ struct MaterialProperties:View {
         return doc.materials[m].name
     }
 
-    private var materialField:some View {
-        VStack(alignment:.leading) {
-            Text("MATERIAL").font(.caption.bold()).foregroundStyle(.secondary)
-            Button { picker = true } label: {
-                HStack {
-                    Image(systemName:"circle.lefthalf.filled").foregroundStyle(.red)
-                    Text(materialName(bound)).lineLimit(1)
-                    Spacer()
-                    if let m = bound {
-                        let count = doc.mesh.materialUsers(m).count
-                        if count > 1 { Text("\(count) objects").font(.caption) }
-                    }
-                    Image(systemName:"chevron.down")
-                }.padding(.horizontal,8).frame(minHeight:44).background(.quaternary,in:RoundedRectangle(cornerRadius:9))
-            }.popover(isPresented:$picker) { library }
-        }
+    private func chooser(_ chosen:Int?)->some View {
+        Button { picker = true } label: {
+            HStack {
+                Icon("ball")
+                Text(materialName(chosen)).lineLimit(1)
+                Spacer()
+                if !painting, let m = chosen {
+                    let count = doc.mesh.materialUsers(m).count
+                    if count > 1 { Text("\(count) objects").font(.note).foregroundStyle(Theme.dim) }
+                }
+                Icon("down",size:16).foregroundStyle(Theme.dim)
+            }.foregroundStyle(Theme.ink).padding(.horizontal,8).frame(minHeight:44).wellStyle().contentShape(Rectangle())
+        }.popover(isPresented:$picker) { library.popoverStyle() }
+            .accessibilityLabel("Material").accessibilityValue(materialName(chosen))
     }
 
     private var library:some View {
         VStack(alignment:.leading,spacing:3) {
-            Button("New material",systemImage:"plus") { prompt("New material","Material \(doc.materials.count+1)") }.frame(height:44)
+            Button("New material",icon:"plus") { prompt("New material","Material \(doc.materials.count+1)") }.frame(height:44)
             if owner != nil { Button("Unassigned") { assign(Submesh.unassigned) }.frame(height:44) }
             Divider()
-            Text("PROJECT MATERIALS").font(.caption.bold()).foregroundStyle(.secondary)
+            Text("Project materials").font(.section)
             ScrollView {
                 ForEach(doc.materials.indices,id:\.self) { m in
                     HStack {
@@ -216,17 +232,20 @@ struct MaterialProperties:View {
                                     }
                                 }
                             }.disabled(doc.materials.count < 2)
-                        } label: { Image(systemName:"ellipsis").frame(width:44,height:44) }
-                    }.background(bound == m ? Color.accentColor.opacity(0.3) : Color.clear,in:RoundedRectangle(cornerRadius:9))
+                        } label: { Icon("more").frame(width:44,height:44) }
+                    }.background(bound == m ? Theme.selected : Color.clear,in:Stepped(.small))
                 }
             }.frame(height:min(320,CGFloat(doc.materials.count)*54))
-        }.padding().frame(width:290).preferredColorScheme(.dark)
+        }.font(.item).padding().frame(width:290)
     }
 
     private func assign(_ m:Int) {
         picker = false
         guard let i = owner,var group = current else {
-            if doc.materials.indices.contains(m) { doc.activeMaterial = m }
+            if doc.materials.indices.contains(m) {
+                if painting { doc.paintObject = nil }
+                doc.activeMaterial = m
+            }
             return
         }
         group.material = m

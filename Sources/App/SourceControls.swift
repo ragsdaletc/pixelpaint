@@ -11,14 +11,14 @@ struct SourceControls: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Texture sources").font(.headline)
+            Text("Texture sources").font(.panelTitle)
             ForEach(Channel.allCases) { ch in
                 if layer.isFill || layer.sources[ch] != nil {
                     HStack {
                         VStack(alignment: .leading) {
                             Text(ch.label)
                             if let image = layer.sources[ch] {
-                                Text("\(image.width) × \(image.height)").font(.caption).foregroundStyle(.secondary)
+                                Text("\(image.width) × \(image.height)").font(.note).foregroundStyle(Theme.dim)
                             }
                         }
                         Spacer()
@@ -34,7 +34,7 @@ struct SourceControls: View {
                                     }
                                 }
                             } label: {
-                                Image(systemName: "ellipsis.circle")
+                                Icon("more")
                                     .frame(width: 38, height: 36)
                             }.accessibilityLabel("Edit \(ch.label) source")
                         } else {
@@ -51,7 +51,7 @@ struct SourceControls: View {
                             }
                             .accessibilityLabel("Set \(ch.label) value")
                             Button { target = ch; importing = true } label: {
-                                Image(systemName: "photo.badge.plus").frame(width: 38, height: 36)
+                                Icon("photo").frame(width: 38, height: 36)
                             }.accessibilityLabel("Add \(ch.label) image")
                         }
                     }
@@ -101,17 +101,16 @@ private struct FillValueEditor: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            Text(channel.label).font(.headline)
+            Text(channel.label).font(.panelTitle)
             if channel.isColor {
                 NodeColorPicker(color: $value, alpha: false, width: nil)
             } else {
-                NumberField(value: $value.x, range: 0...1, clamp: true)
-                Slider(value: $value.x, in: 0...1)
+                Bar("Value", $value.x, 0...1)
             }
             HStack {
                 Button("Clear", role: .destructive) { save(nil); dismiss() }
                 Spacer()
-                Button("Done") { save(value); dismiss() }.buttonStyle(.borderedProminent)
+                Button("Done") { save(value); dismiss() }.buttonStyle(.main)
             }
         }
         .padding().frame(width: channel.isColor ? 320 : 260)

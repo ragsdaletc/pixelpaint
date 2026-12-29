@@ -37,7 +37,7 @@ private struct CurvePad: View {
                     c.fill(path.automatic(i) ? Path(ellipseIn:box) : Path(box),with:.color(selected == i ? .orange : .white))
                 }
                 if path.points.isEmpty {
-                    c.draw(Text(axis ? "Tap right of the axis" : "Tap to add points · Drag to adjust").font(.caption),at:center)
+                    c.draw(Text(axis ? "Tap right of the axis" : "Tap to add points · Drag to adjust").font(.note),at:center)
                 }
             }.background(Color.black.opacity(0.6)).contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance:0).onChanged { g in
@@ -88,7 +88,7 @@ struct ProfileEditor: View {
                 CurvePad(path:$path,selected:$selected,snap:snap,axis:false) {
                     undo.append(path)
                 } end: {}
-                Text("Tap a line to insert a point. Custom profiles have open ends.").font(.caption)
+                Text("Tap a line to insert a point. Custom profiles have open ends.").font(.note)
                 HStack {
                     Button("Undo") { if let last = undo.popLast() { path = last; selected = nil } }.disabled(undo.isEmpty)
                     Button("Delete") {
@@ -110,19 +110,19 @@ struct ProfileEditor: View {
                     }.disabled(!sources.contains { $0.curveSource != nil })
                 }.frame(minHeight:44)
                 HStack {
-                    Text("Double-tap a point for automatic or linear handles.").font(.caption)
+                    Text("Double-tap a point for automatic or linear handles.").font(.note)
 
                     Toggle("Snap",isOn:$snap)
                 }
                 Divider()
                 HStack {
-                    Button("Cancel") { dismiss() }.buttonStyle(.bordered)
+                    Button("Cancel") { dismiss() }.buttonStyle(.panel)
                     Spacer()
-                    Button("Done") { save(path); dismiss() }.buttonStyle(.borderedProminent)
+                    Button("Done") { save(path); dismiss() }.buttonStyle(.main)
                         .disabled((try? path.samples()) == nil)
                 }.controlSize(.large)
-            }.padding().navigationTitle("Bevel profile").navigationBarTitleDisplayMode(.inline)
-        }.preferredColorScheme(.dark)
+            }.padding().sheetStyle().navigationTitle("Bevel profile").navigationBarTitleDisplayMode(.inline)
+        }
     }
 }
 
@@ -141,6 +141,14 @@ struct CurveTools: View {
         })
     }
 
+    /// A value set by dragging: the whole drag is one undo step.
+    private func dragged<T>(_ key: WritableKeyPath<CurveSurface,T>) -> Binding<T> {
+        Binding(get:{ recipe[keyPath:key] },set:{ value in
+            if !moving { edit.recordCurve(); moving = true }
+            edit.drawing?.recipe[keyPath:key] = value
+        })
+    }
+
     private func coordinate(_ i: Int, _ axis: Int, _ name: String, _ color: Color) -> some View {
         let low: Float = recipe.lathe && axis == 0 ? 0 : -10000
         let value = Binding<Float>(get:{
@@ -153,21 +161,21 @@ struct CurveTools: View {
         return HStack {
             Text(name).foregroundStyle(color)
             Spacer()
-            NumberField(value:value,range:low...10000,clamp:true) { moving = false }.frame(width:128)
+            NumberField(value:value,range:low...10000,clamp:true,onEnd:{ moving = false }).frame(width:128)
         }
     }
 
     @ViewBuilder private var position: some View {
         if let i = edit.control, draft.points.indices.contains(i) {
             VStack(spacing:6) {
-                Text("Point \(i+1) of \(draft.points.count)").font(.caption).foregroundStyle(.secondary)
+                Text("Point \(i+1) of \(draft.points.count)").font(.note).foregroundStyle(Theme.dim)
                 if recipe.lathe {
                     coordinate(i,0,"Radius",.primary)
                     coordinate(i,1,"Height",.primary)
                 } else {
-                    coordinate(i,0,"X",.red)
-                    coordinate(i,1,"Y",.green)
-                    coordinate(i,2,"Z",.blue)
+                    coordinate(i,0,"X",Theme.color(0xff7a7a))
+                    coordinate(i,1,"Y",Theme.color(0x8fdd7f))
+                    coordinate(i,2,"Z",Theme.color(0x8fb0ff))
                 }
             }
             Divider()
@@ -182,13 +190,13 @@ struct CurveTools: View {
             }
             Divider()
             HStack {
-                Button("Cancel") { edit.endCurve(save:false) }.buttonStyle(.bordered)
+                Button("Cancel") { edit.endCurve(save:false) }.buttonStyle(.panel)
                 Spacer()
-                Button("Done") { edit.endCurve(save:true) }.buttonStyle(.borderedProminent)
+                Button("Done") { edit.endCurve(save:true) }.buttonStyle(.main)
                     .disabled(edit.curvePreview == nil)
             }.controlSize(.large).padding(12)
-        }.font(.callout).frame(width:232)
-            .background(.regularMaterial,in:RoundedRectangle(cornerRadius:16))
+        }.font(.item).frame(width:232)
+            .panelStyle()
             .onChange(of:edit.control) { _,_ in moving = false }
             .sheet(isPresented:$profile) {
                 ProfileEditor(path:recipe.profile ?? CurvePath(smooth:false,closed:true),sources:edit.doc.mesh.objects) { path in
@@ -201,7 +209,7 @@ struct CurveTools: View {
             VStack(spacing:12) {
                 position
                 if draft.arraySlot != nil {
-                    Text("Array path").font(.headline)
+                    Text("Array path").font(.panelTitle)
                     Button("Redraw") {
                         edit.recordCurve()
                         var next = draft
@@ -212,11 +220,7 @@ struct CurveTools: View {
                         edit.drawing = next
                     }
                 } else if recipe.lathe {
-                    Picker("Plane",selection:field(\.path.plane)) {
-                        Text("XZ").tag(0)
-                        Text("XY").tag(1)
-                        Text("YZ").tag(2)
-                    }.pickerStyle(.segmented)
+                    Segments("Plane",selection:field(\.path.plane),[(0, "XZ"), (1, "XY"), (2, "YZ")])
                     HStack {
                         Text("Arc")
                         NumberField(value:field(\.degrees),range:1...360,clamp:true,integer:false)
@@ -241,15 +245,15 @@ struct CurveTools: View {
                     edit.drawing?.recipe.path.handleOverrides = nil
                     edit.drawing?.recipe.path.smooth = value
                 }))
-                if recipe.path.points.indices.contains(where:recipe.path.automatic) || recipe.path.smooth { Stepper("Steps  \(recipe.path.steps)",value:field(\.path.steps),in:1...16) }
-                if !recipe.pathOnly && draft.arraySlot == nil && recipe.profile == nil { Stepper("Sides  \(recipe.sides)",value:field(\.sides),in:3...96) }
+                if recipe.path.points.indices.contains(where:recipe.path.automatic) || recipe.path.smooth { Bar("Steps",dragged(\.path.steps),1...16,onEnd:{ moving = false }) }
+                if !recipe.pathOnly && draft.arraySlot == nil && recipe.profile == nil { Bar("Sides",dragged(\.sides),3...96,onEnd:{ moving = false }) }
                 Toggle("Closed",isOn:field(\.path.closed))
                 if !recipe.pathOnly && draft.arraySlot == nil && !recipe.path.closed && recipe.profile == nil && (!recipe.lathe || recipe.degrees == 360) {
                     Toggle("Caps",isOn:field(\.caps))
                 }
                 Divider()
                 VStack(spacing:4) {
-                    Text("Evenly spaced points").font(.caption)
+                    Text("Evenly spaced points").font(.note)
                     NumberField(value:$targetCount,range:(recipe.path.closed ? 3 : 2)...128,clamp:true,integer:true)
                     Button("Resample") { edit.resampleCurve(Int(targetCount)) }
                         .disabled(draft.points.count < (recipe.path.closed ? 3 : 2) || (recipe.path.closed && targetCount<3))
