@@ -191,10 +191,11 @@ struct ModelWorkspace: View {
                     }
                 }
             }
-            if edit.expandedObjects {
+            SidePanel(open: edit.expandedObjects) {
                 ScenePanel(edit:edit,doc:doc,paint:{ doc.showLayers = true; ribbon.modeling = .paint })
             }
             }
+            .modifier(Arrive())
         }
         .overlay {
             EditingRing(doc:doc,page:ringPage,change:{ page in

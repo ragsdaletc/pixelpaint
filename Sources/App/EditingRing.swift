@@ -347,7 +347,8 @@ struct EditingRing: View {
             if let at = doc.radialAt {
                 let frame = geo.frame(in:.global)
                 let actions: [RingAction?] = path.last.map { page.children($0) } ?? page.decode(UserDefaults.standard.string(forKey:page.key) ?? "")
-                let layout = RadialLayout(center:RadialLayout.localCenter(windowPoint:at,overlayFrameInWindow:frame),
+                let local = RadialLayout.localCenter(windowPoint:at,overlayFrameInWindow:frame)
+                let layout = RadialLayout(center:local,
                                           count:actions.count,bounds:CGRect(origin:.zero,size:geo.size),radius:102,slot:46)
                 let modes = page.modes.map { mode in
                     RingButton(title:mode.title,icon:mode.icon,active:mode == page) {
@@ -358,13 +359,15 @@ struct EditingRing: View {
                 CompactRing(input:doc.ringInput,layout:layout,offset:frame.origin,items:actions.map { $0.map(button) },modes:modes,
                             center:RingButton(title:!path.isEmpty ? "Back" : page.isUV ? "Close" : page == .object ? "Edit Mode" : "Object Mode",
                                               icon:!path.isEmpty ? "left" : page.isUV ? "close" : page == .object ? "pencil" : "cube",
-                                              enabled:!path.isEmpty || canSwitch) {
+                                              enabled:!path.isEmpty || canSwitch,back:!path.isEmpty) {
                     if !path.isEmpty { path.removeLast() }
                     else { doc.closeRadial(); switchMode?() }
-                },dismiss:doc.closeRadial)
+                },dismiss:doc.closeRadial,opened:local)
+                .transition(.asymmetric(insertion:.identity,removal:.opacity))
             }
         }
         .allowsHitTesting(doc.radialAt != nil)
+        .animation(.easeOut(duration:0.12),value:doc.radialAt == nil)
         .onChange(of:doc.radialAt) { _,p in if p == nil { path = [] } }
     }
 }

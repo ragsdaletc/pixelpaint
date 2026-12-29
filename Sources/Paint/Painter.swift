@@ -586,9 +586,18 @@ final class Painter {
         restoreShape()
         let size = doc.brushSize
         let (a, b) = shapeEnds(kind, a, b)
+        heading = kind == .line ? Self.heading(b &- a) : nil
         drawShape(kind, a, b, filled: filled,
                   stroke: { stampShapePoint(m, $0, size) },
                   fill: { applyTexel(m, $0, $1, opacity: 1, stencilPos: nil) })
+    }
+
+    /// Which of the eight 45° directions the line being drawn is exactly on, if any.
+    private(set) var heading: Int?
+
+    static func heading(_ d: SIMD2<Int>) -> Int? {
+        guard max(abs(d.x), abs(d.y)) >= 6, d.x == 0 || d.y == 0 || abs(d.x) == abs(d.y) else { return nil }
+        return (Int((atan2(Double(d.y), Double(d.x)) / (.pi / 4)).rounded()) + 8) % 8
     }
 
     /// The corners to draw between, after "Equal width and height" and "Draw from center".
@@ -698,6 +707,7 @@ final class Painter {
         }
         restoreShape()
         let (a, b) = shapeEnds(kind, sheet.start, sheet.end)
+        heading = kind == .line ? Self.heading(b &- a) : nil
         let size = doc.brushSize, half = Float(size) / 2
         let low = SIMD2(min(a.x, b.x) - size - 1, min(a.y, b.y) - size - 1)
         let wide = max(a.x, b.x) + size + 2 - low.x, high = max(a.y, b.y) + size + 2 - low.y

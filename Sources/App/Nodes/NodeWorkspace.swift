@@ -925,25 +925,30 @@ struct NodeWorkspace: View {
                             .padding(.top, 12)
                             .frame(maxWidth: .infinity, alignment: .top)
                     }
-                    if let w = model.wheel {
-                        NodeWheelView(
-                            input:model.ringInput,state: w, size: geo.size,
-                            // Inside a group there is no Output to add (the group's outputs take its place).
-                            hasOutput: model.graph.outputNode != nil || !model.path.isEmpty,
-                            blocked: model.blockedKinds, custom: doc.customNodes,
-                            routes: model.graph.declarations,
-                            onRoute: { role, source in
-                                model.addRoute(role, at: w.graph, source: source)
-                            },
-                            onPick: { item in
-                                model.wheel = nil
-                                model.add(item, at: w.graph, wire: w.wire)
-                            },
-                            onDismiss: { model.dismissWheel() },
-                            onSearch: { browser = .add },
-                            onRename: { c, name in doc.renameCustomNode(c.id, to: name) },
-                            onDelete: { c in doc.deleteCustomNode(c.id) })
+                    ZStack {
+                        if let w = model.wheel {
+                            NodeWheelView(
+                                input:model.ringInput,state: w, size: geo.size,
+                                // Inside a group there is no Output to add (the group's outputs take its place).
+                                hasOutput: model.graph.outputNode != nil || !model.path.isEmpty,
+                                blocked: model.blockedKinds, custom: doc.customNodes,
+                                routes: model.graph.declarations,
+                                onRoute: { role, source in
+                                    model.addRoute(role, at: w.graph, source: source)
+                                },
+                                onPick: { item in
+                                    model.wheel = nil
+                                    model.add(item, at: w.graph, wire: w.wire)
+                                },
+                                onDismiss: { model.dismissWheel() },
+                                onSearch: { browser = .add },
+                                onRename: { c, name in doc.renameCustomNode(c.id, to: name) },
+                                onDelete: { c in doc.deleteCustomNode(c.id) })
+                            .transition(.asymmetric(insertion: .identity, removal: .opacity))
+                        }
                     }
+                    .allowsHitTesting(model.wheel != nil)
+                    .animation(.easeOut(duration: 0.12), value: model.wheel == nil)
                     if let pin = model.pinMenu {
                         PinMenuView(model: model, menu: pin)
                             .position(x: min(max(pin.point.x + 90, 100), geo.size.width - 100),

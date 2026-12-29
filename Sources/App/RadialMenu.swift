@@ -190,16 +190,14 @@ struct RadialMenuOverlay: View {
                 CompactRing(input:doc.ringInput,layout:layout,offset:geo.frame(in:.global).origin,
                             items:buttons,
                             center:submenu == nil ? RingButton(title:"Brush settings",icon:"sliders") { doc.openPanel(.brush,at:at) }
-                                : RingButton(title:"Back",icon:"left") { submenu = nil },
-                            dismiss:doc.closeRadial)
-                // Grow from the wheel's own center, not the screen's, so it never slides in
-                // from somewhere else.
-                .transition(.scale(scale: 0.85, anchor: Self.anchor(layout.center, in: geo.size)).combined(with: .opacity))
+                                : RingButton(title:"Back",icon:"left",back:true) { submenu = nil },
+                            dismiss:doc.closeRadial,opened:local)
+                .transition(.asymmetric(insertion: .identity, removal: .opacity))
             }
         }
         .ignoresSafeArea()
         .allowsHitTesting(doc.radialAt != nil)
-        .animation(.easeOut(duration: 0.12), value: doc.radialAt)
+        .animation(.easeOut(duration: 0.12), value: doc.radialAt == nil)
         .onChange(of: doc.radialAt) { _, p in if p == nil { submenu = nil } }
     }
 
@@ -210,9 +208,5 @@ struct RadialMenuOverlay: View {
             action.perform(doc)
             if !action.opensPanel && !action.keepsOpen { doc.closeRadial() }
         }
-    }
-
-    private static func anchor(_ p: CGPoint, in size: CGSize) -> UnitPoint {
-        UnitPoint(x: size.width > 0 ? p.x / size.width : 0.5, y: size.height > 0 ? p.y / size.height : 0.5)
     }
 }

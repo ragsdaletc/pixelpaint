@@ -66,11 +66,12 @@ struct ContentView: View {
             Theme.line.frame(height: 1)
             HStack(spacing: 0) {
                 CanvasArea(doc: doc)
-                if doc.showLayers {
+                SidePanel(open: doc.showLayers) {
                     Theme.line.frame(width: 1)
                     PaintProperties(doc:doc) { importMode = .imageLayer($0) }
                 }
             }
+            .modifier(Arrive())
             }
         }
         .ignoresSafeArea(.container, edges: modeling == .paint ? [] : .bottom)

@@ -17,7 +17,7 @@ final class Glide: NSObject {
     /// Calls `step` with 0...1 on every frame, ending with exactly 1.
     func start(_ step: @escaping (Double) -> Void) {
         stop()
-        guard !UIAccessibility.isReduceMotionEnabled else { step(1); return }
+        guard !MainActor.assumeIsolated({ UIAccessibility.isReduceMotionEnabled }) else { step(1); return }
         self.step = step
         started = CACurrentMediaTime()
         let link = CADisplayLink(target: self, selector: #selector(tick))

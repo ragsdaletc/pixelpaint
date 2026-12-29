@@ -85,6 +85,8 @@ struct PropertyDock<Upper:View,Lower:View>:View {
                             VStack(alignment:.leading,spacing:6) {
                                 Text(current.rawValue).font(.panelTitle)
                                 lower(current).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+                                    .modifier(Arrive(offset:CGSize(width:14,height:0)))
+                                    .id(current)
                             }.padding(.trailing,10)
                         }.padding(.vertical,6).frame(height:focus == 2 ? h : h-top).clipped()
                     }

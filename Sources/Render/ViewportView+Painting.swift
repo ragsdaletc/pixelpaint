@@ -98,6 +98,10 @@ extension ViewportView {
                                 ray: flat ? camera.forward : camera.forward + aside, filled: doc.shapeFilled) { point in
             screenPoint(point, vp).flatMap { bounds.contains($0) ? pick(at: $0) : nil }
         }
+        // A tap when a line comes to one of the 45° directions.
+        let heading = doc.painter.heading
+        if let heading, heading != lineHeading { PencilFeel.tap(.snapped, in: self, at: p) }
+        lineHeading = heading
         doc.requestRedraw()
     }
 

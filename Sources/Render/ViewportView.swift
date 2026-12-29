@@ -229,6 +229,7 @@ final class ViewportView: MTKView, UIGestureRecognizerDelegate {
     var strokeActive = false
     /// The shape being drawn on the model.
     var shape: ShapeKind?
+    var lineHeading: Int?
     static let paintLog = OSLog(subsystem: "PixelPaint", category: "Stroke")
     var pencilSample: TimeInterval?
     var presentedPreview = 0

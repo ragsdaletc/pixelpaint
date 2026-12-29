@@ -152,10 +152,13 @@ struct UVWorkspace: View {
                     options.position(x:max(175,geo.size.width-185),y:geo.size.height/2)
                 }
             }
-            if let shape = edit.projection { UVProjectionPanel(edit:edit,shape:shape) }
-            else if panel { UVProperties(doc:doc,edit:edit,open:$panel,paint:{ doc.showLayers = true; ribbon.modeling = .paint },
-                                        model:{ ribbon.modeling = .model }) }
+            SidePanel(open:panel || edit.projection != nil) {
+                if let shape = edit.projection { UVProjectionPanel(edit:edit,shape:shape) }
+                else { UVProperties(doc:doc,edit:edit,open:$panel,paint:{ doc.showLayers = true; ribbon.modeling = .paint },
+                                    model:{ ribbon.modeling = .model }) }
             }
+            }
+            .modifier(Arrive())
         }
         .overlay {
             EditingRing(doc:doc,page:ringPage,change:{ page in
@@ -258,6 +261,8 @@ final class UVSheetView: UIView, UIGestureRecognizerDelegate {
     private let move = UIPanGestureRecognizer(), pinch = UIPinchGestureRecognizer()
     private var region:RegionStroke?
     private var brushPoint: CGPoint?
+    /// Where a dragged point last landed on the pixel grid.
+    private var snappedAt: UVPoint?
     private var brushBefore = Set<Int>()
     private var brushed = Set<Int>()
     private let wire = CAShapeLayer(), seams = CAShapeLayer(), dots = CAShapeLayer()
@@ -516,7 +521,12 @@ final class UVSheetView: UIView, UIGestureRecognizerDelegate {
         guard edit.transformTool != .select, !edit.affected.isEmpty else { return }
         let delta = g.translation(in:self)
         switch edit.transformTool {
-        case .move: edit.transform(by:UVPoint(Float(delta.x/size),Float(delta.y/size)),snapping:edit.pixelSnap)
+        case .move:
+            edit.transform(by:UVPoint(Float(delta.x/size),Float(delta.y/size)),snapping:edit.pixelSnap)
+            if edit.pixelSnap, let i = edit.affected.first {
+                if let last = snappedAt, last != edit.uv[i] { PencilFeel.tap(.snapped,in:self,at:g.location(in:self)) }
+                snappedAt = edit.uv[i]
+            }
         case .rotate:
             let angle = Float(delta.x-delta.y)*0.5
             let snap = edit.angleStep
@@ -524,6 +534,7 @@ final class UVSheetView: UIView, UIGestureRecognizerDelegate {
         case .scale: edit.transform(by:UVPoint(repeating:expf(Float(delta.x-delta.y)/180)),snapping:edit.pixelSnap)
         case .select,.box,.lasso,.brush: break
         }
+        if g.state != .began && g.state != .changed { snappedAt = nil }
         if g.state == .ended { edit.commit(edit.uv) }
         if g.state == .cancelled || g.state == .failed { edit.cancelPreview() }
         redraw()

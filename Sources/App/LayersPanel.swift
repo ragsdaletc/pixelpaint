@@ -209,6 +209,7 @@ struct LayersPanel: View {
         let layers = doc.activeMaterialObject.layers
         guard !LayerDrop.isNoOp(layers, moving: l.id, to: slot.target, slot.pos) else { return }
         withAnimation(.easeOut(duration: 0.2)) { doc.moveLayer(l.id, to: slot.target, slot.pos) }
+        Task { @MainActor in PencilFeel.tap(.dropped) }
     }
 
     private func cancelLift() {

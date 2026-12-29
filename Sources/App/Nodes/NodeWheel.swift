@@ -214,8 +214,14 @@ struct NodeWheelView: View {
                         center:RingButton(title:slice == nil ? "Search" : "Back",
                                           icon:slice == nil ? "search" : "left") {
                 if slice == nil { onSearch() } else { slice = nil }
-            },dismiss:onDismiss)
-            if let s = slice { itemsView(for: s, layout: layout) }
+            },dismiss:onDismiss,opened:state.screen,swaps:false)
+            if let s = slice, let i = WheelSlice.allCases.firstIndex(of: s) {
+                let from = layout.slotCenters[i]
+                ZStack(alignment: .topLeading) { itemsView(for: s, layout: layout) }
+                    .frame(width: size.width, height: size.height, alignment: .topLeading)
+                    .modifier(Arrive(origin: UnitPoint(x: from.x / max(1, size.width), y: from.y / max(1, size.height)), scale: 0.7))
+                    .id(s)
+            }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .alert("Rename node", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {

@@ -135,6 +135,7 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     /// Where the current lone finger went down (window coordinates), so a hold opens the wheel there.
     private var fingerDown: CGPoint?
     private var lastTexel: SIMD2<Float>?
+    private var lineHeading: Int?
     /// Start texel of a line/rectangle being drawn.
     private var shapeStart: SIMD2<Int>?
 
@@ -495,11 +496,19 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
                 let t = texelInt(touch.location(in: self))
                 doc.painter.updateShape(material: activeIndex, kind: ShapeKind(rawValue: doc.tool.rawValue) ?? .line,
                                         from: start, to: t, filled: doc.shapeFilled)
+                feelLine(touch.location(in: self))
                 doc.requestRedraw()
                 continue
             }
             process(touch, event)
         }
+    }
+
+    /// A tap when the line being drawn comes to one of the 45° directions.
+    private func feelLine(_ p: CGPoint) {
+        let now = doc.painter.heading
+        if let now, now != lineHeading { PencilFeel.tap(.snapped, in: self, at: p) }
+        lineHeading = now
     }
 
     /// Remembers where a lone finger went down; a second finger means no hold point.

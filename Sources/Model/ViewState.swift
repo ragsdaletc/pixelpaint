@@ -17,7 +17,7 @@ struct ViewCamera: Equatable {
         c.distance = distance * powf(max(goal.distance, 1e-6) / max(distance, 1e-6), t)
         c.yaw += remainderf(goal.yaw - yaw, 2 * .pi) * t
         c.pitch += (goal.pitch - pitch) * t
-        c.axis.moved()
+        if axis != goal.axis { c.axis.moved() }
         return c
     }
 }
