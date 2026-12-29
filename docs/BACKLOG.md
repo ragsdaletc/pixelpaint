@@ -58,13 +58,24 @@
 - [x] Remove the Unreal style / Original choice. Unreal style is always used.
 - [x] One color picker everywhere, with recent colors.
 - [x] Splatter follows Adobe's Tile Sampler and starts as a plain grid. Shape has 15 shapes with their own settings.
+- [x] Fix Open project and image layers failing with "Pick a .glb, .gltf, .obj or .fbx file."
 - [x] Hide the UV node from the node menus. Remove the descriptions under node settings.
 
 ## Build 112 — planned, not started (wait for the user's go-ahead)
 
 - [ ] UV editor: a Snap to pixels button in the Align menu. It moves the selected points to the nearest pixel corner. In Island mode each whole island shifts so its lower corner lands on the grid, keeping its shape.
 - [ ] UV editor: a Pixel snap switch for dragging. Move keeps selected points on pixel corners, Scale lands the selection's edges on them, and Rotate keeps its degree steps.
-- Both use the material's texture width and height as the grid.
+  - Both use the material's texture width and height as the grid.
+- [ ] Remove the Duplicate button at the bottom of Paint's layers panel.
+- [ ] Turning a layer's channel off hides that channel's output on the layer's Paint node.
+- [ ] Paint's Model / Split / UV switch uses icons instead of labels.
+- [ ] Denser brush menu:
+  - "Channels this brush paints" moves to the top.
+  - The brush and eraser section and the pressure curve start minimized.
+  - The whole brush menu gets wider, in columns like the View window, so it needs little or no scrolling.
+  - Presets and My presets become one dropdown, next to a "Save current brush as preset" button.
+- [ ] Paint's radial wheel: the center opens the brush settings instead of the color picker.
+- [ ] Paint's radial wheel: Palette replaces the Mirror submenu (bottom right) and Stencil replaces the Panels submenu (bottom left). Previous color and Brush panel leave the wheel. Mirror stays in the top bar.
 
 ## Deferred — map baking and graph access
 

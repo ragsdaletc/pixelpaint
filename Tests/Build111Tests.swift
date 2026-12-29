@@ -253,6 +253,14 @@ final class Build111Tests: XCTestCase {
         XCTAssertEqual(try now(), before)
     }
 
+    func testProjectsNeverOpenAsModels() {
+        let project = URL(fileURLWithPath: "/a/Robot.PXPAINT"), model = URL(fileURLWithPath: "/a/Robot.glb")
+        XCTAssertEqual(ImportMode.model.handling(project), .project)
+        XCTAssertEqual(ImportMode.project.handling(project), .project)
+        XCTAssertEqual(ImportMode.model.handling(model), .model)
+        XCTAssertEqual(ImportMode.imageLayer(.height).handling(model), .imageLayer(.height))
+    }
+
     // MARK: Color, light, nodes
 
     func testRecentColorsAreNewestFirstWithoutRepeats() {
