@@ -35,6 +35,8 @@ struct BrushMenu: View {
                     Divider()
                     stroke.frame(maxWidth: .infinity)
                 }
+                // The line between the columns is as tall as they are.
+                .fixedSize(horizontal: false, vertical: true)
             } else {
                 channels
                 Divider()

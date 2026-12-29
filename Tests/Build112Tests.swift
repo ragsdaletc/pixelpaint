@@ -169,6 +169,32 @@ final class Build112Tests: XCTestCase {
 
     // MARK: Brush menu
 
+    @MainActor func testTEMPPictures() throws {
+        let doc = PaintDocument()
+        doc.load(mesh: .sampleCube(), name: "Cube", width: 16, height: 16)
+        doc.applyPreset(BrushMaterial.builtIn[0])
+        func shot<V: View>(_ name: String, _ size: CGSize, _ view: V) {
+            let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+            window.overrideUserInterfaceStyle = .dark
+            let host = UIHostingController(rootView: view.preferredColorScheme(.dark))
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            RunLoop.main.run(until: Date().addingTimeInterval(1))
+            let f = UIGraphicsImageRendererFormat(); f.scale = 1
+            let png = UIGraphicsImageRenderer(size: size, format: f).pngData { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+            let text = Array(png.base64EncodedString())
+            for i in stride(from: 0, to: text.count, by: 2000) { print("IMG \(name) " + String(text[i..<min(i + 2000, text.count)])) }
+            window.isHidden = true
+        }
+        shot("wide", CGSize(width: 600, height: 560), BrushPanel(doc: doc))
+        shot("side", CGSize(width: 280, height: 900), BrushPanel(doc: doc))
+        shot("stroke", CGSize(width: 290, height: 620), BrushStrokeControls(doc: doc).padding().font(.subheadline))
+        shot("presets", CGSize(width: 380, height: 600), BrushPresetList(doc: doc) {})
+        shot("bar", CGSize(width: 1376, height: 60), ToolbarView(doc: doc, importMode: .constant(nil), onSaveProject: { _ in }, modeling: .constant(.paint)))
+        doc.radialAt = CGPoint(x: 200, y: 200)
+        shot("wheel", CGSize(width: 400, height: 400), RadialMenuOverlay(doc: doc))
+    }
+
     func testPresetOrderAndMatch() throws {
         let doc = PaintDocument()
         doc.applyPreset(BrushMaterial.builtIn[0])
