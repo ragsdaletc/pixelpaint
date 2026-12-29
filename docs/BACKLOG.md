@@ -60,6 +60,12 @@
 - [x] Splatter follows Adobe's Tile Sampler and starts as a plain grid. Shape has 15 shapes with their own settings.
 - [x] Hide the UV node from the node menus. Remove the descriptions under node settings.
 
+## Build 112 — planned, not started (wait for the user's go-ahead)
+
+- [ ] UV editor: a Snap to pixels button in the Align menu. It moves the selected points to the nearest pixel corner. In Island mode each whole island shifts so its lower corner lands on the grid, keeping its shape.
+- [ ] UV editor: a Pixel snap switch for dragging. Move keeps selected points on pixel corners, Scale lands the selection's edges on them, and Rotate keeps its degree steps.
+- Both use the material's texture width and height as the grid.
+
 ## Deferred — map baking and graph access
 
 - [ ] Add a per-material Bake Maps panel with selectable outputs. Group related methods under one map entry. Support the current mesh and high-poly sources projected onto a UV-mapped target.
