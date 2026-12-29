@@ -3,15 +3,17 @@ import simd
 
 enum UVTransform: String, CaseIterable {
     case select = "Select", box = "Box", lasso = "Lasso", brush = "Brush", move = "Move", rotate = "Rotate", scale = "Scale"
+    /// Picking by tapping is called the same as in Model.
+    var title: String { self == .select ? "Tap" : rawValue }
     var icon: String {
         switch self {
-        case .select: return "cursorarrow"
-        case .box: return "rectangle"
+        case .select: return "tap"
+        case .box: return "box"
         case .lasso: return "lasso"
-        case .brush: return "paintbrush"
-        case .move: return "arrow.up.and.down.and.arrow.left.and.right"
-        case .rotate: return "rotate.right"
-        case .scale: return "arrow.up.left.and.arrow.down.right"
+        case .brush: return "brushselect"
+        case .move: return "move"
+        case .rotate: return "rotate"
+        case .scale: return "scale"
         }
     }
 }
@@ -101,12 +103,10 @@ extension UVEditor {
 
 struct UVPrecision:View {
     @ObservedObject var edit:UVEditor
-    @Binding var open:Bool
+    let close:()->Void
     @State private var pixels = false
     @State private var linked = true
     @State private var delta = UVPoint.zero
-    @State private var offset = CGSize.zero
-    @GestureState private var drag = CGSize.zero
     private var scale:Bool { edit.transformTool == .scale }
     private var move:Bool { edit.transformTool == .move }
     private var resolution:UVPoint { edit.pixelGrid }
@@ -120,35 +120,24 @@ struct UVPrecision:View {
         return HStack {
             Text(edit.transformTool == .rotate ? "Degrees" : (axis == 0 ? "U" : "V"))
             Spacer()
-            NumberField(value:binding,range:scale ? 0.0001...10000 : -10000...10000,clamp:true) {
+            NumberField(value:binding,range:scale ? 0.0001...10000 : -10000...10000,clamp:true,onEnd:{
                 if edit.liveCorners != nil && edit.uv != edit.chart.coordinates { edit.commit(edit.uv) }
                 else { edit.cancelPreview() }
                 delta = .zero
-            }
+            })
         }.disabled(edit.affected.isEmpty)
     }
     var body:some View {
-        VStack(spacing:8) {
-            HStack {
-                Label(edit.transformTool.rawValue,systemImage:"line.3.horizontal").bold()
-                    .frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
-                    .gesture(DragGesture(coordinateSpace:.global).updating($drag) { g,d,_ in d = g.translation }
-                        .onEnded { g in offset.width += g.translation.width; offset.height += g.translation.height })
-                Button { open = false } label: { Image(systemName:"xmark.circle.fill").frame(width:44,height:44) }
-            }
+        OptionCard(title:edit.transformTool.rawValue,width:260,close:close) {
             if move {
-                Picker("Units",selection:$pixels) { Text("UV").tag(false); Text("Pixels").tag(true) }.pickerStyle(.segmented)
+                Segments("Units",selection:$pixels,[(false,"UV"),(true,"Pixels")])
             }
             if scale { Toggle("Proportional",isOn:$linked) }
             field(0)
             if move || (scale && !linked) { field(1) }
             if edit.transformTool == .rotate {
-                Picker("Snap",selection:$edit.angleStep) {
-                    Text("Free").tag(Float(0))
-                    ForEach([5,15,45,90],id:\.self) { n in Text("\(n)°").tag(Float(n)) }
-                }.pickerStyle(.segmented)
+                Segments("Snap",selection:$edit.angleStep,[(Float(0),"Free"),(Float(5),"5°"),(Float(15),"15°"),(Float(45),"45°"),(Float(90),"90°")])
             }
-        }.padding(12).frame(width:260).background(.regularMaterial,in:RoundedRectangle(cornerRadius:15))
-            .offset(x:offset.width+drag.width,y:offset.height+drag.height)
+        }
     }
 }

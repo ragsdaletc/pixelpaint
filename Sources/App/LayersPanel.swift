@@ -5,6 +5,8 @@ import QuartzCore
 /// actions), the pinned Base row, action buttons, and the selected layer's settings.
 struct LayersPanel: View {
     @ObservedObject var doc: PaintDocument
+    /// Asks for an image file to add as a layer on this channel.
+    let addImage: (Channel) -> Void
     @State private var renamingID: UUID?
     @State private var smartLibrary = false
     @State private var pickingNodePreset = false
@@ -42,8 +44,8 @@ struct LayersPanel: View {
         let rows = m.layers.flattened()
         let channel = doc.viewMode.thumbnailChannel
         VStack(spacing: 0) {
-            MaterialSelector(doc:doc)
-            Divider()
+            MaterialProperties(doc: doc, pickerOnly: true).padding(.horizontal, 8).padding(.vertical, 6)
+            Theme.line.frame(height: 1)
             Group {
                 let lifted = lift.map { LayerDrop.excluded(rows: Self.dropRows(rows), dragged: $0.id) }
                 let boundary = slotBoundary(rows)
@@ -58,8 +60,8 @@ struct LayersPanel: View {
                         }
                         if rows.isEmpty {
                             Text("No layers. Tap + to add one.")
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
+                                .font(.item)
+                                .foregroundStyle(Theme.dim)
                                 .padding()
                         }
                     }
@@ -78,27 +80,26 @@ struct LayersPanel: View {
 
                 BaseRow(doc: doc, channel: channel, selected: m.baseSelected)
 
-                Divider()
-                HStack(spacing: 22) {
-                    Button { doc.addLayer() } label: { Image(systemName: "plus") }
-                    Button { doc.addGroup() } label: { Image(systemName: "folder.badge.plus") }
+                Theme.line.frame(height: 1)
+                HStack(spacing: 0) {
+                    Button { doc.addLayer() } label: { action("plus") }.accessibilityLabel("New layer")
+                    Button { doc.addGroup() } label: { action("foldernew") }.accessibilityLabel("New group")
                     Menu {
-                        Button("Smart materials…", systemImage: "square.stack.3d.up") { smartLibrary = true }
-                        Button("Graph presets…", systemImage: "point.3.connected.trianglepath.dotted") {
-                            pickingNodePreset = true
+                        Button("Smart materials…", icon: "library") { smartLibrary = true }
+                        Button("Graph presets…", icon: "graph") { pickingNodePreset = true }
+                        Menu("Image as layer", icon: "photo") {
+                            ForEach(Channel.allCases) { ch in Button(ch.label) { addImage(ch) } }
                         }
-                    } label: {
-                        Image(systemName: "square.stack.3d.down.right")
-                    }
-                    Button(role: .destructive) { doc.deleteActive() } label: { Image(systemName: "trash") }
+                    } label: { action("library") }.accessibilityLabel("Add from a library or an image")
+                    Button { doc.deleteActive() } label: { action("trash") }
                         .disabled(m.activeLayer == nil || m.baseSelected
                                   || m.activeLayerID.map { m.layers.isLocked($0) } == true)
+                        .accessibilityLabel("Delete layer")
                 }
-                .padding(.vertical, 10)
-
+                .foregroundStyle(Theme.ink)
             }
         }
-        .background(Color(uiColor: .secondarySystemBackground))
+        .background(Theme.panel)
         .background(GeometryReader { g in
             Color.clear
                 .onAppear { panelFrame = g.frame(in: .global) }
@@ -109,6 +110,10 @@ struct LayersPanel: View {
         .sheet(isPresented: $pickingNodePreset) {
             NodePresetPicker { preset in doc.addNodeLayer(from: preset) }
         }
+    }
+
+    private func action(_ icon: String) -> some View {
+        Icon(icon).foregroundStyle(Theme.ink).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
     }
 
     /// A layer row over its swipe actions.
@@ -222,8 +227,7 @@ struct LayersPanel: View {
     /// An accent line in the opened slot.
     @ViewBuilder private func slotIndicator(_ boundary: (index: Int, depth: Int)?) -> some View {
         if let b = boundary {
-            Capsule()
-                .fill(Color.accentColor)
+            Theme.accent
                 .frame(height: 3)
                 .padding(.leading, 40 + CGFloat(b.depth) * 14)
                 .padding(.trailing, 10)
@@ -236,9 +240,9 @@ struct LayersPanel: View {
     /// A group row about to take the lifted row inside it.
     @ViewBuilder private func groupHighlight(_ id: UUID) -> some View {
         if let slot = lift?.slot, slot.pos == .inside, slot.target == id {
-            RoundedRectangle(cornerRadius: 6)
-                .fill(Color.accentColor.opacity(0.15))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.accentColor, lineWidth: 2))
+            Stepped(.small)
+                .fill(Theme.accent.opacity(0.15))
+                .overlay(Stepped(.small).strokeBorder(Theme.accent, lineWidth: 2))
                 .allowsHitTesting(false)
         }
     }
@@ -251,8 +255,8 @@ struct LayersPanel: View {
                      selected: isActive, maskEditing: m.editingMask && isActive,
                      badge: LayerThumbnail.nodeBadge(for: row.node, in: m.layers),
                      locked: false, renamingID: .constant(nil))
-                .background(Color(uiColor: .systemBackground))
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .background(Theme.well)
+                .clipShape(Stepped(.small))
                 .shadow(color: .black.opacity(0.3), radius: 10, y: 4)
                 .scaleEffect(1.04)
                 .opacity(l.insidePanel ? 1 : 0.6)
@@ -283,9 +287,9 @@ private struct ThumbView: View {
             if let mask, let img = LayerThumbnail.image(mask, keyPrefix: "mask-\(node.id)") {
                 Image(uiImage: img).interpolation(.none).resizable()
             } else if node.isGroup {
-                Image(systemName: "folder").foregroundStyle(.secondary)
+                Icon("folder").foregroundStyle(Theme.dim)
             } else if node.isAdjustment {
-                Image(systemName: "slider.horizontal.3").foregroundStyle(.secondary)
+                Icon("sliders").foregroundStyle(Theme.dim)
             } else if let fill = node.fillMaterial, node.sources.isEmpty {
                 let c = fill.sourceColor(fill.channels.contains(channel) ? channel : (fill.channels.first ?? channel))
                 LayerThumbnail.swatch(SIMD4<Float>(Float(c.x), Float(c.y), Float(c.z), 255) / 255)
@@ -297,8 +301,7 @@ private struct ThumbView: View {
             }
         }
         .frame(width: s, height: s)
-        .clipShape(RoundedRectangle(cornerRadius: 3))
-        .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.secondary.opacity(0.4), lineWidth: 0.5))
+        .overlay(Rectangle().strokeBorder(Theme.line, lineWidth: 1))
         .overlay(alignment: .bottomTrailing) { badgeView }
     }
 
@@ -307,19 +310,17 @@ private struct ThumbView: View {
         case .hidden:
             EmptyView()
         case .node:
-            Image(systemName: "point.3.connected.trianglepath.dotted")
-                .font(.system(size: 8, weight: .bold))
-                .foregroundStyle(.white)
+            Icon("graph", size: 8)
+                .foregroundStyle(Theme.onAccent)
                 .padding(2)
-                .background(Color.accentColor, in: Circle())
+                .background(Theme.accent)
                 .offset(x: 4, y: 4)
                 .accessibilityLabel("Node layer")
         case .warning:
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(.white)
-                .padding(2)
-                .background(Color.orange, in: Circle())
+            Text("!").font(.system(size: 11, weight: .black))
+                .foregroundStyle(Theme.onAccent)
+                .frame(width: 12, height: 12)
+                .background(Theme.warning)
                 .offset(x: 4, y: 4)
                 .accessibilityLabel("Node layer: an input needs a layer")
         }
@@ -346,27 +347,31 @@ private struct LayerRow: View {
     static let height: CGFloat = 46
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 0) {
             Menu { menuItems } label: {
-                Image(systemName: "ellipsis.circle")
-                    .foregroundStyle(.secondary)
-                    .frame(width: 22, height: Self.height)
+                Icon("more")
+                    .foregroundStyle(Theme.dim)
+                    .frame(width: 44, height: Self.height)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("Layer actions")
             Color.clear.frame(width: CGFloat(depth) * 14, height: 1)
             if node.isGroup {
                 Button { doc.toggleExpanded(node.id) } label: {
-                    Image(systemName: node.isExpanded ? "chevron.down" : "chevron.right")
-                        .frame(width: 14)
+                    Icon(node.isExpanded ? "down" : "right", size: 16)
+                        .frame(width: 36, height: Self.height).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(node.isExpanded ? "Collapse group" : "Expand group")
             }
             Button { doc.setLayerVisible(node.id, !node.visible) } label: {
-                Image(systemName: node.visible ? "eye" : "eye.slash")
-                    .foregroundStyle(node.visible ? Color.primary : Color.secondary)
+                Icon(node.visible ? "eye" : "eyeoff")
+                    .foregroundStyle(node.visible ? Theme.ink : Theme.dim)
+                    .frame(width: 40, height: Self.height).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(node.visible ? "Hide layer" : "Show layer")
+            HStack(spacing: 8) {
             thumb
                 .overlay(outline(selected && !maskEditing))
                 .onTapGesture { doc.paintLayer(node.id) }
@@ -375,14 +380,13 @@ private struct LayerRow: View {
                     .overlay(outline(maskEditing))
                     .overlay(alignment: .bottomTrailing) {
                         if selected && doc.activeMaterialObject.maskView {
-                            Image(systemName: "eye.fill").font(.caption2)
-                                .foregroundStyle(.white).padding(2).background(.black, in: Circle())
+                            Icon("eye", size: 16).foregroundStyle(Theme.onAccent).background(Theme.accent)
                         }
                     }
                     .overlay(alignment: .topLeading) {
                         if node.procedural != nil {
-                            Image(systemName: "sparkles").font(.system(size: 9)).foregroundStyle(.white)
-                                .padding(2).background(Color.accentColor, in: Circle()).offset(x: -4, y: -4)
+                            Icon("graph", size: 8).foregroundStyle(Theme.onAccent)
+                                .padding(2).background(Theme.accent).offset(x: -4, y: -4)
                         }
                     }
                     .accessibilityLabel(node.procedural == nil ? "Mask" : "Procedural mask")
@@ -393,7 +397,7 @@ private struct LayerRow: View {
             }
             if renamingID == node.id {
                 TextField("Name", text: $draft)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain).padding(.horizontal, 8).frame(height: 34).wellStyle()
                     .focused($nameFocused)
                     .onSubmit { commitRename() }
                     .onChange(of: nameFocused) { _, focused in if !focused { commitRename() } }
@@ -401,36 +405,33 @@ private struct LayerRow: View {
             } else {
                 Text(node.name)
                     .lineLimit(1)
-                    .foregroundStyle(node.visible ? Color.primary : Color.secondary)
+                    .foregroundStyle(node.visible ? Theme.ink : Theme.dim)
                     .highPriorityGesture(TapGesture(count: 2).onEnded { startRename() })
             }
             Spacer(minLength: 4)
             if node.opacity < 1 {
-                Text("\(Int((node.opacity * 100).rounded()))%").font(.caption2).foregroundStyle(.secondary)
+                Text("\(Int((node.opacity * 100).rounded()))%").font(.note).foregroundStyle(Theme.dim)
             }
             if node.channelBlend.values.contains(where: { !$0.isDefault }) {
-                Image(systemName: "circle.lefthalf.striped.horizontal")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Icon("blend", size: 16)
+                    .foregroundStyle(Theme.dim).accessibilityHidden(false)
                     .accessibilityLabel("Custom blending")
             }
             if node.lockAlpha {
-                Image(systemName: "checkerboard.rectangle")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Icon("dither", size: 16)
+                    .foregroundStyle(Theme.dim).accessibilityHidden(false)
                     .accessibilityLabel("Transparent pixels locked")
             }
             if node.locked {
-                Image(systemName: "lock.fill")
-                    .font(.caption)
-                    .foregroundStyle(Color.primary)
+                Icon("lock", size: 16).accessibilityHidden(false)
                     .accessibilityLabel("Locked")
             }
-
+            }
         }
-        .padding(.horizontal, 10)
+        .font(.item)
+        .padding(.trailing, 10)
         .frame(height: Self.height)
-        .background(selected ? Color.accentColor.opacity(0.22) : Color.clear)
+        .background(selected ? Theme.selected : Color.clear)
         .contentShape(Rectangle())
         .onTapGesture { doc.selectLayer(node.id) }
         .alert("Save as smart material", isPresented: $savingSmart) {
@@ -466,20 +467,20 @@ private struct LayerRow: View {
     /// The row's actions, behind the "…" button (press-and-hold on a row now moves it, so
     /// these no longer live in a long-press context menu).
     @ViewBuilder private var menuItems: some View {
-        Button("Save as smart material…", systemImage: "square.stack.3d.up") {
+        Button("Save as smart material…", icon: "library") {
             presetName = node.name
             savingSmart = true
         }
         if node.hasGraph || node.isPaintLayer || node.isFill {
-            Button("Edit graph", systemImage: "point.3.connected.trianglepath.dotted") {
+            Button("Edit graph", icon: "graph") {
                 doc.openNodeWorkspace(node.id)
             }
             .disabled(locked)
         }
         if node.locked {
-            Button("Unlock", systemImage: "lock.open") { doc.toggleLock(node.id) }
+            Button("Unlock", icon: "unlock") { doc.toggleLock(node.id) }
         } else {
-            Button("Lock", systemImage: "lock") { doc.toggleLock(node.id) }
+            Button("Lock", icon: "lock") { doc.toggleLock(node.id) }
                 .disabled(locked) // locked by its group: unlock the group
         }
         if node.isPaintLayer {
@@ -489,14 +490,14 @@ private struct LayerRow: View {
             }))
             .disabled(locked)
         }
-        Button("Rename", systemImage: "pencil") { renamingID = node.id }
+        Button("Rename", icon: "pencil") { renamingID = node.id }
             .disabled(locked)
-        Button("Duplicate", systemImage: "plus.square.on.square") {
+        Button("Duplicate", icon: "duplicate") {
             doc.duplicateLayer(node.id)
         }
         Group {
             if node.isGroup {
-                Button("Ungroup", systemImage: "folder.badge.minus") { doc.ungroup(node.id) }
+                Button("Ungroup", icon: "folder") { doc.ungroup(node.id) }
 
             }
             ForEach(LayerRowMenu.maskItems(hasMask: node.mask != nil, isGroup: node.isGroup), id: \.self) { title in
@@ -513,7 +514,7 @@ private struct LayerRow: View {
             }
         }
         .disabled(locked)
-        Button("Delete", systemImage: "trash", role: .destructive) {
+        Button("Delete", icon: "trash", role: .destructive) {
             doc.deleteLayer(node.id)
         }
         .disabled(locked)
@@ -530,7 +531,7 @@ private struct LayerRow: View {
     }
 
     private func outline(_ active: Bool) -> some View {
-        RoundedRectangle(cornerRadius: 3).stroke(active ? Color.accentColor : Color.clear, lineWidth: 2)
+        Rectangle().stroke(active ? Theme.accent : Color.clear, lineWidth: 2)
     }
 
     private func startRename() {
@@ -553,22 +554,20 @@ private struct BaseRow: View {
     var body: some View {
         let s = CGFloat(LayerThumbnail.size)
         HStack(spacing: 8) {
-            Color.clear.frame(width: 14, height: 1)
-            Image(systemName: "eye").hidden()
+            Color.clear.frame(width: 76, height: 1)
             LayerThumbnail.swatch(doc.activeMaterialObject.fillValue(channel))
                 .frame(width: s, height: s)
-                .clipShape(RoundedRectangle(cornerRadius: 3))
-                .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.secondary.opacity(0.4), lineWidth: 0.5))
-            Text("Base")
+                .overlay(Rectangle().strokeBorder(Theme.line, lineWidth: 1))
+            Text("Base").font(.item)
             Spacer()
-            Image(systemName: "lock.fill").font(.caption).foregroundStyle(.tertiary)
+            Icon("lock", size: 16).foregroundStyle(Theme.dim)
         }
-        .padding(.horizontal, 10)
+        .padding(.trailing, 10)
         .frame(height: LayerRow.height)
-        .background(selected ? Color.accentColor.opacity(0.22) : Color.clear)
+        .background(selected ? Theme.selected : Color.clear)
         .contentShape(Rectangle())
         .onTapGesture { doc.selectBase() }
-        .overlay(alignment: .top) { Divider() }
+        .overlay(alignment: .top) { Theme.line.frame(height: 1) }
     }
 }
 
@@ -589,12 +588,12 @@ struct LayerSettings: View {
     /// locked (a group's lock is undone on the group).
     private var lockedBanner: some View {
         HStack {
-            Label(layer.locked ? "Locked" : "Locked by its group", systemImage: "lock.fill")
-                .font(.subheadline)
+            Label(layer.locked ? "Locked" : "Locked by its group", icon: "lock")
+                .font(.item)
             Spacer()
             if layer.locked {
                 Button("Unlock") { doc.toggleLock(layer.id) }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.panel)
             }
         }
     }
@@ -602,21 +601,21 @@ struct LayerSettings: View {
     private var settings: some View {
         VStack(alignment: .leading, spacing: 10) {
             if layer.procedural != nil {
-                Text("Procedural mask").font(.headline)
+                Text("Procedural mask").font(.section)
                 Text("Output → Mask controls coverage. Paint black to hide or white to reveal. Clear corrections to follow the graph again.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.note).foregroundStyle(Theme.dim)
                 HStack {
                     Button("Paint mask") { doc.paintMask(layer.id) }
                     Button("View mask") { doc.toggleMaskView(layer.id) }
-                }.buttonStyle(.bordered)
+                }.buttonStyle(.panel)
                 Button("Clear painted corrections") { doc.clearMaskCorrections(layer.id) }
                 Button("Flatten mask") { doc.flattenMask(layer.id) }
             }
             if let graph = layer.nodeGraph {
                 nodeControls(graph, owner: layer)
             } else if layer.isPaintLayer || layer.isFill {
-                Button("Edit graph", systemImage: "point.3.connected.trianglepath.dotted") { doc.openNodeWorkspace(layer.id) }
-                    .buttonStyle(.bordered)
+                Button("Edit graph", icon: "graph") { doc.openNodeWorkspace(layer.id) }
+                    .buttonStyle(.panel)
             } else if layer.isGroup {
                 ForEach(layer.parameterLayers) { child in
                     if let graph = child.nodeGraph {
@@ -627,15 +626,8 @@ struct LayerSettings: View {
                     }
                 }
             }
-            HStack {
-                Text("Opacity")
-                Spacer()
-                Text("\(Int((layer.opacity * 100).rounded()))%").foregroundStyle(.secondary)
-            }
-            Slider(value: Binding(get: { Double(layer.opacity) },
-                                  set: { doc.setLayerOpacity(Float($0)) }),
-                   in: 0...1,
-                   onEditingChanged: { editing in if editing { doc.beginLayerPropertyEdit() } })
+            Bar(percent: "Opacity", Binding(get: { Double(layer.opacity) }, set: { doc.setLayerOpacity(Float($0)) }),
+                onStart: { doc.beginLayerPropertyEdit() })
 
             if layer.isFill || !layer.sources.isEmpty {
                 SourceControls(doc: doc, layer: layer)
@@ -648,13 +640,13 @@ struct LayerSettings: View {
                 AdjustmentSettings(doc: doc, adjustment: adj)
                 Divider()
                 Text("White reveals the adjustment. Black hides it.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.note)
+                    .foregroundStyle(Theme.dim)
                 HStack {
                     Button("Everywhere") { doc.setMaskEverywhere(show: true) }
                     Button("Nowhere") { doc.setMaskEverywhere(show: false) }
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.panel)
             }
 
             if !layer.isGroup && layer.mask != nil {
@@ -670,10 +662,10 @@ struct LayerSettings: View {
         let layerID = owner.id
         let d = doc
         return VStack(alignment: .leading, spacing: 10) {
-            Button("Edit graph", systemImage: "point.3.connected.trianglepath.dotted") {
+            Button("Edit graph", icon: "graph") {
                 d.openNodeWorkspace(layerID)
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.panel)
             ExposedParamsView(graph: graph,
                               layerRows: NodeWorkspaceModel.allRows(m.layers, depth: 0),
                               readable: NodeDependencies.readable(for: layerID, in: m.layers),
@@ -700,16 +692,16 @@ private struct FillLayerSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Divider()
-            Text("Fill material").font(.subheadline)
-            Button("Use the current brush material", systemImage: "paintbrush") { doc.setFillFromBrush() }
+            Text("Fill material").font(.section)
+            Button("Use the current brush material", icon: "brush") { doc.setFillFromBrush() }
             Text("White reveals this material. Black hides it.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(.note)
+                .foregroundStyle(Theme.dim)
             HStack {
                 Button("Show everywhere") { doc.setMaskEverywhere(show: true) }
                 Button("Hide everywhere") { doc.setMaskEverywhere(show: false) }
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.panel)
         }
     }
 }
@@ -722,15 +714,15 @@ private struct AdjustmentSettings: View {
         VStack(alignment: .leading, spacing: 8) {
             Divider()
             if adjustment.kind == .hueSaturation {
-                row("Hue", \.hue, -180...180, "%.0f°")
-                row("Saturation", \.saturation, -1...1, "%.2f")
-                row("Lightness", \.lightness, -1...1, "%.2f")
+                row("Hue", \.hue, -180...180, unit: "°")
+                row("Saturation", \.saturation, -1...1)
+                row("Lightness", \.lightness, -1...1)
             } else {
-                row("Input black", \.inBlack, 0...1, "%.2f")
-                row("Input white", \.inWhite, 0...1, "%.2f")
-                row("Gamma", \.gamma, 0.1...4, "%.2f")
-                row("Output black", \.outBlack, 0...1, "%.2f")
-                row("Output white", \.outWhite, 0...1, "%.2f")
+                row("Input black", \.inBlack, 0...1)
+                row("Input white", \.inWhite, 0...1)
+                row("Gamma", \.gamma, 0.1...4)
+                row("Output black", \.outBlack, 0...1)
+                row("Output white", \.outWhite, 0...1)
             }
             Button("Reset") {
                 doc.beginLayerPropertyEdit()
@@ -740,21 +732,11 @@ private struct AdjustmentSettings: View {
     }
 
     private func row(_ label: String, _ key: WritableKeyPath<Adjustment, Float>,
-                     _ range: ClosedRange<Float>, _ format: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Text(label)
-                Spacer()
-                Text(String(format: format, adjustment[keyPath: key])).monospacedDigit().foregroundStyle(.secondary)
-            }
-            Slider(value: Binding(get: { adjustment[keyPath: key] },
-                                  set: { v in
-                                      var a = adjustment
-                                      a[keyPath: key] = v
-                                      doc.setAdjustment(a)
-                                  }),
-                   in: range,
-                   onEditingChanged: { editing in if editing { doc.beginLayerPropertyEdit() } })
-        }
+                     _ range: ClosedRange<Float>, unit: String = "") -> some View {
+        Bar(label, Binding(get: { adjustment[keyPath: key] }, set: { v in
+            var a = adjustment
+            a[keyPath: key] = v
+            doc.setAdjustment(a)
+        }), range, integer: !unit.isEmpty, unit: unit, onStart: { doc.beginLayerPropertyEdit() })
     }
 }

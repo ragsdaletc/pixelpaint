@@ -17,6 +17,7 @@ struct ExportSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                Group {
                 Section {
                     Picker("Preset", selection: $presetRaw) {
                         ForEach(ExportPreset.allCases) { Text($0.label).tag($0.rawValue) }
@@ -30,10 +31,7 @@ struct ExportSheet: View {
                 }
 
                 Section {
-                    Picker("Pixel scale", selection: $scale) {
-                        ForEach([1, 2, 4, 8], id: \.self) { Text("\($0)×").tag($0) }
-                    }
-                    .pickerStyle(.segmented)
+                    Segments("Pixel scale", selection: $scale, [1, 2, 4, 8].map { ($0, "\($0)×") })
                 } header: {
                     Text("Pixel scale")
                 } footer: {
@@ -62,7 +60,9 @@ struct ExportSheet: View {
                     Text("Saves a folder named \"\(Exporter.safeName(doc.modelName.isEmpty ? "Model" : doc.modelName)) textures\" "
                          + "wherever you choose in Files (iCloud Drive, On My iPad, OneDrive…).")
                 }
+                }.listRowBackground(Theme.well)
             }
+            .sheetStyle()
             .scrollBounceBehavior(.basedOnSize)
             .interactiveDismissDisabled(working)
             .alert("Export failed", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {

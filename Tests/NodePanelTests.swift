@@ -628,10 +628,10 @@ final class NodePanelTests: XCTestCase {
     }
 
     func testWheelItemsMatchCategories() {
-        XCTAssertEqual(wheelKinds(.generators).count, 9)
+        XCTAssertEqual(wheelKinds(.generators).count, 8)
         XCTAssertTrue(wheelKinds(.generators).contains(.hexTiles))
-        XCTAssertEqual(wheelKinds(.math).count, 4)
-        XCTAssertEqual(wheelKinds(.adjust).count, 15)
+        XCTAssertEqual(wheelKinds(.math).count, 3)
+        XCTAssertEqual(wheelKinds(.adjust).count, 16)
         XCTAssertTrue(wheelKinds(.adjust).contains(.growShrink))
         XCTAssertTrue(wheelKinds(.adjust).contains(.directionalBlur))
         let all = WheelSlice.allCases.flatMap { wheelKinds($0, hasOutput: false) }

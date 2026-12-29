@@ -1,4 +1,5 @@
 import MetalKit
+import QuartzCore
 import os.signpost
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
@@ -222,7 +223,6 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     private var pickVisibility = 0
     private var pickIsolation: UUID?
     private var pickValid = false
-    private var pickHidden: Set<Int> = []
 
     private var seenMeshRevision = -1
     private var seenFrameRequest = -1
@@ -284,7 +284,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
         colorPixelFormat = .bgra8Unorm
         depthStencilPixelFormat = .depth32Float
-        clearColor = MTLClearColor(red: 0.13, green: 0.13, blue: 0.15, alpha: 1)
+        clearColor = MTLClearColor(red: 27.0 / 255, green: 27.0 / 255, blue: 29.0 / 255, alpha: 1)
         isMultipleTouchEnabled = true
         enableSetNeedsDisplay = true
         isPaused = true
@@ -436,17 +436,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     @objc private func handleRedoTap() { history(redo: true) }
 
     private func history(redo: Bool) {
-        if let editor, editor.drawing != nil { editor.curveHistory(redo); setNeedsDisplay(); return }
-        if let editor, editor.surfaceTool != nil {
-            editor.surfaceHistory(redo:redo)
-            pickValid = false
-            setNeedsDisplay()
-            return
-        }
-        guard !isPreview || editor != nil, editor?.busy != true,
-              redo ? doc.canRedo : doc.canUndo else { return }
-        if let uv = editor?.uvEditor { uv.history(redo); return }
-        if let editor { editor.modelHistory(redo) }
+        if let editor { editor.history(redo: redo) }
+        else if isPreview { return }
         else if redo { doc.performRedo() } else { doc.performUndo() }
         pickValid = false
         setNeedsDisplay()
@@ -608,7 +599,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         enc.setVertexBuffer(vb, offset: 0, index: 0)
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
         let mesh = evaluated?.mesh ?? doc.mesh
-        for sub in mesh.submeshes where sub.indexCount > 0 && !doc.hiddenMaterials.contains(sub.materialIndex) {
+        for sub in mesh.submeshes where sub.indexCount > 0 {
             guard let tex = doc.hoverPreview.texture(for: sub.materialIndex), shown(mesh.owner(sub) ?? 0) else { continue }
             enc.setFragmentTexture(tex, index: 0)
             for range in doc.faceVisibility.visibleRanges(sub, in: mesh) {
@@ -676,8 +667,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             surfaceBuffer = vb
         }
         var programs = [Int:SurfaceProgram]()
-        for sub in blended ? backToFront(mesh) : mesh.submeshes where sub.indexCount > 0
-            && !doc.hiddenMaterials.contains(sub.materialIndex) {
+        for sub in blended ? backToFront(mesh) : mesh.submeshes where sub.indexCount > 0 {
             let owner = mesh.owner(sub) ?? 0
             let bare = sub.materialIndex == Submesh.unassigned
             if blended && (bare || (override != nil && sub.materialIndex == overrideMaterial)) { continue }
@@ -788,7 +778,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         enc.setVertexBuffer(vb,offset:0,index:0)
         enc.setVertexBytes(&frame,length:MemoryLayout<FrameUniforms>.stride,index:1)
         let selected = e.selectedObjects
-        for sub in mesh.submeshes where !doc.hiddenMaterials.contains(sub.materialIndex) {
+        for sub in mesh.submeshes {
             guard let i = mesh.owner(sub),e.visible(i) else { continue }
             guard var key = outlineKey(i,selected:selected,active:e.selectionOrder.last,display:doc.display3D) else { continue }
             enc.setFragmentBytes(&key,length:4,index:0)
@@ -801,6 +791,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     }
 
     func draw(in view: MTKView) {
+        let started = CACurrentMediaTime()
+        defer { Timing.add("3D view", CACurrentMediaTime() - started) }
         if !isPreview { doc.viewportSize = bounds.size }
         updateCamera()
         if let editor {
@@ -820,7 +812,10 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         guard let pass = currentRenderPassDescriptor,
               let drawable = currentDrawable,
               let commands = GPU.shared.queue.makeCommandBuffer() else { return }
+        let mixing = CACurrentMediaTime()
         doc.prepareFrame(commands)
+        Timing.add("Layers", CACurrentMediaTime() - mixing)
+        Timing.watch("3D view, graphics chip", commands)
         let mask = objectMask(commands,drawable.texture)
         guard let enc = commands.makeRenderCommandEncoder(descriptor: pass) else {
             commands.commit()
@@ -923,7 +918,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         enc.setFragmentBytes(&tint, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
         enc.setDepthStencilState(wireDepth)
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
-        for mi in Array(doc.materials.indices)+[Submesh.unassigned] where !doc.hiddenMaterials.contains(mi) {
+        for mi in Array(doc.materials.indices)+[Submesh.unassigned] {
             let w = doc.wireframe3D(for: mi)
             guard let buf = w.buffer, w.count > 0 else { continue }
             enc.setVertexBuffer(buf, offset: 0, index: 0)
@@ -1027,7 +1022,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         doc.painter.beginStroke()
         doc.painter.stencilProject = makeStencilProjector()
         var count = 0
-        for mi in doc.materials.indices where !doc.hiddenMaterials.contains(mi) {
+        for mi in doc.materials.indices {
             let pm = doc.paintMap(for: mi)
             let tolerance = pm.texelWorldSize * 3
             for idx in 0..<(pm.width * pm.height) where pm.covered[idx] {
@@ -1082,10 +1077,6 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         }
         if geometryRevision != doc.geometryRevision {
             geometryRevision = doc.geometryRevision
-            pickValid = false
-        }
-        if pickHidden != doc.hiddenMaterials {
-            pickHidden = doc.hiddenMaterials
             pickValid = false
         }
         if pickValid { return }
@@ -1879,7 +1870,7 @@ extension ViewportView {
                 enc.drawPrimitives(type: .lineStrip, vertexStart: strip.lowerBound, vertexCount: strip.count)
             }
         }
-        for (index,sub) in mesh.submeshes.enumerated() where !doc.hiddenMaterials.contains(sub.materialIndex) {
+        for (index,sub) in mesh.submeshes.enumerated() {
             guard let owner = mesh.owner(sub), e.visible(owner), e.canEdit(owner) else { continue }
             guard doc.display3D == .wire || doc.modelWire(editing:e.mode != .object) else { continue }
             let ranges = (evaluated?.topology ?? e.displayTopology).wireRanges
@@ -1944,9 +1935,6 @@ extension ViewportView {
                 for offset in marks where (0..<item.indices.count).contains(offset) {
                     let side = item.indices.lowerBound + offset
                     if e.faceVisibility.contains(side, in: item) { continue }
-                    if !doc.hiddenMaterials.isEmpty && cage.submeshes.contains(where: {
-                        doc.hiddenMaterials.contains($0.materialIndex) && side >= $0.indexStart && side < $0.indexStart+$0.indexCount
-                    }) { continue }
                     for k in [side, EditTopology.next(side)] {
                         sharp.append(SIMD4(cage.vertices[Int(cage.indices[k])].position,1))
                     }

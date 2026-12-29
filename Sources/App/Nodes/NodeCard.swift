@@ -25,11 +25,11 @@ struct NodeCard: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Circle().fill(SocketStyle.header(spec.category)).frame(width: 10, height: 10)
-                    Text(spec.label).font(.headline)
+                    Text(spec.label).font(.panelTitle)
                     Spacer()
                     Button { model.pick { model.selection = nil } } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(Color(white: 0.83))
+                        Icon("close")
+                            .foregroundStyle(Theme.dim)
                             .frame(width: 44, height: 44)
                     }
                     .accessibilityLabel("Close")
@@ -40,10 +40,10 @@ struct NodeCard: View {
                         case .paint:
                             Text(node.name == "Fill source" ? "Edit the original fill and its textures in layer properties." :
                                  "Paint on the layer thumbnail. Connect these channels through filters to keep the original strokes editable.")
-                                .font(.callout)
+                                .font(.item)
                         case .paintMask:
                             Text("Select the mask thumbnail to paint. White reveals and black hides. Connect a procedural pattern to Base to combine it with your painted mask.")
-                                .font(.callout)
+                                .font(.item)
                         case .group where node.routeRole != nil:
                             RouteControls(model: model, node: node).id(node.id)
                         case .group:
@@ -69,7 +69,7 @@ struct NodeCard: View {
             }
             .padding(.horizontal, 14)
             .padding(.bottom, 12)
-            .background(Color(white: 0.15), in: RoundedRectangle(cornerRadius: 14))
+            .panelStyle()
             .shadow(radius: 10)
             .environment(\.nodePalettes, NodePaletteSet(palettes: model.palettes, activeID: model.activePaletteID))
         }
@@ -81,8 +81,8 @@ struct NodeCard: View {
         return VStack(alignment: .leading, spacing: 12) {
             if params.isEmpty && inputs.isEmpty {
                 Text("This node has no settings.")
-                    .font(.callout)
-                    .foregroundStyle(Color(white: 0.83))
+                    .font(.item)
+                    .foregroundStyle(Theme.dim)
             }
             if node.kind == .colorLerp || node.kind == .blur || node.kind == .directionalBlur {
                 NodeFamilyPicker(model:model,node:node)
@@ -92,8 +92,8 @@ struct NodeCard: View {
             }
             if !inputs.isEmpty {
                 Text("Inputs")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color(white: 0.83))
+                    .font(.section)
+                    .foregroundStyle(Theme.dim)
                 ForEach(inputs, id: \.name) { s in
                     inputRow(node, s)
                 }
@@ -280,7 +280,7 @@ private struct GroupControls: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             TextField("Name", text: $name)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.plain).padding(.horizontal, 8).frame(height: 36).wellStyle()
                 .focused($focused)
                 .submitLabel(.done)
                 .onSubmit { rename() }
@@ -290,24 +290,24 @@ private struct GroupControls: View {
                     rename()
                     model.open(node.id)
                 } label: {
-                    Label("Open", systemImage: "arrow.down.right.square").frame(minHeight: 32)
+                    Label("Open", icon: "expand").frame(minHeight: 32)
                 }
                 Button {
                     rename()
                     model.ungroup(node.id)
                 } label: {
-                    Label("Ungroup", systemImage: "square.dashed").frame(minHeight: 32)
+                    Label("Ungroup", icon: "select").frame(minHeight: 32)
                 }
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.panel)
             Button {
                 rename()
                 saveName = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? node.spec.label : name
                 saving = true
             } label: {
-                Label("Save as custom node", systemImage: "square.and.arrow.down").frame(minHeight: 32)
+                Label("Save as custom node", icon: "import").frame(minHeight: 32)
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.panel)
         }
         .onAppear { name = node.spec.label }
         .onChange(of: node.spec.label) { _, label in if !focused { name = label } }
@@ -340,8 +340,8 @@ private struct PinList: View {
         VStack(alignment: .leading, spacing: 8) {
             if node.pins.isEmpty {
                 Text(isInput ? "This group has no inputs yet." : "This group has no outputs yet.")
-                    .font(.callout)
-                    .foregroundStyle(Color(white: 0.83))
+                    .font(.item)
+                    .foregroundStyle(Theme.dim)
             }
             ForEach(node.pins, id: \.name) { pin in
                 PinRow(pin: pin,
@@ -351,32 +351,28 @@ private struct PinList: View {
             if adding {
                 VStack(alignment: .leading, spacing: 8) {
                     TextField("Pin name", text: $newName)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.plain).padding(.horizontal, 8).frame(height: 36).wellStyle()
                         .submitLabel(.done)
                         .onSubmit { add() }
-                    Picker("Type", selection: $newType) {
-                        Text("Value").tag(SocketType.value)
-                        Text("Vector").tag(SocketType.vector)
-                        Text("Color").tag(SocketType.color)
-                    }
-                    .pickerStyle(.segmented)
+                    Segments("Type", selection: $newType,
+                             [(SocketType.value, "Value"), (.vector, "Vector"), (.color, "Color")])
                     HStack {
                         Button("Cancel", role: .cancel) { adding = false }
                         Spacer()
                         Button("Add") { add() }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.main)
                             .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
                 .padding(10)
-                .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+                .background(Theme.line, in: Stepped(.medium))
             } else {
                 Button {
                     newName = ""
                     newType = .value
                     adding = true
                 } label: {
-                    Label("Add pin", systemImage: "plus").frame(minHeight: 44)
+                    Label("Add pin", icon: "plus").frame(minHeight: 44)
                 }
             }
         }
@@ -402,13 +398,13 @@ private struct PinRow: View {
         HStack(spacing: 6) {
             Circle().fill(SocketStyle.color(pin.type)).frame(width: 10, height: 10)
             TextField("Name", text: $name)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.plain).padding(.horizontal, 8).frame(height: 36).wellStyle()
                 .focused($focused)
                 .submitLabel(.done)
                 .onSubmit { commit() }
                 .onChange(of: focused) { _, f in if !f { commit() } }
             Button(role: .destructive, action: remove) {
-                Image(systemName: "minus.circle").frame(width: 44, height: 44)
+                Icon("minus").frame(width: 44, height: 44)
             }
             .accessibilityLabel("Remove pin")
         }
@@ -433,8 +429,8 @@ private struct ExposeStar: View {
 
     var body: some View {
         Button(action: toggle) {
-            Image(systemName: on ? "star.fill" : "star")
-                .foregroundStyle(on ? Color.yellow : Color(white: 0.76))
+            Icon(on ? "starfull" : "star")
+                .foregroundStyle(on ? Theme.warning : Theme.dim)
                 .frame(width: 44, height: 44)
         }
         .accessibilityLabel(on ? "Hide from layer settings" : "Show in layer settings")
@@ -521,15 +517,15 @@ struct ColorSwatchButton<Content: View>: View {
 
     var body: some View {
         Button { open = true } label: {
-            RoundedRectangle(cornerRadius: 6)
+            Stepped(.small)
                 .fill(Color(red: Double(color.x), green: Double(color.y), blue: Double(color.z)))
                 .frame(width: 44, height: 30)
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.6)))
+                .overlay(Stepped(.small).stroke(Theme.line))
                 .frame(minWidth: 44, minHeight: 44)
         }
         .buttonStyle(.plain)
         .popover(isPresented: $open) {
-            content().presentationCompactAdaptation(.popover)
+            content().popoverStyle()
         }
     }
 }
@@ -594,7 +590,7 @@ struct VectorControl: View {
             actions.set(.vector(nv), false)
         }), range: typedOnly ? nil : range, clamp: false, onEnd: actions.commit)
         return HStack {
-            Text(label).foregroundStyle(Color(white: 0.83)).frame(width: 16)
+            Text(label).foregroundStyle(Theme.dim).frame(width: 16)
             Spacer()
             number
         }
@@ -623,7 +619,7 @@ struct LayerControl: View {
                 }
             } label: {
                 Text(currentName ?? (value == nil ? "Choose a layer" : "Missing layer"))
-                    .foregroundStyle(currentName == nil ? Color.orange : Color.accentColor)
+                    .foregroundStyle(currentName == nil ? Theme.warning : Theme.accent)
                     .frame(minHeight: 44)
             }
         }
@@ -807,16 +803,16 @@ struct RampEditor: View {
         let gradient = Gradient(stops: sorted.map { s in
             Gradient.Stop(color: Self.color(s.color), location: CGFloat(s.position))
         })
-        return RoundedRectangle(cornerRadius: 6)
+        return Stepped(.small)
             .fill(LinearGradient(gradient: gradient, startPoint: .leading, endPoint: .trailing))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.4)))
+            .overlay(Stepped(.small).stroke(Theme.line))
     }
 
     private func handle(_ i: Int, _ stop: RampStop, width w: CGFloat) -> some View {
         let x = CGFloat(stop.position) * w
         return Circle()
             .fill(Self.color(stop.color))
-            .overlay(Circle().stroke(selected == i ? Color.accentColor : Color.white, lineWidth: 3))
+            .overlay(Circle().stroke(selected == i ? Theme.accent : Color.white, lineWidth: 3))
             .frame(width: 22, height: 22)
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
@@ -860,18 +856,13 @@ private struct NodeFamilyPicker: View {
     let node: GraphNode
     var body: some View {
         if node.kind == .colorLerp {
-            Picker("Mix type", selection: Binding(get:{ node.mixType },set:{ changeMix($0) })) {
-                Text("Float").tag(SocketType.value)
-                Text("Color").tag(SocketType.color)
-                Text("Vector").tag(SocketType.vector)
-            }.pickerStyle(.segmented)
+            Segments("Mix type", selection: Binding(get:{ node.mixType },set:{ changeMix($0) }),
+                     [(SocketType.value, "Float"), (.color, "Color"), (.vector, "Vector")])
             .disabled(!node.split.isEmpty)
-            if !node.split.isEmpty { Text("Recombine split pins to change type.").font(.caption) }
+            if !node.split.isEmpty { Text("Recombine split pins to change type.").font(.note) }
         } else {
-            Picker("Blur type",selection: Binding(get:{ node.kind }, set:{ changeBlur($0) })) {
-                Text("Standard").tag(NodeKind.blur)
-                Text("Directional").tag(NodeKind.directionalBlur)
-            }.pickerStyle(.segmented)
+            Segments("Blur type",selection: Binding(get:{ node.kind }, set:{ changeBlur($0) }),
+                     [(NodeKind.blur, "Standard"), (.directionalBlur, "Directional")])
         }
     }
 

@@ -23,6 +23,7 @@ static float mathOp(int op, float a, float b, float factor) {
         case 15: return mix(a, b, factor);                       // lerp
         case 16: return a > 0.0 ? 1.0 : (a < 0.0 ? -1.0 : 0.0); // sign
         case 17: return -a;                                      // negate
+        case 18: return clamp(a, 0.0, 1.0);
         default: return a;
     }
 }

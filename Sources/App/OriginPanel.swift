@@ -3,7 +3,7 @@ import simd
 
 struct OriginPanel: View {
     @ObservedObject var edit: ModelEdit
-    @Environment(\.dismiss) private var dismiss
+    let done: () -> Void
     @State private var point = SIMD3<Float>.zero
     @State private var low = SIMD3<Float>.zero
     @State private var high = SIMD3<Float>.zero
@@ -12,12 +12,11 @@ struct OriginPanel: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            Text("Object origin · world meters").bold()
+            Text("In meters, from the center of the world").font(.note).foregroundStyle(Theme.dim)
             ForEach(0..<3, id: \.self) { i in
                 HStack {
-                    Text(["X","Y","Z"][i]).bold()
                     NumberField(value: Binding(get: { point[i] }, set: { point[i] = $0 }),
-                                range: -1000000...1000000, clamp: true, integer: false).frame(width: 104)
+                                range: -1000000...1000000, clamp: true, width: 130, label: ["X","Y","Z"][i])
                     Button("Min") { point[i] = low[i] }
                     Button("Center") { point[i] = (low[i]+high[i])/2 }
                     Button("Max") { point[i] = high[i] }
@@ -30,9 +29,9 @@ struct OriginPanel: View {
             }
             Button("Set origin") {
                 edit.setOrigin(SIMD3(point.x,point.z,-point.y))
-                dismiss()
-            }.buttonStyle(.borderedProminent)
-        }.padding().onAppear {
+                done()
+            }.buttonStyle(.main)
+        }.buttonStyle(.panel).controlSize(.small).padding().onAppear {
             guard let i = edit.selection.first else { return }
             let mesh = edit.doc.mesh
             let item = mesh.objects[i]

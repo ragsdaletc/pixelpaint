@@ -143,15 +143,15 @@ struct RouteControls: View {
                         Button(n.name ?? "Signal") { model.bindRoute(node.id, to: n.id) }
                     }
                 } label: {
-                    Label(source == nil ? "Choose a source" : node.name ?? "Signal", systemImage: "antenna.radiowaves.left.and.right")
+                    Label(source == nil ? "Choose a source" : node.name ?? "Signal", icon: "named")
                         .frame(minHeight: 44)
                 }
-                if source == nil { Text("Source missing. Choose another named reroute.").foregroundStyle(.orange) }
+                if source == nil { Text("Source missing. Choose another named reroute.").foregroundStyle(Theme.warning) }
                 Text("Drag from the right socket to feed one or more inputs.")
             } else {
                 Text("Drag from the right socket to branch the signal. Give it a name to use it elsewhere in this graph.")
                 TextField("Signal name", text: $name)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain).padding(.horizontal, 8).frame(height: 36).wellStyle()
                     .onSubmit { model.nameRoute(node.id, name) }
                 Button(node.routeRole == .junction ? "Make Named Reroute" : "Rename") {
                     model.nameRoute(node.id, name)

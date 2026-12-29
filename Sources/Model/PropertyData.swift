@@ -121,7 +121,6 @@ extension SceneState {
             }
         }
         active = shifted(active)
-        hidden = Set(hidden.subtracting([slot]).map(shifted))
         materials.remove(at:slot)
         mesh.materialNames = materials.map(\.name)
         if mesh.imported.indices.contains(slot) { mesh.imported.remove(at:slot) }

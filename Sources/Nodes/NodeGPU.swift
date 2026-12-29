@@ -182,17 +182,22 @@ struct NodeParams: Equatable {
         .blend, .output
     ]
 
+    /// UV mapping is listed under Adjust, but its kernel reads the generators' layout.
+    private static func usesGeneratorSlots(_ kind: NodeKind) -> Bool {
+        kind == .uvMapping || kind.spec.category == .generators
+    }
+
     /// Params for a node's kernel. `info.x/y/z` are filled in by the evaluator.
     static func pack(_ node: GraphNode) -> NodeParams {
         if coreKinds.contains(node.kind) { return packCore(node) }
-        if node.kind.spec.category == .generators { return packGenerator(node) }
+        if usesGeneratorSlots(node.kind) { return packGenerator(node) }
         return packAdjust(node)
     }
 
     /// Per-kind data for buffer(1) (ramp stops, palette colors). Empty for most kinds.
     static func extraData(for node: GraphNode, inputs: NodeInputs) -> [SIMD4<Float>] {
         if coreKinds.contains(node.kind) { return [] }
-        if node.kind.spec.category == .generators { return generatorExtraData(for: node, inputs: inputs) }
+        if usesGeneratorSlots(node.kind) { return generatorExtraData(for: node, inputs: inputs) }
         return adjustExtraData(for: node, inputs: inputs)
     }
 

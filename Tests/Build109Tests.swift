@@ -32,8 +32,8 @@ final class Build109Tests: XCTestCase {
     }
 
     func testEveryIconExists() {
-        for action in RingAction.allCases { XCTAssertNotNil(UIImage(systemName:action.icon),"\(action)") }
-        for action in RadialAction.allCases { XCTAssertNotNil(UIImage(systemName:action.icon),"\(action)") }
+        for action in RingAction.allCases { XCTAssertTrue(PixelIcon.has(action.icon),"\(action)") }
+        for action in RadialAction.allCases { XCTAssertTrue(PixelIcon.has(action.icon),"\(action)") }
     }
 
     func testAddingFillsTheFirstGapOnly() {

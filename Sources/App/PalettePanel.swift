@@ -38,7 +38,7 @@ struct PalettePanel: View {
     @ViewBuilder
     private var paletteSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Palettes").font(.headline)
+            Text("Palettes").font(.panelTitle)
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Text("Palette")
@@ -55,8 +55,8 @@ struct PalettePanel: View {
                     LazyVGrid(columns: swatchColumns, spacing: 4) {
                         ForEach(Array(pal.colors.enumerated()), id: \.offset) { i, c in
                             swatch(c) { doc.pickPaletteColor(c) }
-                                .contentShape(.dragPreview, RoundedRectangle(cornerRadius: 3))
-                                .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 3))
+                                .contentShape(.dragPreview, Stepped(.small))
+                                .contentShape(.contextMenuPreview, Stepped(.small))
                                 .draggable("swatch:\(i)")
                                 .dropDestination(for: String.self) { items, _ in
                                     guard let raw = items.first, raw.hasPrefix("swatch:"),
@@ -65,7 +65,7 @@ struct PalettePanel: View {
                                     return true
                                 }
                                 .contextMenu {
-                                    Button("Remove from palette", systemImage: "minus.circle", role: .destructive) {
+                                    Button("Remove from palette", icon: "minus", role: .destructive) {
                                         doc.removeColorFromPalette(i)
                                     }
                                 }
@@ -83,25 +83,25 @@ struct PalettePanel: View {
                     }
                 }
                 Divider()
-                rowButton("New palette", "square.grid.3x3") { doc.newPalette() }
-                rowButton("Import palette file", "square.and.arrow.down") { importing = true }
-                rowButton("Gradient\u{2026}", "circle.lefthalf.filled") { showGradient = true }
-                rowButton("Palette swap\u{2026}", "arrow.left.arrow.right") { showSwap = true }
+                rowButton("New palette", "palette") { doc.newPalette() }
+                rowButton("Import palette file", "import") { importing = true }
+                rowButton("Gradient\u{2026}", "gradient") { showGradient = true }
+                rowButton("Palette swap\u{2026}", "flipu") { showSwap = true }
             }
             .padding(12)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
+            .background(Theme.well, in: Stepped(.medium))
             Text("Imports .gpl, .hex, .txt, .pal and palette images (.png), as Lospec offers them. "
                  + "Editing a built-in palette makes your own copy. Press and hold a swatch, then drag it to "
                  + "reorder; press and hold without dragging to remove it.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+                .font(.note)
+                .foregroundStyle(Theme.dim)
         }
     }
 
     private func rowButton(_ title: String, _ icon: String, role: ButtonRole? = nil,
                            action: @escaping () -> Void) -> some View {
         Button(role: role, action: action) {
-            Label(title, systemImage: icon)
+            Label(title, icon: icon)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
         }
@@ -119,11 +119,11 @@ struct PalettePanel: View {
     private func swatch(_ c: RGB8, action: @escaping () -> Void) -> some View {
         let selected = RGB8(doc.brush.color) == c
         return Button(action: action) {
-            RoundedRectangle(cornerRadius: 3)
+            Stepped(.small)
                 .fill(ColorPanel.color(c))
                 .frame(height: 28)
-                .overlay(RoundedRectangle(cornerRadius: 3)
-                    .stroke(selected ? Color.accentColor : Color.secondary.opacity(0.4), lineWidth: selected ? 3 : 1))
+                .overlay(Stepped(.small)
+                    .stroke(selected ? Theme.accent : Theme.line, lineWidth: selected ? 3 : 1))
         }
         .buttonStyle(.plain)
     }

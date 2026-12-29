@@ -4,11 +4,11 @@ import SwiftUI
 enum WheelSlice: String, CaseIterable {
     var icon:String {
         switch self {
-        case .inputs: return "arrow.right.to.line"
-        case .generators: return "wand.and.stars"
-        case .math: return "plus.forwardslash.minus"
-        case .adjust: return "slider.horizontal.3"
-        case .myNodes: return "square.stack.3d.up"
+        case .inputs: return "import"
+        case .generators: return "noise"
+        case .math: return "math"
+        case .adjust: return "sliders"
+        case .myNodes: return "library"
         }
     }
     case inputs, generators, math, adjust, myNodes
@@ -44,6 +44,73 @@ enum WheelItem: Equatable {
         case .custom(let c): return c.name
         }
     }
+
+    /// The picture beside the name.
+    var icon: String {
+        switch self {
+        case .kind(let k): return k.icon
+        case .custom: return "library"
+        }
+    }
+}
+
+extension NodeKind {
+    var icon: String {
+        switch self {
+        case .paint: return "brush"
+        case .paintMask: return "mask"
+        case .materialFill: return "ball"
+        case .uv: return "uv"
+        case .position: return "gizmo"
+        case .texel: return "dither"
+        case .normal: return "normals"
+        case .curvature: return "curvature"
+        case .ambientOcclusion: return "occlusion"
+        case .islandID: return "island"
+        case .layerInput: return "layers"
+        case .everythingBelow: return "below"
+        case .value: return "value"
+        case .color: return "palette"
+        case .image: return "photo"
+        case .noise: return "noise"
+        case .gradient: return "gradient"
+        case .shape: return "shape"
+        case .bricks: return "bricks"
+        case .hexTiles: return "polygon"
+        case .checker: return "checker"
+        case .stripes: return "stripes"
+        case .splatter: return "splatter"
+        case .uvMapping: return "uvmap"
+        case .math: return "math"
+        case .vectorMath: return "vector"
+        case .mapRange, .clamp: return "maprange"
+        case .splitColor, .splitVector: return "splitout"
+        case .combineColor, .combineVector: return "combinein"
+        case .blend, .colorLerp: return "blend"
+        case .levels: return "levels"
+        case .colorRamp: return "ramp"
+        case .invert: return "invert"
+        case .hsvAdjust: return "half"
+        case .threshold: return "threshold"
+        case .transform: return "transform"
+        case .warp: return "warp"
+        case .blur, .directionalBlur: return "blur"
+        case .growShrink: return "growshrink"
+        case .edgeDetect: return "edgedetect"
+        case .posterize: return "posterize"
+        case .snapToPalette: return "palette"
+        case .dither: return "dither"
+        case .output, .groupOutputs: return "output"
+        case .groupInputs: return "import"
+        case .group: return "folder"
+        }
+    }
+}
+
+/// Part of a node list, under a heading.
+struct NodeSection: Equatable {
+    let title: String
+    let items: [WheelItem]
 }
 
 /// A wire let go on empty canvas: the socket it came from and that socket's type.
@@ -87,6 +154,27 @@ enum NodeWheel {
         }.map { .kind($0) }
     }
 
+    private static let headings: [(slice: WheelSlice, title: String, kinds: [NodeKind])] = [
+        (.inputs, "From the model", [.position, .texel, .normal, .curvature, .ambientOcclusion, .islandID]),
+        (.inputs, "From layers", [.layerInput, .everythingBelow]),
+        (.inputs, "Fixed values", [.materialFill, .value, .color, .image]),
+        (.adjust, "Color", [.blend, .levels, .colorRamp, .invert, .hsvAdjust, .threshold, .posterize, .snapToPalette, .dither]),
+        (.adjust, "Position and shape", [.uvMapping, .transform, .warp, .blur, .directionalBlur, .growShrink, .edgeDetect])
+    ]
+
+    /// The items under their headings. Whatever has no heading comes last, without one.
+    static func sections(_ slice: WheelSlice, _ items: [WheelItem]) -> [NodeSection] {
+        var rest = items
+        var found = [NodeSection]()
+        for heading in headings where heading.slice == slice {
+            let under = heading.kinds.map { WheelItem.kind($0) }.filter(rest.contains)
+            rest.removeAll { under.contains($0) }
+            if !under.isEmpty { found.append(NodeSection(title: heading.title, items: under)) }
+        }
+        if !rest.isEmpty { found.append(NodeSection(title: "", items: rest)) }
+        return found
+    }
+
     /// Long lists open beside the wheel instead of as a ring.
     static func opensAsList(_ slice: WheelSlice, count: Int) -> Bool {
         slice == .math || slice == .generators || slice == .adjust || count > 8
@@ -124,7 +212,7 @@ struct NodeWheelView: View {
             }
             CompactRing(input:input,layout:layout,items:categories,
                         center:RingButton(title:slice == nil ? "Search" : "Back",
-                                          icon:slice == nil ? "magnifyingglass" : "chevron.left") {
+                                          icon:slice == nil ? "search" : "left") {
                 if slice == nil { onSearch() } else { slice = nil }
             },dismiss:onDismiss)
             if let s = slice { itemsView(for: s, layout: layout) }
@@ -146,65 +234,84 @@ struct NodeWheelView: View {
             .filter { $0 != .kind(.directionalBlur) }
         if items.isEmpty {
             Text(s == .myNodes ? "No saved nodes yet" : "Nothing fits here")
-                .font(.footnote).foregroundStyle(.secondary)
-                .padding(10).background(.regularMaterial, in: Capsule())
+                .font(.note).foregroundStyle(Theme.dim)
+                .padding(10).chipStyle()
                 .position(x: layout.center.x, y: layout.center.y + layout.radius + 60)
         } else if s == .inputs || NodeWheel.opensAsList(s, count: items.count) {
             let onRight = layout.center.x < size.width/2
-            let height = min(CGFloat(items.count + (s == .inputs ? 2 + (state.wire == nil ? routes.count : 0) : 0))*48+16,max(120,size.height-24))
-            let x = onRight ? layout.center.x+layout.radius+136 : layout.center.x-layout.radius-136
+            let sections = NodeWheel.sections(s, items)
+            let wires = s == .inputs ? 2 + (state.wire == nil ? routes.count : 0) : 0
+            let titles = sections.filter { !$0.title.isEmpty }.count + (wires > 0 ? 1 : 0) + (wires > 2 ? 1 : 0)
+            let height = min(CGFloat(items.count + wires)*48 + CGFloat(titles)*30 + 16,max(120,size.height-24))
+            let x = onRight ? layout.center.x+layout.radius+150 : layout.center.x-layout.radius-150
             ScrollView {
-                VStack(spacing: 4) {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(sections.enumerated()), id: \.offset) { _, section in
+                        if !section.title.isEmpty { heading(section.title) }
+                        ForEach(Array(section.items.enumerated()), id: \.offset) { _, item in itemButton(item) }
+                    }
                     if s == .inputs {
-                        Button("Reroute") { onRoute(.junction, state.wire?.source) }
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                        Button("Named reroute") { onRoute(.declaration, state.wire?.source) }
-                            .frame(maxWidth: .infinity, minHeight: 44)
+                        heading("Wires")
+                        routeButton("Reroute", "reroute") { onRoute(.junction, state.wire?.source) }
+                        routeButton("Named reroute", "named") { onRoute(.declaration, state.wire?.source) }
                         if state.wire == nil && !routes.isEmpty {
-                            Text("Named reroutes").font(.caption.bold())
+                            heading("Named reroutes")
                             ForEach(routes) { route in
-                                Button(route.name ?? "Signal") {
+                                routeButton(route.name ?? "Signal", "named") {
                                     onRoute(.reference, SocketRef(node: route.id, socket: "Out", isInput: false))
-                                }.lineLimit(1).frame(maxWidth: .infinity, minHeight: 44)
+                                }
                             }
                         }
-                        Divider()
                     }
-                    ForEach(Array(items.enumerated()), id: \.offset) { _, item in itemButton(item) }
                 }
                 .padding(8)
             }
-            .frame(width:200,height:height)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-            .position(x:min(max(x,106),size.width-106), y:min(max(layout.center.y,height/2+8),size.height-height/2-8))
+            .frame(width:228,height:height)
+            .panelStyle()
+            .position(x:min(max(x,120),size.width-120), y:min(max(layout.center.y,height/2+8),size.height-height/2-8))
         } else {
             let ring = RadialLayout(center: layout.center, count: items.count,
                                     bounds: CGRect(origin: .zero, size: size), radius: 170, slot: 52)
             ForEach(Array(items.enumerated()), id: \.offset) { i, item in
                 itemButton(item)
-                    .frame(width: 110)
+                    .frame(width: 128)
                     .position(ring.slotCenters[i])
             }
         }
     }
 
+    private func heading(_ text: String) -> some View {
+        Text(text).font(.section).foregroundStyle(Theme.dim).frame(height: 26, alignment: .bottomLeading).padding(.leading, 4)
+    }
+
+    private func routeButton(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { rowLabel(title, icon) }.buttonStyle(.plain)
+    }
+
+    private func rowLabel(_ title: String, _ icon: String) -> some View {
+        HStack(spacing: 8) {
+            Icon(icon)
+            Text(title).font(.item).lineLimit(1).minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(Theme.ink)
+        .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .wellStyle()
+        .contentShape(Rectangle())
+    }
+
     private func itemButton(_ item: WheelItem) -> some View {
         var isBlocked = false
         if case .kind(let k) = item { isBlocked = blocked.contains(k) }
-        return Button { onPick(item) } label: {
-            Text(item.title)
-                .font(.callout)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .background(Color.secondary.opacity(0.18), in: Capsule())
-                .foregroundStyle(Color.primary)
-        }
+        return Button { onPick(item) } label: { rowLabel(item.title, item.icon) }
+        .buttonStyle(.plain)
         .disabled(isBlocked)
         .opacity(isBlocked ? 0.4 : 1)
         .contextMenu {
             if case .custom(let c) = item {
-                Button("Rename", systemImage: "pencil") { newName = c.name; renaming = c }
-                Button("Delete", systemImage: "trash", role: .destructive) { onDelete(c) }
+                Button("Rename", icon: "pencil") { newName = c.name; renaming = c }
+                Button("Delete", icon: "trash", role: .destructive) { onDelete(c) }
             }
         }
     }

@@ -23,114 +23,95 @@ struct WorkspaceViewMenu: View {
     @State private var open = false
     @State private var radial = false
     @AppStorage("view.menu.lighting") private var lightingPage = false
+    @AppStorage(Timing.key) private var timing = false
 
     var body: some View {
         Button { open = true } label: {
-            Text("View").frame(width:48,height:44).contentShape(Rectangle())
+            Text("View").font(.item).foregroundStyle(Theme.ink).frame(width:48,height:44).contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .popover(isPresented:$open) {
             VStack(spacing:14) {
-                Picker("Page",selection:$lightingPage) {
-                    Text("Display").tag(false)
-                    Text("Lighting").tag(true)
-                }.pickerStyle(.segmented).frame(width:264)
+                Segments("Page",selection:$lightingPage,[(false,"Display"),(true,"Lighting")]).frame(width:264)
                 if lightingPage {
                     FittedScroll { LightingPage(doc:doc).frame(width:300) }
                 } else {
                     HStack(alignment:.top,spacing:16) {
                         display.frame(width:278)
-                        Divider()
+                        Theme.line.frame(width:1)
                         channels.frame(width:248)
                     }.fixedSize()
                 }
-            }.fixedSize(horizontal:true,vertical:false).padding(18).preferredColorScheme(.dark)
-                .presentationCompactAdaptation(.popover)
+            }.fixedSize(horizontal:true,vertical:false).font(.item).padding(18).popoverStyle()
         }
         .sheet(isPresented:$radial) { RadialEditor(page:RadialEditor.page(workspace,doc)) }
     }
 
-    private func icon(_ mode:ModelEdit.Display,_ symbol:String) -> some View {
-        Button {
-            doc.display3D = mode
-            if mode == .material { doc.viewMode = .lit }
-        } label: {
-            Image(systemName:symbol).font(.title2)
-                .frame(maxWidth:.infinity,minHeight:44)
-                .background(doc.display3D == mode ? Color.accentColor : Color.clear,in:RoundedRectangle(cornerRadius:9))
-                .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityLabel(mode.rawValue)
-            .accessibilityAddTraits(doc.display3D == mode ? .isSelected : [])
-    }
-
     private var display:some View {
         VStack(alignment:.leading,spacing:6) {
-            Text("3D DISPLAY").font(.caption.bold()).foregroundStyle(.secondary)
-            HStack(spacing:0) {
-                icon(.material,"circle.lefthalf.filled")
-                icon(.solid,"circle.fill")
-                icon(.wire,"globe")
-            }.background(.black.opacity(0.3),in:RoundedRectangle(cornerRadius:9))
+            Text("3D display").font(.section)
+            Segments("3D display",selection:Binding(get:{ doc.display3D },set:{ mode in
+                doc.display3D = mode
+                if mode == .material { doc.viewMode = .lit }
+            }),icons:[(.material,"Material","ball"),(.solid,"Solid","fillcircle"),(.wire,"Wire","wireframe")])
             if doc.display3D == .wire {
-                opacity("Surface opacity",Binding(get:{ Double(doc.xrayOpacity) },set:{ doc.xrayOpacity = Float($0) }))
-                Text("Selection passes through faces").font(.caption).foregroundStyle(.secondary)
+                Bar(percent:"Surface opacity",Binding(get:{ Double(doc.xrayOpacity) },set:{ doc.xrayOpacity = Float($0) }))
+                Text("Selection passes through faces").font(.note).foregroundStyle(Theme.dim)
             }
-            Divider().padding(.vertical,4)
-            Picker("Projection",selection:$doc.orthographic) {
-                Text("Perspective").tag(false)
-                Text("Orthographic").tag(true)
-            }.pickerStyle(.segmented).frame(height:44)
-            Button("Frame whole model",systemImage:"viewfinder") { open = false; doc.requestFrame() }.frame(height:44)
+            line
+            Segments("Projection",selection:$doc.orthographic,[(false,"Perspective"),(true,"Orthographic")])
+            Button("Frame whole model",icon:"viewfinder") { open = false; doc.requestFrame() }.frame(height:44)
             Toggle("Show hidden faces",isOn:$doc.faceVisibility.showHidden).frame(height:44)
+            Button("Unhide all faces",icon:"eye") { doc.unhideFaces() }.frame(height:44).disabled(doc.faceVisibility.isEmpty)
             // Model and UV have this above their hierarchies.
             if workspace == .paint, doc.isolated != nil {
                 Button("Exit isolation") { doc.isolated = nil }.frame(height:44)
             }
-            Divider()
-            ColorWell("WIRE OVERLAYS",$doc.wireColor.rgba)
-                .font(.caption.bold()).foregroundStyle(.secondary).frame(height:44)
+            line
+            ColorWell("Wire overlays",$doc.wireColor.rgba).font(.section).frame(height:44)
             HStack(spacing:20) {
                 Toggle("3D model",isOn:Binding(get:{ doc.modelWire(editing:workspace == .uv || (workspace == .model && doc.currentEditor?.mode != .object)) },set:{ doc.show3DWire = $0 }))
                 Toggle("UV",isOn:$doc.showUVWire).fixedSize()
             }.frame(height:44)
-            opacity("Line opacity",$doc.wireOpacity)
-        }.font(.callout)
+            Bar(percent:"Line opacity",$doc.wireOpacity)
+        }
     }
+
+    private var line:some View { Theme.line.frame(height:1).padding(.vertical,4) }
 
     private var channels:some View {
         VStack(alignment:.leading,spacing:6) {
-            Text("CHANNELS").font(.caption.bold()).foregroundStyle(.secondary)
+            Text("Channels").font(.section)
             Grid(horizontalSpacing:6,verticalSpacing:5) {
                 ForEach(0..<5,id:\.self) { r in
                     GridRow {
                         ForEach(ViewMode.allCases.filter { $0.rawValue/2 == r }) { channel in
                             let selected = doc.viewMode == channel && doc.display3D == .material
                             Button { doc.chooseChannel(channel) } label: {
-                                Text(channel.label).frame(maxWidth:.infinity,minHeight:44)
-                                    .background(selected ? Color.accentColor : Color.secondary.opacity(0.2),in:RoundedRectangle(cornerRadius:9))
+                                Text(channel.label).foregroundStyle(selected ? Theme.onAccent : Theme.ink)
+                                    .frame(maxWidth:.infinity,minHeight:44).wellStyle(on:selected)
                             }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
                         }
                     }
                 }
             }
-            Divider()
+            line
             Toggle("3D grid",isOn:$doc.showGrid).frame(height:44)
-            opacity("Grid opacity",$doc.gridOpacity)
-            Divider()
-            Button {
+            Bar(percent:"Grid opacity",$doc.gridOpacity)
+            line
+            Button("Customize radial menu",icon:"wheel") {
                 open = false
                 radial = true
-            } label: {
-                Label("Customize radial menu",systemImage:"circle.circle").frame(minHeight:44)
-            }
-        }.font(.callout)
+            }.frame(minHeight:44)
+            Toggle("Timing readout",isOn:Binding(get:{ timing },set:{ timing = $0; Timing.on = $0 })).frame(height:44)
+        }
     }
+}
 
-    private func opacity(_ label:String,_ value:Binding<Double>) -> some View {
-        HStack {
-            Text(label).fixedSize()
-            Slider(value:value,in:0...1).accessibilityLabel(label)
-            Text(value.wrappedValue,format:.percent.precision(.fractionLength(0)))
-                .monospacedDigit().frame(width:44,alignment:.trailing)
-        }.font(.subheadline).frame(minHeight:44)
+extension PaintDocument {
+    /// Shows every hidden face again, in any workspace.
+    func unhideFaces() {
+        if let currentEditor { currentEditor.unhideAllFaces() } else { faceVisibility.reveal() }
+        requestRedraw()
     }
 }

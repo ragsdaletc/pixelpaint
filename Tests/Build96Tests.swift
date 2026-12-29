@@ -47,7 +47,6 @@ final class Build96Tests:XCTestCase {
             s.duplicate(1)
             s.mesh.objects[0].hidden = true
             s.mesh.objects[1].hidden = true
-            s.hidden = [0]
             var m = MeshModifier(kind:.boolean)
             m.operandID = s.mesh.objects[1].id
             s.mesh.objects[0].modifiers = [m]
@@ -62,7 +61,6 @@ final class Build96Tests:XCTestCase {
         XCTAssertNil(doc.mesh.objects[0].modifiers?.first?.operandID)
         XCTAssertEqual(doc.mesh.materialUsers(1),[1])
         XCTAssertEqual(doc.activeMaterial,1)
-        XCTAssertEqual(doc.hiddenMaterials,[0])
         edit.deleteObject(ids[2])
         XCTAssertEqual(doc.mesh.materialUsers(1),[])
         XCTAssertTrue(doc.mesh.validScene())

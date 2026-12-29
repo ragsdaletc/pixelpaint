@@ -116,7 +116,7 @@ enum NodeCatalog {
     static let outputChannels = ["Color", "Roughness", "Metal", "Opacity", "Height", "Emissive", "AO", "Mask"]
     static let mathOps = ["add", "subtract", "multiply", "divide", "min", "max", "power",
                           "abs", "floor", "modulo", "step", "smoothstep",
-                          "sin", "cos", "fraction", "lerp", "sign", "negate"]
+                          "sin", "cos", "fraction", "lerp", "sign", "negate", "clamp"]
     static let vectorOps = ["add", "subtract", "multiply", "divide", "dot", "cross", "length", "distance",
                             "normalize", "scale", "rotate"]
     static let noiseTypes = ["perlin", "simplex", "value", "cells", "white", "ridged", "billow"]
@@ -347,7 +347,7 @@ enum NodeCatalog {
                 ParamSpec(name: name, label: label, defaultValue: def, range: range, options: [],
                           clamp: true, visibleWhen: VisibleWhen(param: "polar", values: ["true"]))
             }
-            return s("UV mapping", .generators, [coords], [vec("Coords")],
+            return s("UV mapping", .adjust, [coords], [vec("Coords")],
                      [ParamSpec(name: "scale", label: "Scale", defaultValue: .vector(SIMD3<Float>(1, 1, 0)),
                                 range: nil, options: [], clamp: false),
                       p("offset", "Offset", .vector(SIMD3<Float>(0, 0, 0))),
@@ -381,7 +381,9 @@ enum NodeCatalog {
                      [f("fromMin", "From min", 0), f("fromMax", "From max", 1),
                       f("toMin", "To min", 0), f("toMax", "To max", 1)])
         case .clamp:
-            return s("Clamp", .math, [v("Value")], [v("Value")], [f("min", "Min", 0), f("max", "Max", 1)])
+            // Math covers this. Kept for graphs that already use it, but no longer offered.
+            return NodeSpec(kind: kind, label: "Clamp", category: .math, inputs: [v("Value")], outputs: [v("Value")],
+                            params: [f("min", "Min", 0), f("max", "Max", 1)], listed: false)
         case .splitColor:
             return hidden("Split color", [col("Color")], [v("R"), v("G"), v("B"), v("A")])
         case .combineColor:

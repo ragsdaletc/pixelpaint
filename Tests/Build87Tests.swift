@@ -112,7 +112,7 @@ final class Build87Tests: XCTestCase {
         let v = g.add(.value,at:.zero)
         try g.connect(NodeLink(from:v,fromSocket:"Value",to:m,toSocket:"B"))
         let k = try XCTUnwrap(g.nodes.firstIndex { $0.id == m })
-        for op in ["abs","floor","sin","cos","fraction","sign","negate"] {
+        for op in ["abs","floor","sin","cos","fraction","sign","negate","clamp"] {
             g.nodes[k].set("op",.option(op))
             XCTAssertEqual(NodeSockets.visibleInputs(g.nodes[k]).map(\.name),["A"])
         }

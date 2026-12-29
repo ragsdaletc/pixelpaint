@@ -5,11 +5,50 @@ enum WorkspaceMode { case model, uv, paint }
 /// How much of Paint's controls the bar has room for. What doesn't fit moves into a More button.
 enum PaintBarFit { case full, compact, small, minimal }
 
-extension View {
-    /// A segmented picker, or a menu where there's no room for one.
-    @ViewBuilder func barPicker(width: CGFloat, compact: Bool) -> some View {
-        if compact { pickerStyle(.menu).fixedSize() } else { pickerStyle(.segmented).frame(width: width) }
+/// A row of choices, or a menu where there's no room for one.
+struct BarChoice<Value: Hashable>: View {
+    let label: String
+    @Binding var selection: Value
+    let items: [(Value, String)]
+    let width: CGFloat
+    let compact: Bool
+
+    var body: some View {
+        if compact {
+            Menu {
+                Picker(label, selection: $selection) {
+                    ForEach(items, id: \.0) { Text($0.1).tag($0.0) }
+                }
+            } label: { BarMenuLabel(text: items.first { $0.0 == selection }?.1 ?? label) }
+            .accessibilityLabel(label)
+        } else {
+            Segments(label, selection: $selection, items).frame(width: width)
+        }
     }
+}
+
+/// What a menu in the bar looks like closed.
+struct BarMenuLabel: View {
+    var icon: String?
+    var text: String?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let icon { Icon(icon) }
+            if let text { Text(text).font(.item).lineLimit(1).fixedSize() }
+            Icon("down", size: 16).foregroundStyle(Theme.dim)
+        }
+        .foregroundStyle(Theme.ink)
+        .padding(.horizontal, 8)
+        .frame(height: 36)
+        .wellStyle()
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+    }
+}
+
+struct BarDivider: View {
+    var body: some View { Theme.line.frame(width: 1, height: 28).padding(.horizontal, 3) }
 }
 
 /// The one-row top bar. Tools, brush, color and stencil live in the radial menu.
@@ -28,6 +67,7 @@ struct ToolbarView: View {
     }
     @State private var showExport = false
     @State private var showPalette = false
+    @State private var showColor = false
     @State private var showMirror = false
     @State private var showMore = false
 
@@ -41,33 +81,41 @@ struct ToolbarView: View {
     var body: some View {
         HStack(spacing: 6) {
             fileMenu.disabled(drawing).overlay(alignment:.topTrailing) {
-                if doc.unsaved { Circle().fill(.orange).frame(width:6,height:6).padding(.top,6).accessibilityLabel("Unsaved changes") }
+                if doc.unsaved { Rectangle().fill(Theme.warning).frame(width:6,height:6).padding(.top,6).accessibilityLabel("Unsaved changes") }
             }
             WorkspaceViewMenu(doc:doc,workspace:modeling)
             HStack(spacing: 0) {
                 workspace("Model", .model)
                 workspace("UV", .uv)
                 workspace("Paint", .paint)
-            }.background(Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
+            }.background(Theme.well.frame(height: 36).clipShape(Stepped(.small)))
             .disabled(drawing)
-            Divider().frame(height: 28)
+            HStack(spacing: 0) {
+                history("Undo", redo: false)
+                history("Redo", redo: true)
+            }
+            BarDivider()
             if modeling == .paint {
-                Picker("Paint layout",selection:$doc.layout) {
-                    ForEach(ViewLayout.allCases,id:\.self) { layout in
-                        Image(systemName:layout.icon).accessibilityLabel(layout.label).tag(layout)
-                    }
-                }.pickerStyle(.segmented).frame(width:144)
+                Segments("Paint layout",selection:$doc.layout,icons:ViewLayout.allCases.map { ($0,$0.label,$0.icon) })
+                    .frame(width:120)
                 ViewThatFits(in: .horizontal) {
                     paintControls(.full)
                     paintControls(.compact)
                     paintControls(.small)
                     paintControls(.minimal)
                 }.frame(maxWidth: .infinity, alignment: .leading)
-                ToggleIcon(on: doc.showLayers, systemImage: "square.3.stack.3d", label: "Layers") {
-                    doc.showLayers.toggle()
-                }
+                PanelsButton(on: $doc.showLayers).disabled(doc.editingNodeLayer != nil)
             }
-        }.padding(.horizontal, 8).frame(height: 56)
+        }.padding(.horizontal, 8).frame(height: 56).foregroundStyle(Theme.ink)
+    }
+
+    /// Undo and Redo sit in the same place in Model, UV and Paint, and answer the same keys.
+    private func history(_ name: String, redo: Bool) -> some View {
+        ToggleIcon(on: false, systemImage: redo ? "redo" : "undo", label: name) {
+            doc.history(redo: redo, in: modeling)
+        }
+        .keyboardShortcut("z", modifiers: redo ? [.command, .shift] : .command)
+        .disabled(doc.editingNodeLayer != nil || !(drawing || (redo ? doc.canRedo : doc.canUndo)))
     }
 
     private func open(_ mode:ImportMode) {
@@ -76,8 +124,10 @@ struct ToolbarView: View {
 
     private func workspace(_ name: String, _ model: WorkspaceMode) -> some View {
         Button { modeling = model } label: {
-            Text(name).font(.callout.weight(.medium)).frame(width: model == .uv ? 44 : 62, height: 44)
-                .background(modeling == model ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 9))
+            Text(name).font(.section).frame(width: model == .uv ? 44 : 62, height: 36)
+                .foregroundStyle(modeling == model ? Theme.onAccent : Theme.ink)
+                .background(modeling == model ? Theme.accent : Color.clear, in: Stepped(.small))
+                .frame(height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -89,7 +139,8 @@ struct ToolbarView: View {
         HStack(spacing: 5) {
             if fit != .minimal {
                 toolOptions(compact: fit != .full)
-                brushSize(slider: fit == .full ? 110 : 70)
+                brushColor
+                brushSize(slider: fit == .full ? 96 : 70)
             }
             if fit == .full || fit == .compact {
                 brushShape
@@ -98,18 +149,18 @@ struct ToolbarView: View {
             }
             if fit != .minimal {
                 shade
-                Divider().frame(height: 28)
+                BarDivider()
                 palette(named: fit == .full)
             }
             if fit == .full || fit == .compact { dither }
             if fit == .full {
                 mirrorAxes
             } else if fit != .minimal {
-                ToggleIcon(on: !doc.mirrorAxes.isEmpty, systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right", label: "Mirror") { showMirror = true }
+                ToggleIcon(on: !doc.mirrorAxes.isEmpty, systemImage: "flipu", label: "Mirror") { showMirror = true }
                     .popover(isPresented: $showMirror) { MirrorPanel(doc: doc) }
             }
             if fit == .small || fit == .minimal {
-                ToggleIcon(on: false, systemImage: "ellipsis.circle", label: "More") { showMore = true }
+                ToggleIcon(on: false, systemImage: "more", label: "More") { showMore = true }
                     .popover(isPresented: $showMore) { more(fit) }
             }
         }.fixedSize()
@@ -120,7 +171,7 @@ struct ToolbarView: View {
         VStack(alignment: .leading, spacing: 12) {
             if fit == .minimal {
                 HStack(spacing: 5) { toolOptions(compact: true) }
-                brushSize(slider: 170)
+                HStack(spacing: 5) { brushColor; brushSize(slider: 170) }
             }
             HStack(spacing: 5) { brushShape; pressure; barrelRoll }
             HStack(spacing: 5) {
@@ -128,20 +179,33 @@ struct ToolbarView: View {
                 if fit == .minimal { shade; palette(named: false) }
             }
             if fit == .minimal { mirrorAxes }
-        }.padding().frame(minWidth: 280, alignment: .leading).presentationCompactAdaptation(.popover)
+        }.padding().frame(minWidth: 280, alignment: .leading).foregroundStyle(Theme.ink).popoverStyle()
+    }
+
+    /// The brush color; a tap opens the picker.
+    private var brushColor: some View {
+        Button { showColor = true } label: {
+            Stepped(.small).fill(doc.displayedBrushColor)
+                .overlay(Stepped(.small).strokeBorder(Theme.ink.opacity(0.8), lineWidth: 2))
+                .frame(width: 32, height: 32)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Brush color")
+        .popover(isPresented: $showColor) {
+            ColorPanel(doc: doc).frame(width: 340, height: 560).popoverStyle()
+        }
     }
 
     private func brushSize(slider: CGFloat) -> some View {
         HStack(spacing: 6) {
-            Circle().fill(doc.displayedBrushColor)
-                .frame(width: 12, height: 12)
-                .overlay(Circle().stroke(Color.secondary, lineWidth: 1))
             Slider(value: Binding(get: { Double(doc.brushSize) },
                                   set: { doc.brushSize = Int($0.rounded()) }),
                    in: 1...64, step: 1)
                 .frame(width: slider)
             Text("\(doc.brushSize)")
-                .font(.callout.monospacedDigit())
+                .font(.item.monospacedDigit())
                 .frame(width: 24, alignment: .leading)
         }
         .accessibilityElement(children: .combine)
@@ -149,21 +213,21 @@ struct ToolbarView: View {
     }
 
     private var brushShape: some View {
-        Picker("Shape", selection: $doc.brushShape) {
-            Image(systemName: "square.fill").tag(BrushShape.square)
-            Image(systemName: "circle.fill").tag(BrushShape.round)
-        }
-        .pickerStyle(.segmented)
-        .frame(width: 70)
+        Segments("Brush shape", selection: $doc.brushShape,
+                 icons: [(.square, "Square", "fillsquare"), (.round, "Round", "fillcircle")])
+            .frame(width: 80)
     }
 
     private var pressure: some View {
         Button {
             doc.pressureMode = doc.pressureMode.next
         } label: {
-            Label(doc.pressureMode.label, systemImage: "hand.draw")
-                .font(.callout).frame(minHeight: 44).contentShape(Rectangle())
+            HStack(spacing: 4) {
+                Icon("pressure")
+                Text(doc.pressureMode.label).font(.item)
+            }.frame(minHeight: 44).contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .fixedSize()
         .accessibilityLabel("Pressure: \(doc.pressureMode.label)")
     }
@@ -171,13 +235,13 @@ struct ToolbarView: View {
     @ViewBuilder
     private var barrelRoll: some View {
         if #available(iOS 17.5, *) {
-            ToggleIcon(on: doc.barrelRoll, systemImage: "arrow.clockwise.circle",
+            ToggleIcon(on: doc.barrelRoll, systemImage: "rotate",
                        label: "Barrel roll") { doc.barrelRoll.toggle() }
         }
     }
 
     private var shade: some View {
-        ToggleIcon(on: doc.tool == .shade, systemImage: "circle.lefthalf.filled", label: "Shade") {
+        ToggleIcon(on: doc.tool == .shade, systemImage: "half", label: "Shade") {
             doc.tool = doc.tool == .shade ? .brush : .shade
         }
     }
@@ -185,17 +249,18 @@ struct ToolbarView: View {
     private func palette(named: Bool) -> some View {
         Button { showPalette = true } label: {
             HStack(spacing: 4) {
-                Image(systemName: "swatchpalette")
+                Icon("palette")
                 if named, doc.restrictToPalette, let p = doc.activePalette {
-                    Text(p.name).font(.caption).lineLimit(1).frame(maxWidth: 90)
+                    Text(p.name).font(.note).lineLimit(1).frame(maxWidth: 90)
                 }
             }
         }
+        .buttonStyle(.plain)
         .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-        .foregroundStyle(doc.restrictToPalette ? Color.accentColor : Color.primary)
+        .foregroundStyle(doc.restrictToPalette ? Theme.accent : Theme.ink)
         .accessibilityLabel("Palettes")
         .popover(isPresented: $showPalette) {
-            PalettePanel(doc: doc).frame(width: 360, height: 560)
+            PalettePanel(doc: doc).frame(width: 360, height: 560).popoverStyle()
         }
     }
 
@@ -205,11 +270,7 @@ struct ToolbarView: View {
                 ForEach(DitherPattern.allCases, id: \.self) { Text($0.label).tag($0) }
             }
         } label: {
-            Image(systemName: "checkerboard.rectangle")
-                .foregroundStyle(doc.dither != .off ? Color.accentColor : Color.primary)
-                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                .background(doc.dither != .off ? Color.accentColor.opacity(0.2) : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 6))
+            BarIcon("dither", on: doc.dither != .off)
         }
         .accessibilityLabel("Dither: \(doc.dither.label)")
     }
@@ -219,7 +280,7 @@ struct ToolbarView: View {
             ToggleText(on: doc.mirrorX, text: "X", label: "Mirror X") { doc.mirrorX.toggle() }
             ToggleText(on: doc.mirrorY, text: "Y", label: "Mirror Y") { doc.mirrorY.toggle() }
             ToggleText(on: doc.mirrorZ, text: "Z", label: "Mirror Z") { doc.mirrorZ.toggle() }
-            ToggleIcon(on: false, systemImage: "slider.horizontal.3", label: "Mirror settings") { showMirror = true }
+            ToggleIcon(on: false, systemImage: "sliders", label: "Mirror settings") { showMirror = true }
                 .popover(isPresented: $showMirror) { MirrorPanel(doc: doc) }
         }
     }
@@ -228,15 +289,12 @@ struct ToolbarView: View {
     @ViewBuilder
     private func toolOptions(compact: Bool) -> some View {
         if [.fill, .islandFill, .triangleFill].contains(doc.tool) {
-            Picker("Fill", selection: $doc.tool) {
-                Text("Color").tag(Tool.fill)
-                Text("Island").tag(Tool.islandFill)
-                Text("Triangle").tag(Tool.triangleFill)
-            }.barPicker(width: 238, compact: compact)
+            BarChoice(label: "Fill", selection: $doc.tool,
+                      items: [(.fill, "Color"), (.islandFill, "Island"), (.triangleFill, "Triangle")],
+                      width: 210, compact: compact)
         }
         switch doc.tool {
         case .fill:
-            Divider().frame(height: 28)
             Menu {
                 Toggle("Only connected texels", isOn: $doc.fillContiguous)
                 Picker("Match colors on", selection: $doc.fillAllLayers) {
@@ -248,21 +306,20 @@ struct ToolbarView: View {
                 }
                 .pickerStyle(.menu)
             } label: {
-                Label("Fill", systemImage: "drop")
-                    .labelStyle(.iconOnly)
-                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                    .background(Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
+                BarIcon("sliders", on: false)
             }
             .accessibilityLabel("Fill options")
         case .line, .rect, .ellipse, .triangle, .polygon:
-            Picker("Draw shape", selection: $doc.tool) {
-                ForEach([RadialAction.line, .rect, .ellipse, .triangle, .polygon]) { item in
-                    Label(item.label, systemImage: item.icon).labelStyle(.iconOnly)
-                        .tag(Tool(rawValue: item.rawValue) ?? .line)
-                }
-            }.barPicker(width: 235, compact: compact)
+            let shapes = [RadialAction.line, .rect, .ellipse, .triangle, .polygon]
+            if compact {
+                BarChoice(label: "Draw shape", selection: $doc.tool,
+                          items: shapes.map { (Tool(rawValue: $0.rawValue) ?? .line, $0.label) }, width: 0, compact: true)
+            } else {
+                Segments("Draw shape", selection: $doc.tool,
+                         icons: shapes.map { (Tool(rawValue: $0.rawValue) ?? .line, $0.label, $0.icon) }).frame(width: 200)
+            }
             if doc.tool != .line {
-                ToggleIcon(on: doc.shapeFilled, systemImage: doc.shapeFilled ? "square.fill" : "square", label: "Filled") {
+                ToggleIcon(on: doc.shapeFilled, systemImage: "fillsquare", label: "Filled") {
                     doc.shapeFilled.toggle()
                 }
             }
@@ -279,7 +336,7 @@ struct ToolbarView: View {
                         ForEach(0...32, id: \.self) { Text("\($0) px").tag($0) }
                     }
                 }
-            } label: { Image(systemName:"slider.horizontal.3").frame(width:44,height:44) }
+            } label: { BarIcon("sliders", on: false) }
             .accessibilityLabel("Shape options")
         default:
             EmptyView()
@@ -289,35 +346,28 @@ struct ToolbarView: View {
     private var fileMenu: some View {
         Menu {
             Section {
-                Button("New project…",systemImage:"doc.badge.plus") { confirmNew = true }
+                Button("New project…",icon: "newlayer") { confirmNew = true }
                     .disabled(doc.strokeInProgress || doc.isLoading)
-                Button("Import model…", systemImage: "cube") { open(.model) }
+                Button("Import model…", icon: "cube") { open(.model) }
                 Picker(selection: $doc.importTextureSize) {
                     ForEach(Self.textureSizes, id: \.self) { s in
                         Text("\(s) × \(s)").tag(s)
                     }
                 } label: {
-                    Label("Texture size for models without textures", systemImage: "square.grid.4x3.fill")
+                    Label("Texture size for models without textures", icon: "dither")
                 }
                 .pickerStyle(.menu)
             }
             Section {
-                Button("Open project…", systemImage: "folder") { open(.project) }
-                Button("Save", systemImage: "square.and.arrow.down") { onSaveProject(false) }.keyboardShortcut("s")
-                Button("Save As…",systemImage:"doc.on.doc") { onSaveProject(true) }.keyboardShortcut("s",modifiers:[.command,.shift])
+                Button("Open project…", icon: "folder") { open(.project) }
+                Button("Save", icon: "import") { onSaveProject(false) }.keyboardShortcut("s")
+                Button("Save As…",icon: "duplicate") { onSaveProject(true) }.keyboardShortcut("s",modifiers:[.command,.shift])
             }
             Section {
-                Button("Export textures and model…", systemImage: "square.and.arrow.up") { showExport = true }
-                Menu {
-                    ForEach(Channel.allCases) { ch in
-                        Button(ch.label) { importMode = .imageLayer(ch) }
-                    }
-                } label: {
-                    Label("Import image as layer", systemImage: "photo.badge.plus")
-                }
+                Button("Export textures and model…", icon: "export") { showExport = true }
             }
         } label: {
-            Text("File").frame(width: 48, height: 44).contentShape(Rectangle())
+            Text("File").font(.item).foregroundStyle(Theme.ink).frame(width: 48, height: 44).contentShape(Rectangle())
         }
         .accessibilityLabel("File")
         .alert("Start an empty project?",isPresented:$confirmNew) {
@@ -342,25 +392,50 @@ struct ToolbarView: View {
 
 }
 
+/// An icon in the bar, lit while on.
+struct BarIcon: View {
+    let name: String
+    let on: Bool
+
+    init(_ name: String, on: Bool) {
+        self.name = name
+        self.on = on
+    }
+
+    var body: some View {
+        Icon(name)
+            .foregroundStyle(on ? Theme.onAccent : Theme.ink)
+            .frame(width: 40, height: 36)
+            .background(on ? Theme.accent : Color.clear, in: Stepped(.small))
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+    }
+}
+
 /// Icon button that looks pressed while on.
 struct ToggleIcon: View {
     let on: Bool
     let systemImage: String
     let label: String
     let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .frame(width: 22, height: 22)
-                .padding(11)
-                .contentShape(Rectangle())
-                .foregroundStyle(on ? Color.white : Color.primary)
-                .background(on ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 7))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-        .accessibilityAddTraits(on ? .isSelected : [])
+        Button(action: action) { BarIcon(systemImage, on: on) }
+            .buttonStyle(.plain)
+            .opacity(enabled ? 1 : 0.35)
+            .accessibilityLabel(label)
+            .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// Shows and hides the side panel. It sits in the same corner in Model, UV and Paint.
+struct PanelsButton: View {
+    @Binding var on: Bool
+
+    var body: some View {
+        ToggleIcon(on: on, systemImage: "panels", label: "Panels") { on.toggle() }
+            .keyboardShortcut("l", modifiers: .command)
     }
 }
 
@@ -374,14 +449,42 @@ struct ToggleText: View {
     var body: some View {
         Button(action: action) {
             Text(text)
-                .font(.callout.weight(.semibold))
+                .font(.section)
+                .frame(width: 40, height: 36)
+                .foregroundStyle(on ? Theme.onAccent : Theme.ink)
+                .wellStyle(on: on)
                 .frame(width: 44, height: 44)
-                .foregroundStyle(on ? Color.white : Color.primary)
-                .background(on ? Color.accentColor : Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
         .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// The bar's Select menu: how to select, then what. Model and UV have the same list.
+struct SelectMenu<Commands: View>: View {
+    let methods: [(name: String, icon: String)]
+    let method: String
+    let choose: (String) -> Void
+    var compact = false
+    @ViewBuilder let commands: () -> Commands
+
+    var body: some View {
+        Menu {
+            Picker("Method", selection: Binding(get: { method }, set: choose)) {
+                ForEach(methods, id: \.name) { item in
+                    Label { Text(item.name) } icon: {
+                        if let image = PixelIcon.image(item.icon, size: 16) { Image(uiImage: image) }
+                    }.tag(item.name)
+                }
+            }.pickerStyle(.inline)
+            commands()
+        } label: {
+            BarMenuLabel(icon: methods.first { $0.name == method }?.icon ?? "select", text: compact ? nil : "Select")
+        }
+        .accessibilityLabel("Select")
+        .accessibilityValue(method)
     }
 }
 
@@ -398,10 +501,10 @@ struct SelectionHeader: View {
                 edit.selectionOp = edit.selectionOp == .subtract ? .replace : .subtract
             }
             if edit.regionTool == .brush {
-                Image(systemName:"paintbrush").accessibilityHidden(true)
+                Icon("brushselect")
                 Slider(value:$edit.brushRadius,in:5...100,step:1)
-                    .frame(width:110).accessibilityLabel("Selection brush radius")
-                Text("\(Int(edit.brushRadius))").font(.callout.monospacedDigit()).frame(width:34)
+                    .frame(width:96).accessibilityLabel("Selection brush radius")
+                Text("\(Int(edit.brushRadius))").font(.item.monospacedDigit()).frame(width:30)
             }
         }
     }

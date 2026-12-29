@@ -51,14 +51,13 @@ struct UVProjectionPanel: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Projection").font(.headline)
-                    Picker("Shape", selection: Binding(get: { shape.method }, set: { edit.placeProjection($0) })) {
-                        ForEach(UVProjection.shapes, id: \.self) { Text($0.rawValue).tag($0) }
-                    }.pickerStyle(.segmented)
+                    Text("Projection").font(.panelTitle)
+                    Segments("Shape", selection: Binding(get: { shape.method }, set: { edit.placeProjection($0) }),
+                             UVProjection.shapes.map { ($0, $0.rawValue) })
                     Text(edit.projectionFaces.isEmpty ? "Whole material" : "Selected faces")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.note).foregroundStyle(Theme.dim)
 
-                    Text(shape.method == .flat ? "Look from" : "Axis").font(.subheadline.bold())
+                    Text(shape.method == .flat ? "Look from" : "Axis").font(.section)
                     HStack {
                         ForEach(0..<3, id: \.self) { axis in
                             Button(["X", "Y", "Z"][axis]) {
@@ -72,18 +71,18 @@ struct UVProjectionPanel: View {
                                 edit.projection?.rotation = (shape.rotation * half).normalized
                             }
                         }
-                    }.buttonStyle(.bordered)
-                    Button("Fit to faces") { edit.fitProjection(shape.method, shape.rotation) }.buttonStyle(.bordered)
+                    }.buttonStyle(.panel)
+                    Button("Fit to faces") { edit.fitProjection(shape.method, shape.rotation) }.buttonStyle(.panel)
 
                     Toggle("Spread out islands", isOn: $edit.projectionLaidOut)
-                    Text(hint).font(.caption).foregroundStyle(.secondary)
+                    Text(hint).font(.note).foregroundStyle(Theme.dim)
                     Toggle("Mark seams automatically", isOn: $edit.projectionSeams)
 
-                    Text("Position").font(.subheadline.bold())
+                    Text("Position").font(.section)
                     ForEach(0..<3, id: \.self) { row(["X", "Y", "Z"][$0], position($0)) }
-                    Text("Rotation").font(.subheadline.bold())
+                    Text("Rotation").font(.section)
                     ForEach(0..<3, id: \.self) { row(["X °", "Y °", "Z °"][$0], angle($0), -360...360) }
-                    Text("Size").font(.subheadline.bold())
+                    Text("Size").font(.section)
                     row("Width", size(0), UVProjectionShape.sizes)
                     row("Height", size(1), UVProjectionShape.sizes)
                     if shape.method != .flat { row("Depth", size(2), UVProjectionShape.sizes) }
@@ -91,17 +90,17 @@ struct UVProjectionPanel: View {
             }
             Divider()
             if let problem = edit.projectionProblem {
-                Text(problem).font(.caption).foregroundStyle(.orange).padding([.horizontal, .top])
+                Text(problem).font(.note).foregroundStyle(Theme.warning).padding([.horizontal, .top])
             }
             HStack {
-                Button("Cancel") { edit.cancelProjection() }.buttonStyle(.bordered)
+                Button("Cancel") { edit.cancelProjection() }.buttonStyle(.panel)
                 Spacer()
-                Button("Apply") { edit.applyProjection() }.buttonStyle(.borderedProminent)
+                Button("Apply") { edit.applyProjection() }.buttonStyle(.main)
                     .disabled(edit.projectionProblem != nil)
             }.padding()
         }
         .frame(width: 300)
-        .background(.regularMaterial)
+        .background(Theme.panel)
         .onAppear { readAngles() }
         .onChange(of: shape.rotation) { _, _ in readAngles() }
     }

@@ -943,8 +943,7 @@ struct NodeWorkspace: View {
             }
             .clipped()
         }
-        .background(Color(uiColor: .systemBackground))
-        .overlay(alignment: .top) { toast }
+        .background(Theme.canvas)
         .background(shortcuts)
         .sheet(item: $browser) { mode in
             NodeBrowser(mode: mode, model: model, custom: doc.customNodes, size: canvasSize)
@@ -975,71 +974,59 @@ struct NodeWorkspace: View {
     private var topBar: some View {
         HStack(spacing: 8) {
             Button { doc.closeNodeWorkspace() } label: {
-                Label("Done", systemImage: "chevron.left").labelStyle(.titleAndIcon)
+                Label("Done", icon: "left").labelStyle(.titleAndIcon)
                     .frame(minHeight: 44)
             }
             breadcrumb
                 .frame(maxWidth: .infinity)
-            Button { model.undo() } label: {
-                Image(systemName: "arrow.uturn.backward").frame(width: 44, height: 44)
-            }
-            .disabled(!model.history.canUndo)
-            .accessibilityLabel("Undo")
-            Button { model.redo() } label: {
-                Image(systemName: "arrow.uturn.forward").frame(width: 44, height: 44)
-            }
-            .disabled(!model.history.canRedo)
-            .accessibilityLabel("Redo")
-            Button {
+            ToggleIcon(on: false, systemImage: "undo", label: "Undo") { model.undo() }
+                .disabled(!model.history.canUndo)
+            ToggleIcon(on: false, systemImage: "redo", label: "Redo") { model.redo() }
+                .disabled(!model.history.canRedo)
+            ToggleIcon(on: false, systemImage: "plus", label: "Add node") {
                 model.openWheel(screen: CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2),
                                 graph: model.centerPoint(in: canvasSize))
-            } label: {
-                Image(systemName: "plus").frame(width: 44, height: 44)
             }
-            .accessibilityLabel("Add node")
             Button {
                 presetName = model.layerName
                 savingPreset = true
             } label: {
                 Text("Save preset").frame(minHeight: 44)
             }
-            Toggle(isOn: $previewVisible) {
-                Label("Preview", systemImage: "cube")
-            }
-            .toggleStyle(.button)
+            ToggleIcon(on: previewVisible, systemImage: "cube", label: "Preview window") { previewVisible.toggle() }
             Menu {
-                Button("Copy", systemImage: "doc.on.doc") { model.copyNodes(model.copyIDs) }
+                Button("Copy", icon: "duplicate") { model.copyNodes(model.copyIDs) }
                     .keyboardShortcut("c", modifiers: .command)
                     .disabled(model.copyIDs.isEmpty)
-                Button("Paste", systemImage: "doc.on.clipboard") {
+                Button("Paste", icon: "paste") {
                     model.paste(at: model.centerPoint(in: canvasSize))
                 }
                 .keyboardShortcut("v", modifiers: .command)
                 .disabled(!model.canPaste)
                 Divider()
-                Button("Find in graph", systemImage: "magnifyingglass") {
+                Button("Find in graph", icon: "search") {
                     model.dismissWheel()
                     browser = .find
                 }
                 .keyboardShortcut("f", modifiers: .command)
-                Button("Re-bake model maps", systemImage: "arrow.clockwise") { rebake() }
-                Button("Arrange nodes", systemImage: "rectangle.3.group") {
+                Button("Re-bake model maps", icon: "rotate") { rebake() }
+                Button("Arrange nodes", icon: "arrange") {
                     let arranged = GraphEditing.arranged(model.graph)
                     if arranged != model.graph { model.apply(arranged, changed: []) }
                     model.fit(in: canvasSize)
                 }
-                Button("Fit", systemImage: "arrow.up.left.and.arrow.down.right") { model.fit(in: canvasSize) }
-                Button("Delete selection", systemImage: "trash", role: .destructive) {
+                Button("Fit", icon: "expand") { model.fit(in: canvasSize) }
+                Button("Delete selection", icon: "trash", role: .destructive) {
                     if let s = model.selection { model.delete([s]) }
                 }
                 .disabled(model.selection == nil || model.selection == model.graph.outputNode?.id || model.selection.flatMap { model.graph.node($0) }?.kind.isPaintSource == true)
             } label: {
-                Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
+                Icon("more").frame(width: 44, height: 44)
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 4)
-        .background(.bar)
+        .background(Theme.bar)
     }
 
     /// The layer name and each open group, joined by "›"; tapping one goes back to it.
@@ -1049,13 +1036,13 @@ struct NodeWorkspace: View {
             ForEach(parts.indices, id: \.self) { i in
                 let part = parts[i]
                 if part.depth > 0 {
-                    Text("\u{203A}").font(.headline).foregroundStyle(.secondary)
+                    Text("\u{203A}").font(.panelTitle).foregroundStyle(Theme.dim)
                 }
                 if part.depth == parts.count - 1 {
-                    Text(part.title).font(.headline).lineLimit(1)
+                    Text(part.title).font(.panelTitle).lineLimit(1)
                 } else {
                     Button { model.goUp(toDepth: part.depth) } label: {
-                        Text(part.title).font(.headline).lineLimit(1).frame(minHeight: 44)
+                        Text(part.title).font(.panelTitle).lineLimit(1).frame(minHeight: 44)
                     }
                 }
             }
@@ -1065,21 +1052,6 @@ struct NodeWorkspace: View {
     /// The floating live preview of the model (or UV layout).
     private func previewWindow(in size: CGSize) -> some View {
         NodePreviewWindow(doc: doc, container: size)
-    }
-
-    private var toast: some View {
-        Group {
-            if let message = doc.toast {
-                Text(message)
-                    .font(.callout)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(.regularMaterial, in: Capsule())
-                    .padding(.top, 64)
-                    .transition(.opacity)
-            }
-        }
-        .animation(.easeInOut(duration: 0.2), value: doc.toast)
     }
 
     /// ⌘Z / ⇧⌘Z act on the workspace history (the painter's shortcuts are off meanwhile).

@@ -135,8 +135,8 @@ struct ExposedParamsView: View {
         VStack(alignment: .leading, spacing: 10) {
             if entries.isEmpty {
                 Text("Star a node setting in the workspace to show it here.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.note)
+                    .foregroundStyle(Theme.dim)
             }
             ForEach(entries) { e in
                 if let spec = ExposedParams.spec(for: e, in: graph) {
@@ -175,8 +175,8 @@ struct ExposedParamsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(spec.label)
                 Text("Change the picture in the node workspace.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.note)
+                    .foregroundStyle(Theme.dim)
             }
         }
     }

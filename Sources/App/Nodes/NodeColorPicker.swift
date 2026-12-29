@@ -123,10 +123,7 @@ struct NodeColorPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Picker("Mode", selection: $tab) {
-                ForEach(Tab.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
+            Segments("Mode", selection: $tab, Tab.allCases.map { ($0, $0.rawValue) })
             switch tab {
             case .hsv: hsvTab
             case .rgb: rgbTab
@@ -136,22 +133,23 @@ struct NodeColorPicker: View {
                 Divider()
                 slider("Alpha", value: Binding(get: { Double(color.w) * 100 },
                                                set: { color.w = Float($0 / 100) }),
-                       range: 0...100, format: "%.0f%%")
+                       range: 0...100, unit: "%")
             }
             HStack {
-                RoundedRectangle(cornerRadius: 4)
+                Stepped(.small)
                     .fill(Color(red: Double(color.x), green: Double(color.y), blue: Double(color.z)))
                     .frame(width: 32, height: 32)
-                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(.secondary.opacity(0.6)))
-                Text("#").foregroundStyle(.secondary)
+                    .overlay(Stepped(.small).stroke(Theme.line))
+                Text("#").foregroundStyle(Theme.dim)
                 TextField("RRGGBB", text: $hexText)
                     .textInputAutocapitalization(.characters)
                     .autocorrectionDisabled()
-                    .font(.body.monospaced())
+                    .font(.item.monospaced())
+                    .padding(.horizontal, 8).frame(height: 36).wellStyle()
                     .onSubmit(applyHex)
             }
             if !recent.colors.isEmpty {
-                Text("Recent").font(.caption).foregroundStyle(.secondary)
+                Text("Recent").font(.note).foregroundStyle(Theme.dim)
                 swatches(recent.colors)
             }
         }
@@ -173,13 +171,13 @@ struct NodeColorPicker: View {
         VStack(spacing: 6) {
             slider("Hue", value: Binding(get: { Double(hsv.x) },
                                          set: { setHSV(h: Float($0), s: nil, v: nil) }),
-                   range: 0...359.9, format: "%.0f°")
+                   range: 0...359.9, unit: "°")
             slider("Saturation", value: Binding(get: { Double(hsv.y) * 100 },
                                                 set: { setHSV(h: nil, s: Float($0 / 100), v: nil) }),
-                   range: 0...100, format: "%.0f%%")
+                   range: 0...100, unit: "%")
             slider("Value", value: Binding(get: { Double(hsv.z) * 100 },
                                            set: { setHSV(h: nil, s: nil, v: Float($0 / 100)) }),
-                   range: 0...100, format: "%.0f%%")
+                   range: 0...100, unit: "%")
         }
     }
 
@@ -194,7 +192,7 @@ struct NodeColorPicker: View {
     private func channel(_ label: String, _ i: Int) -> some View {
         slider(label, value: Binding(get: { Double(rgb[i]) * 255 },
                                      set: { color[i] = Float($0.rounded() / 255) }),
-               range: 0...255, format: "%.0f")
+               range: 0...255, unit: "")
     }
 
     private var paletteTab: some View {
@@ -202,7 +200,7 @@ struct NodeColorPicker: View {
         let current = palettes.first(where: { $0.id == (paletteID ?? paletteSet.activeID) }) ?? palettes.first
         return VStack(alignment: .leading, spacing: 8) {
             if palettes.isEmpty {
-                Text("No palettes available.").font(.caption).foregroundStyle(.secondary)
+                Text("No palettes available.").font(.note).foregroundStyle(Theme.dim)
             } else {
                 Picker("Palette", selection: Binding(get: { current?.id ?? UUID() },
                                                      set: { paletteID = $0 })) {
@@ -221,11 +219,11 @@ struct NodeColorPicker: View {
             ForEach(Array(colors.enumerated()), id: \.offset) { _, c in
                 let selected = Self.rgb8(rgb) == c
                 Button { pick(c) } label: {
-                    RoundedRectangle(cornerRadius: 3)
+                    Stepped(.small)
                         .fill(ColorPanel.color(c))
                         .frame(height: 28)
-                        .overlay(RoundedRectangle(cornerRadius: 3)
-                            .stroke(selected ? Color.accentColor : Color.secondary.opacity(0.4), lineWidth: selected ? 3 : 1))
+                        .overlay(Stepped(.small)
+                            .stroke(selected ? Theme.accent : Theme.line, lineWidth: selected ? 3 : 1))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("#" + c.hex)
@@ -236,22 +234,12 @@ struct NodeColorPicker: View {
     // MARK: Helpers
 
     private func slider(_ label: String, value: Binding<Double>, range: ClosedRange<Double>,
-                        format: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Text(label)
-                Spacer()
-                Text(String(format: format, value.wrappedValue))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-            }
-            Slider(value: value, in: range, onEditingChanged: { editing in
-                if !editing {
-                    note()
-                    onEnd?()
-                }
+                        unit: String) -> some View {
+        Bar(label, Binding(get: { Float(value.wrappedValue) }, set: { value.wrappedValue = Double($0) }),
+            Float(range.lowerBound)...Float(range.upperBound), integer: true, unit: unit, onEnd: {
+                note()
+                onEnd?()
             })
-        }
     }
 
     private func setHSV(h: Float?, s: Float?, v: Float?) {

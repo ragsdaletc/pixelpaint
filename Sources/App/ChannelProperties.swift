@@ -29,9 +29,9 @@ private struct ChannelControls: View {
                     doc.setLayerChannel(channel, !enabled)
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: enabled ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(enabled ? Color.accentColor : Color.secondary)
-                        Text(channel.label).font(.subheadline.weight(.medium))
+                        Icon(enabled ? "choiceon" : "choiceoff")
+                            .foregroundStyle(enabled ? Theme.accent : Theme.dim)
+                        Text(channel.label).font(.section)
                     }
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
@@ -44,21 +44,11 @@ private struct ChannelControls: View {
             .lineLimit(1)
             .minimumScaleFactor(0.75)
             if !layer.isAdjustment {
-                HStack(spacing: 8) {
-                    Slider(value: Binding(get: { Double(current.opacity) }, set: { value in
-                        var blend = current
-                        blend.opacity = Float(value)
-                        doc.setChannelBlend(channel, blend)
-                    }), in: 0...1, onEditingChanged: { editing in
-                        if editing { doc.beginLayerPropertyEdit() }
-                    })
-                    .accessibilityLabel("\(channel.label) opacity")
-                    Text("\(Int((current.opacity * 100).rounded()))%")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .frame(width: 42, alignment: .trailing)
-                        .accessibilityHidden(true)
-                }
+                Bar(percent: "Opacity", Binding(get: { Double(current.opacity) }, set: { value in
+                    var blend = current
+                    blend.opacity = Float(value)
+                    doc.setChannelBlend(channel, blend)
+                }), onStart: { doc.beginLayerPropertyEdit() })
                 .disabled(!enabled)
             }
         }
@@ -75,15 +65,15 @@ private struct ChannelControls: View {
                             b.mode = mode
                             doc.setChannelBlend(channel, b)
                         } label: {
-                            if mode == current.mode { Label(mode.label, systemImage: "checkmark") } else { Text(mode.label) }
+                            if mode == current.mode { Label(mode.label, icon: "check") } else { Text(mode.label) }
                         }
                     }
                 }
             }
         } label: {
             HStack(spacing: 4) {
-                Text(current.mode.label).font(.subheadline)
-                Image(systemName: "chevron.down").font(.caption2)
+                Text(current.mode.label).font(.item)
+                Icon("down", size: 16)
             }
             .frame(minHeight: 44)
         }

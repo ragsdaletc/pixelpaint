@@ -126,7 +126,7 @@ final class UVEditor: ObservableObject {
     private static func visibleBatches(_ doc:PaintDocument) -> [Submesh] {
         let mesh = doc.mesh
         return mesh.submeshes.filter { batch in
-            guard !doc.hiddenMaterials.contains(batch.materialIndex), let owner = mesh.owner(batch) else { return false }
+            guard let owner = mesh.owner(batch) else { return false }
             return mesh.objects[owner].selectionLocked != true && doc.objectVisible(owner)
         }
     }

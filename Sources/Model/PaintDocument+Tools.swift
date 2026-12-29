@@ -161,20 +161,6 @@ extension PaintDocument {
         flash(changed == 0 ? "No pixels matched." : "Recolored \(changed) pixels.")
     }
 
-    // MARK: Parts
-
-    func setMaterialHidden(_ index: Int, _ hidden: Bool) {
-        if hidden { hiddenMaterials.insert(index) } else { hiddenMaterials.remove(index) }
-    }
-
-    func isolateActiveMaterial() {
-        hiddenMaterials = Set(materials.indices.filter { $0 != activeMaterial })
-    }
-
-    func showAllMaterials() {
-        hiddenMaterials = []
-    }
-
     // MARK: Fill and adjustment layers
 
     /// A layer of the current brush material, shown only where you paint (its mask).

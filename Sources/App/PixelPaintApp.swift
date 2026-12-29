@@ -56,13 +56,13 @@ struct ContentView: View {
             } else if modeling == .model {
                 ModelWorkspace(doc: doc, ribbon: ribbon).id(doc.meshRevision)
             } else {
-            ribbon
-            Divider()
+            ribbon.background(Theme.bar)
+            Theme.line.frame(height: 1)
             HStack(spacing: 0) {
                 CanvasArea(doc: doc)
                 if doc.showLayers {
-                    Divider()
-                    PaintProperties(doc:doc)
+                    Theme.line.frame(width: 1)
+                    PaintProperties(doc:doc) { importMode = .imageLayer($0) }
                 }
             }
             }
@@ -143,9 +143,15 @@ struct ContentView: View {
             if doc.isLoading {
                 ProgressView("Working...")
                     .padding(24)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    .panelStyle()
             }
         }
+        .overlay { MessageOverlay(doc: doc) }
+        .overlay(alignment: .bottom) { TimingReadout(doc: doc) }
+        .foregroundStyle(Theme.ink, Theme.dim, Theme.dim.opacity(0.6))
+        .tint(Theme.accent)
+        .background(Theme.bar.ignoresSafeArea())
+        .preferredColorScheme(.dark)
     }
 }
 
@@ -191,9 +197,9 @@ struct WorkspaceDivider: View {
     static func clamp(_ value: CGFloat) -> CGFloat { min(0.8,max(0.2,value)) }
 
     var body: some View {
-        Image(systemName:"line.3.vertical").font(.caption)
+        Theme.line.frame(width:4,height:44)
             .frame(width:20).frame(maxHeight:.infinity)
-            .background(Color.secondary.opacity(0.12)).contentShape(Rectangle())
+            .background(Theme.bar).contentShape(Rectangle())
             .gesture(DragGesture(coordinateSpace:.global)
                 .onChanged { value in
                     if start == nil { start = fraction }
@@ -228,12 +234,12 @@ struct CanvasArea: View {
                     if !doc.mesh.hasUVs {
                         HStack(spacing: 12) {
                             Text("This model has no UVs, so it can't be painted yet.")
-                                .font(.callout)
+                                .font(.item)
                             Button("Make UVs automatically") { doc.generateBoxUVs() }
-                                .buttonStyle(.borderedProminent)
+                                .buttonStyle(.main)
                         }
                             .padding(10)
-                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                            .panelStyle()
                             .padding()
                     }
                 }
@@ -244,41 +250,19 @@ struct CanvasArea: View {
                 UVRepresentable(doc:doc).frame(width:width-left).clipped()
             }
         }
-        .background(Color.black)
+        .background(Theme.canvas)
+        .overlay(alignment: .topLeading) { ChannelChip(doc: doc).padding(12) }
         .overlay(alignment: .bottomTrailing) {
-            if doc.tool == .brush || doc.tool == .eraser {
-                let erase = doc.tool == .eraser
-                HStack(spacing: 6) {
-                    if !erase {
-                        Circle().fill(doc.displayedBrushColor).frame(width: 16, height: 16)
-                            .overlay(Circle().stroke(.white, lineWidth: 1))
-                    }
-                    Label(erase ? "Erase" : "Paint", systemImage: erase ? "eraser.fill" : "paintbrush.fill")
-                    if doc.paintingMask { Text("Mask") }
-                }
-                .font(.caption.bold()).foregroundStyle(.white)
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(erase ? Color.red.opacity(0.9) : Color.black.opacity(0.8), in: Capsule())
-                .padding().allowsHitTesting(false)
-            }
+            let tool = RadialAction(rawValue: doc.tool.rawValue) ?? .brush
+            ToolBadge(doc: doc, icon: tool.icon, title: tool.label, detail: doc.paintingMask ? "Mask" : nil,
+                      swatch: doc.tool == .eraser || doc.tool == .shade ? nil : doc.displayedBrushColor,
+                      warning: doc.tool == .eraser)
         }
-        .overlay(alignment: .top) {
-            if let message = doc.toast {
-                Text(message)
-                    .font(.callout)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(.regularMaterial, in: Capsule())
-                    .padding(.top, 12)
-                    .transition(.opacity)
-            }
-        }
-        .animation(.easeInOut(duration: 0.2), value: doc.toast)
         .ignoresSafeArea(edges: .bottom)
     }
 }
 
-/// Hardware keyboard shortcuts (invisible buttons).
+/// Paint's keyboard shortcuts (invisible buttons). Undo, Redo and Panels have theirs on the bar.
 private struct KeyboardShortcuts: View {
     @ObservedObject var doc: PaintDocument
 
@@ -289,8 +273,6 @@ private struct KeyboardShortcuts: View {
 
     private var shortcuts: some View {
         ZStack {
-            Button("Undo") { doc.performUndo() }.keyboardShortcut("z", modifiers: .command)
-            Button("Redo") { doc.performRedo() }.keyboardShortcut("z", modifiers: [.command, .shift])
             Button("Brush") { doc.tool = .brush }.keyboardShortcut("b", modifiers: [])
             Button("Eraser") { doc.tool = .eraser }.keyboardShortcut("e", modifiers: [])
             Button("Eyedropper") { doc.tool = .eyedropper }.keyboardShortcut("i", modifiers: [])
@@ -308,7 +290,6 @@ private struct KeyboardShortcuts: View {
             Button("Smaller brush") { doc.brushSize = max(1, doc.brushSize - 1) }.keyboardShortcut("[", modifiers: [])
             Button("Larger brush") { doc.brushSize = min(64, doc.brushSize + 1) }.keyboardShortcut("]", modifiers: [])
             Button("New layer") { doc.addLayer() }.keyboardShortcut("n", modifiers: [.command, .shift])
-            Button("Toggle layers") { doc.showLayers.toggle() }.keyboardShortcut("l", modifiers: [.command])
         }
         .opacity(0)
         .frame(width: 0, height: 0)

@@ -21,19 +21,14 @@ struct GradientPaletteSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                Group {
                 Section {
                     ColorWell("Start color", $start.rgba)
                     ColorWell("End color", $end.rgba)
-                    Stepper("Steps: \(steps)", value: $steps, in: ColorRamp.minSteps...ColorRamp.maxSteps)
-                    Picker("Blend", selection: $blend) {
-                        ForEach(RampBlend.allCases) { Text($0.label).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
+                    Bar("Steps", $steps, ColorRamp.minSteps...ColorRamp.maxSteps)
+                    Segments("Blend", selection: $blend, RampBlend.allCases.map { ($0, $0.label) })
                     if blend == .hueShifted {
-                        HStack {
-                            Text("Hue shift")
-                            Slider(value: $hueShift, in: 0...1)
-                        }
+                        Bar(percent: "Hue shift", $hueShift)
                     }
                 }
                 Section("Preview") {
@@ -47,7 +42,9 @@ struct GradientPaletteSheet: View {
                 Section {
                     TextField("Name", text: $name)
                 }
+                }.listRowBackground(Theme.well)
             }
+            .sheetStyle()
             .navigationTitle("Gradient palette")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

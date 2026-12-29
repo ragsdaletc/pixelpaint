@@ -88,7 +88,7 @@ final class NodeMathTests: XCTestCase {
 
     func testUVMappingCatalog() {
         let spec = NodeKind.uvMapping.spec
-        XCTAssertEqual(spec.category, .generators)
+        XCTAssertEqual(spec.category, .adjust)
         XCTAssertEqual(spec.inputs.map(\.name), ["Coords"])
         XCTAssertEqual(spec.outputs.map(\.name), ["Coords"])
         XCTAssertEqual(spec.params.map(\.name), ["scale", "offset", "rotation", "edge", "polar", "polarCenter", "polarRepeat"])
@@ -97,10 +97,10 @@ final class NodeMathTests: XCTestCase {
     // MARK: - Math, Vector math, Value
 
     func testMathOpsIncludeNew() {
-        for op in ["sin", "cos", "fraction", "lerp", "sign", "negate"] {
+        for op in ["sin", "cos", "fraction", "lerp", "sign", "negate", "clamp"] {
             XCTAssertTrue(NodeCatalog.mathOps.contains(op), op)
         }
-        XCTAssertEqual(NodeCatalog.mathOps.count, 18)
+        XCTAssertEqual(NodeCatalog.mathOps.count, 19)
     }
 
     func testVectorOpsList() {

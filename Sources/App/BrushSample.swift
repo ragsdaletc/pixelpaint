@@ -17,8 +17,8 @@ struct BrushSample: View {
                                                            onCancel: { work.cancel() })
             if !Task.isCancelled { image = result }
         }
-        .background(Color(white: 0.13))
-        .clipShape(RoundedRectangle(cornerRadius: 7))
+        .background(Theme.canvas)
+        .clipShape(Stepped(.small))
         .accessibilityLabel("Sample stroke")
     }
 

@@ -22,8 +22,8 @@ struct FloatingPanelOverlay: View {
                     content(state.kind)
                         .environment(\.panelContentHeight, heightBinding(for: state.kind))
                         .frame(width: size.width, height: size.height)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                        .panelStyle()
+                        .clipShape(Stepped(.large))
                         .shadow(radius: 12)
                         .position(pos)
                 }

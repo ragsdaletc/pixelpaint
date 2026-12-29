@@ -6,16 +6,14 @@ struct MirrorPanel: View {
 
     var body: some View {
         VStack(alignment:.leading,spacing:14) {
-            Text("Mirror").font(.headline)
-            Picker("Around",selection:$doc.mirrorAround) {
-                ForEach(MirrorAround.allCases,id:\.self) { Text($0.rawValue).tag($0) }
-            }.pickerStyle(.segmented)
+            Text("Mirror").font(.panelTitle)
+            Segments("Around",selection:$doc.mirrorAround,MirrorAround.allCases.map { ($0,$0.rawValue) })
             row("X",$doc.mirrorX,$doc.mirrorOffset.x)
             row("Y",$doc.mirrorY,$doc.mirrorOffset.y)
             row("Z",$doc.mirrorZ,$doc.mirrorOffset.z)
-            Text("Offsets are in meters, along the object's own axes.").font(.caption).foregroundStyle(.secondary)
-            Button("Reset offsets") { doc.mirrorOffset = .zero }.disabled(doc.mirrorOffset == .zero).frame(minHeight:44)
-        }.padding().frame(width:300).presentationCompactAdaptation(.popover)
+            Text("Offsets are in meters, along the object's own axes.").font(.note).foregroundStyle(Theme.dim)
+            Button("Reset offsets") { doc.mirrorOffset = .zero }.disabled(doc.mirrorOffset == .zero).buttonStyle(.panel)
+        }.padding().frame(width:300).popoverStyle()
     }
 
     private func row(_ axis: String, _ on: Binding<Bool>, _ offset: Binding<Float>) -> some View {

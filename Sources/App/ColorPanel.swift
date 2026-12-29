@@ -34,6 +34,7 @@ struct PaletteSwapSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                Group {
                 Picker("How", selection: $mode) {
                     ForEach(SwapMode.allCases) { Text($0.label).tag($0) }
                 }
@@ -63,7 +64,9 @@ struct PaletteSwapSheet: View {
                     Text("By index, each pixel matching color N of the first palette becomes color N of the second. "
                          + "Snap moves every pixel to its nearest color in the target palette. Undo works as usual.")
                 }
+                }.listRowBackground(Theme.well)
             }
+            .sheetStyle()
             .navigationTitle("Palette swap")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

@@ -27,7 +27,7 @@ struct BrushStrokeControls: View {
                 }
             }.buttonStyle(.borderless).frame(minHeight: 40)
             Text("Tips use transparency, or brightness from opaque images.")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.note).foregroundStyle(Theme.dim)
             control("Spacing", $doc.dynamics.spacing, 250)
             control("Stabilization", $doc.dynamics.stabilization, 95)
             DisclosureGroup("Rotation & variation") {
@@ -61,13 +61,6 @@ struct BrushStrokeControls: View {
     }
 
     private func control(_ name: String, _ value: Binding<Int>, _ limit: Int, _ suffix: String = "%") -> some View {
-        HStack(spacing: 6) {
-            Text(name).lineLimit(1).minimumScaleFactor(0.7)
-            Spacer(minLength: 0)
-            NumberField(value: Binding(get: { Float(value.wrappedValue) }, set: { value.wrappedValue = Int($0.rounded()) }),
-                        range: 0...Float(limit), clamp: true, integer: true, width: 72)
-                .accessibilityLabel(name)
-            Text(suffix).foregroundStyle(.secondary).frame(width: 14, alignment: .leading)
-        }
+        Bar(name, value, 0...limit, unit: suffix)
     }
 }

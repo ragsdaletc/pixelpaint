@@ -12,21 +12,18 @@ struct StencilPanel: View {
         List {
             Section {
                 PhotosPicker(selection: $photoItem, matching: .images) {
-                    Label("Image from Photos", systemImage: "photo")
+                    Label("Image from Photos", icon: "photo")
                 }
-                Button("Image from Files", systemImage: "folder") { importingImage = true }
+                Button("Image from Files", icon: "folder") { importingImage = true }
                 if doc.stencil != nil {
                     Toggle("Show stencil", isOn: $doc.stencilVisible)
                     Toggle("Move and resize with fingers", isOn: $doc.stencilEditing)
                     Toggle("Paint the stencil's colors", isOn: $doc.stencilUseColor)
-                    VStack(alignment: .leading) {
-                        Text("Overlay opacity")
-                        Slider(value: $doc.stencilOverlayOpacity, in: 0.1...1)
-                    }
-                    Button("Project whole stencil now", systemImage: "square.and.arrow.down.on.square") {
+                    Bar(percent: "Overlay opacity", $doc.stencilOverlayOpacity, from: 0.1)
+                    Button("Project whole stencil now", icon: "import") {
                         doc.projectStencilAction?()
                     }
-                    Button("Remove stencil", systemImage: "trash", role: .destructive) {
+                    Button("Remove stencil", icon: "trash", role: .destructive) {
                         doc.stencil = nil
                         doc.stencilEditing = false
                     }
@@ -38,6 +35,7 @@ struct StencilPanel: View {
                      + "While moving, one finger drags and a pinch resizes; turn it off to orbit again. "
                      + "With Roll on, rolling the Pencil while hovering rotates it.")
             }
+            .listRowBackground(Theme.well)
         }
         .listStyle(.insetGrouped)
         .reportsPanelHeight()
