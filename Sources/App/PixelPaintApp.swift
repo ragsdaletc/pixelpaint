@@ -259,10 +259,11 @@ struct CanvasArea: View {
         }
         .background(Theme.canvas)
         .overlay(alignment: .topLeading) { ChannelChip(doc: doc).padding(12) }
+        .overlay(alignment: .bottom) { PixelSelectionBar(doc: doc).padding(16) }
         .overlay(alignment: .bottomTrailing) {
             let tool = RadialAction(rawValue: doc.tool.rawValue) ?? .brush
             ToolBadge(doc: doc, icon: tool.icon, title: tool.label, detail: doc.paintingMask ? "Mask" : nil,
-                      swatch: doc.tool == .eraser || doc.tool == .shade ? nil : doc.displayedBrushColor,
+                      swatch: [.eraser, .shade, .select].contains(doc.tool) ? nil : doc.displayedBrushColor,
                       warning: doc.tool == .eraser)
         }
         .ignoresSafeArea(edges: .bottom)
@@ -280,14 +281,26 @@ private struct KeyboardShortcuts: View {
 
     private var shortcuts: some View {
         ZStack {
-            Button("Brush") { doc.tool = .brush }.keyboardShortcut("b", modifiers: [])
-            Button("Eraser") { doc.tool = .eraser }.keyboardShortcut("e", modifiers: [])
-            Button("Eyedropper") { doc.tool = .eyedropper }.keyboardShortcut("i", modifiers: [])
-            Button("Fill") { doc.tool = .fill }.keyboardShortcut("g", modifiers: [])
-            Button("Island fill") { doc.tool = .islandFill }.keyboardShortcut("f", modifiers: [])
-            Button("Triangle fill") { doc.tool = .triangleFill }
-            Button("Line") { doc.tool = .line }.keyboardShortcut("l", modifiers: [])
-            Button("Rectangle") { doc.tool = .rect }.keyboardShortcut("r", modifiers: [])
+            Group {
+                Button("Brush") { doc.tool = .brush }.keyboardShortcut("b", modifiers: [])
+                Button("Eraser") { doc.tool = .eraser }.keyboardShortcut("e", modifiers: [])
+                Button("Eyedropper") { doc.tool = .eyedropper }.keyboardShortcut("i", modifiers: [])
+                Button("Fill") { doc.tool = .fill }.keyboardShortcut("g", modifiers: [])
+                Button("Island fill") { doc.tool = .islandFill }.keyboardShortcut("f", modifiers: [])
+                Button("Triangle fill") { doc.tool = .triangleFill }
+                Button("Line") { doc.tool = .line }.keyboardShortcut("l", modifiers: [])
+                Button("Rectangle") { doc.tool = .rect }.keyboardShortcut("r", modifiers: [])
+            }
+            Button("Select pixels") { doc.tool = .select }.keyboardShortcut("m", modifiers: [])
+            Group {
+                Button("Select all") { doc.selectAllPixels() }.keyboardShortcut("a")
+                Button("Deselect") { doc.deselectPixels() }.keyboardShortcut("d")
+                Button("Copy pixels") { doc.copyPixels() }.keyboardShortcut("c")
+                Button("Cut pixels") { doc.copyPixels(); doc.deletePixels() }.keyboardShortcut("x")
+                Button("Paste pixels") { doc.pastePixels() }.keyboardShortcut("v")
+                Button("Delete pixels") { doc.deletePixels() }.keyboardShortcut(.delete, modifiers: [])
+            }
+            .disabled(doc.tool != .select || doc.strokeInProgress)
             Button("Cycle dither") {
                 let all = DitherPattern.allCases
                 doc.dither = all[(all.firstIndex(of: doc.dither)! + 1) % all.count]

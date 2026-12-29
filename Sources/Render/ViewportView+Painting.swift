@@ -24,6 +24,14 @@ extension ViewportView {
                 doc.flash(reason)
                 return
             }
+            if doc.tool == .select {
+                selectColor(at: touch.location(in: self))
+                return
+            }
+            if doc.tool == .gradient {
+                beginGradient(at: touch.location(in: self))
+                return
+            }
             if doc.tool == .fill || doc.tool == .islandFill {
                 fillTap(at: touch.location(in: self))
                 return
@@ -105,6 +113,53 @@ extension ViewportView {
         doc.requestRedraw()
     }
 
+    /// Boxes and lassos are drawn on the texture; a color can be picked here too.
+    func selectColor(at p: CGPoint) {
+        guard doc.selectMethod == .color else {
+            doc.flash("Draw the selection on the texture. Same color also works here.")
+            return
+        }
+        guard let hit = pick(at: p), let m = doc.materials[safe: hit.material] else { return }
+        doc.activeMaterial = hit.material
+        doc.selectColor(material: hit.material, x: min(m.width - 1, Int((hit.uv.x * Float(m.width)).rounded(.down))),
+                        y: min(m.height - 1, Int((hit.uv.y * Float(m.height)).rounded(.down))))
+    }
+
+    // MARK: Gradient
+
+    /// Where a point on the model is across the screen, in the model's own units.
+    private static func across(_ p: SIMD3<Float>, _ camera: CameraBasis) -> SIMD2<Float> {
+        SIMD2(simd_dot(p, camera.right), -simd_dot(p, camera.up))
+    }
+
+    func beginGradient(at p: CGPoint) {
+        guard let hit = pick(at: p) else { doc.flash("Start the gradient on the model."); return }
+        let camera = basis
+        guard doc.painter.beginGradient(on: hit, plane: { Self.across($0, camera) }) else {
+            doc.flash("Nothing to fill there.")
+            return
+        }
+        strokeActive = true
+        gradientDrag = (p, p, hit.position, camera)
+        doc.requestRedraw()
+    }
+
+    func moveGradient(to p: CGPoint) {
+        guard var drag = gradientDrag else { return }
+        drag.end = p
+        gradientDrag = drag
+        dragLine.show(DragLine.path(from: drag.start, to: p), in: self)
+        // The Pencil's place on a sheet that faces the camera and goes through the start.
+        let tall = tan(fovY * 0.5), wide = tall * Float(max(bounds.width, 1) / max(bounds.height, 1))
+        let camera = drag.camera
+        let depth = usesParallelProjection ? distance : simd_dot(drag.position - camera.eye, camera.forward)
+        let right = Float((p.x - drag.start.x) / max(bounds.width, 1)) * 2 * wide * depth
+        let down = Float((p.y - drag.start.y) / max(bounds.height, 1)) * 2 * tall * depth
+        let from = Self.across(drag.position, camera)
+        doc.painter.updateGradient(from: from, to: from + SIMD2(right, down))
+        doc.requestRedraw()
+    }
+
     func fillTap(at p: CGPoint) {
         guard let hit = pick(at: p), hit.material < doc.materials.count else { return }
         let m = doc.materials[hit.material]
@@ -126,6 +181,10 @@ extension ViewportView {
         }
         for touch in touches where touch.type == .pencil && strokeActive {
             pencilSample = touch.timestamp
+            if gradientDrag != nil {
+                moveGradient(to: touch.location(in: self))
+                continue
+            }
             if shape != nil {
                 moveShape(to: touch.location(in: self))
                 continue
@@ -196,6 +255,13 @@ extension ViewportView {
         guard strokeActive, touches.contains(where: { $0.type == .pencil }) else { return }
         strokeActive = false
         lastPoint = nil
+        if let drag = gradientDrag {
+            gradientDrag = nil
+            dragLine.show(nil, in: self)
+            doc.painter.endGradient(keep: hypot(drag.end.x - drag.start.x, drag.end.y - drag.start.y) > 6)
+            doc.requestRedraw()
+            return
+        }
         if shape != nil {
             shape = nil
             doc.painter.endStroke()

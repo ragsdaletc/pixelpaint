@@ -57,6 +57,7 @@ final class ViewportView: MTKView, UIGestureRecognizerDelegate {
     let overlayDepth: MTLDepthStencilState
     let wireDepth: MTLDepthStencilState
     let hoverPipeline: MTLRenderPipelineState
+    let selectionPipeline: MTLRenderPipelineState
 
     // Orbit camera
     var target = SIMD3<Float>(repeating: 0)
@@ -230,6 +231,9 @@ final class ViewportView: MTKView, UIGestureRecognizerDelegate {
     /// The shape being drawn on the model.
     var shape: ShapeKind?
     var lineHeading: Int?
+    /// A gradient being dragged: where it starts, the surface it was started on, and the camera then.
+    var gradientDrag: (start: CGPoint, end: CGPoint, position: SIMD3<Float>, camera: CameraBasis)?
+    let dragLine = DragLine()
     static let paintLog = OSLog(subsystem: "PixelPaint", category: "Stroke")
     var pencilSample: TimeInterval?
     var presentedPreview = 0
@@ -286,6 +290,8 @@ final class ViewportView: MTKView, UIGestureRecognizerDelegate {
                                         colorFormats: [.bgra8Unorm], depth: .depth32Float, blending: true)
         hoverPipeline = gpu.makePipeline(vertex: "mesh_vertex", fragment: "hover_mesh_fragment",
                                          colorFormats: [.bgra8Unorm], depth: .depth32Float, blending: true)
+        selectionPipeline = gpu.makePipeline(vertex: "mesh_vertex", fragment: "selection_mesh_fragment",
+                                             colorFormats: [.bgra8Unorm], depth: .depth32Float, blending: true)
         stencilPipeline = gpu.makePipeline(vertex: "stencil_vertex", fragment: "stencil_fragment",
                                            colorFormats: [.bgra8Unorm], depth: .depth32Float, blending: true)
         let wd = MTLDepthStencilDescriptor()

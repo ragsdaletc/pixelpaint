@@ -14,16 +14,20 @@ extension ViewportView: MTKViewDelegate {
 
     /// Outlines the texels the hovering Pencil would paint, on top of the lit model.
     func encodeHover(_ enc: MTLRenderCommandEncoder) {
+        encodeTexels(enc, hoverPipeline) { doc.hoverPreview.texture(for: $0) }
+    }
+
+    private func encodeTexels(_ enc: MTLRenderCommandEncoder, _ pipeline: MTLRenderPipelineState, _ texture: (Int) -> MTLTexture?) {
         guard let vb = evaluated?.vertices ?? editor?.buffer ?? doc.vertexBuffer, let ib = evaluated?.indices ?? doc.indexBuffer else { return }
         var frame = FrameUniforms(viewProj: viewProjection(), cameraPos: SIMD4(eye, 1),
                                   lightDir: .zero, params: .zero)
-        enc.setRenderPipelineState(hoverPipeline)
+        enc.setRenderPipelineState(pipeline)
         enc.setDepthStencilState(wireDepth)
         enc.setVertexBuffer(vb, offset: 0, index: 0)
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
         let mesh = evaluated?.mesh ?? doc.mesh
         for sub in mesh.submeshes where sub.indexCount > 0 {
-            guard let tex = doc.hoverPreview.texture(for: sub.materialIndex), shown(mesh.owner(sub) ?? 0) else { continue }
+            guard let tex = texture(sub.materialIndex), shown(mesh.owner(sub) ?? 0) else { continue }
             enc.setFragmentTexture(tex, index: 0)
             for range in doc.faceVisibility.visibleRanges(sub, in: mesh) {
                 enc.drawIndexedPrimitives(type: .triangle, indexCount: range.count, indexType: .uint32,
@@ -247,6 +251,9 @@ extension ViewportView: MTKViewDelegate {
         // After the grid, so it shows through.
         if doc.display3D == .material { encodeMesh(enc, pipeline: xrayPipeline, override: override, blended: true) }
         if !isPreview && doc.display3D != .wire && !doc.hoverPreview.isEmpty { encodeHover(enc) }
+        if !isPreview, editor == nil, doc.display3D != .wire, doc.paintLimit != nil {
+            encodeTexels(enc, selectionPipeline) { doc.selectionTexture(for: $0) }
+        }
         if let editor { encodeEdit(enc, editor) }
         else {
             if doc.show3DWire || doc.display3D == .wire { encodeWireframe(enc) }

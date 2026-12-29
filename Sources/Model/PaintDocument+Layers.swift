@@ -339,7 +339,11 @@ extension PaintDocument {
     }
 
     var displayedBrushColor: Color {
-        let c = Self.swatchColor(brush: brush.color, onMask: paintingMask)
+        displayedColor(brush.color)
+    }
+
+    func displayedColor(_ color: SIMD4<UInt8>) -> Color {
+        let c = Self.swatchColor(brush: color, onMask: paintingMask)
         return Color(red: Double(c.x) / 255, green: Double(c.y) / 255, blue: Double(c.z) / 255)
     }
 

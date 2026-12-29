@@ -242,8 +242,13 @@ struct ToolbarView: View {
     }
 
     private var shade: some View {
-        ToggleIcon(on: doc.tool == .shade, systemImage: "half", label: "Shade") {
-            doc.tool = doc.tool == .shade ? .brush : .shade
+        HStack(spacing: 5) {
+            ToggleIcon(on: doc.tool == .select, systemImage: "select", label: "Select pixels") {
+                doc.tool = doc.tool == .select ? .brush : .select
+            }
+            ToggleIcon(on: doc.tool == .shade, systemImage: "half", label: "Shade") {
+                doc.tool = doc.tool == .shade ? .brush : .shade
+            }
         }
     }
 
@@ -289,27 +294,26 @@ struct ToolbarView: View {
     /// Options that only matter for the current tool.
     @ViewBuilder
     private func toolOptions(compact: Bool) -> some View {
-        if [.fill, .islandFill, .triangleFill].contains(doc.tool) {
+        if [.fill, .islandFill, .triangleFill, .gradient].contains(doc.tool) {
             BarChoice(label: "Fill", selection: $doc.tool,
-                      items: [(.fill, "Color"), (.islandFill, "Island"), (.triangleFill, "Triangle")],
-                      width: 210, compact: compact)
+                      items: [(.fill, "Color"), (.islandFill, "Island"), (.triangleFill, "Triangle"), (.gradient, "Gradient")],
+                      width: 290, compact: compact)
         }
         switch doc.tool {
         case .fill:
-            Menu {
-                Toggle("Only connected texels", isOn: $doc.fillContiguous)
-                Picker("Match colors on", selection: $doc.fillAllLayers) {
-                    Text("All visible layers").tag(true)
-                    Text("Active layer").tag(false)
-                }
-                Picker("Tolerance: \(doc.fillTolerance)", selection: $doc.fillTolerance) {
-                    ForEach(Self.tolerances(including: doc.fillTolerance), id: \.self) { Text("\($0)").tag($0) }
-                }
-                .pickerStyle(.menu)
-            } label: {
-                BarIcon("sliders", on: false)
+            colorMatching("Fill options")
+        case .gradient:
+            gradientOptions
+        case .select:
+            BarChoice(label: "Select by", selection: $doc.selectMethod, items: SelectMethod.allCases.map { ($0, $0.rawValue) },
+                      width: 220, compact: compact)
+            ToggleIcon(on: doc.pixelSelectionOp == .add, systemImage: "plus", label: "Add to selection") {
+                doc.pixelSelectionOp = doc.pixelSelectionOp == .add ? .replace : .add
             }
-            .accessibilityLabel("Fill options")
+            ToggleIcon(on: doc.pixelSelectionOp == .subtract, systemImage: "minus", label: "Subtract from selection") {
+                doc.pixelSelectionOp = doc.pixelSelectionOp == .subtract ? .replace : .subtract
+            }
+            if doc.selectMethod == .color { colorMatching("Same color options") }
         case .line, .rect, .ellipse, .triangle, .polygon:
             let shapes = [RadialAction.line, .rect, .ellipse, .triangle, .polygon]
             if compact {
@@ -342,6 +346,66 @@ struct ToolbarView: View {
         default:
             EmptyView()
         }
+    }
+
+    /// Which texels count as the same color, for the color fill and for selecting.
+    private func colorMatching(_ label: String) -> some View {
+        Menu {
+            Toggle("Only connected texels", isOn: $doc.fillContiguous)
+            Picker("Match colors on", selection: $doc.fillAllLayers) {
+                Text("All visible layers").tag(true)
+                Text("Active layer").tag(false)
+            }
+            Picker("Tolerance: \(doc.fillTolerance)", selection: $doc.fillTolerance) {
+                ForEach(Self.tolerances(including: doc.fillTolerance), id: \.self) { Text("\($0)").tag($0) }
+            }
+            .pickerStyle(.menu)
+        } label: {
+            BarIcon("sliders", on: false)
+        }
+        .accessibilityLabel(label)
+    }
+
+    /// The color a gradient ends in, next to the brush color it starts with.
+    @ViewBuilder
+    private var gradientOptions: some View {
+        if !doc.gradient.fades {
+            Button {
+                let start = doc.brush
+                doc.brush = doc.gradientEnd
+                doc.brush.channels = start.channels
+                doc.gradientEnd = start
+            } label: {
+                HStack(spacing: 4) {
+                    Stepped(.small).fill(doc.displayedColor(doc.gradientEnd.color))
+                        .overlay(Stepped(.small).strokeBorder(Theme.line, lineWidth: 2))
+                        .frame(width: 26, height: 26)
+                    Text("Swap").font(.item)
+                }
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).fixedSize()
+            .accessibilityLabel("Gradient end color")
+            .accessibilityHint("Swaps it with the brush color")
+        }
+        Menu {
+            Picker("Shape", selection: $doc.gradient.radial) {
+                Text("Straight").tag(false)
+                Text("Round").tag(true)
+            }
+            Picker("Ends in", selection: $doc.gradient.fades) {
+                Text("The second color").tag(false)
+                Text("Nothing (fades out)").tag(true)
+            }
+            Picker(doc.gradient.steps == 0 ? "Colors: smooth" : "Colors: \(doc.gradient.steps)", selection: $doc.gradient.steps) {
+                Text("Smooth").tag(0)
+                ForEach([2, 3, 4, 5, 6, 8, 12, 16], id: \.self) { Text("\($0)").tag($0) }
+            }
+            .pickerStyle(.menu)
+            Toggle("Dither between colors", isOn: $doc.gradient.dithered).disabled(doc.gradient.steps == 0)
+            Toggle("Only the island I start on", isOn: $doc.gradient.island)
+        } label: { BarIcon("sliders", on: false) }
+        .accessibilityLabel("Gradient options")
     }
 
     private var fileMenu: some View {

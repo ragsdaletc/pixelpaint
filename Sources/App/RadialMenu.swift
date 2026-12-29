@@ -3,7 +3,7 @@ import SwiftUI
 /// Actions that can sit in the radial menu.
 enum RadialAction: String, CaseIterable, Identifiable, WheelAction {
     case brush, eraser, eyedropper, fill, islandFill, triangleFill, line, rect, shade
-    case ellipse, triangle, polygon
+    case ellipse, triangle, polygon, gradient, select
     // Submenus.
     case fillFamily, shapeFamily
     case stencil, palette
@@ -22,7 +22,7 @@ enum RadialAction: String, CaseIterable, Identifiable, WheelAction {
     /// What a submenu holds; empty for a plain tool.
     var children: [RadialAction] {
         switch self {
-        case .fillFamily: return [.fill, .islandFill, .triangleFill]
+        case .fillFamily: return [.fill, .islandFill, .triangleFill, .gradient]
         case .shapeFamily: return [.line, .rect, .ellipse, .triangle, .polygon]
         default: return []
         }
@@ -43,6 +43,8 @@ enum RadialAction: String, CaseIterable, Identifiable, WheelAction {
         case .fill: return "Color fill"
         case .islandFill: return "Island fill"
         case .triangleFill: return "Triangle fill"
+        case .gradient: return "Gradient"
+        case .select: return "Select pixels"
         case .line: return "Line"
         case .rect: return "Rectangle"
         case .shade: return "Shade"
@@ -79,6 +81,8 @@ enum RadialAction: String, CaseIterable, Identifiable, WheelAction {
         case .fill: return "bucket"
         case .islandFill: return "islandfill"
         case .triangleFill: return "trianglefill"
+        case .gradient: return "gradient"
+        case .select: return "select"
         case .line: return "line"
         case .rect: return "rect"
         case .shade: return "half"
@@ -120,6 +124,8 @@ enum RadialAction: String, CaseIterable, Identifiable, WheelAction {
         case .islandFill: doc.tool = .islandFill
         case .triangleFill: doc.tool = .triangleFill
         case .shade: doc.tool = .shade
+        case .gradient: doc.tool = .gradient
+        case .select: doc.tool = .select
         case .line, .rect, .ellipse, .triangle, .polygon:
             doc.tool = Tool(rawValue: rawValue) ?? .line
         case .stencil: doc.openPanel(.stencil, at: at)
@@ -151,7 +157,7 @@ enum RadialAction: String, CaseIterable, Identifiable, WheelAction {
         case .eraser: return doc.tool == .eraser
         case .eyedropper: return doc.tool == .eyedropper
         case .fillFamily, .shapeFamily: return children.contains { $0.isOn(doc) }
-        case .ellipse, .triangle, .polygon: return doc.tool.rawValue == rawValue
+        case .ellipse, .triangle, .polygon, .gradient, .select: return doc.tool.rawValue == rawValue
         case .fill: return doc.tool == .fill
         case .islandFill: return doc.tool == .islandFill
         case .triangleFill: return doc.tool == .triangleFill

@@ -5,10 +5,10 @@ import Metal
 import SwiftUI
 import UIKit
 
-enum Tool: String, Hashable { case brush, eraser, eyedropper, fill, islandFill, triangleFill, line, rect, ellipse, triangle, polygon, shade
+enum Tool: String, Hashable { case brush, eraser, eyedropper, fill, islandFill, triangleFill, line, rect, ellipse, triangle, polygon, shade, gradient, select
 
     /// Tools that paint (and so need a paintable layer).
-    var paints: Bool { self != .eyedropper }
+    var paints: Bool { self != .eyedropper && self != .select }
 }
 enum BrushShape: Hashable { case square, round }
 enum ViewLayout: CaseIterable, Hashable {
@@ -65,10 +65,27 @@ final class PaintDocument {
     var tool: Tool = .brush {
         didSet {
             if oldValue != tool { previousTool = oldValue }
+            if tool != .select { pixelLift = nil }
         }
     }
     /// The tool before the current one (Pencil double-tap "switch to previous").
     @ObservationIgnored private(set) var previousTool: Tool = .eraser
+    var gradient = GradientOptions()
+    /// The color, and other channel values, a gradient ends in.
+    var gradientEnd: BrushMaterial = {
+        var end = BrushMaterial(name: "Gradient end")
+        end.color = SIMD4(255, 255, 255, 255)
+        return end
+    }()
+    /// The pixels picked on a texture. Painting there stays inside them.
+    var pixelSelection: PixelSelection?
+    var pixelSelectionOp = SelectionOp.replace
+    var selectMethod = SelectMethod.box
+    var pixelClip: PixelClip?
+    @ObservationIgnored var pixelLift: PixelLift?
+    @ObservationIgnored var pixelsBefore: PixelSelection?
+    @ObservationIgnored private var outlinedSelection: UUID?
+    @ObservationIgnored private var selectionMask = HoverPreview()
     var dynamics = BrushDynamics()
     var brushSize = 1
     var brushShape: BrushShape = .square
@@ -420,6 +437,8 @@ final class PaintDocument {
         wire3DCache = [:]
         mirrorObject = nil
         mirrorOffset = .zero
+        pixelSelection = nil
+        pixelLift = nil
 
         let device = GPU.shared.device
         vertexBuffer = mesh.vertices.isEmpty ? nil : device.makeBuffer(
@@ -740,6 +759,8 @@ final class PaintDocument {
             if refreshSources(&node, all: true) { m.layers.update(node.id) { $0 = node } }
         }
         nodes.sizeChanged(material: activeMaterial)
+        pixelSelection = nil
+        pixelLift = nil
         undo.clear()
         // Undo is gone, so an open node workspace no longer adds its step on close.
         nodeOpenSnapshot = nil
@@ -801,6 +822,7 @@ final class PaintDocument {
             _ = (doc.generated == nil, doc.meshRevision, doc.geometryRevision, doc.layout, doc.showLayers)
             _ = (doc.wireColor, doc.wireOpacity, doc.paintObject, doc.editingNodeLayer)
             _ = (doc.nodeInspect, doc.nodeThumbnailRevision, doc.projectionOpen, doc.pickedProjection)
+            _ = doc.pixelSelection
         }) { $0.requestRedraw() }
         Watch.follow(self, { doc in
             _ = (doc.display3D, doc.orthographic, doc.xrayOpacity, doc.showGrid, doc.gridOpacity, doc.show3DWire)
@@ -815,6 +837,20 @@ final class PaintDocument {
 
     func redrawViewports(except view: UIView) {
         for v in redrawTargets.allObjects where v !== view && v is ViewportView { v.setNeedsDisplay() }
+    }
+
+    /// The picked pixels as a picture, for the views to outline.
+    func selectionTexture(for material: Int) -> MTLTexture? {
+        guard let selection = pixelSelection, let limit = paintLimit, limit.material == material else { return nil }
+        if outlinedSelection != selection.id {
+            outlinedSelection = selection.id
+            let area = limit.area
+            let list = area.on.indices.compactMap { i -> SIMD2<Int>? in
+                area.on[i] ? SIMD2(area.x + i % area.width, area.y + i / area.width) : nil
+            }
+            selectionMask.set([material: list]) { _ in (selection.width, selection.height) }
+        }
+        return selectionMask.texture(for: material)
     }
 
     func requestRedraw() {

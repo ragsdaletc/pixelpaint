@@ -67,7 +67,13 @@ final class Painter {
     private var settled: [[Bool]] = []
     private var strokeSizes: [(width: Int, height: Int)] = []
     /// Each material's paint targets for this stroke: one per brush channel, or the mask.
-    private var strokeTargets: [[PaintTarget]] = []
+    private(set) var strokeTargets: [[PaintTarget]] = []
+    /// The gradient being dragged out, if any.
+    var gradient: GradientFill?
+    /// Painting on this material stays inside the picked pixels.
+    private var limited = -1
+    private var limit: PixelArea?
+    private var paintedInside = false, keptOut = false
     /// Shapes repaint from scratch on every move, so every touched texel is remembered.
     private var recordingShape = false
     /// The shape being drawn on the model, if any.
@@ -206,6 +212,8 @@ final class Painter {
         settled = doc.materials.map { _ in [] }
         strokeSizes = doc.materials.map { ($0.width, $0.height) }
         recordingShape = false
+        takeLimit()
+        (paintedInside, keptOut) = (false, false)
         let brush = doc.brush
         let erasing = doc.tool == .eraser
         let shading = doc.tool == .shade
@@ -218,7 +226,15 @@ final class Painter {
         mirrorSets = Self.subsets(doc.mirrorAxes)
     }
 
+    private func takeLimit() {
+        let now = doc.paintLimit
+        limited = now?.material ?? -1
+        limit = now?.area
+    }
+
     func endStroke() {
+        if keptOut, !paintedInside { doc.flash("Painting stays inside the selection. Deselect to paint anywhere.") }
+        (paintedInside, keptOut) = (false, false)
         recordingShape = false
         sheet = nil
         stencilProject = nil
@@ -305,6 +321,7 @@ final class Painter {
         var out: [Int: [SIMD2<Int>]] = [:]
         let saved = (mirrorSets, stampID)
         mirrorSets = Self.subsets(doc.mirrorAxes)
+        takeLimit()
         previewSink = { m, x, y in out[m, default: []].append(SIMD2(x, y)) }
         body()
         previewSink = nil
@@ -477,7 +494,7 @@ final class Painter {
     }
 
     /// The texels a bucket fill from here would paint.
-    private func fillRegion(_ m: Int, _ x: Int, _ y: Int) -> [Int] {
+    func fillRegion(_ m: Int, _ x: Int, _ y: Int) -> [Int] {
         guard m < doc.materials.count else { return [] }
         let mat = doc.materials[m]
         let w = mat.width, h = mat.height
@@ -850,7 +867,7 @@ final class Painter {
 
     // MARK: Texel write
 
-    private func markChanged(_ m: Int, _ target: PaintTarget) {
+    func markChanged(_ m: Int, _ target: PaintTarget) {
         let material = doc.materials[m]
         if let ch = target.channel {
             material.dirtyChannels.insert(ch)
@@ -861,11 +878,15 @@ final class Painter {
 
     private func applyTexel(_ m: Int, _ x: Int, _ y: Int, opacity: Float, stencilPos: SIMD3<Float>?) {
         if let sink = previewSink {
-            if x >= 0, y >= 0 { sink(m, x, y) }
+            if x >= 0, y >= 0, m != limited || limit?.contains(x, y) != false { sink(m, x, y) }
             return
         }
         guard m < strokeTargets.count, !strokeTargets[m].isEmpty,
               x >= 0, y >= 0, x < strokeSizes[m].width, y < strokeSizes[m].height else { return }
+        if m == limited {
+            guard limit?.contains(x, y) != false else { keptOut = true; return }
+        }
+        paintedInside = true
         let place = y * strokeSizes[m].width + x
         if !settled[m].isEmpty, settled[m][place] { return }
 
@@ -928,29 +949,7 @@ final class Painter {
                 src = SIMD4(s.x, s.y, s.z, 255)
             }
 
-            var result: SIMD4<UInt8>
-            if target.isMask {
-                let goal = ink.tool == .eraser ? 255 : target.color.x
-                if target.correction {
-                    let v = target.inverted ? 255 - goal : goal
-                    result = Self.blend(src: SIMD4(v, v, v, 255), opacity: amount, dst: base)
-                } else {
-                    let v = Self.maskTexel(current: base.x, goal: goal, amount: amount)
-                    result = SIMD4(v, v, v, 255)
-                }
-            } else if ink.tool == .eraser {
-                result = SIMD4(base.x, base.y, base.z, Self.byte(Float(base.w) * (1 - amount)))
-            } else if target.lockAlpha {
-                // Recolor existing pixels only; keep their alpha.
-                func mixc(_ s: UInt8, _ d: UInt8) -> UInt8 { Self.byte(Float(d) + (Float(s) - Float(d)) * amount) }
-                result = SIMD4(mixc(src.x, base.x), mixc(src.y, base.y), mixc(src.z, base.z), base.w)
-            } else {
-                result = Self.blend(src: src, opacity: amount, dst: base)
-            }
-            if let pal = ink.palette, target.channel == .baseColor, ink.tool != .eraser, result.w > 0 {
-                let snapped = pal.nearest(to: RGB8(result))
-                result = SIMD4(snapped.r, snapped.g, snapped.b, result.w)
-            }
+            let result = Self.mixed(target, base: base, src: src, amount: amount, erasing: ink.tool == .eraser, palette: ink.palette)
             image.set(x, y, result)
             image.markDirty(x, y)
             markChanged(m, target)
@@ -961,6 +960,35 @@ final class Painter {
             }
             settled[m][place] = true
         }
+    }
+
+    /// What a target's pixel becomes when `src` is put over `base`.
+    static func mixed(_ target: PaintTarget, base: SIMD4<UInt8>, src: SIMD4<UInt8>, amount: Float, erasing: Bool,
+                      palette: Palette?) -> SIMD4<UInt8> {
+        var result: SIMD4<UInt8>
+        if target.isMask {
+            let goal = erasing ? 255 : src.x
+            if target.correction {
+                let v = target.inverted ? 255 - goal : goal
+                result = blend(src: SIMD4(v, v, v, 255), opacity: amount, dst: base)
+            } else {
+                let v = maskTexel(current: base.x, goal: goal, amount: amount)
+                result = SIMD4(v, v, v, 255)
+            }
+        } else if erasing {
+            result = SIMD4(base.x, base.y, base.z, byte(Float(base.w) * (1 - amount)))
+        } else if target.lockAlpha {
+            // Recolor existing pixels only; keep their alpha.
+            func mixc(_ s: UInt8, _ d: UInt8) -> UInt8 { byte(Float(d) + (Float(s) - Float(d)) * amount) }
+            result = SIMD4(mixc(src.x, base.x), mixc(src.y, base.y), mixc(src.z, base.z), base.w)
+        } else {
+            result = blend(src: src, opacity: amount, dst: base)
+        }
+        if let palette, target.channel == .baseColor, !erasing, result.w > 0 {
+            let snapped = palette.nearest(to: RGB8(result))
+            result = SIMD4(snapped.r, snapped.g, snapped.b, result.w)
+        }
+        return result
     }
 
     /// Steps one texel along the palette ramp, once per stroke. Opacity and lock alpha don't
@@ -981,12 +1009,12 @@ final class Painter {
         }
     }
 
-    private static func byte(_ v: Float) -> UInt8 {
+    static func byte(_ v: Float) -> UInt8 {
         UInt8(max(0, min(255, v.rounded())))
     }
 
     /// Straight-alpha "over".
-    private static func blend(src: SIMD4<UInt8>, opacity: Float, dst: SIMD4<UInt8>) -> SIMD4<UInt8> {
+    static func blend(src: SIMD4<UInt8>, opacity: Float, dst: SIMD4<UInt8>) -> SIMD4<UInt8> {
         if opacity >= 1 { return SIMD4(src.x, src.y, src.z, 255) }
         let sa = opacity
         let da = Float(dst.w) / 255
