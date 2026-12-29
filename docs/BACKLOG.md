@@ -76,7 +76,7 @@
   - The side panel's Brush tab has the same sections in one column, or two when it's wide enough.
 - [x] Paint's radial wheel: the center opens the brush settings. Palette replaces the Mirror submenu and Stencil replaces the Panels submenu. Previous color and Brush panel left the wheel. Customized wheels keep everything else.
 
-## Build 113 — written, waiting for the iPad test
+## Build 113 — done, tested on the iPad and merged 2026-12-29
 
 From the audit of 2026-12-29. Builds 113, 114 and 115 hold the whole plan, combined to need fewer Mac runs.
 
