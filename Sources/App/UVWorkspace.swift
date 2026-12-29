@@ -371,8 +371,22 @@ final class UVSheetView: UIView, UIGestureRecognizerDelegate {
     }
     func refresh() {
         texturePreview()
-        if fit != edit.fit { fit = edit.fit; zoom = 1; pan = .zero }
+        if fit != edit.fit {
+            fit = edit.fit
+            let start = SheetPlace(origin:pan,scale:zoom), goal = SheetPlace(origin:.zero,scale:1)
+            glide.start { [weak self] t in
+                let next = start.toward(goal,t)
+                self?.pan = next.origin
+                self?.zoom = next.scale
+                self?.redraw()
+            }
+        }
         redraw()
+    }
+    private let glide = Glide()
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        glide.stop()
+        super.touchesBegan(touches,with:event)
     }
     override func layoutSubviews() {
         super.layoutSubviews()

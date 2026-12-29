@@ -215,8 +215,8 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
 
     @objc private func handleFitTap(_ g: UITapGestureRecognizer) {
         if isPreview {
-            fitKey = nil
-            setNeedsDisplay()
+            guard !doc.materials.isEmpty, bounds.width > 0, bounds.height > 0 else { return }
+            fit(doc.materials[activeIndex], gliding: true)
         } else {
             doc.requestUVFit()
         }
@@ -267,10 +267,23 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
 
     // MARK: Navigation
 
-    private func fit(_ m: PaintMaterial) {
+    private let glide = Glide()
+    private var place: SheetPlace {
+        get { SheetPlace(origin: origin, scale: scale) }
+        set { (origin, scale) = (newValue.origin, newValue.scale) }
+    }
+
+    private func fit(_ m: PaintMaterial, gliding: Bool) {
         let w = CGFloat(m.width), h = CGFloat(m.height)
-        scale = min(bounds.width / w, bounds.height / h) * 0.9
-        origin = CGPoint(x: (bounds.width - w * scale) / 2, y: (bounds.height - h * scale) / 2)
+        let scale = min(bounds.width / w, bounds.height / h) * 0.9
+        let goal = SheetPlace(origin: CGPoint(x: (bounds.width - w * scale) / 2, y: (bounds.height - h * scale) / 2), scale: scale)
+        glide.stop()
+        guard gliding, scale > 0 else { place = goal; return }
+        let start = place
+        glide.start { [weak self] t in
+            self?.place = start.toward(goal, t)
+            self?.setNeedsDisplay()
+        }
     }
 
     @objc private func handlePan(_ g: UIPanGestureRecognizer) {
@@ -308,7 +321,8 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         let m = doc.materials[mi]
         let key = FitKey(material: mi, width: m.width, height: m.height, request: doc.uvFitRequest)
         if key != fitKey {
-            fit(m)
+            // Only a fit that was asked for glides; another texture is simply shown.
+            fit(m, gliding: fitKey.map { $0.material == mi && $0.width == m.width && $0.height == m.height } ?? false)
             fitKey = key
         }
         refreshFrame()
@@ -412,6 +426,7 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        glide.stop()
         if isPreview { return }
         if EndEditingOnTap.dismissIfEditing(in: window) { return }
         noteFingerDown(touches, event)

@@ -1,0 +1,403 @@
+import MetalKit
+import QuartzCore
+import UIKit
+import os.signpost
+import simd
+
+extension ViewportView: MTKViewDelegate {
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+        pickValid = false
+        setNeedsDisplay()
+    }
+
+    // MARK: Rendering
+
+    /// Outlines the texels the hovering Pencil would paint, on top of the lit model.
+    func encodeHover(_ enc: MTLRenderCommandEncoder) {
+        guard let vb = evaluated?.vertices ?? editor?.buffer ?? doc.vertexBuffer, let ib = evaluated?.indices ?? doc.indexBuffer else { return }
+        var frame = FrameUniforms(viewProj: viewProjection(), cameraPos: SIMD4(eye, 1),
+                                  lightDir: .zero, params: .zero)
+        enc.setRenderPipelineState(hoverPipeline)
+        enc.setDepthStencilState(wireDepth)
+        enc.setVertexBuffer(vb, offset: 0, index: 0)
+        enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+        let mesh = evaluated?.mesh ?? doc.mesh
+        for sub in mesh.submeshes where sub.indexCount > 0 {
+            guard let tex = doc.hoverPreview.texture(for: sub.materialIndex), shown(mesh.owner(sub) ?? 0) else { continue }
+            enc.setFragmentTexture(tex, index: 0)
+            for range in doc.faceVisibility.visibleRanges(sub, in: mesh) {
+                enc.drawIndexedPrimitives(type: .triangle, indexCount: range.count, indexType: .uint32,
+                                          indexBuffer: ib, indexBufferOffset: range.lowerBound * 4)
+            }
+        }
+    }
+
+    func backToFront(_ mesh: MeshData) -> [Submesh] {
+        let camera = basis.forward
+        func depth(_ sub: Submesh) -> Float {
+            if let c = submeshCenters[sub.indexStart] { return simd_dot(c, camera) }
+            var lo = SIMD3<Float>(repeating: .infinity), hi = -lo
+            for i in mesh.indices[sub.indexStart..<(sub.indexStart + sub.indexCount)] {
+                lo = simd_min(lo, mesh.vertices[Int(i)].position)
+                hi = simd_max(hi, mesh.vertices[Int(i)].position)
+            }
+            let c = (lo + hi) * 0.5
+            submeshCenters[sub.indexStart] = c
+            return simd_dot(c, camera)
+        }
+        return mesh.submeshes.filter { $0.indexCount > 0 }.map { ($0, depth($0)) }
+            .sorted { $0.1 > $1.1 }.map { $0.0 }
+    }
+
+    /// `blended` draws only the partly see-through texels, over what's already there.
+    func encodeMesh(_ enc: MTLRenderCommandEncoder, pipeline: MTLRenderPipelineState,
+                            override: MTLTexture? = nil, blended: Bool = false) {
+        let evaluated = result(picking: pipeline === pickPipeline)
+        let mesh = evaluated?.mesh ?? editor?.preview ?? doc.mesh
+        guard let vb = evaluated?.vertices ?? editor?.buffer ?? doc.vertexBuffer, let ib = evaluated?.indices ?? editor?.surfaceIndices ?? doc.indexBuffer else { return }
+        let light = doc.lightDirection
+        let typeIndex = Float(overrideType)
+        var frame = FrameUniforms(viewProj: viewProjection(), cameraPos: SIMD4(eye, 1),
+                                  lightDir: SIMD4(light, 0), params: SIMD4<Float>(typeIndex, 0, 0, 0))
+        if editor?.uvEditor?.inspection == .checker && doc.viewMode == .lit { frame.params.y = 4 }
+        if doc.display3D == .orientation { frame.params.y = 3 }
+        if doc.display3D == .solid { frame.params.y = 1 }
+        if doc.display3D == .xray || doc.display3D == .wire { frame.params.y = 2; frame.params.z = doc.xrayOpacity }
+        if blended && (frame.params.y != 0 || !(doc.viewMode == .lit || doc.viewMode == .baseColor)) { return }
+        enc.setRenderPipelineState(pipeline)
+        enc.setDepthStencilState(blended ? wireDepth : (pipeline === xrayPipeline ? overlayDepth : depthState))
+        enc.setCullMode(.none)
+        // Imported meshes (glTF, OBJ, FBX via ufbx right-handed) wind front faces
+        // counter-clockwise; Metal's default is clockwise, which made the shader treat every
+        // visible face as a back face, flip its normal, and light the model from the
+        // opposite side of the light.
+        enc.setFrontFacing(.counterClockwise)
+        let live = evaluated == nil ? editor?.uvEditor?.liveCorners : nil
+        enc.setVertexBuffer(live ?? vb, offset: 0, index: 0)
+        enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+        enc.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+        doc.lighting.bind(enc)
+        if surfaceBuffer !== vb {
+            surfaceFrames.removeAll()
+            submeshCenters.removeAll()
+            surfaceBuffer = vb
+        }
+        var programs = [Int:SurfaceProgram]()
+        for sub in blended ? backToFront(mesh) : mesh.submeshes where sub.indexCount > 0 {
+            let owner = mesh.owner(sub) ?? 0
+            let bare = sub.materialIndex == Submesh.unassigned
+            if blended && (bare || (override != nil && sub.materialIndex == overrideMaterial)) { continue }
+            var surface = frame
+            if bare && frame.params.y == 0 { surface.params.y = 1 }
+            enc.setFragmentBytes(&surface,length:MemoryLayout<FrameUniforms>.stride,index:1)
+            if !shown(owner) { continue }
+            let ranges = doc.faceVisibility.visibleRanges(sub, in: mesh)
+            if pipeline !== pickPipeline {
+                let slot = sub.materialIndex
+                let inspecting = override != nil && slot == overrideMaterial
+                if programs[slot] == nil {
+                    if doc.materials.indices.contains(slot), surface.params.y == 0, !inspecting || isPreview {
+                        let pin = inspecting ? doc.nodeInspect : nil
+                        programs[slot] = doc.nodes.surfaceProgram(doc.materials[slot],inspect:pin) ?? noSurface
+                    } else { programs[slot] = noSurface }
+                }
+                if let program = programs[slot], program !== noSurface, mesh.objects.indices.contains(owner) {
+                    let item = mesh.objects[owner]
+                    let basis = surfaceFrames[item.id] ?? SurfaceFrame(mesh,item)
+                    surfaceFrames[item.id] = basis
+                    var scene = doc.nodes.sceneAnalysis.buffer
+                    if !program.analysisKinds.isEmpty, vb !== (doc.generated?.vertices ?? doc.vertexBuffer) {
+                        _ = draftAnalysis.request(mesh,source:vb,kinds:program.analysisKinds) { [weak self] in
+                            self?.doc.requestRedraw()
+                        }
+                        scene = draftAnalysis.buffer ?? scene
+                    }
+                    program.bind(enc,frame:basis,empty:Compositor.shared.transparent,scene:scene,owner:owner)
+                } else { noSurface.bind(enc,frame:nil,empty:Compositor.shared.transparent) }
+            }
+            if let override, sub.materialIndex == overrideMaterial {
+                enc.setRenderPipelineState(overridePipeline)
+                enc.setFragmentTexture(override, index: 0)
+                for range in ranges {
+                    enc.drawIndexedPrimitives(type: .triangle, indexCount: range.count, indexType: .uint32,
+                                              indexBuffer: ib, indexBufferOffset: range.lowerBound * 4)
+                }
+                enc.setRenderPipelineState(pipeline)
+                continue
+            }
+            guard let m = bare ? doc.materials.first : (doc.materials.indices.contains(sub.materialIndex) ? doc.materials[sub.materialIndex] : nil) else { continue }
+            if blended, m.fillValue(.opacity).x >= MaterialUniforms.solidOpacity, m.existingComposite(.opacity) == nil,
+               programs[sub.materialIndex].map({ $0 === noSurface }) ?? true { continue }
+            var mu = MaterialUniforms(material: m, index: sub.materialIndex, viewMode: doc.viewMode, blended: blended)
+            mu.view.z = Float(owner)
+            enc.setFragmentBytes(&mu, length: MemoryLayout<MaterialUniforms>.stride, index: 2)
+            if pipeline !== pickPipeline { // picking needs no textures
+                let comp = Compositor.shared
+                let order: [Channel] = [.baseColor, .roughness, .metallic, .opacity]
+                for (i, ch) in order.enumerated() {
+                    enc.setFragmentTexture(m.existingComposite(ch) ?? comp.transparent, index: i)
+                }
+                enc.setFragmentTexture(m.normalTexture ?? comp.flatNormal, index: 4)
+                enc.setFragmentTexture(m.existingComposite(.emissive) ?? comp.transparent, index: 5)
+                enc.setFragmentTexture(m.existingComposite(.ao) ?? comp.transparent, index: 6)
+                enc.setFragmentTexture(m.existingComposite(.height) ?? comp.transparent, index: 7)
+            }
+            // The far side of a see-through object goes under its near side.
+            let sides: [MTLCullMode] = blended ? [.front, .back] : [.none]
+            for side in sides {
+                enc.setCullMode(side)
+                for range in ranges {
+                    if live != nil {
+                        enc.drawPrimitives(type: .triangle, vertexStart: range.lowerBound, vertexCount: range.count)
+                    } else {
+                        enc.drawIndexedPrimitives(type: .triangle, indexCount: range.count, indexType: .uint32,
+                                                  indexBuffer: ib, indexBufferOffset: range.lowerBound * 4)
+                    }
+                }
+            }
+        }
+        enc.setCullMode(.none)
+    }
+
+    func objectMask(_ commands:MTLCommandBuffer,_ target:MTLTexture)->MTLTexture? {
+        guard let e = editor,e.mode == .object,!e.selection.isEmpty else {
+            outlineMask = nil
+            outlineDepth = nil
+            return nil
+        }
+        let generated = evaluated
+        let mesh = generated?.mesh ?? e.preview ?? doc.mesh
+        guard let vb = generated?.vertices ?? e.buffer ?? doc.vertexBuffer,
+              let ib = generated?.indices ?? e.surfaceIndices ?? doc.indexBuffer else { return nil }
+        let w = target.width, h = target.height
+        if outlineMask?.width != w || outlineMask?.height != h {
+            let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.r32Float,width:w,height:h,mipmapped:false)
+            desc.storageMode = .private
+            desc.usage = [.shaderRead,.renderTarget]
+            outlineMask = GPU.shared.device.makeTexture(descriptor:desc)
+            outlineDepth = makeTarget(.depth32Float,w,h,shared:false)
+        }
+        guard let mask = outlineMask,let depth = outlineDepth else { return nil }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = mask
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor = MTLClearColorMake(0,0,0,0)
+        pass.colorAttachments[0].storeAction = .store
+        pass.depthAttachment.texture = depth
+        pass.depthAttachment.loadAction = .clear
+        pass.depthAttachment.clearDepth = 1
+        pass.depthAttachment.storeAction = .dontCare
+        guard let enc = commands.makeRenderCommandEncoder(descriptor:pass) else { return nil }
+        var frame = FrameUniforms(viewProj:viewProjection(),cameraPos:.zero,lightDir:.zero,params:.zero)
+        enc.setRenderPipelineState(idPipeline)
+        enc.setDepthStencilState(depthState)
+        enc.setVertexBuffer(vb,offset:0,index:0)
+        enc.setVertexBytes(&frame,length:MemoryLayout<FrameUniforms>.stride,index:1)
+        let selected = e.selectedObjects
+        for sub in mesh.submeshes {
+            guard let i = mesh.owner(sub),e.visible(i) else { continue }
+            guard var key = outlineKey(i,selected:selected,active:e.selectionOrder.last,display:doc.display3D) else { continue }
+            enc.setFragmentBytes(&key,length:4,index:0)
+            for range in doc.faceVisibility.visibleRanges(sub,in:mesh) where !range.isEmpty {
+                enc.drawIndexedPrimitives(type:.triangle,indexCount:range.count,indexType:.uint32,indexBuffer:ib,indexBufferOffset:4*range.lowerBound)
+            }
+        }
+        enc.endEncoding()
+        return mask
+    }
+
+    func draw(in view: MTKView) {
+        let started = CACurrentMediaTime()
+        defer { Timing.add("3D view", CACurrentMediaTime() - started) }
+        if !isPreview { doc.viewportSize = bounds.size }
+        updateCamera()
+        if let editor {
+            if let request = editor.focusRequest {
+                editor.focusRequest = nil
+                frameObject(request)
+            }
+            editor.cameraAxis = -basis.forward
+            editor.uvEditor?.projectionView = viewProjection()
+            editor.uvEditor?.projectionAspect = Float(bounds.width/max(1,bounds.height))
+            refreshGizmo(editor)
+        } else if !isPreview { refreshProjection() }
+        if !isPreview || editor != nil {
+            positionDial()
+            dial.refresh(basis)
+        }
+        guard let pass = currentRenderPassDescriptor,
+              let drawable = currentDrawable,
+              let commands = GPU.shared.queue.makeCommandBuffer() else { return }
+        let mixing = CACurrentMediaTime()
+        doc.prepareFrame(commands)
+        Timing.add("Layers", CACurrentMediaTime() - mixing)
+        Timing.watch("3D view, graphics chip", commands)
+        let mask = objectMask(commands,drawable.texture)
+        guard let enc = commands.makeRenderCommandEncoder(descriptor: pass) else {
+            commands.commit()
+            return
+        }
+        updateOverride()
+        let override = editor == nil && doc.display3D == .material ? overrideTexture : nil
+        if doc.display3D != .wire || doc.xrayOpacity > 0 {
+            encodeMesh(enc, pipeline: (doc.display3D == .xray || doc.display3D == .wire) ? xrayPipeline : mainPipeline,
+                       override: override)
+        }
+        if doc.showGrid { encodeGrid(enc) }
+        // After the grid, so it shows through.
+        if doc.display3D == .material { encodeMesh(enc, pipeline: xrayPipeline, override: override, blended: true) }
+        if !isPreview && doc.display3D != .wire && !doc.hoverPreview.isEmpty { encodeHover(enc) }
+        if let editor { encodeEdit(enc, editor) }
+        else {
+            if doc.show3DWire || doc.display3D == .wire { encodeWireframe(enc) }
+            if !isPreview { encodeMirror(enc) }
+        }
+        if let mask {
+            enc.setRenderPipelineState(outlinePipeline)
+            enc.setDepthStencilState(overlayDepth)
+            enc.setFragmentTexture(mask,index:0)
+            var radius = Float(max(1,contentScaleFactor))
+            enc.setFragmentBytes(&radius,length:4,index:0)
+            enc.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)
+        }
+        if !isPreview, doc.stencilVisible, let s = doc.stencil, let tex = s.texture { encodeStencil(enc, s, tex) }
+        enc.endEncoding()
+        #if !targetEnvironment(simulator)
+        if strokeActive, let sample = pencilSample, presentedPreview != doc.nodes.previewSerial {
+            presentedPreview = doc.nodes.previewSerial
+            pencilSample = nil
+            drawable.addPresentedHandler { frame in
+                os_signpost(.event, log: ViewportView.paintLog, name: "Processed stroke",
+                            "Latest sample to presentation %.2f ms", (frame.presentedTime - sample) * 1000)
+            }
+        }
+        #endif
+        commands.present(drawable)
+        commands.commit()
+        preparePicking()
+    }
+
+    /// The preview follows the inspected node (only if it lives on this view's GPU).
+    func updateOverride() {
+        if !isPreview {
+            overrideMaterial = doc.activeMaterial
+            overrideTexture = doc.maskViewTexture(material: overrideMaterial)
+            overrideType = SocketType.value.gpuIndex
+            return
+        }
+        guard let inspect = doc.inspectedNodeTexture(),
+              (inspect.texture.device as AnyObject) === (GPU.shared.device as AnyObject) else {
+            overrideTexture = nil
+            return
+        }
+        overrideTexture = inspect.texture
+        overrideMaterial = inspect.material
+        overrideType = inspect.type.gpuIndex
+    }
+
+    func encodeGrid(_ enc: MTLRenderCommandEncoder) {
+        guard doc.gridOpacity > 0 else { return }
+        var frame = FrameUniforms(viewProj:viewProjection(),cameraPos:SIMD4(eye,1),lightDir:.zero,params:.zero)
+        var tint = SIMD4<Float>(0.53,0.56,0.6,Float(doc.gridOpacity))
+        let unit = powf(10, floorf(log10(distance/4)))
+        let (a,b) = AxisProjection.gridAxes(forward:basis.forward,parallel:usesParallelProjection)
+        let x = (target[a]/unit).rounded()*unit
+        let z = (target[b]/unit).rounded()*unit
+        func point(_ x:Float,_ z:Float)->SIMD4<Float> {
+            var p = SIMD4<Float>(0,0,0,1)
+            p[a] = x
+            p[b] = z
+            return p
+        }
+        var grid: [SIMD4<Float>] = []
+        for n in -30...30 {
+            let d = Float(n)*unit, width = 30*unit
+            grid.append(point(x+d,z-width))
+            grid.append(point(x+d,z+width))
+            grid.append(point(x-width,z+d))
+            grid.append(point(x+width,z+d))
+        }
+        let buffer = GPU.shared.device.makeBuffer(bytes: grid, length: grid.count*16, options: .storageModeShared)
+        guard let buffer else { return }
+        enc.setRenderPipelineState(wirePipeline)
+        enc.setDepthStencilState(wireDepth)
+        enc.setVertexBytes(&frame,length:MemoryLayout<FrameUniforms>.stride,index:1)
+        enc.setFragmentBytes(&tint,length:MemoryLayout<SIMD4<Float>>.stride,index:1)
+        enc.setVertexBuffer(buffer,offset:0,index:0)
+        enc.drawPrimitives(type:.line,vertexStart:0,vertexCount:grid.count)
+    }
+
+    func encodeWireframe(_ enc: MTLRenderCommandEncoder) {
+        var frame = FrameUniforms(viewProj: viewProjection(), cameraPos: SIMD4(eye, 1),
+                                  lightDir: .zero, params: .zero)
+        enc.setRenderPipelineState(wirePipeline)
+        var tint = doc.wireRGBA
+        enc.setFragmentBytes(&tint, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
+        enc.setDepthStencilState(wireDepth)
+        enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+        for mi in Array(doc.materials.indices)+[Submesh.unassigned] {
+            let w = doc.wireframe3D(for: mi)
+            guard let buf = w.buffer, w.count > 0 else { continue }
+            enc.setVertexBuffer(buf, offset: 0, index: 0)
+            enc.drawPrimitives(type: .line, vertexStart: 0, vertexCount: w.count)
+        }
+    }
+
+    /// The mirror planes of the object being painted, and the lines where they cut its surface.
+    func encodeMirror(_ enc: MTLRenderCommandEncoder) {
+        let axes = doc.mirrorAxes
+        guard !axes.isEmpty, let object = doc.mirrorTarget else { return }
+        let mesh = doc.paintMesh
+        let key = MirrorKey(object: mesh.objects[object].id, axes: axes, frame: doc.mirrorFrame(object),
+                            mesh: doc.meshRevision, geometry: doc.geometryRevision)
+        if key != mirrorKey {
+            mirrorKey = key
+            func buffer(_ points: [SIMD4<Float>]) -> MTLBuffer? {
+                points.isEmpty ? nil : GPU.shared.device.makeBuffer(bytes: points, length: points.count * 16, options: .storageModeShared)
+            }
+            mirrorGuides = axes.map { axis in
+                let guide = MirrorGuide(mesh, object: object, frame: key.frame, axis: axis)
+                let lines = guide.outline + guide.contour
+                return (axis, buffer(guide.plane), buffer(lines), lines.count)
+            }
+        }
+        var frame = FrameUniforms(viewProj: viewProjection(), cameraPos: SIMD4(eye, 1), lightDir: .zero, params: .zero)
+        enc.setRenderPipelineState(wirePipeline)
+        enc.setDepthStencilState(wireDepth)
+        enc.setCullMode(.none)
+        enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+        // Red, green and blue like the gizmo.
+        let colors = [SIMD3<Float>(1, 0.33, 0.32), SIMD3<Float>(0.4, 0.85, 0.35), SIMD3<Float>(0.35, 0.6, 1)]
+        let size = SIMD2(Double(drawableSize.width), Double(drawableSize.height))
+        for guide in mirrorGuides {
+            guard let plane = guide.plane, let lines = guide.lines else { continue }
+            var tint = SIMD4(colors[guide.axis], 0.1)
+            enc.setFragmentBytes(&tint, length: 16, index: 1)
+            enc.setVertexBuffer(plane, offset: 0, index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+            tint.w = 0.9
+            enc.setFragmentBytes(&tint, length: 16, index: 1)
+            enc.setVertexBuffer(lines, offset: 0, index: 0)
+            // Metal lines are one pixel wide; three passes a pixel apart make one that can be seen.
+            for shift in [SIMD2(0.0, 0), SIMD2(1, 0), SIMD2(0, 1)] {
+                enc.setViewport(MTLViewport(originX: shift.x, originY: shift.y, width: size.x, height: size.y, znear: 0, zfar: 1))
+                enc.drawPrimitives(type: .line, vertexStart: 0, vertexCount: guide.count)
+            }
+            enc.setViewport(MTLViewport(originX: 0, originY: 0, width: size.x, height: size.y, znear: 0, zfar: 1))
+        }
+    }
+
+    func encodeStencil(_ enc: MTLRenderCommandEncoder, _ s: Stencil, _ tex: MTLTexture) {
+        let opacity = doc.stencilEditing ? max(0.6, doc.stencilOverlayOpacity) : doc.stencilOverlayOpacity
+        var u = UVUniforms(
+            originSize: SIMD4(Float(s.origin.x), Float(s.origin.y), Float(s.size.width), Float(s.size.height)),
+            viewSize: SIMD4(Float(bounds.width), Float(bounds.height), Float(opacity), Float(s.rotation)),
+            fill: .zero)
+        enc.setRenderPipelineState(stencilPipeline)
+        enc.setDepthStencilState(overlayDepth)
+        enc.setVertexBytes(&u, length: MemoryLayout<UVUniforms>.stride, index: 0)
+        enc.setFragmentBytes(&u, length: MemoryLayout<UVUniforms>.stride, index: 0)
+        enc.setFragmentTexture(tex, index: 0)
+        enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+    }
+}

@@ -648,9 +648,19 @@ final class NodeWorkspaceModel: ObservableObject {
 
     // MARK: Canvas
 
-    func fit(in size: CGSize) {
+    /// Carries the canvas to a fit. A touch on it stops it.
+    private let glide = Glide()
+
+    func fit(in size: CGSize, gliding: Bool = false) {
         canvasSize = size
-        transform = CanvasTransform.fit(NodeGeometry.bounds(graph), in: size)
+        let goal = CanvasTransform.fit(NodeGeometry.bounds(graph), in: size)
+        glide.stop()
+        guard gliding else { transform = goal; return }
+        let start = SheetPlace(origin: transform.offset, scale: transform.scale)
+        glide.start { [weak self] t in
+            let next = start.toward(SheetPlace(origin: goal.offset, scale: goal.scale), t)
+            self?.transform = CanvasTransform(scale: next.scale, offset: next.origin)
+        }
     }
 
     /// Fits once, when the canvas first knows its size.
@@ -667,6 +677,7 @@ final class NodeWorkspaceModel: ObservableObject {
     }
 
     func tap(at p: CGPoint) {
+        glide.stop()
         menu = nil
         pinMenu = nil
         let gp = transform.toGraph(p)
@@ -707,7 +718,7 @@ final class NodeWorkspaceModel: ObservableObject {
                 addRoute(.junction, at: point, source: SocketRef(node: link.from, socket: link.fromSocket, isInput: false), replacing: link)
                 return
             }
-            fit(in: size)
+            fit(in: size, gliding: true)
             return
         }
         if graph.node(id)?.kind == .group {
@@ -762,6 +773,7 @@ final class NodeWorkspaceModel: ObservableObject {
     /// A drag starts: a socket starts a wire, a node moves (with the whole box selection when it
     /// is part of it), and empty canvas pans, or with the Pencil draws a selection box.
     func dragBegan(at p: CGPoint, isPencil: Bool = false) {
+        glide.stop()
         menu = nil
         pinMenu = nil
         let gp = transform.toGraph(p)
@@ -855,7 +867,10 @@ final class NodeWorkspaceModel: ObservableObject {
         }
     }
 
-    func pinchBegan() { pinchBase = transform }
+    func pinchBegan() {
+        glide.stop()
+        pinchBase = transform
+    }
 
     func pinchChanged(scale: CGFloat, center: CGPoint) {
         guard let base = pinchBase else { return }
@@ -865,6 +880,7 @@ final class NodeWorkspaceModel: ObservableObject {
     func pinchEnded() { pinchBase = nil }
 
     func pan(by delta: CGSize) {
+        glide.stop()
         transform.offset = CGPoint(x: transform.offset.x + delta.width, y: transform.offset.y + delta.height)
     }
 }
@@ -1014,9 +1030,9 @@ struct NodeWorkspace: View {
                 Button("Arrange nodes", icon: "arrange") {
                     let arranged = GraphEditing.arranged(model.graph)
                     if arranged != model.graph { model.apply(arranged, changed: []) }
-                    model.fit(in: canvasSize)
+                    model.fit(in: canvasSize, gliding: true)
                 }
-                Button("Fit", icon: "expand") { model.fit(in: canvasSize) }
+                Button("Fit", icon: "expand") { model.fit(in: canvasSize, gliding: true) }
                 Button("Delete selection", icon: "trash", role: .destructive) {
                     if let s = model.selection { model.delete([s]) }
                 }
