@@ -543,6 +543,9 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     private func process(_ touch: UITouch, _ event: UIEvent?, ending: Bool = false) {
         guard !doc.materials.isEmpty else { return }
         let mi = min(max(doc.activeMaterial, 0), doc.materials.count - 1)
+        let started = CACurrentMediaTime()
+        defer { Timing.add("Brush", CACurrentMediaTime() - started) }
+        var last: (texel: SIMD2<Float>, pressure: Float)?
         let samples = event?.coalescedTouches(for: touch) ?? [touch]
         for sample in samples {
             let location = sample.location(in: self)
@@ -570,11 +573,15 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
             let steps = max(1, Int(max(abs(d.x), abs(d.y)).rounded(.up)))
             for k in 1...steps {
                 let q = from + d * (Float(k) / Float(steps))
+                last = (q, pressure)
                 if doc.painter.spaced(SIMD3(q.x, q.y, 0), pressure: pressure, unit: 1) {
                     doc.painter.stampUV(material: mi, at: q, pressure: pressure)
                 }
             }
             lastTexel = t
+        }
+        if let last, doc.painter.takeOwedStamp() {
+            doc.painter.stampUV(material: mi, at: last.texel, pressure: last.pressure)
         }
         doc.requestRedraw()
     }

@@ -1025,16 +1025,15 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         for mi in doc.materials.indices {
             let pm = doc.paintMap(for: mi)
             let tolerance = pm.texelWorldSize * 3
-            for idx in 0..<(pm.width * pm.height) where pm.covered[idx] {
-                let p = pm.positions[idx], n = pm.normals[idx]
-                if simd_length_squared(n) > 0 && simd_dot(n, e - p) <= 0 { continue }
-                guard let q = screenPoint(p, vp), s.contains(q) else { continue }
+            pm.forEachPlace { idx, p, n, _ in
+                if simd_length_squared(n) > 0 && simd_dot(n, e - p) <= 0 { return }
+                guard let q = screenPoint(p, vp), s.contains(q) else { return }
                 // Hidden behind other geometry? Compare with what the pick buffer saw there.
                 let x = Int(q.x * scale), y = Int(q.y * scale)
-                guard x >= 0, y >= 0, x < posTex.width, y < posTex.height else { continue }
+                guard x >= 0, y >= 0, x < posTex.width, y < posTex.height else { return }
                 var wp = SIMD4<Float>(repeating: 0)
                 posTex.getBytes(&wp, bytesPerRow: 16, from: MTLRegionMake2D(x, y, 1, 1), mipmapLevel: 0)
-                guard wp.w > 0.5, simd_length(SIMD3(wp.x, wp.y, wp.z) - p) <= tolerance else { continue }
+                guard wp.w > 0.5, simd_length(SIMD3(wp.x, wp.y, wp.z) - p) <= tolerance else { return }
                 doc.painter.projectTexel(material: mi, x: idx % pm.width, y: idx / pm.width, at: p)
                 count += 1
             }
@@ -1332,8 +1331,18 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     }
 
     private func process(_ touch: UITouch, _ event: UIEvent?, ending: Bool = false) {
+        let started = CACurrentMediaTime()
+        defer { Timing.add("Brush", CACurrentMediaTime() - started) }
         let samples = event?.coalescedTouches(for: touch) ?? [touch]
         let cam = basis
+        func stamp(_ hit: PickHit, _ pressure: Float) {
+            doc.painter.stampWorld(hit: hit, pressure: pressure, camera: cam) { position in
+                guard let projected = self.screenPoint(position, self.viewProjection()),
+                      self.bounds.contains(projected) else { return nil }
+                return self.pick(at: projected)
+            }
+        }
+        var last: (hit: PickHit, pressure: Float)?
         for sample in samples {
             let location = sample.location(in: self)
             let active = doc.tool == .brush || doc.tool == .eraser
@@ -1366,18 +1375,18 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
                 let f = CGFloat(k) / CGFloat(steps)
                 let q = CGPoint(x: from.x + (p.x - from.x) * f, y: from.y + (p.y - from.y) * f)
                 if let hit = pick(at: q) {
-                    if doc.dynamics.spacing <= 0 || doc.painter.spaced(hit.position, pressure: pressure,
-                        unit: doc.positionMap(for: hit.material).texelWorldSize) {
-                        doc.painter.stampWorld(hit: hit, pressure: pressure, camera: cam) { position in
-                            guard let projected = self.screenPoint(position, self.viewProjection()),
-                                  self.bounds.contains(projected) else { return nil }
-                            return self.pick(at: projected)
-                        }
+                    guard doc.materials.indices.contains(hit.material) else { continue }
+                    last = (hit, pressure)
+                    if doc.painter.spaced(hit.position, pressure: pressure,
+                                          unit: doc.positionMap(for: hit.material).texelWorldSize) {
+                        stamp(hit, pressure)
                     }
                 }
             }
             lastPoint = p
         }
+        // End right under the Pencil, even if that's less than a full step from the last stamp.
+        if let last, doc.painter.takeOwedStamp() { stamp(last.hit, last.pressure) }
         doc.requestRedraw()
     }
 }
