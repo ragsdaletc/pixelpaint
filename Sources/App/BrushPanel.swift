@@ -157,7 +157,7 @@ struct BrushMenu: View {
         DisclosureGroup(isExpanded: open) {
             content().padding(.top, 4)
         } label: {
-            Text(title).fontWeight(.semibold).foregroundStyle(.primary)
+            Text(title).fontWeight(.semibold).foregroundStyle(Color.primary)
                 .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
         }
     }

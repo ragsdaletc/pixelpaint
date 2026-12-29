@@ -13,7 +13,7 @@ enum BrushShape: Hashable { case square, round }
 enum ViewLayout: CaseIterable, Hashable {
     case model, split, uv
     var label: String { self == .model ? "Model" : (self == .split ? "Split" : "UV") }
-    var icon: String { self == .model ? "cube" : (self == .split ? "rectangle.split.2x1" : "grid") }
+    var icon: String { self == .model ? "cube" : (self == .split ? "rectangle.split.2x1" : "square.grid.3x3") }
 }
 
 enum PressureMode: String, CaseIterable, Identifiable {
