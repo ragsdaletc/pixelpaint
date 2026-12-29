@@ -22,6 +22,11 @@ final class UVEditor: ObservableObject {
     }
     @Published var margin = 2
     @Published var equalDensity = true
+    static let pixelSnapKey = "uv.pixelSnap"
+    /// Moving and scaling by dragging stay on the material's pixel grid.
+    @Published var pixelSnap = UserDefaults.standard.bool(forKey: UVEditor.pixelSnapKey) {
+        didSet { UserDefaults.standard.set(pixelSnap, forKey: Self.pixelSnapKey) }
+    }
     /// Smart unwrap: the most a face may lean away from the rest of its island, in degrees.
     @Published var smartAngle: Float = 66
     @Published var keepSeams = false

@@ -22,8 +22,8 @@ struct GradientPaletteSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    ColorPicker("Start color", selection: $start, supportsOpacity: false)
-                    ColorPicker("End color", selection: $end, supportsOpacity: false)
+                    ColorWell("Start color", $start.rgba)
+                    ColorWell("End color", $end.rgba)
                     Stepper("Steps: \(steps)", value: $steps, in: ColorRamp.minSteps...ColorRamp.maxSteps)
                     Picker("Blend", selection: $blend) {
                         ForEach(RampBlend.allCases) { Text($0.label).tag($0) }

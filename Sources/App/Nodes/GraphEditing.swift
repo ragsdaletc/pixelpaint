@@ -316,10 +316,10 @@ enum GraphEditing {
         return g
     }
 
-    /// Every socket with a wire on it.
+    /// Every socket with a wire showing on it.
     static func connectedSockets(_ graph: NodeGraph) -> Set<SocketRef> {
         var out = Set<SocketRef>()
-        for l in graph.links {
+        for l in graph.links where !graph.hides(l) {
             out.insert(SocketRef(node: l.from, socket: l.fromSocket, isInput: false))
             out.insert(SocketRef(node: l.to, socket: l.toSocket, isInput: true))
         }

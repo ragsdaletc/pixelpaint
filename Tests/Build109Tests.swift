@@ -12,7 +12,7 @@ final class Build109Tests: XCTestCase {
             .vertex: [.merge,.slide,.grow,.shrink,.linked,.delete,.invert],
             .edge: [.extrude,.bevel,.cut,.subdivide,.bridge,.fill,.dissolve,.sharp,.soften,.loop,.ring,.boundary,.linked,.grow,.shrink],
             .face: [.inset,.knife,.separate,.triangulate,.quad,.recalculate,.flip,.flat3D,.smooth,.hideFaces,.unhide,.byNormal],
-            .island: [.stack,.pack,.smart,.unwrap,.view,.mark,.unmark,.stitch,.split,.stretchU,.right90,.spaceV,.square,.alignment,.fit],
+            .island: [.stack,.pack,.smart,.unwrap,.view,.mark,.unmark,.stitch,.split,.stretchU,.spaceV,.square,.alignment,.fit],
         ]
         for (page, tools) in expected {
             XCTAssertEqual(tools.filter { !page.choices.contains($0) },[],"\(page)")

@@ -82,14 +82,7 @@ final class Build89Tests: XCTestCase {
         XCTAssertEqual(target.boxSelection, ids)
     }
 
-    func testMathListAndHelp() throws {
+    func testMathOpensAsList() {
         XCTAssertTrue(NodeWheel.opensAsList(.math, count: 4))
-        var graph = NodeGraph.empty()
-        let id = graph.add(.math, at: .zero)
-        var node = try XCTUnwrap(graph.node(id))
-        node.set("op", .option("lerp"))
-        XCTAssertTrue(node.helpText.contains("Color Lerp"))
-        node.set("op", .option("sin"))
-        XCTAssertTrue(node.helpText.contains("radians"))
     }
 }

@@ -63,6 +63,74 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         }
     }
 
+    // MARK: Projection handles
+
+    private let frameLine = CAShapeLayer(), frameDots = CAShapeLayer()
+    private var frameDrag: (frame: ProjectionFrame, handle: ProjectionFrame.Handle, start: SIMD2<Float>)?
+
+    private var projectionFrame: ProjectionFrame? {
+        guard !isPreview, let mapping = doc.projectionMapping, mapping.projection == .uv else { return nil }
+        return ProjectionFrame(mapping: mapping)
+    }
+
+    private func uv(_ p: CGPoint) -> SIMD2<Float> {
+        let m = doc.materials[activeIndex]
+        return texelPoint(p) / SIMD2(Float(m.width), Float(m.height))
+    }
+
+    private func onScreen(_ uv: SIMD2<Float>) -> CGPoint {
+        let m = doc.materials[activeIndex]
+        return CGPoint(x: origin.x + CGFloat(uv.x) * CGFloat(m.width) * scale, y: origin.y + CGFloat(uv.y) * CGFloat(m.height) * scale)
+    }
+
+    /// The rotation handle stands off the middle of the top edge.
+    private func rotateDot(_ frame: ProjectionFrame) -> (edge: CGPoint, dot: CGPoint) {
+        let edge = onScreen(frame.point(SIMD2(0, -0.5))), middle = onScreen(frame.center)
+        let dx = edge.x - middle.x, dy = edge.y - middle.y, length = max(0.001, hypot(dx, dy))
+        return (edge, CGPoint(x: edge.x + dx / length * 30, y: edge.y + dy / length * 30))
+    }
+
+    private func refreshFrame() {
+        guard let frame = projectionFrame else {
+            if frameLine.path != nil { frameLine.path = nil; frameDots.path = nil }
+            return
+        }
+        let corners = frame.corners.map(onScreen), middle = onScreen(frame.center), rotate = rotateDot(frame)
+        let line = UIBezierPath()
+        line.move(to: corners[0])
+        for p in corners.dropFirst() { line.addLine(to: p) }
+        line.close()
+        line.move(to: rotate.edge)
+        line.addLine(to: rotate.dot)
+        frameLine.path = line.cgPath
+        let dots = UIBezierPath()
+        for p in corners { dots.append(UIBezierPath(rect: CGRect(x: p.x - 6, y: p.y - 6, width: 12, height: 12))) }
+        for p in [middle, rotate.dot] { dots.append(UIBezierPath(ovalIn: CGRect(x: p.x - 7, y: p.y - 7, width: 14, height: 14))) }
+        frameDots.path = dots.cgPath
+    }
+
+    /// The rotation dot, a corner, the middle or an edge. Elsewhere the Pencil works as usual.
+    private func grabFrame(_ p: CGPoint) -> Bool {
+        guard let frame = projectionFrame else { return false }
+        func near(_ q: CGPoint, _ reach: CGFloat) -> Bool { hypot(q.x - p.x, q.y - p.y) <= reach }
+        let corners = frame.corners.map(onScreen)
+        var handle: ProjectionFrame.Handle?
+        if near(rotateDot(frame).dot, 22) { handle = .rotate }
+        else if let i = corners.indices.filter({ near(corners[$0], 20) })
+            .min(by: { hypot(corners[$0].x - p.x, corners[$0].y - p.y) < hypot(corners[$1].x - p.x, corners[$1].y - p.y) }) { handle = .corner(i) }
+        else if near(onScreen(frame.center), 22) { handle = .move }
+        else {
+            for i in 0..<4 {
+                let a = corners[i], b = corners[(i + 1) % 4], dx = b.x - a.x, dy = b.y - a.y
+                let t = max(0, min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / max(0.001, dx * dx + dy * dy)))
+                if near(CGPoint(x: a.x + dx * t, y: a.y + dy * t), 12) { handle = .move }
+            }
+        }
+        guard let handle else { return false }
+        frameDrag = (frame, handle, uv(p))
+        return true
+    }
+
     /// Where the current lone finger went down (window coordinates), so a hold opens the wheel there.
     private var fingerDown: CGPoint?
     private var lastTexel: SIMD2<Float>?
@@ -90,6 +158,14 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         isPaused = true
         delegate = self
         doc.register(self)
+        for shape in [frameLine, frameDots] {
+            shape.actions = ["path": NSNull()]
+            shape.strokeColor = UIColor.cyan.cgColor
+            shape.lineWidth = 1.5
+            layer.addSublayer(shape)
+        }
+        frameLine.fillColor = nil
+        frameDots.fillColor = UIColor.white.cgColor
 
         let fingers = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
@@ -232,6 +308,7 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
             fit(m)
             fitKey = key
         }
+        refreshFrame()
 
         guard let pass = currentRenderPassDescriptor,
               let drawable = currentDrawable,
@@ -336,6 +413,7 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
             doc.lastPencilPoint = touch.overlayLocation(from: self)
             clearHover()
             guard !doc.materials.isEmpty else { return }
+            if grabFrame(touch.location(in: self)) { return }
             if doc.tool.paints, let reason = doc.paintBlockReason() {
                 doc.flash(reason)
                 return
@@ -381,6 +459,12 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let drag = frameDrag {
+            if let pencil = touches.first(where: { $0.type == .pencil }) {
+                doc.previewProjection(drag.frame.dragged(drag.handle, from: drag.start, to: uv(pencil.location(in: self))))
+            }
+            return
+        }
         for touch in touches where touch.type == .pencil && strokeActive {
             if triangleMaterial != nil {
                 paintTriangles(touch, event)
@@ -404,7 +488,18 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         fingerDown = down == 1 ? finger.overlayLocation(from: self) : nil
     }
 
+    /// True when the Pencil was on a projection handle.
+    private func releaseFrame(_ touches: Set<UITouch>, commit: Bool) -> Bool {
+        guard frameDrag != nil else { return false }
+        if touches.contains(where: { $0.type == .pencil }) {
+            frameDrag = nil
+            doc.endProjection(commit: commit)
+        }
+        return true
+    }
+
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if releaseFrame(touches, commit: true) { return }
         if strokeActive, doc.dynamics.stabilization > 0, doc.tool == .brush || doc.tool == .eraser,
            let pencil = touches.first(where: { $0.type == .pencil }) {
             process(pencil, nil, ending: true)
@@ -416,6 +511,7 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if releaseFrame(touches, commit: false) { return }
         finishStroke(touches)
     }
 

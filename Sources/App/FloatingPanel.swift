@@ -12,7 +12,7 @@ struct FloatingPanelOverlay: View {
                 let origin = geo.frame(in: .global).origin
                 let base = Self.size(state.kind)
                 let fit = PanelFit.height(content: measured.flatMap { $0.kind == state.kind ? $0.height : nil } ?? base.height, available: geo.size.height)
-                let size = CGSize(width: base.width, height: fit.height)
+                let size = CGSize(width: min(base.width, geo.size.width - 16), height: fit.height)
                 let anchor = CGPoint(x: state.anchor.x - origin.x, y: state.anchor.y - origin.y)
                 let pos = Self.place(size: size, anchor: anchor, bounds: geo.size)
                 ZStack {
@@ -51,7 +51,7 @@ struct FloatingPanelOverlay: View {
 
     static func size(_ kind: FloatingPanelState.Kind) -> CGSize {
         switch kind {
-        case .brush: return CGSize(width: 360, height: 560)
+        case .brush: return CGSize(width: 600, height: 460)
         case .color: return CGSize(width: 360, height: 600)
         case .stencil: return CGSize(width: 380, height: 520)
         case .palette: return CGSize(width: 360, height: 560)

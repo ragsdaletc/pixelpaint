@@ -98,7 +98,7 @@ final class Build92Tests: XCTestCase {
         let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
         attachment.lifetime = .keepAlways
         add(attachment)
-        // Sample the middle of the panel, well below the three input controls.
+        // The three input controls, in the upper part of the panel.
         let cg = try XCTUnwrap(image.cgImage)
         let w = cg.width, h = cg.height
         let context = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
@@ -106,7 +106,7 @@ final class Build92Tests: XCTestCase {
         context.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
         let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
         var bright = 0
-        for y in (h/2-85)..<(h/2+85) {
+        for y in 0..<(h/2) {
             for x in (w/2-130)..<(w/2+130) where pixels[y*w+x] > 145 { bright += 1 }
         }
         XCTAssertGreaterThan(bright, 150)

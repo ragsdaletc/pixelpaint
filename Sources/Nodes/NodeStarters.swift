@@ -156,9 +156,7 @@ enum NodeStarters {
         let out = b.add(1, .output, 700, 0)
         let splat = b.add(2, .splatter, 0, 0,
                           ["layout": .option("grid"), "columns": .int(8), "rows": .int(8),
-                           "positionJitter": .float(0), "scaleJitter": .float(0),
-                           "rotationJitter": .float(0), "valueJitter": .float(0),
-                           "shape": .option("square"), "scale": .float(0.1)],
+                           "shape": .option("square"), "scale": .float(0.8)],
                           exposed: ["columns", "rows"])
         let thr = b.add(3, .threshold, 280, 0)
         let col = b.add(4, .color, 280, 200, ["color": .color(SIMD4<Float>(0.62, 0.60, 0.56, 1))])
@@ -178,7 +176,7 @@ enum NodeStarters {
                          "offset": .vector(SIMD3<Float>(0, 0.22, 0))],
                         exposed: ["polarRepeat"])
         let shape = b.add(3, .shape, 280, 0,
-                          ["shape": .option("circle"), "width": .float(0.3), "height": .float(0.15)])
+                          ["shape": .option("disc"), "width": .float(0.3), "height": .float(0.15)])
         b.link(map, "Coords", shape, "Coords")
         b.link(shape, "Value", out, "Color")
         return preset("B0000008-0000-0000-0000-000000000001", "Radial ornament", b.graph)

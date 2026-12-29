@@ -51,8 +51,11 @@ struct SocketSpec {
 struct VisibleWhen {
     let param: String
     let values: [String]
+    /// Other conditions that must hold too.
+    var also: [VisibleWhen] = []
 
     func isMet(by node: GraphNode) -> Bool {
+        guard also.allSatisfy({ $0.isMet(by: node) }) else { return false }
         switch node.value(param) {
         case .option(let o): return values.contains(o)
         case .bool(let b): return values.contains(b ? "true" : "false")
@@ -120,7 +123,15 @@ enum NodeCatalog {
     static let cellOutputs = ["distance", "second", "edge", "random"]
     static let gradientTypes = ["linear", "radial", "angular", "diamond", "square"]
     static let edgeModes = ["none", "repeat", "clamp", "mirror"]
-    static let shapes = ["square", "circle", "polygon", "star", "ring"]
+    /// The order matches genShapeValue in GeneratorKernels.metal.
+    static let shapes = ["square", "disc", "dome", "bell", "cone", "pyramid", "gradation", "waves", "halfBell",
+                         "ridgedBell", "crescent", "capsule", "polygon", "star", "ring"]
+    /// Shapes with an edge to outline. The others fade all the way across.
+    static let outlinedShapes = ["square", "disc", "crescent", "capsule", "polygon", "star", "ring"]
+    /// Quincunx shifts every other row or column; global shifts each one further than the last.
+    static let offsetTypes = ["horizontalQuincunx", "verticalQuincunx", "horizontalGlobal", "verticalGlobal"]
+    /// Projections that sit around the model.
+    static let placedProjections = TextureMapping.Projection.allCases.filter { $0 != .uv }.map { $0.rawValue }
     static let splatterLayouts = ["random", "grid", "circle"]
     /// Layer blend modes except replace and passthrough (they only make sense in the stack).
     /// The Blend node packs the option index in i[0].x and the BlendMode raw value in i[0].y.
@@ -153,6 +164,27 @@ enum NodeCatalog {
                   clamp: true, visibleWhen: VisibleWhen(param: param, values: values))
     }
 
+    /// Each shape's own settings, shared by Shape and Splatter. Packed by NodeParams.shapeSettings.
+    private static func shapeSettings() -> [ParamSpec] {
+        func of(_ name: String, _ label: String, _ def: NodeValue, _ range: ClosedRange<Float>,
+                _ shapes: String...) -> ParamSpec {
+            pv(name, label, def, range, when: "shape", shapes)
+        }
+        return [of("sides", "Sides", .int(5), 3...12, "polygon", "star").upTo(3...128),
+                of("corner", "Corner", .float(0), 0...0.5, "square", "polygon", "star"),
+                of("bevel", "Bevel", .float(0), 0...1, "square"),
+                of("softness", "Softness", .float(0), 0...1, "disc", "capsule"),
+                of("roundness", "Roundness", .float(1), 0...1, "dome"),
+                of("fullness", "Fullness", .float(1), 0.2...3, "bell", "halfBell", "ridgedBell").upTo(0.05...20),
+                of("sharpness", "Sharpness", .float(1), 1...8, "cone").upTo(0.1...64),
+                of("flatTop", "Flat top", .float(0), 0...0.95, "cone", "pyramid"),
+                of("midpoint", "Midpoint", .float(0.5), 0.05...0.95, "gradation"),
+                of("waves", "Waves", .int(3), 1...16, "waves").upTo(1...256),
+                of("ridges", "Ridges", .int(3), 1...16, "ridgedBell").upTo(1...256),
+                of("crescent", "Thickness", .float(0.45), 0.05...1, "crescent"),
+                of("hole", "Hole size", .float(0.7), 0...0.99, "ring")]
+    }
+
     private static func seed() -> ParamSpec { p("seed", "Seed", .int(0), range: 0...999).upTo(0...1_000_000) }
 
     private static let layerChannels: [SocketSpec] = [
@@ -183,7 +215,10 @@ enum NodeCatalog {
         case .paintMask:
             return NodeSpec(kind: kind, label: "Paint mask", category: .inputs, inputs: [SocketSpec("Base", .value, editable: false)],
                             outputs: [v("Value")], params: [], listed: false)
-        case .uv: return s("UV", .inputs, [], [vec("Vector")])
+        case .uv:
+            // Coords already reads the mesh UVs when nothing is connected. Split pins still use this one.
+            return NodeSpec(kind: kind, label: "UV", category: .inputs, inputs: [], outputs: [vec("Vector")],
+                            params: [], listed: false)
         case .position: return s("Position", .inputs, [], [vec("Vector")])
         case .texel: return s("Texel", .inputs, [], [vec("Vector")])
         case .normal: return s("Normal", .inputs, [], [vec("Vector")])
@@ -217,7 +252,10 @@ enum NodeCatalog {
                       f("tileU", "Tiling U", 1, 0.01...64).upTo(0.001...4096), f("tileV", "Tiling V", 1, 0.01...64).upTo(0.001...4096),
                       f("angle", "Rotation", 0, -180...180).open(),
                       f("offsetU", "Offset U", 0, -2...2).open(), f("offsetV", "Offset V", 0, -2...2).open(),
-                      pv("sharpness", "Sharpness", .float(4), 1...16, when: "projection", ["Triplanar"]).upTo(1...64)])
+                      pv("sharpness", "Sharpness", .float(4), 1...16, when: "projection", ["Triplanar"]).upTo(1...64),
+                      pv("position", "Position", .vector(.zero), nil, when: "projection", placedProjections),
+                      pv("turn", "Angle", .vector(.zero), nil, when: "projection", placedProjections),
+                      pv("size", "Size", .vector(SIMD3<Float>(repeating: 1)), nil, when: "projection", placedProjections)])
         case .noise:
             let fractal = ["perlin", "simplex", "value", "ridged", "billow"]
             let notWhite = noiseTypes.filter { $0 != "white" }
@@ -254,13 +292,14 @@ enum NodeCatalog {
         case .shape:
             return s("Shape", .generators, [coords], [v("Value")],
                      [p("shape", "Shape", .option("square"), options: shapes),
-                      f("width", "Width", 0.5, 0...1).upTo(0...16), f("height", "Height", 0.5, 0...1).upTo(0...16),
-                      pv("sides", "Sides", .int(5), 3...12, when: "shape", ["polygon", "star"]).upTo(3...128),
-                      pv("corner", "Corner", .float(0), 0...0.5, when: "shape", ["square", "polygon", "star"]),
-                      ParamSpec(name: "rotation", label: "Rotation", defaultValue: .float(0), range: 0...360,
-                                options: [], clamp: false),
-                      p("outline", "Outline", .bool(false)),
-                      pv("thickness", "Thickness", .float(0.05), 0...0.5, when: "outline", ["true"])])
+                      f("width", "Width", 0.5, 0...1).upTo(0...16), f("height", "Height", 0.5, 0...1).upTo(0...16)]
+                     + shapeSettings()
+                     + [f("rotation", "Rotation", 0, 0...360).open(),
+                        p("tiling", "Tiling", .int(1), range: 1...16).upTo(1...4096),
+                        pv("outline", "Outline", .bool(false), nil, when: "shape", outlinedShapes),
+                        ParamSpec(name: "thickness", label: "Outline width", defaultValue: .float(0.05), range: 0...0.5,
+                                  options: [], visibleWhen: VisibleWhen(param: "outline", values: ["true"],
+                                      also: [VisibleWhen(param: "shape", values: outlinedShapes)]))])
         case .bricks:
             return s("Bricks", .generators, [coords], [v("Value"), v("Cell")],
                      [p("columns", "Columns", .int(4), range: 1...64).upTo(1...4096), p("rows", "Rows", .int(8), range: 1...64).upTo(1...4096),
@@ -282,21 +321,26 @@ enum NodeCatalog {
                                 options: [], clamp: false),
                       f("width", "Width", 0.5, 0.01...1)])
         case .splatter:
+            var offsetType = p("offsetType", "Offset type", .option("horizontalQuincunx"), options: offsetTypes)
+            offsetType.visibleWhen = VisibleWhen(param: "layout", values: ["grid"])
             return s("Splatter", .generators, [coords, SocketSpec("Pattern", .value, editable: false)], [v("Value")],
-                     [p("layout", "Layout", .option("random"), options: splatterLayouts),
+                     [p("layout", "Layout", .option("grid"), options: splatterLayouts),
                       pv("count", "Count", .int(32), 1...1024, when: "layout", ["random", "circle"]),
                       pv("columns", "Columns", .int(8), 1...64, when: "layout", ["grid"]).upTo(1...256),
                       pv("rows", "Rows", .int(8), 1...64, when: "layout", ["grid"]).upTo(1...256),
                       pv("radius", "Radius", .float(0.35), 0...1, when: "layout", ["circle"]),
                       pv("center", "Center", .vector(SIMD3<Float>(0.5, 0.5, 0)), nil, when: "layout", ["circle"]),
                       pv("alignToCircle", "Align to circle", .bool(true), nil, when: "layout", ["circle"]),
-                      f("scale", "Scale", 0.1, 0.01...1),
-                      f("positionJitter", "Position jitter", 1, 0...1),
-                      f("scaleJitter", "Scale jitter", 0.5, 0...1), f("rotationJitter", "Rotation jitter", 1, 0...1),
-                      f("valueJitter", "Value jitter", 0.5, 0...1),
-                      ParamSpec(name: "rotation", label: "Rotation", defaultValue: .float(0), range: 0...360,
-                                options: [], clamp: false),
-                      p("shape", "Shape", .option("square"), options: shapes), seed()])
+                      p("shape", "Default pattern", .option("square"), options: shapes)]
+                     + shapeSettings()
+                     + [f("sizeX", "Size X", 1, 0...1).upTo(0...16), f("sizeY", "Size Y", 1, 0...1).upTo(0...16),
+                        f("sizeRandomX", "Size random X", 0, 0...1), f("sizeRandomY", "Size random Y", 0, 0...1),
+                        f("scale", "Scale", 0.8, 0...2).upTo(0...10), f("scaleRandom", "Scale random", 0, 0...1),
+                        f("positionRandom", "Position random", 0, 0...1).upTo(0...10),
+                        pv("offset", "Offset", .float(0), 0...1, when: "layout", ["grid"]), offsetType,
+                        f("rotation", "Rotation", 0, 0...360).open(),
+                        f("rotationRandom", "Rotation random", 0, 0...1),
+                        f("valueRandom", "Brightness random", 0, 0...1), seed()])
         case .uvMapping:
             func polarOnly(_ name: String, _ label: String, _ def: NodeValue,
                            _ range: ClosedRange<Float>?) -> ParamSpec {

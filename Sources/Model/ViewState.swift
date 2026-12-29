@@ -11,11 +11,14 @@ struct ViewCamera: Equatable {
 }
 
 extension PaintDocument {
-    /// Whether an object is shown, in every workspace. An isolated object is shown even if it's hidden.
+    /// Whether an object is shown, in every workspace. An isolated object is shown even if it's hidden,
+    /// and without its children. A group has nothing of its own to show, so it keeps what's inside it.
     func objectVisible(_ i: Int) -> Bool {
         guard mesh.objects.indices.contains(i) else { return false }
         let path = [i] + mesh.ancestors(i)
-        if let isolated { return path.contains { mesh.objects[$0].id == isolated } }
+        if let isolated {
+            return path.contains { mesh.objects[$0].id == isolated && ($0 == i || mesh.objects[$0].group) }
+        }
         return !path.contains { mesh.objects[$0].hidden }
     }
 

@@ -27,12 +27,19 @@ enum ImportMode: Equatable {
         case .imageLayer: return [.image]
         }
     }
+
+    /// What to do with the picked file. A project always opens as a project.
+    func handling(_ url: URL) -> ImportMode {
+        self == .model && url.pathExtension.lowercased() == "pxpaint" ? .project : self
+    }
 }
 
 struct ContentView: View {
     @StateObject private var doc = PaintDocument()
     @Environment(\.scenePhase) private var scenePhase
     @State private var importMode: ImportMode?
+    /// The last thing asked for. The picker can close, clearing importMode, before it hands over the file.
+    @State private var picking = ImportMode.model
     @State private var projectDoc: ProjectDocument?
     @State private var modeling = WorkspaceMode.model
     @State private var savedSerial = 0
@@ -61,21 +68,22 @@ struct ContentView: View {
             }
         }
         .ignoresSafeArea(.container, edges: modeling == .paint ? [] : .bottom)
+        .environment(\.nodePalettes, NodePaletteSet(palettes: doc.allPalettes, activeID: doc.activePaletteID))
         .onChange(of:doc.mesh.indices.isEmpty,initial:true) { _,empty in
             if empty { modeling = .model }
         }
         .background(EndEditingOnTap())
         .background { if modeling == .paint { KeyboardShortcuts(doc: doc) } }
+        .onChange(of: importMode) { _, mode in if let mode { picking = mode } }
         .fileImporter(isPresented: Binding(get: { importMode != nil }, set: { if !$0 { importMode = nil } }),
-                      allowedContentTypes: importMode?.types ?? [.item],
-                      allowsMultipleSelection: importMode == .model) { result in
-            let mode = importMode
+                      allowedContentTypes: (importMode ?? picking).types,
+                      allowsMultipleSelection: (importMode ?? picking) == .model) { result in
             importMode = nil
             switch result {
             case .success(let urls):
                 guard let first = urls.first else { return }
-                switch mode {
-                case .model, .none:
+                switch picking.handling(first) {
+                case .model:
                     modeling = .paint
                     doc.importFiles(urls)
                 case .project:
@@ -216,12 +224,6 @@ struct CanvasArea: View {
             HStack(spacing: 0) {
                 ViewportRepresentable(doc: doc)
                 .frame(width:left)
-                .overlay(alignment: .topTrailing) {
-                    if doc.layout != .uv {
-                        SunGizmoView(doc: doc)
-                            .padding(10)
-                    }
-                }
                 .overlay(alignment: .bottomLeading) {
                     if !doc.mesh.hasUVs {
                         HStack(spacing: 12) {

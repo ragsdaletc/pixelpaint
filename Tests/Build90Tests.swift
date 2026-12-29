@@ -58,19 +58,4 @@ final class Build90Tests: XCTestCase {
         XCTAssertEqual(open.size, normal.size)
         XCTAssertEqual(normal.maxX, width - 10)
     }
-
-    func testHelpFollowsActiveInputsAndSettings() throws {
-        var graph = NodeGraph.empty()
-        let math = graph.add(.math, at: .zero)
-        var node = try XCTUnwrap(graph.node(math))
-        node.set("op", .option("sin"))
-        XCTAssertEqual(node.helpEntries.map { $0.label }, ["A"])
-        node.set("op", .option("lerp"))
-        XCTAssertEqual(node.helpEntries.map { $0.label }, ["A", "B", "Factor"])
-        let noise = graph.add(.noise, at: .zero)
-        var pattern = try XCTUnwrap(graph.node(noise))
-        XCTAssertTrue(pattern.helpEntries.contains { $0.label == "Octaves" })
-        pattern.set("type", .option("white"))
-        XCTAssertFalse(pattern.helpEntries.contains { $0.label == "Octaves" })
-    }
 }

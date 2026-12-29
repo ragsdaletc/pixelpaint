@@ -31,6 +31,14 @@ struct GraphNode: Codable, Identifiable, Equatable {
     var pins: [GroupPin] = []
     /// A group's inner graph (`.group` only).
     var subgraph: NodeGraph? = nil
+    /// Paint node outputs whose channel is off on the layer. The layer keeps this up to date
+    /// (`LayerNode.syncPaintOutputs`), so it isn't saved.
+    var hiddenOutputs: Set<String> = []
+
+    /// True for a hidden output, or a component of one ("Color.r").
+    func hidesOutput(_ socket: String) -> Bool {
+        !hiddenOutputs.isEmpty && hiddenOutputs.contains(NodeSockets.parent(of: socket)?.pin ?? socket)
+    }
 
     /// Sockets and label of this node: the catalog for fixed kinds, the inner pins for groups.
     var mixType: SocketType {
@@ -97,6 +105,8 @@ struct GraphNode: Codable, Identifiable, Equatable {
             default: return .float(d.x)
             }
         }
+        // Disc was called Circle before build 111.
+        if name == "shape", params[name] == .option("circle") { return .option("disc") }
         if let v = params[name] { return v }
         if kind == .image, name == "wrap", params["tile"] == .bool(false) { return .option("Clamp") }
         return kind.spec.params.first { $0.name == name }?.defaultValue ?? .float(0)
@@ -233,8 +243,12 @@ struct NodeGraph: Codable, Equatable {
         links.removeAll { $0.from == id || $0.to == id }
     }
 
+    /// The wire is kept but acts as if it weren't there: its channel is off on the layer.
+    func hides(_ link: NodeLink) -> Bool { node(link.from)?.hidesOutput(link.fromSocket) ?? false }
+
+    /// The wire feeding a socket, unless it comes from a hidden output.
     func link(into: UUID, socket: String) -> NodeLink? {
-        links.first { $0.to == into && $0.toSocket == socket }
+        links.first { $0.to == into && $0.toSocket == socket && !hides($0) }
     }
 
     /// Every link into a node, whatever its socket: spec inputs first (in spec order),
@@ -245,7 +259,7 @@ struct NodeGraph: Codable, Equatable {
         for input in n.spec.inputs {
             if let l = link(into: id, socket: input.name) { result.append(l) }
         }
-        for l in links where l.to == id && !result.contains(l) { result.append(l) }
+        for l in links where l.to == id && !result.contains(l) && !hides(l) { result.append(l) }
         return result
     }
 

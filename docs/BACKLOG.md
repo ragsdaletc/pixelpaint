@@ -38,6 +38,44 @@
     | Left | Origin | Linked | Sharp ▸ | Normals ▸ | Pack | Shade |
     | Top left | Delete | Delete | Delete | Delete | Clear | Eraser |
 
+## Build 110 — done, tested on the iPad and merged 2026-12-29
+
+- [x] UV Island mode: Align lines up whole islands by their centers, and Distribute makes the gaps between them equal. They used to move the points inside each island, which squashed it. Straighten is off in Island mode for the same reason.
+- [x] A tap on empty space deselects in Add and Subtract too, including a Pencil tap that slides a little with Box, Brush or Lasso.
+- [x] The viewport lock stops rotation only. Panning, zooming and framing still work.
+- [x] Paint shapes on the 3D model. The shape lies on the touched face, lined up with its texels, and is projected from the camera onto what's visible. It mirrors.
+- [x] The top bars no longer scroll. Controls that don't fit become menus or move into a More button.
+- [x] Isolate hides the object's children. A group keeps its contents.
+- [x] Remove Rotate from the UV alignment menu and the wheel. The Rotate tool covers it.
+- [ ] Undecided: size islands by their 3D area without repacking. Pack's "Equalize texel density" does it only as part of a repack.
+
+## Build 111 — done, tested on the iPad and merged 2026-12-29
+
+- [x] A Projection tab in Paint's lower properties panel replaces the Texture mapping settings. It covers layer images, painted pixels, one channel alone, and Image nodes in the layer's graph.
+- [x] Handles while that tab is open: in the UV view for UV projection, around the model for the others. New Cylinder and Sphere projections. The 3D projections have their own position, angle and size.
+- [x] A projection drag previews through the layer's graph.
+- [x] The X/Y/Z view gizmo replaces the light gizmo in Paint. The light's direction is set in View → Lighting.
+- [x] Remove the Unreal style / Original choice. Unreal style is always used.
+- [x] One color picker everywhere, with recent colors.
+- [x] Splatter follows Adobe's Tile Sampler and starts as a plain grid. Shape has 15 shapes with their own settings.
+- [x] Fix Open project and image layers failing with "Pick a .glb, .gltf, .obj or .fbx file."
+- [x] Hide the UV node from the node menus. Remove the descriptions under node settings.
+
+## Build 112 — done, tested on the iPad and merged 2026-12-29
+
+- [x] UV editor: Snap to pixels in the Alignment menu. It moves the selected points to the nearest pixel corner. In Island mode each whole island shifts so its lower corner lands on the grid, keeping its shape.
+- [x] UV editor: a Pixel snap switch in the tool rail for dragging. Move keeps selected points on pixel corners. Scale lands only the outer edges of the selection on pixels, so inside points keep their proportions. Rotate keeps its degree steps.
+  - Both use the material's texture width and height as the grid.
+- [x] Remove the Duplicate button at the bottom of Paint's layers panel. Swipe and the context menu still have it.
+- [x] Turning a layer's channel off hides that output on the layer's Paint node, with its wires. What it fed acts as if nothing is connected. Turning the channel on brings both back.
+- [x] Paint's Model / Split / UV switch uses icons instead of labels.
+- [x] Wider, denser brush menu in two columns:
+  - One Preset dropdown (saved favorites, other saved brushes, built-in ones) and a Save button. Saved brushes have a star and a trash. A filter box appears with more than ten saved brushes.
+  - Channels this brush paints on the left, with number fields instead of sliders.
+  - Stroke preview on the right, then Brush & eraser and Pressure curve, both minimized at the start.
+  - The side panel's Brush tab has the same sections in one column, or two when it's wide enough.
+- [x] Paint's radial wheel: the center opens the brush settings. Palette replaces the Mirror submenu and Stencil replaces the Panels submenu. Previous color and Brush panel left the wheel. Customized wheels keep everything else.
+
 ## Deferred — map baking and graph access
 
 - [ ] Add a per-material Bake Maps panel with selectable outputs. Group related methods under one map entry. Support the current mesh and high-poly sources projected onto a UV-mapped target.

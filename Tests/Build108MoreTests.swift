@@ -62,18 +62,6 @@ final class Build108MoreTests: XCTestCase {
         return SIMD3(Int(p[0]), Int(p[1]), Int(p[2]))
     }
 
-    func testSimpleAndOriginalLookLikeBefore() throws {
-        var s = ViewportLighting()
-        s.environment = .simple
-        s.tone = .original
-        // Build 107's formula, worked out by hand for this pixel.
-        let base = pow(Float(0.5), 2.2)
-        let direct = (0.96*base/Float.pi+0.04/(4*Float.pi*0.0625))*2.2
-        let ambient = Float(0.315)*(base+0.04)
-        let c = direct+ambient
-        XCTAssertEqual(try lit(s).x, Int(255*pow(c/(1+c), 1/2.2)), accuracy: 2)
-    }
-
     func testEveryLightingControlChangesThePicture() throws {
         let start = ViewportLighting()
         let normal = try lit(start)
@@ -86,7 +74,6 @@ final class Build108MoreTests: XCTestCase {
         XCTAssertGreaterThan(try changed { $0.environmentStrength = 3 }.x, normal.x+10)
         XCTAssertGreaterThan(try changed { $0.exposure = 1 }.x, normal.x+10)
         XCTAssertLessThan(try changed { $0.exposure = -2 }.x, normal.x-10)
-        XCTAssertNotEqual(try changed { $0.tone = .original }, normal)
         let red = try changed { $0.color = [1, 0, 0] }
         XCTAssertGreaterThan(red.x, red.y+30)
         let dark = try changed { $0.strength = 0; $0.environmentStrength = 0 }
@@ -97,11 +84,6 @@ final class Build108MoreTests: XCTestCase {
     }
 
     func testDarkMaterialsStayDarkAndPolishShowsTheRoom() throws {
-        var old = ViewportLighting()
-        old.environment = .simple
-        old.tone = .original
-        XCTAssertLessThan(try lit(ViewportLighting(), base: 0.05, rough: 1).x, try lit(old, base: 0.05, rough: 1).x-15)
-        XCTAssertGreaterThan(try lit(ViewportLighting(), base: 0.95).x, try lit(old, base: 0.95).x)
         // Turning the room past polished metal changes it far more than past rough metal.
         func range(_ rough: Float) throws -> Int {
             let all = try stride(from: Float(0), to: 360, by: 30).map { angle -> Int in

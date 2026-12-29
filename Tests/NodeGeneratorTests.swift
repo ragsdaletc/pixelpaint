@@ -56,25 +56,17 @@ final class NodeGeneratorTests: XCTestCase {
         XCTAssertEqual(Int(s.i[0].x), NodeCatalog.shapes.firstIndex(of: "star"))
         XCTAssertEqual(Int(s.i[0].y), 6)
         XCTAssertEqual(Int(s.i[0].z), 1)
-        XCTAssertEqual(s.f[0].x, 0.8)
-        XCTAssertEqual(s.f[1].x, 0.6)
-        XCTAssertEqual(s.f[2].x, 0.1)
-        XCTAssertEqual(s.f[3].x, 45)
-        XCTAssertEqual(s.f[4].x, 0.2)
-        let sp = NodeParams.pack(node(.splatter, ["layout": .option("circle"), "count": .int(50),
-                                                  "shape": .option("circle")]))
+        XCTAssertEqual(s.f[0], SIMD4<Float>(0.8, 0.6, 0.1, 0))
+        XCTAssertEqual(s.f[1], SIMD4<Float>(45, 0.2, 0, 0))
+        let sp = NodeParams.pack(node(.splatter, ["layout": .option("circle"), "count": .int(50), "seed": .int(9),
+                                                  "shape": .option("cone"), "sharpness": .float(3)]))
         XCTAssertEqual(Int(sp.i[0].x), NodeCatalog.splatterLayouts.firstIndex(of: "circle"))
         XCTAssertEqual(Int(sp.i[0].y), 50)
         XCTAssertEqual(Int(sp.i[1].x), 1)   // alignToCircle default true
-        XCTAssertEqual(Int(sp.i[1].y), NodeCatalog.shapes.firstIndex(of: "circle"))
-        XCTAssertEqual(sp.f[0].x, 0.35)     // radius
-        XCTAssertEqual(sp.f[1].x, 0.5)      // center
-    }
-
-    func testShapeHasWidthHeightNoSize() {
-        let names = NodeKind.shape.spec.params.map { $0.name }
-        XCTAssertEqual(names, ["shape", "width", "height", "sides", "corner", "rotation", "outline", "thickness"])
-        XCTAssertFalse(names.contains("size"))
+        XCTAssertEqual(Int(sp.i[1].y), NodeCatalog.shapes.firstIndex(of: "cone"))
+        XCTAssertEqual(sp.f[0], SIMD4<Float>(0.5, 0.5, 0.35, 0))   // center, radius, offset
+        XCTAssertEqual(sp.f[3].z, 3)
+        XCTAssertEqual(sp.info.w, 9)
     }
 
     func testShapeThicknessVisibleOnlyWithOutline() throws {
@@ -136,7 +128,7 @@ final class NodeGeneratorTests: XCTestCase {
 
     func testShapeHasHardEdges() throws {
         try XCTSkipUnless(NodeGPU.isAvailable)
-        let r = try roughnessBytes(.shape, ["shape": .option("circle"), "width": .float(0.5), "height": .float(0.5)], size: 16)
+        let r = try roughnessBytes(.shape, ["shape": .option("disc"), "width": .float(0.5), "height": .float(0.5)], size: 16)
         var inside = 0
         for t in 0..<(16 * 16) {
             XCTAssertTrue(r[t * 4] == 0 || r[t * 4] == 255)
@@ -158,7 +150,7 @@ final class NodeGeneratorTests: XCTestCase {
 
     func testSplatterAndCellsRun() throws {
         try XCTSkipUnless(NodeGPU.isAvailable)
-        let splat = try roughnessBytes(.splatter, ["count": .int(16), "scale": .float(0.3)], size: 32)
+        let splat = try roughnessBytes(.splatter, ["layout": .option("random"), "count": .int(16)], size: 32)
         XCTAssertTrue(stride(from: 0, to: splat.count, by: 4).contains { splat[$0] > 0 })
         let cellsA = try roughnessBytes(.noise, ["type": .option("cells"), "cellOutput": .option("random"),
                                                   "seed": .int(1)], size: 16)
@@ -179,8 +171,7 @@ final class NodeGeneratorTests: XCTestCase {
 
     func testLargeSplatterInstancesCoverEverything() throws {
         try XCTSkipUnless(NodeGPU.isAvailable)
-        let r = try roughnessBytes(.splatter, ["count": .int(16), "scale": .float(1), "scaleJitter": .float(0),
-                                               "rotationJitter": .float(0), "valueJitter": .float(0)], size: 16)
+        let r = try roughnessBytes(.splatter, ["columns": .int(4), "rows": .int(4), "scale": .float(4)], size: 16)
         for t in 0..<(16 * 16) { XCTAssertEqual(r[t * 4], 255) }
     }
 

@@ -274,7 +274,7 @@ extension PaintDocument {
         }
         m.layers.update(layer) { n in
             n.nodeGraph = graph
-            if n.hasPaintSource && !graph.needsProcessing {
+            if n.hasPaintSource && n.nodeGraph?.needsProcessing == false {
                 n.processed = [:]
                 n.processedMask = nil
             }

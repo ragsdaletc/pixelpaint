@@ -9,7 +9,7 @@ final class Build93Tests: XCTestCase {
         let before = editor.uv
         editor.arrange(.flip(0))
         let flipped = editor.uv
-        editor.arrange(.quarterTurn(1))
+        editor.arrange(.flip(1))
         let turned = editor.uv
         XCTAssertNotEqual(turned, flipped)
         XCTAssertNotEqual(before, flipped)

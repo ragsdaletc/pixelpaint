@@ -19,18 +19,23 @@ struct UVWorkspace: View {
         _edit = StateObject(wrappedValue: UVEditor(doc))
     }
 
+    private func selectionBar(compact: Bool) -> some View {
+        HStack(spacing:4) {
+            Picker("Selection",selection:Binding(get: { edit.mode }, set: { edit.changeComponents($0) })) {
+                ForEach(UVSelection.allCases,id: \.self) { Text($0.rawValue).tag($0) }
+            }.barPicker(width:280,compact:compact)
+            SelectionHeader(edit:edit.model)
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 ribbon.fixedSize(horizontal: true,vertical:false)
-                ScrollView(.horizontal,showsIndicators:false) {
-                    HStack(spacing:4) {
-                        Picker("Selection",selection:Binding(get: { edit.mode }, set: { edit.changeComponents($0) })) {
-                            ForEach(UVSelection.allCases,id: \.self) { Text($0.rawValue).tag($0) }
-                        }.pickerStyle(.segmented).frame(width:280)
-                        SelectionHeader(edit:edit.model)
-                    }
-                }.scrollBounceBehavior(.basedOnSize)
+                ViewThatFits(in:.horizontal) {
+                    selectionBar(compact:false)
+                    selectionBar(compact:true)
+                }.frame(maxWidth:.infinity,alignment:.leading)
                 ToggleIcon(on:panel,systemImage:"square.stack.3d.up",label:"Properties") { panel.toggle() }
                     .padding(.trailing,8)
             }
@@ -93,8 +98,10 @@ struct UVWorkspace: View {
         case .mark,.unmark: return edit.mode == .edge && !edit.selected.isEmpty
         case .split: return (edit.mode == .edge || edit.mode == .face) && !edit.selected.isEmpty
         case .clear,.deselect,.pin,.unpin: return !edit.selected.isEmpty
-        case .alignment,.flipU,.flipV,.left90,.right90,.spaceU,.spaceV,.square,.follow,.stack,
-             .alignU,.alignV,.stretchU,.stretchV,.straighten: return edit.affected.count > 1
+        case .alignment: return !edit.affected.isEmpty
+        case .flipU,.flipV,.spaceU,.spaceV,.square,.follow,.stack,
+             .alignU,.alignV,.stretchU,.stretchV: return edit.affected.count > 1
+        case .straighten: return edit.mode != .island && edit.affected.count > 1
         default: return true
         }
     }
@@ -122,7 +129,6 @@ struct UVWorkspace: View {
         case .straighten: edit.align(nil)
         case .alignment: alignment = true
         case .flipU,.flipV: edit.arrange(.flip(action == .flipU ? 0 : 1))
-        case .left90,.right90: edit.arrange(.quarterTurn(action == .left90 ? -1 : 1))
         case .spaceU,.spaceV: edit.arrange(.distribute(action == .spaceU ? 0 : 1))
         case .square: edit.arrange(.square)
         case .stack: edit.stackMatching(mirror:false)
@@ -151,7 +157,13 @@ struct UVWorkspace: View {
                     } label: { label(edit.transformTool.rawValue,edit.transformTool.icon) }
                     if [UVTransform.move,.rotate,.scale].contains(edit.transformTool) {
                         Button { precision.toggle() } label: { label("Precision","slider.horizontal.3") }.disabled(edit.affected.isEmpty)
-
+                    }
+                    if edit.transformTool == .move || edit.transformTool == .scale {
+                        Button { edit.pixelSnap.toggle() } label: {
+                            label("Pixel snap","squareshape.split.3x3")
+                                .foregroundStyle(edit.pixelSnap ? Color.white : Color.accentColor)
+                                .background(edit.pixelSnap ? Color.accentColor : Color.clear,in:RoundedRectangle(cornerRadius:9))
+                        }.buttonStyle(.plain).accessibilityAddTraits(edit.pixelSnap ? .isSelected : [])
                     }
                     Menu {
                         Picker("Display",selection:$edit.inspection) {
@@ -195,7 +207,7 @@ struct UVWorkspace: View {
         } label: { label("Edit UVs","pencil") }
         .disabled(edit.selected.isEmpty)
         Button { alignment = true } label: { label("Alignment","align.horizontal.center") }
-            .disabled(edit.affected.count < 2)
+            .disabled(edit.affected.isEmpty)
             .popover(isPresented: $alignment) { UVAlignmentPanel(edit:edit) }
         Button { edit.layout(unwrap:true) } label: { label("Unwrap","map") }
         Button { smart = true } label: { label("Smart","wand.and.stars") }
@@ -426,7 +438,11 @@ final class UVSheetView: UIView, UIGestureRecognizerDelegate {
                         return path.contains(CGPoint(x:(a.x+b.x+c.x)/3,y:(a.y+b.y+c.y)/3)) ? id : nil
                     }
                 })
-                edit.choose(edit.model.selectionOp.combine(edit.selected,hits))
+                if region.isTap && hits.isEmpty {
+                    edit.model.beginSelection()
+                    tap(at:region.points[0])
+                    edit.model.endSelection()
+                } else { edit.choose(edit.model.selectionOp.combine(edit.selected,hits)) }
             }
             if g.state == .ended || g.state == .cancelled || g.state == .failed { region = nil }
             setNeedsDisplay()
@@ -448,6 +464,7 @@ final class UVSheetView: UIView, UIGestureRecognizerDelegate {
                 brushed.formUnion(brushHits(from:previous,to:p))
                 let ids = edit.model.selectionOp.combine(brushBefore,brushed)
                 if ids != edit.selected { edit.select(ids) }
+                if g.state == .ended, brushed.isEmpty, hypot(delta.x,delta.y) <= 24 { edit.select([]) }
                 brushPoint = p
             }
             if g.state == .cancelled || g.state == .failed || g.state == .ended {
@@ -462,12 +479,12 @@ final class UVSheetView: UIView, UIGestureRecognizerDelegate {
         guard edit.transformTool != .select, !edit.affected.isEmpty else { return }
         let delta = g.translation(in:self)
         switch edit.transformTool {
-        case .move: edit.transform(by:UVPoint(Float(delta.x/size),Float(delta.y/size)))
+        case .move: edit.transform(by:UVPoint(Float(delta.x/size),Float(delta.y/size)),snapping:edit.pixelSnap)
         case .rotate:
             let angle = Float(delta.x-delta.y)*0.5
             let snap = edit.angleStep
             edit.transform(by:UVPoint(snap > 0 ? (angle/snap).rounded()*snap : angle,0))
-        case .scale: edit.transform(by:UVPoint(repeating:expf(Float(delta.x-delta.y)/180)))
+        case .scale: edit.transform(by:UVPoint(repeating:expf(Float(delta.x-delta.y)/180)),snapping:edit.pixelSnap)
         case .select,.box,.lasso,.brush: break
         }
         if g.state == .ended { edit.commit(edit.uv) }
@@ -530,6 +547,11 @@ final class UVSheetView: UIView, UIGestureRecognizerDelegate {
             edit.select(hits.isEmpty ? [] : edit.model.selectionOp.combine(edit.selected,hits))
             return
         }
+        tap(at:p)
+    }
+
+    /// Picks what's under a point. Empty space clears the selection, whatever the selection mode.
+    private func tap(at p: CGPoint) {
         if edit.mode == .face || edit.mode == .island {
             edit.tap(edit.visibleTriangles.last(where: { triangle($0).contains(p) }).map { $0*3 })
             return
@@ -680,24 +702,24 @@ private struct UVAlignmentPanel: View {
             axis("Align") { edit.align($0) }
             axis("Stretch to Fit") { edit.stretchToFit($0) }
             axis("Flip") { edit.arrange(.flip($0)) }
-            axis("Rotate","−90°","+90°") { edit.arrange(.quarterTurn($0 == 0 ? -1 : 1)) }
             axis("Distribute") { edit.arrange(.distribute($0)) }
+            Button("Snap to pixels") { edit.snapToPixels() }
             Divider()
             HStack {
                 Button("Stack") { edit.stackMatching(mirror:mirror) }
                 Toggle("Allow mirroring",isOn:$mirror).font(.subheadline)
             }
-            Button("Straighten") { edit.align(nil) }
+            Button("Straighten") { edit.align(nil) }.disabled(edit.mode == .island)
             Button("Square Selection") { edit.arrange(.square) }
             Button("Follow Active Quads") { edit.arrange(.follow) }.disabled(edit.mode != .face)
         }.buttonStyle(.bordered).controlSize(.large).padding().frame(width:350)
     }
-    private func axis(_ title:String, _ first:String = "U", _ second:String = "V", action:@escaping (Int)->Void) -> some View {
+    private func axis(_ title:String, action:@escaping (Int)->Void) -> some View {
         HStack {
             Text(title)
             Spacer()
-            Button { action(0) } label: { Text(first).frame(width:48) }
-            Button { action(1) } label: { Text(second).frame(width:48) }
+            Button { action(0) } label: { Text("U").frame(width:48) }
+            Button { action(1) } label: { Text("V").frame(width:48) }
         }
     }
 }

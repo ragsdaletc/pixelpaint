@@ -15,7 +15,7 @@ struct BaseSettings: View {
 
             ForEach(Channel.allCases) { ch in
                 if ch.isColor {
-                    ColorPicker(ch.label, selection: doc.fillColorBinding(ch), supportsOpacity: false)
+                    ColorWell(ch.label, doc.fillColorBinding(ch).rgba)
                 } else {
                     ValueSlider(label: ch.label, value: doc.fillBinding(ch))
                 }

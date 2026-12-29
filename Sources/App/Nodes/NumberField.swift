@@ -11,6 +11,7 @@ struct NumberField: View {
     let clamp: Bool
     let limits: ClosedRange<Float>?
     let integer: Bool
+    let width: CGFloat
     /// Called when a drag ends or a keypad value is committed (one undo step).
     let onEnd: () -> Void
 
@@ -19,13 +20,14 @@ struct NumberField: View {
     @State private var drag: Scrub?
 
     init(value: Binding<Float>, range: ClosedRange<Float>?, clamp: Bool,
-         limits: ClosedRange<Float>? = nil, integer: Bool = false,
+         limits: ClosedRange<Float>? = nil, integer: Bool = false, width: CGFloat = 120,
          onEnd: @escaping () -> Void = {}) {
         self._value = value
         self.range = range
         self.clamp = clamp
         self.limits = limits
         self.integer = integer
+        self.width = width
         self.onEnd = onEnd
     }
 
@@ -117,7 +119,7 @@ struct NumberField: View {
             .monospacedDigit()
             .foregroundStyle(.primary)
             .padding(.horizontal, 10)
-            .frame(width: 120, height: 34, alignment: .trailing)
+            .frame(width: width, height: 34, alignment: .trailing)
             .background(fillBar)
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.35)))

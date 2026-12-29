@@ -54,6 +54,8 @@ final class Painter {
     private var strokeTargets: [[PaintTarget]] = []
     /// Shapes repaint from scratch on every move, so every touched texel is remembered.
     private var recordingShape = false
+    /// The shape being drawn on the model, if any.
+    private var sheet: ShapeSheet?
     /// Projects a world position onto the stencil; set by the 3D view while a stencil is on.
     var stencilProject: ((SIMD3<Float>) -> SIMD4<UInt8>?)?
     /// Square-brush rotation in radians (Pencil barrel roll); 0 when off.
@@ -177,6 +179,7 @@ final class Painter {
 
     func endStroke() {
         recordingShape = false
+        sheet = nil
         stencilProject = nil
         doc.undo.end()
         doc.strokeEnded()
@@ -532,7 +535,7 @@ final class Painter {
         return true
     }
 
-    // MARK: Shapes (UV view)
+    // MARK: Shapes
 
     func beginShape() {
         beginStroke()
@@ -543,7 +546,15 @@ final class Painter {
     func updateShape(material m: Int, kind: ShapeKind, from a: SIMD2<Int>, to b: SIMD2<Int>, filled: Bool) {
         restoreShape()
         let size = doc.brushSize
-        var delta = b&-a
+        let (a, b) = shapeEnds(kind, a, b)
+        drawShape(kind, a, b, filled: filled,
+                  stroke: { stampShapePoint(m, $0, size) },
+                  fill: { applyTexel(m, $0, $1, opacity: 1, stencilPos: nil) })
+    }
+
+    /// The corners to draw between, after "Equal width and height" and "Draw from center".
+    private func shapeEnds(_ kind: ShapeKind, _ a: SIMD2<Int>, _ b: SIMD2<Int>) -> (SIMD2<Int>, SIMD2<Int>) {
+        var delta = b &- a
         if doc.constrainShape {
             if kind == .line {
                 let step = Double.pi/4
@@ -555,37 +566,135 @@ final class Painter {
                 delta = SIMD2(delta.x < 0 ? -side : side,delta.y < 0 ? -side : side)
             }
         }
-        let b = a &+ delta
-        let a = doc.fromCenter ? a &- delta : a
+        return (doc.fromCenter ? a &- delta : a, a &+ delta)
+    }
+
+    /// Calls `stroke` for every point the brush draws along the outline, or `fill` for every texel inside.
+    private func drawShape(_ kind: ShapeKind, _ a: SIMD2<Int>, _ b: SIMD2<Int>, filled: Bool,
+                           stroke: (SIMD2<Int>) -> Void, fill: (Int, Int) -> Void) {
         switch kind {
         case .line:
-            for p in Self.linePoints(a, b) { stampShapePoint(m, p, size) }
+            Self.linePoints(a, b).forEach(stroke)
         case .ellipse, .triangle, .polygon, .rect where doc.cornerRadius > 0:
             let points = Self.outline(kind, a, b, sides: doc.polygonSides, corner: doc.cornerRadius)
             var spans = [Int: ClosedRange<Int>]()
             for i in points.indices {
                 for p in Self.linePoints(points[i],points[(i+1)%points.count]) {
-                    if !filled { stampShapePoint(m,p,size); continue }
+                    if !filled { stroke(p); continue }
                     let span = spans[p.y] ?? (p.x...p.x)
                     spans[p.y] = min(span.lowerBound,p.x)...max(span.upperBound,p.x)
                 }
             }
-            stampID += 2
-            for (y,span) in spans {
-                for x in span { applyTexel(m,x,y,opacity:1,stencilPos:nil) }
-            }
+            for (y,span) in spans { for x in span { fill(x,y) } }
         case .rect:
             let x0 = min(a.x, b.x), x1 = max(a.x, b.x), y0 = min(a.y, b.y), y1 = max(a.y, b.y)
             if filled {
-                stampID += 2
-                for y in y0...y1 {
-                    for x in x0...x1 { applyTexel(m, x, y, opacity: 1, stencilPos: nil) }
-                }
+                for y in y0...y1 { for x in x0...x1 { fill(x, y) } }
             } else {
                 let corners = [SIMD2(x0, y0), SIMD2(x1, y0), SIMD2(x1, y1), SIMD2(x0, y1)]
-                for k in 0..<4 {
-                    for p in Self.linePoints(corners[k], corners[(k + 1) % 4]) { stampShapePoint(m, p, size) }
+                for k in 0..<4 { Self.linePoints(corners[k], corners[(k + 1) % 4]).forEach(stroke) }
+            }
+        }
+    }
+
+    // MARK: Shapes (3D view)
+
+    /// Starts a shape on the model. It lies flat on the touched face, lined up with that face's
+    /// texels, and lands on whatever the camera sees behind it. `sees` says whether nothing hides a
+    /// point, give or take a distance. Returns false if the touch has no material to paint.
+    func beginShape(on hit: PickHit, view: ShapeCamera, sees: (SIMD3<Float>, Float) -> Bool) -> Bool {
+        guard doc.materials.indices.contains(hit.material) else { return false }
+        beginShape()
+        brushRotation = 0
+        doc.noteMirrorObject(hit.objectIndex)
+        let m = doc.materials[hit.material]
+        let size = SIMD2(Float(m.width), Float(m.height)), unit = doc.positionMap(for: hit.material).texelWorldSize
+        let mesh = doc.paintMesh
+        var face: ShapePlane?
+        if let t = TriangleFill.triangle(in: mesh, material: hit.material, uv: hit.uv, position: hit.position,
+                                         object: hit.objectIndex) {
+            let v = (0..<3).map { mesh.vertices[Int(mesh.indices[3*t+$0])] }
+            face = ShapePlane(v.map(\.position), v.map { $0.uv * size })
+        }
+        let right = view.camera.right * unit, down = -view.camera.up * unit, at = hit.uv * size
+        // A face without usable UVs gets a sheet that faces the camera instead.
+        guard let plane = face ?? ShapePlane([hit.position, hit.position + right, hit.position + down],
+                                              [at, at + SIMD2(1, 0), at + SIMD2(0, 1)]) else {
+            endStroke()
+            return false
+        }
+        var spots = [ShapeSheet.Spot]()
+        for mi in doc.materials.indices where !strokeTargets[mi].isEmpty {
+            let pm = doc.paintMap(for: mi)
+            for i in pm.covered.indices where pm.covered[i] {
+                // Each texel counts where it is, and again wherever a mirror puts it.
+                for k in -1..<mirrorSets.count {
+                    var p = pm.positions[i], n = pm.normals[i]
+                    if k >= 0 {
+                        let frame = doc.mirrorFrame(Int(pm.owners[i]))
+                        p = frame.point(p, mirrorSets[k])
+                        n = frame.direction(n, mirrorSets[k])
+                    }
+                    guard simd_length_squared(n) == 0 || simd_dot(n, view.ray(to: p)) < 0,
+                          let cell = plane.cell(p, view), sees(p, pm.texelWorldSize * 3) else { continue }
+                    spots.append(ShapeSheet.Spot(material: Int32(mi), index: Int32(i), x: Int32(cell.x), y: Int32(cell.y)))
                 }
+            }
+        }
+        sheet = ShapeSheet(plane: plane, view: view, material: hit.material,
+                           start: SIMD2(Int(at.x.rounded(.down)), Int(at.y.rounded(.down))), spots: spots)
+        return true
+    }
+
+    /// Redraws the shape to where `ray` from the eye (or from `origin`, without perspective) meets its
+    /// sheet. `pick` finds what the camera sees at a world point.
+    func updateShape(kind: ShapeKind, origin: SIMD3<Float>, ray: SIMD3<Float>, filled: Bool,
+                     pick: (SIMD3<Float>) -> PickHit?) {
+        guard var sheet else { return }
+        if let p = sheet.plane.texel(origin, ray, bothWays: sheet.view.parallel) {
+            let far = SIMD2<Float>(repeating: 2048), start = SIMD2<Float>(Float(sheet.start.x), Float(sheet.start.y))
+            let q = simd_clamp(p, start - far, start + far)
+            sheet.end = SIMD2(Int(q.x.rounded(.down)), Int(q.y.rounded(.down)))
+            self.sheet = sheet
+        }
+        restoreShape()
+        let (a, b) = shapeEnds(kind, sheet.start, sheet.end)
+        let size = doc.brushSize, half = Float(size) / 2
+        let low = SIMD2(min(a.x, b.x) - size - 1, min(a.y, b.y) - size - 1)
+        let wide = max(a.x, b.x) + size + 2 - low.x, high = max(a.y, b.y) + size + 2 - low.y
+        var marked = [Bool](repeating: false, count: wide * high)
+        func mark(_ x: Int, _ y: Int) {
+            let x = x - low.x, y = y - low.y
+            if x >= 0, y >= 0, x < wide, y < high { marked[y * wide + x] = true }
+        }
+        let tip = Footprint.square(size: size, rotation: 0, round: doc.brushShape == .round)
+        var path = [SIMD2<Int>]()
+        drawShape(kind, a, b, filled: filled, stroke: { p in
+            path.append(p)
+            let x = Int((Float(p.x) + 1 - half).rounded(.down)), y = Int((Float(p.y) + 1 - half).rounded(.down))
+            for o in tip { mark(x + o.x, y + o.y) }
+        }, fill: mark)
+        for s in sheet.spots {
+            let x = Int(s.x) - low.x, y = Int(s.y) - low.y
+            guard x >= 0, y >= 0, x < wide, y < high, marked[y * wide + x] else { continue }
+            let w = doc.materials[Int(s.material)].width
+            applyTexel(Int(s.material), Int(s.index) % w, Int(s.index) / w, opacity: 1, stencilPos: nil)
+        }
+        // Past the first face, texels can be larger than the sheet's and slip between its points.
+        // Paint the ones the outline runs over too, so it has no gaps.
+        for p in path {
+            let middle = SIMD2(Float(p.x) + 0.5, Float(p.y) + 0.5)
+            guard let hit = pick(sheet.plane.point(middle)), doc.materials.indices.contains(hit.material) else { continue }
+            let m = doc.materials[hit.material]
+            let at = hit.uv * SIMD2(Float(m.width), Float(m.height)), off = simd_abs(at - middle)
+            if hit.material == sheet.material, max(off.x, off.y) < 1.5 { continue }
+            applyTexel(hit.material, Int(at.x.rounded(.down)), Int(at.y.rounded(.down)), opacity: 1, stencilPos: nil)
+            guard !mirrorSets.isEmpty else { continue }
+            let frame = doc.mirrorFrame(hit.objectIndex)
+            for axes in mirrorSets {
+                stampSphere(center: frame.point(hit.position, axes), radius: 0.5 * doc.positionMap(for: hit.material).texelWorldSize,
+                            round: true, camera: sheet.view.camera.mirrored(axes, frame), normal: nil,
+                            opacity: 1, nearestOnly: true, mirror: nil)
             }
         }
     }

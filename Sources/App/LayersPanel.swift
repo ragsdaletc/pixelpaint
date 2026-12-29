@@ -90,8 +90,6 @@ struct LayersPanel: View {
                     } label: {
                         Image(systemName: "square.stack.3d.down.right")
                     }
-                    Button { doc.duplicateActive() } label: { Image(systemName: "plus.square.on.square") }
-                        .disabled(m.activeLayer == nil || m.baseSelected)
                     Button(role: .destructive) { doc.deleteActive() } label: { Image(systemName: "trash") }
                         .disabled(m.activeLayer == nil || m.baseSelected
                                   || m.activeLayerID.map { m.layers.isLocked($0) } == true)
@@ -641,9 +639,6 @@ struct LayerSettings: View {
 
             if layer.isFill || !layer.sources.isEmpty {
                 SourceControls(doc: doc, layer: layer)
-            }
-            if layer.canMapTexture {
-                TextureMappingControls(doc: doc, layer: layer).id(layer.id)
             }
             ChannelProperties(doc: doc, layer: layer)
 
