@@ -4,11 +4,12 @@ import UniformTypeIdentifiers
 
 /// Stencil / decal: load an image and paint it onto the model.
 struct StencilPanel: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     @State private var photoItem: PhotosPickerItem?
     @State private var importingImage = false
 
     var body: some View {
+        let _ = doc.changes
         List {
             Section {
                 PhotosPicker(selection: $photoItem, matching: .images) {

@@ -2,7 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct SourceControls: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     let layer: LayerNode
     @State private var importing = false
     @State private var target: Channel?
@@ -10,6 +10,7 @@ struct SourceControls: View {
     @State private var failure: String?
 
     var body: some View {
+        let _ = doc.changes
         VStack(alignment: .leading, spacing: 10) {
             Text("Texture sources").font(.panelTitle)
             ForEach(Channel.allCases) { ch in

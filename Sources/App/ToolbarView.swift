@@ -53,7 +53,7 @@ struct BarDivider: View {
 
 /// The one-row top bar. Tools, brush, color and stencil live in the radial menu.
 struct ToolbarView: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     @Binding var importMode: ImportMode?
     var onSaveProject: (Bool) -> Void
     @Binding var modeling: WorkspaceMode
@@ -79,6 +79,7 @@ struct ToolbarView: View {
     }
 
     var body: some View {
+        let _ = doc.changes
         HStack(spacing: 6) {
             fileMenu.disabled(drawing).overlay(alignment:.topTrailing) {
                 if doc.unsaved { Rectangle().fill(Theme.warning).frame(width:6,height:6).padding(.top,6).accessibilityLabel("Unsaved changes") }

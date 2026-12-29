@@ -34,8 +34,14 @@ enum ImportMode: Equatable {
     }
 }
 
+/// Makes the document once. `@State` would build a new one each time the view is made again.
+private final class OpenDocument: ObservableObject {
+    let doc = PaintDocument()
+}
+
 struct ContentView: View {
-    @StateObject private var doc = PaintDocument()
+    @StateObject private var open = OpenDocument()
+    private var doc: PaintDocument { open.doc }
     @Environment(\.scenePhase) private var scenePhase
     @State private var importMode: ImportMode?
     /// The last thing asked for. The picker can close, clearing importMode, before it hands over the file.
@@ -147,7 +153,7 @@ struct ContentView: View {
             }
         }
         .overlay { MessageOverlay(doc: doc) }
-        .overlay(alignment: .bottom) { TimingReadout(doc: doc) }
+        .overlay(alignment: .bottom) { TimingReadout() }
         .foregroundStyle(Theme.ink, Theme.dim, Theme.dim.opacity(0.6))
         .tint(Theme.accent)
         .background(Theme.bar.ignoresSafeArea())
@@ -219,7 +225,7 @@ struct WorkspaceDivider: View {
 /// Keeps both canvases alive (so camera and zoom survive layout changes) and
 /// collapses the hidden one to zero width.
 struct CanvasArea: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
 
     @State private var split: CGFloat = 0.5
 
@@ -264,7 +270,7 @@ struct CanvasArea: View {
 
 /// Paint's keyboard shortcuts (invisible buttons). Undo, Redo and Panels have theirs on the bar.
 private struct KeyboardShortcuts: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
 
     var body: some View {
         // Off while the node workspace is open: it has its own shortcuts and history.

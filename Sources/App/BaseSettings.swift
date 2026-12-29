@@ -3,9 +3,10 @@ import SwiftUI
 /// The material's base values (shown where no layer has paint) and its global strengths.
 /// Shown in the layers panel when the Base row is selected.
 struct BaseSettings: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
 
     var body: some View {
+        let _ = doc.changes
         let m = doc.activeMaterialObject
         VStack(alignment: .leading, spacing: 12) {
             Text("Base").font(.panelTitle)

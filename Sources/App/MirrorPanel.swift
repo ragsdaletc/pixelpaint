@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Where the paint mirror sits on the object being painted.
 struct MirrorPanel: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
 
     var body: some View {
         VStack(alignment:.leading,spacing:14) {

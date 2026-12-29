@@ -4,7 +4,7 @@ import SwiftUI
 /// The objects of the scene in Model. Works like the layer list: swipe a row left for its actions, hold one to move it.
 struct ObjectList<Row: View>: View {
     @ObservedObject var edit: ModelEdit
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     let collapsed: Set<UUID>
     let duplicate: (Int) -> Void
     let delete: (UUID) -> Void
@@ -41,6 +41,7 @@ struct ObjectList<Row: View>: View {
     private func indices(_ ids: Set<UUID>) -> Set<Int> { Set(items.indices.filter { ids.contains(items[$0].id) }) }
 
     var body: some View {
+        let _ = doc.changes
         let moving = lift.map { doc.mesh.branch(indices($0.ids)) } ?? []
         ScrollView {
             LazyVStack(spacing: 0) {

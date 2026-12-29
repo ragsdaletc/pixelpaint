@@ -173,7 +173,7 @@ enum RadialAction: String, CaseIterable, Identifiable, WheelAction {
 
 /// Full-screen overlay showing the radial menu where it was opened.
 struct RadialMenuOverlay: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     @AppStorage(RadialAction.storageKey) private var itemsRaw = ""
     @State private var submenu: RadialAction?
 

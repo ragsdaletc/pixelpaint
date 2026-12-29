@@ -269,7 +269,7 @@ extension PaintDocument {
         markEdited()
         nodes.markGraphChanged(layer: layer, nodes: changed)
         refreshUndoState()
-        objectWillChange.send()
+        noteChange()
         requestRedraw()
     }
 

@@ -1032,7 +1032,7 @@ final class NodeLayerManager {
             for c in Channel.allCases where result[c] !== layer.processed[c] { m.dirtyChannels.insert(c) }
         }
         if doc.strokeInProgress { changedDuringStroke = true }
-        else { doc.objectWillChange.send() }
+        else { doc.noteChange() }
         doc.requestRedraw()
     }
 
@@ -1048,7 +1048,7 @@ final class NodeLayerManager {
         m.compositeDirty = true
         doc.markEdited()
         if doc.strokeInProgress { changedDuringStroke = true }
-        else { doc.objectWillChange.send() }
+        else { doc.noteChange() }
         doc.requestRedraw()
     }
 
@@ -1110,7 +1110,7 @@ final class NodeLayerManager {
         if doc.strokeInProgress {
             changedDuringStroke = true
         } else {
-            doc.objectWillChange.send()
+            doc.noteChange()
         }
         doc.requestRedraw()
     }

@@ -2,7 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct BrushStrokeControls: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     @State private var importing = false
 
     var body: some View {

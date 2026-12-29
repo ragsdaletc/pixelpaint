@@ -52,6 +52,16 @@ final class Painter {
     /// Pixel values from before the stroke, per target image (opacity mode and shapes).
     private var strokeOriginals: [Int: SIMD4<UInt8>] = [:]
     private var stampID = 0
+    /// The settings a stroke is made with, taken once when it begins. They are needed for every
+    /// texel, and looking them up in the document each time adds up.
+    private struct Ink {
+        var tool = Tool.brush
+        var dither = DitherPattern.off
+        var buildsUp = false
+        var stencilColors = false
+        var palette: Palette?
+    }
+    private var ink = Ink()
     /// Texels this stroke has already given their final color, per material. Overlapping stamps
     /// of a large brush cover the same texels many times over; these are left alone.
     private var settled: [[Bool]] = []
@@ -190,6 +200,9 @@ final class Painter {
         strokeOriginals.removeAll(keepingCapacity: true)
         stampID = 0
         owesStamp = false
+        let varied = (doc.tool == .brush || doc.tool == .eraser) && doc.dynamics.options.opacity > 0
+        ink = Ink(tool: doc.tool, dither: doc.dither, buildsUp: doc.pressureMode == .opacity || tip != nil || varied,
+                  stencilColors: doc.stencilUseColor, palette: doc.restrictToPalette ? doc.activePalette : nil)
         settled = doc.materials.map { _ in [] }
         strokeSizes = doc.materials.map { ($0.width, $0.height) }
         recordingShape = false
@@ -847,13 +860,13 @@ final class Painter {
         if !settled[m].isEmpty, settled[m][place] { return }
 
         // Dither decides per texel, in texture space, before anything else.
-        let dither = doc.dither
+        let dither = ink.dither
         guard dither.covers(x, y, amount: opacity) else { return }
         var opacity = dither.usesFullOpacity ? 1 : opacity
 
         // Stencil: texels outside the image (or on transparent pixels) get nothing.
         var stencilColor: SIMD4<UInt8>?
-        if let project = stencilProject, doc.tool != .eraser {
+        if let project = stencilProject, ink.tool != .eraser {
             guard let p = stencilPos, let s = project(p) else { return }
             stencilColor = s
             opacity *= Float(s.w) / 255
@@ -861,7 +874,7 @@ final class Painter {
 
         let texelKey = (m << 44) | (y << 22) | x
 
-        if doc.tool == .shade {
+        if ink.tool == .shade {
             if let s = stencilColor, s.w == 0 { return }
             shadeTexel(m, x, y, key: texelKey)
             return
@@ -869,8 +882,7 @@ final class Painter {
 
         // Effective opacity for this texel (shared by every channel the brush writes).
         var amount = opacity
-        let varied = (doc.tool == .brush || doc.tool == .eraser) && doc.dynamics.options.opacity > 0
-        let opacityMode = (doc.pressureMode == .opacity || tip != nil || varied) && !recordingShape
+        let opacityMode = ink.buildsUp && !recordingShape
         if opacityMode {
             var s = strokeTexels[texelKey] ?? TexelState(committed: 0, pass: 0, lastStamp: -10)
             if s.lastStamp >= stampID - 1 {
@@ -887,12 +899,11 @@ final class Painter {
             if same { return }
         }
 
-        let palette = doc.restrictToPalette ? doc.activePalette : nil
         for (t, target) in strokeTargets[m].enumerated() {
             let image = target.image
             guard image.contains(x, y) else { continue }
             let current = image.get(x, y)
-            if target.lockAlpha && (current.w == 0 || doc.tool == .eraser) { continue }
+            if target.lockAlpha && (current.w == 0 || ink.tool == .eraser) { continue }
             doc.undo.willModify(image: image, x: x, y: y)
 
             var base = current
@@ -903,13 +914,13 @@ final class Painter {
             }
 
             var src = target.color
-            if let s = stencilColor, doc.stencilUseColor, target.channel == .baseColor {
+            if let s = stencilColor, ink.stencilColors, target.channel == .baseColor {
                 src = SIMD4(s.x, s.y, s.z, 255)
             }
 
             var result: SIMD4<UInt8>
             if target.isMask {
-                let goal = doc.tool == .eraser ? 255 : target.color.x
+                let goal = ink.tool == .eraser ? 255 : target.color.x
                 if target.correction {
                     let v = target.inverted ? 255 - goal : goal
                     result = Self.blend(src: SIMD4(v, v, v, 255), opacity: amount, dst: base)
@@ -917,7 +928,7 @@ final class Painter {
                     let v = Self.maskTexel(current: base.x, goal: goal, amount: amount)
                     result = SIMD4(v, v, v, 255)
                 }
-            } else if doc.tool == .eraser {
+            } else if ink.tool == .eraser {
                 result = SIMD4(base.x, base.y, base.z, Self.byte(Float(base.w) * (1 - amount)))
             } else if target.lockAlpha {
                 // Recolor existing pixels only; keep their alpha.
@@ -926,7 +937,7 @@ final class Painter {
             } else {
                 result = Self.blend(src: src, opacity: amount, dst: base)
             }
-            if let pal = palette, target.channel == .baseColor, doc.tool != .eraser, result.w > 0 {
+            if let pal = ink.palette, target.channel == .baseColor, ink.tool != .eraser, result.w > 0 {
                 let snapped = pal.nearest(to: RGB8(result))
                 result = SIMD4(snapped.r, snapped.g, snapped.b, result.w)
             }

@@ -5,7 +5,24 @@ import SwiftUI
 /// How long drawing takes, for the readout in the View menu. Costs nothing while it's off.
 enum Timing {
     static let key = "view.timing"
-    static var on = UserDefaults.standard.bool(forKey: key)
+    static var on = UserDefaults.standard.bool(forKey: key) { didSet { followMainThread() } }
+
+    private static var observer: CFRunLoopObserver?
+    private static var woke: Double?
+    /// Times each stretch of work on the main thread. While one lasts, nothing on screen moves,
+    /// so the slowest one is the longest hitch.
+    static func followMainThread() {
+        guard on, observer == nil else { return }
+        let moments: CFRunLoopActivity = [.afterWaiting, .beforeWaiting]
+        observer = CFRunLoopObserverCreateWithHandler(nil, moments.rawValue, true, 0) { _, activity in
+            if activity == .afterWaiting { woke = CACurrentMediaTime() }
+            else if let from = woke {
+                add("All work", CACurrentMediaTime() - from)
+                woke = nil
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    }
 
     struct Row: Identifiable, Equatable {
         let name: String
@@ -46,11 +63,8 @@ enum Timing {
 
 /// The last second, in milliseconds.
 struct TimingReadout: View {
-    let doc: PaintDocument
     @AppStorage(Timing.key) private var shown = false
     @State private var rows: [Timing.Row] = []
-    @State private var changes = 0
-    @State private var lastChanges = 0
     @State private var clock = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -70,21 +84,13 @@ struct TimingReadout: View {
                         Text(String(format: "%.1f ms", row.worst * 1000))
                     }
                 }
-                GridRow {
-                    Text("Panel updates")
-                    Text("\(lastChanges)")
-                }
             }
             .font(.note.monospacedDigit()).foregroundStyle(Theme.ink)
             .padding(10).panelStyle()
             .padding(.bottom, 72)
             .allowsHitTesting(false)
-            .onReceive(doc.objectWillChange) { _ in changes += 1 }
-            .onReceive(clock) { _ in
-                rows = Timing.take()
-                lastChanges = changes
-                changes = 0
-            }
+            .onAppear { Timing.followMainThread() }
+            .onReceive(clock) { _ in rows = Timing.take() }
         }
     }
 }

@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The message at the top of the screen, in every workspace.
 struct MessageOverlay: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
 
     var body: some View {
         VStack {
@@ -50,7 +50,7 @@ struct ViewChip<Choices: View>: View {
 
 /// How the 3D view draws the model, in Model and UV.
 struct DisplayChip: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
 
     static func name(_ mode: ModelEdit.Display) -> String {
         switch mode {
@@ -77,7 +77,7 @@ struct DisplayChip: View {
 
 /// The channel Paint shows.
 struct ChannelChip: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
 
     var body: some View {
         let shown = doc.display3D == .material ? doc.viewMode : nil

@@ -872,7 +872,7 @@ final class NodeWorkspaceModel: ObservableObject {
 /// The full-screen node workspace (layout A): top bar, graph canvas, settings card, and a
 /// slot for the floating preview.
 struct NodeWorkspace: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     @StateObject private var model: NodeWorkspaceModel
     @AppStorage("nodes.previewVisible") private var previewVisible = true
     @State private var browser: BrowserMode?
@@ -886,6 +886,7 @@ struct NodeWorkspace: View {
     }
 
     var body: some View {
+        let _ = doc.changes
         VStack(spacing: 0) {
             topBar
             Divider()

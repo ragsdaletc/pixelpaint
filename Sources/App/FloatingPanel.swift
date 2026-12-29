@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Brush, color, stencil and palette panels, floating beside where they were opened.
 struct FloatingPanelOverlay: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     /// Ideal content height reported by the open panel's list; nil until measured.
     @State private var measured: (kind: FloatingPanelState.Kind, height: CGFloat)?
 

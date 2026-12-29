@@ -1,4 +1,5 @@
 import Combine
+import Observation
 import simd
 import Metal
 import SwiftUI
@@ -38,25 +39,42 @@ enum PressureMode: String, CaseIterable, Identifiable {
 }
 
 /// Shared state for the open model: mesh, materials, tool settings, undo.
-final class PaintDocument: ObservableObject {
-    var session = SelectionSession()
-    weak var currentEditor: ModelEdit?
-    @Published private(set) var mesh = MeshData()
-    @Published private(set) var materials: [PaintMaterial] = []
-    @Published var activeMaterial = 0
-    @Published var tool: Tool = .brush {
+///
+/// A panel is refreshed only when something it reads here changes, so changing the brush size
+/// leaves the layer list alone. What sits inside a material or a layer isn't tracked: call
+/// `noteChange` after changing that.
+@Observable
+final class PaintDocument {
+    /// Goes up when layers, pictures or node results change.
+    private(set) var changes = 0
+
+    func noteChange() {
+        changes &+= 1
+    }
+
+    @ObservationIgnored var session = SelectionSession()
+    @ObservationIgnored weak var currentEditor: ModelEdit?
+    private(set) var mesh = MeshData()
+    private var materialList: [PaintMaterial] = []
+    /// Reading this also follows `changes`, since most of what a material holds isn't tracked.
+    private(set) var materials: [PaintMaterial] {
+        get { _ = changes; return materialList }
+        set { materialList = newValue }
+    }
+    var activeMaterial = 0
+    var tool: Tool = .brush {
         didSet {
             if oldValue != tool { previousTool = oldValue }
         }
     }
     /// The tool before the current one (Pencil double-tap "switch to previous").
-    private(set) var previousTool: Tool = .eraser
-    @Published var dynamics = BrushDynamics()
-    @Published var brushSize = 1
-    @Published var brushShape: BrushShape = .square
-    @Published var pressureMode: PressureMode = .size
+    @ObservationIgnored private(set) var previousTool: Tool = .eraser
+    var dynamics = BrushDynamics()
+    var brushSize = 1
+    var brushShape: BrushShape = .square
+    var pressureMode: PressureMode = .size
     /// Stylus pressure response, saved across launches.
-    @Published var pressureCurve: PressureCurve = PaintDocument.loadPressureCurve() {
+    var pressureCurve: PressureCurve = PaintDocument.loadPressureCurve() {
         didSet {
             if let d = try? JSONEncoder().encode(pressureCurve) {
                 UserDefaults.standard.set(d, forKey: "pressureCurve.v1")
@@ -68,29 +86,29 @@ final class PaintDocument: ObservableObject {
               let c = try? JSONDecoder().decode(PressureCurve.self, from: d) else { return .preset(.default) }
         return c
     }
-    @Published var brush = BrushMaterial(name: "Custom")
-    @Published var viewMode: ViewMode = .lit
-    @Published private(set) var savedPresets: [BrushMaterial] = BrushPresetStore.load()
-    @Published private(set) var customNodes: [CustomNode] = CustomNodeStore.load()
+    var brush = BrushMaterial(name: "Custom")
+    var viewMode: ViewMode = .lit
+    private(set) var savedPresets: [BrushMaterial] = BrushPresetStore.load()
+    private(set) var customNodes: [CustomNode] = CustomNodeStore.load()
 
     // M4 tool settings
-    @Published var dither: DitherPattern = .off
+    var dither: DitherPattern = .off
     /// Mirror axes as the Model view names them (Z is up).
-    @Published var mirrorX = false { didSet { requestRedraw() } }
-    @Published var mirrorY = false { didSet { requestRedraw() } }
-    @Published var mirrorZ = false { didSet { requestRedraw() } }
-    @Published var mirrorAround = MirrorAround.center { didSet { mirrorFrames = [:]; requestRedraw() } }
+    var mirrorX = false { didSet { requestRedraw() } }
+    var mirrorY = false { didSet { requestRedraw() } }
+    var mirrorZ = false { didSet { requestRedraw() } }
+    var mirrorAround = MirrorAround.center { didSet { mirrorFrames = [:]; requestRedraw() } }
     /// Moves the mirror planes along X, Y and Z from there, in meters.
-    @Published var mirrorOffset = SIMD3<Float>.zero { didSet { mirrorFrames = [:]; requestRedraw() } }
-    @Published var fillContiguous = true
-    @Published var fillAllLayers = true
-    @Published var fillTolerance = 0
-    @Published var polygonSides = 6
-    @Published var cornerRadius = 0
-    @Published var fromCenter = false
-    @Published var constrainShape = false
-    @Published var shapeFilled = false
-    @Published var faceVisibility = FaceVisibility() {
+    var mirrorOffset = SIMD3<Float>.zero { didSet { mirrorFrames = [:]; requestRedraw() } }
+    var fillContiguous = true
+    var fillAllLayers = true
+    var fillTolerance = 0
+    var polygonSides = 6
+    var cornerRadius = 0
+    var fromCenter = false
+    var constrainShape = false
+    var shapeFilled = false
+    var faceVisibility = FaceVisibility() {
         didSet {
             wire3DCache.removeAll()
             for material in materials { material.wireframe = nil; material.visibleMap = nil }
@@ -98,7 +116,7 @@ final class PaintDocument: ObservableObject {
         }
     }
     /// The one object (or group) being shown on its own, in every workspace.
-    @Published var isolated: UUID? {
+    var isolated: UUID? {
         didSet {
             guard oldValue != isolated else { return }
             wire3DCache.removeAll()
@@ -107,17 +125,17 @@ final class PaintDocument: ObservableObject {
         }
     }
     /// Where every 3D view is looking from.
-    var camera: ViewCamera?
+    @ObservationIgnored var camera: ViewCamera?
     // View preferences belong to the session, shared by Model, UV and Paint.
-    @Published var display3D = ModelEdit.Display.material
-    @Published var orthographic = false
-    @Published var xrayOpacity: Float = 0.35
-    @Published var showGrid = false
-    @Published var gridOpacity = 0.32
-    @Published var showUVWire = true
+    var display3D = ModelEdit.Display.material
+    var orthographic = false
+    var xrayOpacity: Float = 0.35
+    var showGrid = false
+    var gridOpacity = 0.32
+    var showUVWire = true
     var uvWireRGBA: SIMD4<Float> { wireRGBA }
-    @Published var wireColor = Color.white
-    @Published var wireOpacity = 0.4
+    var wireColor = Color.white
+    var wireOpacity = 0.4
 
     var wireRGBA: SIMD4<Float> {
         let c = wireColor.resolve(in: EnvironmentValues())
@@ -125,7 +143,7 @@ final class PaintDocument: ObservableObject {
     }
 
     // Until explicitly changed, show topology in the editors and a clean Paint preview.
-    @Published private var wirePreference: Bool?
+    private var wirePreference: Bool?
     var show3DWire: Bool {
         get { wirePreference ?? false }
         set { wirePreference = newValue }
@@ -138,34 +156,34 @@ final class PaintDocument: ObservableObject {
     }
 
     // Palettes
-    @Published var userPalettes: [Palette] = PaletteStore.load()
-    @Published var activePaletteID: UUID? = UserDefaults.standard.string(forKey: "activePalette").flatMap(UUID.init) {
+    var userPalettes: [Palette] = PaletteStore.load()
+    var activePaletteID: UUID? = UserDefaults.standard.string(forKey: "activePalette").flatMap(UUID.init) {
         didSet { UserDefaults.standard.set(activePaletteID?.uuidString, forKey: "activePalette") }
     }
-    @Published var restrictToPalette = false
+    var restrictToPalette = false
     /// The shading brush steps toward the palette's light end (lighten) or dark end.
-    @Published var shadeDirection: ShadeDirection =
+    var shadeDirection: ShadeDirection =
         ShadeDirection(rawValue: UserDefaults.standard.string(forKey: "shadeDirection") ?? "") ?? .lighten {
         didSet { UserDefaults.standard.set(shadeDirection.rawValue, forKey: "shadeDirection") }
     }
-    @Published private(set) var recentColors: [RGB8] = []
+    private(set) var recentColors: [RGB8] = []
 
     // Stencil
-    @Published var stencil: Stencil?
-    @Published var stencilVisible = true
-    @Published var stencilEditing = false
-    @Published var stencilUseColor = true
-    @Published var stencilOverlayOpacity: Double = 0.5
+    var stencil: Stencil?
+    var stencilVisible = true
+    var stencilEditing = false
+    var stencilUseColor = true
+    var stencilOverlayOpacity: Double = 0.5
     /// Set by the 3D view: projects the whole stencil onto the model.
-    var projectStencilAction: (() -> Void)?
+    @ObservationIgnored var projectStencilAction: (() -> Void)?
     /// Size of the 3D view in points (for placing a new stencil).
-    var viewportSize = CGSize(width: 800, height: 600)
+    @ObservationIgnored var viewportSize = CGSize(width: 800, height: 600)
 
     /// Mirror planes by object, worked out when first needed (see MirrorFrame).
-    var mirrorFrames: [Int: MirrorFrame] = [:]
+    @ObservationIgnored var mirrorFrames: [Int: MirrorFrame] = [:]
     /// The object last painted, hovered or picked in the 3D view.
-    var mirrorObject: UUID?
-    private var wire3DCache: [Int: (buffer: MTLBuffer?, count: Int)] = [:]
+    @ObservationIgnored var mirrorObject: UUID?
+    @ObservationIgnored private var wire3DCache: [Int: (buffer: MTLBuffer?, count: Int)] = [:]
 
     /// 0 = X, 1 = Y, 2 = Z.
     var mirrorAxes: [Int] {
@@ -200,10 +218,10 @@ final class PaintDocument: ObservableObject {
         if recentColors.count > 16 { recentColors.removeLast() }
         RecentColors.shared.note(c)
     }
-    @Published var layout: ViewLayout = .split
+    var layout: ViewLayout = .split
     /// World-space direction toward the light. Not published (the gizmo listens to `sunChanged`)
     /// and not an undo step; the 3D views redraw.
-    var lightDirection: SIMD3<Float> = SunGizmo.defaultDirection {
+    @ObservationIgnored var lightDirection: SIMD3<Float> = SunGizmo.defaultDirection {
         didSet {
             requestRedraw()
             sunChanged.send()
@@ -213,13 +231,13 @@ final class PaintDocument: ObservableObject {
     var projectionOpen = false {
         didSet { if projectionOpen != oldValue { requestRedraw() } }
     }
-    @Published var pickedProjection: ProjectionTarget? { didSet { requestRedraw() } }
+    var pickedProjection: ProjectionTarget? { didSet { requestRedraw() } }
     /// Fires when a projection changes, also during a drag.
     let projectionChanged = PassthroughSubject<Void, Never>()
     /// A curve the Model view should open for editing when it appears.
-    var curveToEdit: UUID?
+    @ObservationIgnored var curveToEdit: UUID?
     /// Shared by every 3D view and remembered on this iPad.
-    @Published var lighting = ViewportLighting.load() {
+    var lighting = ViewportLighting.load() {
         didSet {
             guard lighting != oldValue else { return }
             lighting.save()
@@ -227,7 +245,7 @@ final class PaintDocument: ObservableObject {
         }
     }
     /// The main 3D view's camera, kept current for the sun gizmo.
-    private(set) var cameraBasis = CameraBasis(eye: .zero, right: SIMD3<Float>(1, 0, 0),
+    @ObservationIgnored private(set) var cameraBasis = CameraBasis(eye: .zero, right: SIMD3<Float>(1, 0, 0),
                                                up: SIMD3<Float>(0, 1, 0), forward: SIMD3<Float>(0, 0, -1))
     /// Fires when the light or the main camera changes.
     let sunChanged = PassthroughSubject<Void, Never>()
@@ -236,52 +254,52 @@ final class PaintDocument: ObservableObject {
         cameraBasis = basis
         sunChanged.send()
     }
-    @Published var importTextureSize = 256
+    var importTextureSize = 256
     var hierarchyOpen = false
     var projectURL:URL?
-    var editSerial = 0
-    var unsaved = false {
-        didSet {
-            if unsaved != oldValue && !strokeInProgress { objectWillChange.send() }
-        }
-    }
-    @Published var paintObject:UUID? {
+    @ObservationIgnored var editSerial = 0
+    var unsaved = false
+    var paintObject:UUID? {
         didSet {
             if let paintObject { mirrorObject = paintObject }
             if oldValue != paintObject { for m in materials { m.wireframe = nil } }
         }
     }
-    @Published private(set) var modelName = ""
-    @Published private(set) var canUndo = false
-    @Published private(set) var canRedo = false
-    @Published var isLoading = false
-    @Published var errorMessage: String?
-    @Published var toast: String?
-    @Published var showLayers = true
+    private(set) var modelName = ""
+    private(set) var canUndo = false
+    private(set) var canRedo = false
+    var isLoading = false
+    var errorMessage: String?
+    var toast: String?
+    var showLayers = true
 
     // Radial menu and floating panels (window coordinates).
     let ringInput = RingInput()
-    @Published var radialAt: CGPoint?
-    @Published var floating: FloatingPanelState?
+    var radialAt: CGPoint?
+    var floating: FloatingPanelState?
     /// Pencil barrel roll rotates a square brush (and the stencil while placing it).
-    @Published var barrelRoll = UserDefaults.standard.bool(forKey: "pencil.roll") {
+    var barrelRoll = UserDefaults.standard.bool(forKey: "pencil.roll") {
         didSet { UserDefaults.standard.set(barrelRoll, forKey: "pencil.roll") }
     }
     /// What the Pencil would paint if it touched down now.
     let hoverPreview = HoverPreview()
     /// Where the Pencil last touched or hovered, for panels opened without a menu.
-    var lastPencilPoint = CGPoint(x: 400, y: 300)
+    @ObservationIgnored var lastPencilPoint = CGPoint(x: 400, y: 300)
 
     var nodeClipboard: NodeGraph?
     let undo = UndoStack()
     /// When node layers re-evaluate, and with what inputs.
-    let nodes = NodeLayerManager()
+    @ObservationIgnored private let nodeManager = NodeLayerManager()
+    var nodes: NodeLayerManager {
+        _ = changes
+        return nodeManager
+    }
     /// The node layer whose full-screen workspace is open.
-    @Published private(set) var editingNodeLayer: UUID?
+    private(set) var editingNodeLayer: UUID?
     /// The material's layers when the workspace opened: the session's one undo step.
     private(set) var nodeOpenSnapshot: LayerSnapshot?
     /// Bumped when the open node layer finishes an evaluation (its thumbnails are fresh).
-    @Published private(set) var nodeThumbnailRevision = 0
+    private(set) var nodeThumbnailRevision = 0
     /// The node (or output pin) whose result the workspace preview shows instead of the
     /// layer's (inspect a step). A pin target becomes its layer's evaluator `previewSocket`.
     private(set) var nodeInspect: NodeInspect? {
@@ -296,12 +314,12 @@ final class PaintDocument: ObservableObject {
     /// The exposed parameter being dragged in the layer settings (its undo step is taken).
     var exposedDrag: ExposedDragKey?
     /// Ends a drag that has no end event (color wells) shortly after its last change.
-    var exposedDragEnd: DispatchWorkItem?
+    @ObservationIgnored var exposedDragEnd: DispatchWorkItem?
     /// A brush stroke (or shape) is being drawn; node layers update at a reduced rate.
-    @Published private(set) var strokeInProgress = false
-    private(set) lazy var painter = Painter(doc: self)
-    private(set) var vertexBuffer: MTLBuffer?
-    private(set) var indexBuffer: MTLBuffer?
+    private(set) var strokeInProgress = false
+    @ObservationIgnored private(set) lazy var painter = Painter(doc: self)
+    @ObservationIgnored private(set) var vertexBuffer: MTLBuffer?
+    @ObservationIgnored private(set) var indexBuffer: MTLBuffer?
     private(set) var generated: GeneratedMesh?
     var paintMesh: MeshData { generated?.mesh ?? mesh }
     private func refreshModifiers() {
@@ -318,9 +336,8 @@ final class PaintDocument: ObservableObject {
     private(set) var uvFitRequest = 0
 
     private let redrawTargets = NSHashTable<UIView>.weakObjects()
-    private var cancellables = Set<AnyCancellable>()
 
-    private var autosaveWork: DispatchWorkItem?
+    @ObservationIgnored private var autosaveWork: DispatchWorkItem?
 
     init() {
         nodes.attach(self)
@@ -330,9 +347,7 @@ final class PaintDocument: ObservableObject {
         } else {
             load(mesh: .sampleCube(), name: "Sample Cube", width: 32, height: 32)
         }
-        objectWillChange
-            .sink { [weak self] _ in DispatchQueue.main.async { self?.requestRedraw() } }
-            .store(in: &cancellables)
+        followWhatViewsShow()
     }
 
     var activeMaterialObject: PaintMaterial {
@@ -683,7 +698,7 @@ final class PaintDocument: ObservableObject {
     func strokeEnded() {
         strokeInProgress = false
         // Readbacks during the stroke didn't tell SwiftUI; one change now.
-        if nodes.strokeEnded() { objectWillChange.send() }
+        if nodes.strokeEnded() { noteChange() }
         // The final full-resolution evaluation needs a frame to run in.
         if nodes.hasPendingWork { requestRedraw() }
         refreshUndoState()
@@ -780,7 +795,7 @@ final class PaintDocument: ObservableObject {
     /// Node layers that read what changed are found by the per-frame comparison.
     private func afterUndoRedo() {
         for m in materials { m.compositeDirty = true }
-        objectWillChange.send()
+        noteChange()
         requestRedraw()
     }
 
@@ -830,7 +845,7 @@ final class PaintDocument: ObservableObject {
             m.activeLayerID = layer
         }
         refreshUndoState()
-        objectWillChange.send()
+        noteChange()
         requestRedraw()
     }
 
@@ -886,7 +901,7 @@ final class PaintDocument: ObservableObject {
         if undoable { undo.push(before) }
         m.compositeDirty = true
         refreshUndoState()
-        objectWillChange.send()
+        noteChange()
         requestRedraw()
     }
 
@@ -1216,8 +1231,8 @@ final class PaintDocument: ObservableObject {
     }
 
     func refreshUndoState(edited:Bool = true) {
-        canUndo = undo.canUndo
-        canRedo = undo.canRedo
+        if canUndo != undo.canUndo { canUndo = undo.canUndo }
+        if canRedo != undo.canRedo { canRedo = undo.canRedo }
         if edited { markEdited() }
     }
 
@@ -1226,7 +1241,7 @@ final class PaintDocument: ObservableObject {
     /// Schedules an autosave a few seconds after the last change.
     func markEdited() {
         editSerial &+= 1
-        unsaved = true
+        if !unsaved { unsaved = true }
         autosaveWork?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.autosaveNow() }
         autosaveWork = work
@@ -1317,14 +1332,14 @@ final class PaintDocument: ObservableObject {
         nodeOpenSnapshot = nil
         refreshUndoState()
         uvFitRequest += 1
-        objectWillChange.send()
+        noteChange()
     }
 
     /// Call after changing a material's fill values or strengths.
     func materialChanged() {
         activeMaterialObject.compositeDirty = true
         markEdited()
-        objectWillChange.send()
+        noteChange()
     }
 
     func fillBinding(_ channel: Channel) -> Binding<Double> {
@@ -1363,6 +1378,26 @@ final class PaintDocument: ObservableObject {
 
     func register(_ view: UIView) {
         redrawTargets.add(view)
+    }
+
+    /// Redraws the views that show something when it changes. What isn't here either redraws by
+    /// itself (`requestRedraw` where it changes) or isn't on screen.
+    private func followWhatViewsShow() {
+        Watch.follow(self, { doc in
+            _ = (doc.changes, doc.materialList.count, doc.activeMaterial, doc.viewMode, doc.mesh.objects.count)
+            _ = (doc.generated == nil, doc.meshRevision, doc.geometryRevision, doc.layout, doc.showLayers)
+            _ = (doc.wireColor, doc.wireOpacity, doc.paintObject, doc.editingNodeLayer)
+            _ = (doc.nodeInspect, doc.nodeThumbnailRevision, doc.projectionOpen, doc.pickedProjection)
+        }) { $0.requestRedraw() }
+        Watch.follow(self, { doc in
+            _ = (doc.display3D, doc.orthographic, doc.xrayOpacity, doc.showGrid, doc.gridOpacity, doc.show3DWire)
+            _ = (doc.stencil, doc.stencilVisible, doc.stencilEditing, doc.stencilOverlayOpacity, doc.frameRequest)
+        }) { doc in
+            for v in doc.redrawTargets.allObjects where v is ViewportView { v.setNeedsDisplay() }
+        }
+        Watch.follow(self, { _ = ($0.showUVWire, $0.uvFitRequest) }) { doc in
+            for v in doc.redrawTargets.allObjects where v is UVView { v.setNeedsDisplay() }
+        }
     }
 
     func redrawViewports(except view: UIView) {

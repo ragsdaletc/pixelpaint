@@ -101,9 +101,10 @@ struct PropertyDock<Upper:View,Lower:View>:View {
 }
 
 struct PaintProperties:View {
-    @ObservedObject var doc:PaintDocument
+    @Bindable var doc: PaintDocument
     let addImage:(Channel)->Void
     var body:some View {
+        let _ = doc.changes
         PropertyDock("paint",tabs:[.layer,.projection,.material,.brush]) {
             LayersPanel(doc:doc,addImage:addImage)
         } lower: { tab in

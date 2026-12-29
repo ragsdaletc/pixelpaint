@@ -3,7 +3,7 @@ import UIKit
 
 /// Builds an n-step ramp between two colors and saves it as a palette.
 struct GradientPaletteSheet: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     @Environment(\.dismiss) private var dismiss
     @State private var start = Color.black
     @State private var end = Color.white
@@ -19,6 +19,7 @@ struct GradientPaletteSheet: View {
     }
 
     var body: some View {
+        let _ = doc.changes
         NavigationStack {
             Form {
                 Group {

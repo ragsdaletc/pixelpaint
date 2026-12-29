@@ -228,26 +228,23 @@ final class NodeLifecycleTests: XCTestCase {
         d.addNodeLayer(from: nil)
         let m = d.activeMaterialObject
         let id = try XCTUnwrap(m.activeLayerID)
-        var changes = 0
-        let sub = d.objectWillChange.sink { _ in changes += 1 }
-        defer { sub.cancel() }
         func bytes(_ v: UInt8) -> [Channel: [UInt8]] {
             [.roughness: [UInt8](repeating: v, count: m.width * m.height * 4)]
         }
 
         d.strokeBegan()
-        changes = 0
+        var changes = d.changes
         d.nodes.apply(bytes(200), layer: id, material: m, doc: d)
         XCTAssertEqual(m.layers.find(id)?.images[.roughness]?.pixels.first, 200)
-        XCTAssertEqual(changes, 0)
+        XCTAssertEqual(d.changes, changes)
         XCTAssertTrue(d.nodes.strokeEnded())
         XCTAssertFalse(d.nodes.strokeEnded())
 
         // Outside a stroke SwiftUI hears about it at once.
         d.strokeEnded()
-        changes = 0
+        changes = d.changes
         d.nodes.apply(bytes(100), layer: id, material: m, doc: d)
-        XCTAssertGreaterThan(changes, 0)
+        XCTAssertGreaterThan(d.changes, changes)
         XCTAssertFalse(d.nodes.strokeEnded())
     }
 

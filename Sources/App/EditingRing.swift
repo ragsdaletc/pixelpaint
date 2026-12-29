@@ -322,7 +322,7 @@ enum RingSet: String, CaseIterable {
 }
 
 struct EditingRing: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     let page: RingSet
     let change: (RingSet) -> Void
     let enabled: (RingAction) -> Bool
