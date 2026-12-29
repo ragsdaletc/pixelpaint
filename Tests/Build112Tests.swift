@@ -169,30 +169,34 @@ final class Build112Tests: XCTestCase {
 
     // MARK: Brush menu
 
-    @MainActor func testTEMPPictures() throws {
+    @MainActor func testTEMPPictures() async throws {
         let doc = PaintDocument()
         doc.load(mesh: .sampleCube(), name: "Cube", width: 16, height: 16)
         doc.applyPreset(BrushMaterial.builtIn[0])
-        func shot<V: View>(_ name: String, _ size: CGSize, _ view: V) {
-            let window = UIWindow(frame: CGRect(origin: .zero, size: size))
-            window.overrideUserInterfaceStyle = .dark
-            let host = UIHostingController(rootView: view.preferredColorScheme(.dark))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        func shot<V: View>(_ name: String, _ size: CGSize, _ view: V) async throws {
+            let window = UIWindow(windowScene: scene)
+            let host = UIHostingController(rootView: view.frame(width: size.width, height: size.height)
+                .background(Color(white: 0.12)).preferredColorScheme(.dark)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).ignoresSafeArea())
             window.rootViewController = host
-            window.makeKeyAndVisible()
-            RunLoop.main.run(until: Date().addingTimeInterval(1))
+            window.isHidden = false
+            window.layoutIfNeeded()
+            try await Task.sleep(nanoseconds: 800_000_000)
+            let v = try XCTUnwrap(host.view)
             let f = UIGraphicsImageRendererFormat(); f.scale = 1
-            let png = UIGraphicsImageRenderer(size: size, format: f).pngData { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+            let png = UIGraphicsImageRenderer(size: size, format: f).pngData { _ in v.drawHierarchy(in: v.bounds, afterScreenUpdates: true) }
             let text = Array(png.base64EncodedString())
             for i in stride(from: 0, to: text.count, by: 2000) { print("IMG \(name) " + String(text[i..<min(i + 2000, text.count)])) }
             window.isHidden = true
         }
-        shot("wide", CGSize(width: 600, height: 560), BrushPanel(doc: doc))
-        shot("side", CGSize(width: 280, height: 900), BrushPanel(doc: doc))
-        shot("stroke", CGSize(width: 290, height: 620), BrushStrokeControls(doc: doc).padding().font(.subheadline))
-        shot("presets", CGSize(width: 380, height: 600), BrushPresetList(doc: doc) {})
-        shot("bar", CGSize(width: 1376, height: 60), ToolbarView(doc: doc, importMode: .constant(nil), onSaveProject: { _ in }, modeling: .constant(.paint)))
+        try await shot("wide", CGSize(width: 600, height: 560), BrushPanel(doc: doc))
+        try await shot("side", CGSize(width: 280, height: 900), BrushPanel(doc: doc))
+        try await shot("stroke", CGSize(width: 290, height: 620), BrushStrokeControls(doc: doc).padding().font(.subheadline))
+        try await shot("presets", CGSize(width: 380, height: 600), BrushPresetList(doc: doc) {})
+        try await shot("bar", CGSize(width: 1376, height: 60), ToolbarView(doc: doc, importMode: .constant(nil), onSaveProject: { _ in }, modeling: .constant(.paint)))
         doc.radialAt = CGPoint(x: 200, y: 200)
-        shot("wheel", CGSize(width: 400, height: 400), RadialMenuOverlay(doc: doc))
+        try await shot("wheel", CGSize(width: 400, height: 400), RadialMenuOverlay(doc: doc))
     }
 
     func testPresetOrderAndMatch() throws {
