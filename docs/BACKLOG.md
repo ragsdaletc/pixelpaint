@@ -38,7 +38,7 @@
     | Left | Origin | Linked | Sharp ▸ | Normals ▸ | Pack | Shade |
     | Top left | Delete | Delete | Delete | Delete | Clear | Eraser |
 
-## Build 110 — in progress
+## Build 110 — done, tested on the iPad and merged 2026-12-29
 
 - [x] UV Island mode: Align lines up whole islands by their centers, and Distribute makes the gaps between them equal. They used to move the points inside each island, which squashed it. Straighten is off in Island mode for the same reason.
 - [x] A tap on empty space deselects in Add and Subtract too, including a Pencil tap that slides a little with Box, Brush or Lasso.
@@ -49,7 +49,7 @@
 - [x] Remove Rotate from the UV alignment menu and the wheel. The Rotate tool covers it.
 - [ ] Undecided: size islands by their 3D area without repacking. Pack's "Equalize texel density" does it only as part of a repack.
 
-## Build 111 — in progress
+## Build 111 — done, tested on the iPad and merged 2026-12-29
 
 - [x] A Projection tab in Paint's lower properties panel replaces the Texture mapping settings. It covers layer images, painted pixels, one channel alone, and Image nodes in the layer's graph.
 - [x] Handles while that tab is open: in the UV view for UV projection, around the model for the others. New Cylinder and Sphere projections. The 3D projections have their own position, angle and size.
@@ -61,7 +61,7 @@
 - [x] Fix Open project and image layers failing with "Pick a .glb, .gltf, .obj or .fbx file."
 - [x] Hide the UV node from the node menus. Remove the descriptions under node settings.
 
-## Build 112 — in progress
+## Build 112 — done, tested on the iPad and merged 2026-12-29
 
 - [x] UV editor: Snap to pixels in the Alignment menu. It moves the selected points to the nearest pixel corner. In Island mode each whole island shifts so its lower corner lands on the grid, keeping its shape.
 - [x] UV editor: a Pixel snap switch in the tool rail for dragging. Move keeps selected points on pixel corners. Scale lands only the outer edges of the selection on pixels, so inside points keep their proportions. Rotate keeps its degree steps.
