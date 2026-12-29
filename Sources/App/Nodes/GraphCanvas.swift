@@ -163,19 +163,19 @@ enum SocketStyle {
         guard let type else { return .gray }
         switch type {
         case .value: return Color(white: 0.6)
-        case .vector: return .indigo
-        case .color: return .yellow
+        case .vector: return Theme.color(0x8f8cff)
+        case .color: return Theme.color(0xffd84a)
         }
     }
 
     static func header(_ category: NodeCategory) -> Color {
         switch category {
-        case .inputs: return .blue
-        case .generators: return .green
-        case .math: return .purple
-        case .adjust: return .pink
-        case .output: return .gray
-        case .group: return .teal
+        case .inputs: return Theme.color(0x3f5fa8)
+        case .generators: return Theme.color(0x2f7d5b)
+        case .math: return Theme.color(0x7447a8)
+        case .adjust: return Theme.color(0xa8487a)
+        case .output: return Theme.color(0x655a76)
+        case .group: return Theme.color(0x2f7484)
         }
     }
 }

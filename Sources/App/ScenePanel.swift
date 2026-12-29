@@ -190,8 +190,8 @@ struct ScenePanel: View {
 
     private var transformButtons: some View {
         HStack {
-            Button("Apply transforms") { edit.performMesh { try edit.objectTransforms(reset: false) } }
-            Button("Reset transforms") { edit.performMesh { try edit.objectTransforms(reset: true) } }
+            Button("Apply") { edit.performMesh { try edit.objectTransforms(reset: false) } }.accessibilityLabel("Apply transforms")
+            Button("Reset") { edit.performMesh { try edit.objectTransforms(reset: true) } }.accessibilityLabel("Reset transforms")
         }.buttonStyle(.panel)
     }
 
