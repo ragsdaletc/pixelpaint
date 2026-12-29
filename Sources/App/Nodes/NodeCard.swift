@@ -60,11 +60,6 @@ struct NodeCard: View {
                         default:
                             rows(node, spec)
                         }
-                        if node.routeRole == nil && !node.helpText.isEmpty {
-                            NodeHelpList(node: node)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .allowsHitTesting(false)
-                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.bottom, 8)

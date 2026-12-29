@@ -1,9 +1,13 @@
 import SwiftUI
 import simd
 
-/// The View menu's Lighting page. Narrow, so the model stays in sight while adjusting.
+/// The View menu's Lighting page, for Model, UV and Paint. Narrow, so the model stays in sight while adjusting.
 struct LightingPage: View {
     @ObservedObject var doc: PaintDocument
+    @State private var light = SunGizmo.defaultDirection
+    @State private var camera: CameraBasis?
+    /// Kept while the light is straight overhead, where it has no direction.
+    @State private var around: Float = 0
 
     private var shown: Bool { doc.display3D == .material && doc.viewMode == .lit }
 
@@ -18,8 +22,15 @@ struct LightingPage: View {
                 Divider()
             }
             title("MAIN LIGHT")
+            HStack(spacing: 14) {
+                LightBall(doc: doc, light: light, camera: camera ?? doc.cameraBasis)
+                VStack(spacing: 0) {
+                    angle("Direction °", around, 0...360) { doc.lightDirection = SunGizmo.direction(around: $0, height: height) }
+                    angle("Height °", height, -90...90) { doc.lightDirection = SunGizmo.direction(around: around, height: $0) }
+                }
+            }
             slider("Strength", $doc.lighting.strength, 0...5) { String(format: "%.2f×", $0) }
-            ColorPicker("Color", selection: color, supportsOpacity: false).font(.subheadline).frame(height: 44)
+            ColorWell("Color", color.rgba).font(.subheadline)
             Divider()
             title("ENVIRONMENT")
             Grid(horizontalSpacing: 6, verticalSpacing: 5) {
@@ -31,14 +42,39 @@ struct LightingPage: View {
                 .disabled(doc.lighting.environment == .simple)
             Divider()
             title("COLOR")
-            Picker("Color", selection: $doc.lighting.tone) {
-                ForEach(ViewportLighting.Tone.allCases) { Text($0.rawValue).tag($0) }
-            }.pickerStyle(.segmented).frame(height: 44)
             slider("Exposure", $doc.lighting.exposure, -4...4) { String(format: "%+.1f", $0) }
             Divider()
-            Button("Reset lighting", systemImage: "arrow.counterclockwise") { doc.lighting = ViewportLighting() }
-                .frame(height: 44).disabled(doc.lighting == ViewportLighting())
+            Button("Reset lighting", systemImage: "arrow.counterclockwise") {
+                doc.lighting = ViewportLighting()
+                doc.lightDirection = SunGizmo.defaultDirection
+            }.frame(height: 44).disabled(doc.lighting == ViewportLighting() && light == SunGizmo.defaultDirection)
         }.font(.callout)
+            .onAppear(perform: follow)
+            .onReceive(doc.sunChanged) { follow() }
+    }
+
+    private var height: Float { SunGizmo.angles(light).height }
+
+    /// The light and the camera aren't published.
+    private func follow() {
+        light = doc.lightDirection
+        camera = doc.cameraBasis
+        if abs(height) < 89.9 {
+            let now = SunGizmo.angles(light).direction
+            if abs(now - around) > 0.01, abs(abs(now - around) - 360) > 0.01 { around = now }
+        }
+    }
+
+    private func angle(_ label: String, _ value: Float, _ range: ClosedRange<Float>,
+                       _ set: @escaping (Float) -> Void) -> some View {
+        HStack {
+            Text(label).fixedSize()
+            Spacer(minLength: 4)
+            NumberField(value: Binding(get: { value }, set: { v in
+                if range.lowerBound == 0 { around = v }
+                set(v)
+            }), range: range, clamp: true)
+        }.font(.subheadline)
     }
 
     private func title(_ text: String) -> some View {

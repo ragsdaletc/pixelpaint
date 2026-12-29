@@ -14,6 +14,12 @@ extension NodeParams {
         if node.kind == .dither {
             p.setInt(0, Int32(ditherRawValue(node)))
         }
+        if node.kind == .image {
+            let mapping = TextureMapping(node)
+            p.f[6] = SIMD4(mapping.place, 0)
+            p.f[8] = SIMD4(mapping.stretch, 0)
+            p.f[9] = mapping.rotation.inverse.vector
+        }
         return p
     }
 

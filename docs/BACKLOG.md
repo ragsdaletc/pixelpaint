@@ -49,6 +49,17 @@
 - [x] Remove Rotate from the UV alignment menu and the wheel. The Rotate tool covers it.
 - [ ] Undecided: size islands by their 3D area without repacking. Pack's "Equalize texel density" does it only as part of a repack.
 
+## Build 111 — in progress
+
+- [x] A Projection tab in Paint's lower properties panel replaces the Texture mapping settings. It covers layer images, painted pixels, one channel alone, and Image nodes in the layer's graph.
+- [x] Handles while that tab is open: in the UV view for UV projection, around the model for the others. New Cylinder and Sphere projections. The 3D projections have their own position, angle and size.
+- [x] A projection drag previews through the layer's graph.
+- [x] The X/Y/Z view gizmo replaces the light gizmo in Paint. The light's direction is set in View → Lighting.
+- [x] Remove the Unreal style / Original choice. Unreal style is always used.
+- [x] One color picker everywhere, with recent colors.
+- [x] Splatter follows Adobe's Tile Sampler and starts as a plain grid. Shape has 15 shapes with their own settings.
+- [x] Hide the UV node from the node menus. Remove the descriptions under node settings.
+
 ## Deferred — map baking and graph access
 
 - [ ] Add a per-material Bake Maps panel with selectable outputs. Group related methods under one map entry. Support the current mesh and high-poly sources projected onto a UV-mapped target.

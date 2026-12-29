@@ -1,5 +1,22 @@
 import SwiftUI
 
+/// As tall as its content, but scrolls when there isn't room for all of it.
+struct FittedScroll<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    @State private var height: CGFloat = 640
+
+    var body: some View {
+        ScrollView {
+            content().background(GeometryReader { geo in
+                Color.clear.onAppear { height = geo.size.height }
+                    .onChange(of: geo.size.height) { _, h in height = h }
+            })
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(minHeight: 0, idealHeight: height, maxHeight: height)
+    }
+}
+
 struct WorkspaceViewMenu: View {
     @ObservedObject var doc: PaintDocument
     let workspace: WorkspaceMode
@@ -18,15 +35,15 @@ struct WorkspaceViewMenu: View {
                     Text("Lighting").tag(true)
                 }.pickerStyle(.segmented).frame(width:264)
                 if lightingPage {
-                    LightingPage(doc:doc).frame(width:300)
+                    FittedScroll { LightingPage(doc:doc).frame(width:300) }
                 } else {
                     HStack(alignment:.top,spacing:16) {
                         display.frame(width:278)
                         Divider()
                         channels.frame(width:248)
-                    }
+                    }.fixedSize()
                 }
-            }.fixedSize().padding(18).preferredColorScheme(.dark)
+            }.fixedSize(horizontal:true,vertical:false).padding(18).preferredColorScheme(.dark)
                 .presentationCompactAdaptation(.popover)
         }
         .sheet(isPresented:$radial) { RadialEditor(page:RadialEditor.page(workspace,doc)) }
@@ -69,7 +86,7 @@ struct WorkspaceViewMenu: View {
                 Button("Exit isolation") { doc.isolated = nil }.frame(height:44)
             }
             Divider()
-            ColorPicker("WIRE OVERLAYS",selection:$doc.wireColor,supportsOpacity:false)
+            ColorWell("WIRE OVERLAYS",$doc.wireColor.rgba)
                 .font(.caption.bold()).foregroundStyle(.secondary).frame(height:44)
             HStack(spacing:20) {
                 Toggle("3D model",isOn:Binding(get:{ doc.modelWire(editing:workspace == .uv || (workspace == .model && doc.currentEditor?.mode != .object)) },set:{ doc.show3DWire = $0 }))

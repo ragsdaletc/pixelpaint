@@ -28,22 +28,13 @@ struct SourceControls: View {
                             }
                             Menu {
                                 Button("Replace image") { target = ch; importing = true }
-                                if layer.isFill || layer.sources.count > 1 {
-                                    if layer.overrides[ch] == nil {
-                                        Button("Use independent mapping") {
-                                            doc.setMapping(layer.mapping, layer: layer.id, channel: ch)
-                                        }
-                                    } else {
-                                        Button("Use shared mapping") { doc.linkSource(ch, layer: layer.id) }
-                                    }
-                                }
                                 if layer.isFill {
                                     Button("Remove image", role: .destructive) {
                                         doc.assignSource(nil, channel: ch, layer: layer.id)
                                     }
                                 }
                             } label: {
-                                Image(systemName: layer.overrides[ch] == nil ? "link" : "slider.horizontal.3")
+                                Image(systemName: "ellipsis.circle")
                                     .frame(width: 38, height: 36)
                             }.accessibilityLabel("Edit \(ch.label) source")
                         } else {
@@ -63,9 +54,6 @@ struct SourceControls: View {
                                 Image(systemName: "photo.badge.plus").frame(width: 38, height: 36)
                             }.accessibilityLabel("Add \(ch.label) image")
                         }
-                    }
-                    if layer.overrides[ch] != nil {
-                        TextureMappingControls(doc: doc, layer: layer, channel: ch)
                     }
                 }
             }
@@ -115,12 +103,7 @@ private struct FillValueEditor: View {
         VStack(spacing: 16) {
             Text(channel.label).font(.headline)
             if channel.isColor {
-                ColorPicker("Color", selection: Binding(get: {
-                    Color(red: Double(value.x), green: Double(value.y), blue: Double(value.z))
-                }, set: { color in
-                    let c = color.resolve(in: EnvironmentValues())
-                    value = SIMD4(c.red, c.green, c.blue, 1)
-                }), supportsOpacity: false)
+                NodeColorPicker(color: $value, alpha: false, width: nil)
             } else {
                 NumberField(value: $value.x, range: 0...1, clamp: true)
                 Slider(value: $value.x, in: 0...1)
@@ -131,6 +114,6 @@ private struct FillValueEditor: View {
                 Button("Done") { save(value); dismiss() }.buttonStyle(.borderedProminent)
             }
         }
-        .padding().frame(width: 260)
+        .padding().frame(width: channel.isColor ? 320 : 260)
     }
 }

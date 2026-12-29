@@ -58,30 +58,24 @@ enum SunGizmo {
         return len > 1e-6 ? v / len : defaultDirection
     }
 
-    // MARK: - Arrow gizmo
+    // MARK: - Direction and height
+
+    /// Degrees around the vertical axis (0 = front, 90 = right) and above the horizon.
+    static func angles(_ d: SIMD3<Float>) -> (direction: Float, height: Float) {
+        let around = hypot(d.x, d.z) < 1e-5 ? 0 : atan2(d.x, d.z) * 180 / .pi
+        return (around < 0 ? around + 360 : around, asin(max(-1, min(1, d.y))) * 180 / .pi)
+    }
+
+    static func direction(around: Float, height: Float) -> SIMD3<Float> {
+        let a = around * .pi / 180, h = height * .pi / 180
+        return SIMD3(sin(a) * cos(h), sin(h), cos(a) * cos(h))
+    }
+
+    // MARK: - Dragging
+
 
     /// Drag rotation: points of finger travel per radian of arrow turn.
     static let radiansPerPoint: Float = .pi / 120
-
-    /// The arrow as drawn: it points the way the light travels (toward bottom-left light,
-    /// it points up-right), seen from the camera.
-    struct Arrow: Equatable {
-        /// Tail and head, from the gizmo center (screen y down), at most `radius` away.
-        var tail: CGPoint
-        var head: CGPoint
-        /// The arrow points toward the viewer (its head is in front of the center).
-        var towardViewer: Bool
-        /// Pointing almost straight at or away from the viewer: drawn end-on.
-        var endOn: Bool
-    }
-
-    /// The arrow for world light direction `light` (toward the light) seen by `camera`.
-    static func arrow(light: SIMD3<Float>, camera: CameraBasis, radius: CGFloat) -> Arrow {
-        let t = toCamera(-light, camera: camera)
-        let p = CGPoint(x: CGFloat(t.x) * radius, y: -CGFloat(t.y) * radius)
-        return Arrow(tail: CGPoint(x: -p.x, y: -p.y), head: p, towardViewer: t.z > 0,
-                     endOn: (t.x * t.x + t.y * t.y).squareRoot() < 0.2)
-    }
 
     /// The light after dragging the arrow by `drag` (screen points, y down): sideways turns it
     /// about the camera's up axis, vertically about its right axis, so the near end of the

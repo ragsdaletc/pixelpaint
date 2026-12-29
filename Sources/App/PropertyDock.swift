@@ -2,7 +2,7 @@ import SwiftUI
 
 enum PropertyTab:String, CaseIterable {
     case object = "Object Properties", modifiers = "Modifiers", data = "Data", material = "Material"
-    case uv = "UV Properties", layer = "Layer Properties", brush = "Brush Properties"
+    case uv = "UV Properties", layer = "Layer Properties", brush = "Brush Properties", projection = "Projection"
     var symbol:String {
         switch self {
         case .object: return "square.dashed"
@@ -12,6 +12,7 @@ enum PropertyTab:String, CaseIterable {
         case .uv: return "square.grid.3x3"
         case .layer: return "square.3.layers.3d"
         case .brush: return "paintbrush.fill"
+        case .projection: return "cube.transparent"
         }
     }
     var tint:Color {
@@ -23,6 +24,7 @@ enum PropertyTab:String, CaseIterable {
         case .uv: return .yellow
         case .layer: return .blue
         case .brush: return .purple
+        case .projection: return .mint
         }
     }
 }
@@ -111,10 +113,11 @@ struct PropertyDock<Upper:View,Lower:View>:View {
 struct PaintProperties:View {
     @ObservedObject var doc:PaintDocument
     var body:some View {
-        PropertyDock("paint",tabs:[.layer,.material,.brush]) {
+        PropertyDock("paint",tabs:[.layer,.projection,.material,.brush]) {
             LayersPanel(doc:doc)
         } lower: { tab in
             switch tab {
+            case .projection: ProjectionTab(doc:doc)
             case .material: MaterialProperties(doc:doc)
             case .brush: BrushPanel(doc:doc).listStyle(.plain)
             default:

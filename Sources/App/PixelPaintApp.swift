@@ -61,6 +61,7 @@ struct ContentView: View {
             }
         }
         .ignoresSafeArea(.container, edges: modeling == .paint ? [] : .bottom)
+        .environment(\.nodePalettes, NodePaletteSet(palettes: doc.allPalettes, activeID: doc.activePaletteID))
         .onChange(of:doc.mesh.indices.isEmpty,initial:true) { _,empty in
             if empty { modeling = .model }
         }
@@ -216,12 +217,6 @@ struct CanvasArea: View {
             HStack(spacing: 0) {
                 ViewportRepresentable(doc: doc)
                 .frame(width:left)
-                .overlay(alignment: .topTrailing) {
-                    if doc.layout != .uv {
-                        SunGizmoView(doc: doc)
-                            .padding(10)
-                    }
-                }
                 .overlay(alignment: .bottomLeading) {
                     if !doc.mesh.hasUVs {
                         HStack(spacing: 12) {

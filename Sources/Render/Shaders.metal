@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 using namespace metal;
+#include "../Nodes/Projection.h"
 #include "BlendCommon.h"
 
 // Must match the Swift structs (MeshData.swift, ViewportView.swift, UVView.swift).
@@ -15,7 +16,6 @@ struct MaterialUniforms {
 struct LightingUniforms {
     float4 light;       // main light radiance, exposure multiplier
     float4 environment; // which, strength, sine and cosine of the rotation
-    float4 tone;        // 1 = original curve
 };
 struct UVUniforms { float4 originSize; float4 viewSize; float4 fill; }; // viewSize.z: 1 = show texture raw
 
@@ -228,7 +228,7 @@ fragment float4 mesh_fragment(MeshOut in [[stage_in]],
 
     float3 emissive = pow(emissiveS, float3(2.2)) * mat.params.z;
     float3 c = (direct + ambient + emissive) * lighting.light.w;
-    c = lighting.tone.x > 0.5 ? c / (1.0 + c) : filmic(c);
+    c = filmic(c);
     return float4(pow(c, float3(1.0 / 2.2)), alpha);
 }
 
@@ -344,20 +344,9 @@ vertex FSOut fullscreen_vertex(uint vid [[vertex_id]]) {
 struct BlendParams {
     float4 a; // opacity, blend mode, source premultiplied, has mask
     float4 b; // is color channel, has outer mask, preview mode, wrap
-    float4 transform; // tiling, offset
-    float4 rotation; // cosine, sine
+    float4 rotation; // w: adjusts the stack below
+    ImageProjection projection;
 };
-
-static float4 mappedSample(texture2d<float> layer, float2 pos, constant BlendParams& p) {
-        float2 v = pos - p.transform.zw;
-        float2 uv = float2(dot(v, p.rotation.xy), dot(v, float2(-p.rotation.y, p.rotation.x)))
-             * p.transform.xy + 0.5;
-        // TextureMapping.Wrap: repeat, mirror, clamp (sampler), clip.
-        if (p.b.w < 0.5) uv = fract(uv);
-        else if (p.b.w < 1.5) uv = 1.0 - abs(2.0 * fract(uv * 0.5) - 1.0);
-        else if (p.b.w > 2.5 && (any(uv < 0.0) || any(uv > 1.0))) return float4(0.0);
-        return layer.sample(pixelSampler, uv);
-}
 
 // Blends one layer onto the target, reading the target's current value directly
 // (Apple GPU programmable blending). Target is premultiplied; layer is straight alpha
@@ -373,21 +362,13 @@ fragment float4 layer_blend_fragment(FSOut in [[stage_in]],
     float4 s;
     float2 uv = in.uv;
     if (p.b.z > 0.5) {
-        float2 pos = uv - 0.5;
-        if (p.b.z > 1.5) {
-            pos = coords.sample(pixelSampler, uv).xy;
-            if (pos.x > 2.0) return dst;
-        }
-        if (p.b.z > 2.5) {
+        ImageProjection projection = p.projection;
+        if (p.b.z < 1.5) {
+            s = projectionRead(layer, uv - 0.5, projection);
+        } else {
             float4 point = coords.sample(pixelSampler, uv);
             if (point.w < 0.5) return dst;
-            float3 w = pow(abs(surfaceNormals.sample(pixelSampler, uv).xyz), float3(p.rotation.z));
-            w /= max(1e-10f, w.x + w.y + w.z);
-            s = w.x * mappedSample(layer, float2(point.z, -point.y), p)
-              + w.y * mappedSample(layer, point.xz, p)
-              + w.z * mappedSample(layer, float2(point.x, -point.y), p);
-        } else {
-            s = mappedSample(layer, pos, p);
+            s = projectionSample(layer, point.xyz, surfaceNormals.sample(pixelSampler, uv).xyz, projection);
         }
     } else {
         s = layer.sample(pixelSampler, uv);

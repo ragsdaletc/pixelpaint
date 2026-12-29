@@ -896,11 +896,12 @@ final class NodeLayerManager {
         }
         // Readers depend on committed images. Keep their source on the readback
         // path until all consumers can share the transient textures.
-        let live = doc.strokeInProgress && layer.hasPaintSource && !open && sameDevice &&
+        let mapped = m.mappingPreview.flatMap { $0.layer == id && layer.hasPaintSource && !open && sameDevice ? $0 : nil }
+        let live = mapped != nil || doc.strokeInProgress && layer.hasPaintSource && !open && sameDevice &&
             m.activeLayerID == id && NodeSchedule.readers(of: [id], in: m.layers).isEmpty
         var bounds: CGRect?
         var changedPaint: Set<Channel>?
-        if live, !dirt.full, !dirt.inputs, graph.maskID == nil,
+        if live, mapped == nil, !dirt.full, !dirt.inputs, graph.maskID == nil,
            let paint = graph.paintID, dirt.nodes == [paint] {
             if let prior = m.livePaint[id], let rect = prior.changedBounds(layer.images) {
                 bounds = rect
@@ -918,6 +919,10 @@ final class NodeLayerManager {
                 }
             }
             inputs.paint = layer.images.compactMapValues { texture($0) }
+            if let mapped {
+                inputs.paint.merge(mapped.pictures(layer, width: m.width, height: m.height, gpu: gpu, commands: commands,
+                                                   texture: texture)) { _, new in new }
+            }
             inputs.paintMask = layer.mask.flatMap { texture($0) }
             inputs.corrections = layer.procedural.flatMap { texture($0.corrections) }
             inputs.maskInverted = layer.procedural?.inverted ?? false
@@ -1020,6 +1025,8 @@ final class NodeLayerManager {
             mask = layer.processedMask?.pixels == image.pixels ? layer.processedMask : image
         }
         m.layers.update(id) { n in n.processed = result; n.processedMask = mask }
+        // What a mapping drag left up while this was worked out.
+        if !doc.strokeInProgress, m.mappingPreview == nil, m.livePaint.removeValue(forKey: id) != nil { m.compositeDirty = true }
         if mask !== layer.processedMask { m.compositeDirty = true }
         else {
             for c in Channel.allCases where result[c] !== layer.processed[c] { m.dirtyChannels.insert(c) }

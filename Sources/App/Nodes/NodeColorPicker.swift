@@ -1,4 +1,5 @@
 import SwiftUI
+import simd
 
 /// The palettes a node color picker offers: every palette plus the document's active one.
 /// Injected by the views that know the document, so the picker itself needs no document.
@@ -18,8 +19,58 @@ extension EnvironmentValues {
     }
 }
 
-/// HSV / RGB / Palette tabs with an alpha slider and a hex field. Shown in a popover from
-/// the color swatch.
+/// The last colors chosen anywhere, newest first.
+final class RecentColors: ObservableObject {
+    static let shared = RecentColors()
+    @Published private(set) var colors: [RGB8] = []
+
+    func note(_ c: RGB8) {
+        guard colors.first != c else { return }
+        colors.removeAll { $0 == c }
+        colors.insert(c, at: 0)
+        if colors.count > 16 { colors.removeLast() }
+    }
+}
+
+extension SIMD4 where Scalar == Float {
+    var swiftColor: Color { Color(red: Double(x), green: Double(y), blue: Double(z)) }
+}
+
+extension Binding where Value == Color {
+    /// The same color for the shared picker.
+    var rgba: Binding<SIMD4<Float>> {
+        Binding<SIMD4<Float>>(get: { PaintDocument.rgbaFloat(from: wrappedValue) },
+                              set: { wrappedValue = $0.swiftColor })
+    }
+}
+
+/// A labeled swatch that opens the shared picker.
+struct ColorWell: View {
+    let label: String
+    let color: Binding<SIMD4<Float>>
+    @State private var open = false
+
+    init(_ label: String, _ color: Binding<SIMD4<Float>>) {
+        self.label = label
+        self.color = color
+    }
+
+    var body: some View {
+        HStack {
+            if !label.isEmpty {
+                Text(label)
+                Spacer()
+            }
+            ColorSwatchButton(color: color.wrappedValue, open: $open) {
+                NodeColorPicker(color: color, alpha: false)
+            }
+            .accessibilityLabel(label.isEmpty ? "Color" : label)
+        }
+    }
+}
+
+/// The app's one color picker: HSV / RGB / Palette tabs, a hex field and recent colors.
+/// The alpha slider is there only where transparency is used.
 struct NodeColorPicker: View {
     @Binding var color: SIMD4<Float>
     @Environment(\.nodePalettes) private var paletteSet
@@ -28,6 +79,9 @@ struct NodeColorPicker: View {
     /// The hue to keep while the color is grey (HSV of grey has no hue).
     @State private var hueMemory: Float = 0
     @State private var hexText = ""
+    /// The last HSV picked and the color it made. Dark and gray colors can't be turned back into it.
+    @State private var held: (hsv: SIMD3<Float>, rgb: SIMD3<Float>)?
+    @ObservedObject private var recent = RecentColors.shared
 
     enum Tab: String, CaseIterable, Identifiable {
         case hsv = "HSV", rgb = "RGB", palette = "Palette"
@@ -36,15 +90,32 @@ struct NodeColorPicker: View {
 
     /// Called when a slider is released, so the owner can record one undo step.
     private let onEnd: (() -> Void)?
+    private let alpha: Bool
+    private let width: CGFloat?
 
-    init(color: Binding<SIMD4<Float>>, onEnd: (() -> Void)? = nil) {
+    init(color: Binding<SIMD4<Float>>, alpha: Bool = true, width: CGFloat? = 300, onEnd: (() -> Void)? = nil) {
         _color = color
+        self.alpha = alpha
+        self.width = width
         self.onEnd = onEnd
+    }
+
+    private static func rgb8(_ c: SIMD3<Float>) -> RGB8 {
+        RGB8(SIMD4<UInt8>(simd_clamp(SIMD4(c, 1) * 255, .zero, SIMD4(repeating: 255)).rounded(.toNearestOrAwayFromZero)))
+    }
+
+    private func note() { RecentColors.shared.note(Self.rgb8(rgb)) }
+
+    /// A tapped swatch.
+    private func pick(_ c: RGB8) {
+        color = SIMD4(Float(c.r) / 255, Float(c.g) / 255, Float(c.b) / 255, color.w)
+        RecentColors.shared.note(c)
     }
 
     private var rgb: SIMD3<Float> { SIMD3(color.x, color.y, color.z) }
 
     private var hsv: SIMD3<Float> {
+        if let held, Self.rgb8(held.rgb) == Self.rgb8(rgb) { return held.hsv }
         var c = ColorConvert.hsv(rgb)
         c.x = ColorConvert.rememberedHue(previous: hueMemory, rgb: rgb)
         return c
@@ -61,10 +132,12 @@ struct NodeColorPicker: View {
             case .rgb: rgbTab
             case .palette: paletteTab
             }
-            Divider()
-            slider("Alpha", value: Binding(get: { Double(color.w) * 100 },
-                                           set: { color.w = Float($0 / 100) }),
-                   range: 0...100, format: "%.0f%%")
+            if alpha {
+                Divider()
+                slider("Alpha", value: Binding(get: { Double(color.w) * 100 },
+                                               set: { color.w = Float($0 / 100) }),
+                       range: 0...100, format: "%.0f%%")
+            }
             HStack {
                 RoundedRectangle(cornerRadius: 4)
                     .fill(Color(red: Double(color.x), green: Double(color.y), blue: Double(color.z)))
@@ -77,9 +150,13 @@ struct NodeColorPicker: View {
                     .font(.body.monospaced())
                     .onSubmit(applyHex)
             }
+            if !recent.colors.isEmpty {
+                Text("Recent").font(.caption).foregroundStyle(.secondary)
+                swatches(recent.colors)
+            }
         }
         .padding(14)
-        .frame(width: 300)
+        .frame(width: width)
         .onAppear {
             hueMemory = ColorConvert.rememberedHue(previous: hueMemory, rgb: rgb)
             hexText = ColorConvert.hex(rgb)
@@ -133,22 +210,25 @@ struct NodeColorPicker: View {
                 }
                 .pickerStyle(.menu)
                 if let pal = current {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 28, maximum: 34), spacing: 4)], spacing: 4) {
-                        ForEach(Array(pal.colors.enumerated()), id: \.offset) { _, c in
-                            Button {
-                                color = SIMD4(Float(c.r) / 255, Float(c.g) / 255, Float(c.b) / 255, color.w)
-                            } label: {
-                                RoundedRectangle(cornerRadius: 3)
-                                    .fill(Color(red: Double(c.r) / 255, green: Double(c.g) / 255,
-                                                blue: Double(c.b) / 255))
-                                    .frame(height: 28)
-                                    .overlay(RoundedRectangle(cornerRadius: 3)
-                                        .stroke(Color.secondary.opacity(0.4)))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
+                    swatches(pal.colors)
                 }
+            }
+        }
+    }
+
+    private func swatches(_ colors: [RGB8]) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 28, maximum: 34), spacing: 4)], spacing: 4) {
+            ForEach(Array(colors.enumerated()), id: \.offset) { _, c in
+                let selected = Self.rgb8(rgb) == c
+                Button { pick(c) } label: {
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(ColorPanel.color(c))
+                        .frame(height: 28)
+                        .overlay(RoundedRectangle(cornerRadius: 3)
+                            .stroke(selected ? Color.accentColor : Color.secondary.opacity(0.4), lineWidth: selected ? 3 : 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("#" + c.hex)
             }
         }
     }
@@ -166,7 +246,10 @@ struct NodeColorPicker: View {
                     .foregroundStyle(.secondary)
             }
             Slider(value: value, in: range, onEditingChanged: { editing in
-                if !editing { onEnd?() }
+                if !editing {
+                    note()
+                    onEnd?()
+                }
             })
         }
     }
@@ -175,7 +258,9 @@ struct NodeColorPicker: View {
         let cur = hsv
         let nh = h ?? cur.x
         if h != nil { hueMemory = nh }
-        let out = ColorConvert.rgb(h: nh, s: s ?? cur.y, v: v ?? cur.z)
+        let next = SIMD3(nh, s ?? cur.y, v ?? cur.z)
+        let out = ColorConvert.rgb(h: next.x, s: next.y, v: next.z)
+        held = (next, out)
         color = SIMD4(out.x, out.y, out.z, color.w)
         hueMemory = ColorConvert.rememberedHue(previous: hueMemory, rgb: out)
     }
@@ -186,6 +271,7 @@ struct NodeColorPicker: View {
             return
         }
         color = SIMD4(c.x, c.y, c.z, color.w)
+        RecentColors.shared.note(Self.rgb8(c))
         hueMemory = ColorConvert.rememberedHue(previous: hueMemory, rgb: c)
     }
 }

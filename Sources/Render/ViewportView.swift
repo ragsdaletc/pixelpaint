@@ -120,6 +120,76 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     }
 
     private var draggingDial = false
+    /// The Pencil is on Paint's view gizmo or a projection handle, so it doesn't paint.
+    private enum Holding { case dial(last: CGPoint, moved: CGFloat), projection(start: CGPoint) }
+    private var holding: Holding?
+
+    private func grab(_ p: CGPoint) -> Bool {
+        if dial.frame.contains(p) { holding = .dial(last: p, moved: 0); return true }
+        guard let shape = projectionShape, let drag = gizmo?.layoutData?.hit([Float(p.x), Float(p.y)]) else { return false }
+        projectionStart = shape
+        handleDrag = drag
+        holding = .projection(start: p)
+        return true
+    }
+
+    private func dragHeld(to p: CGPoint) {
+        switch holding {
+        case .dial(let last, let moved):
+            let far = moved + hypot(p.x - last.x, p.y - last.y)
+            if far > 6 { orbit(CGPoint(x: p.x - last.x, y: p.y - last.y)) }
+            holding = .dial(last: p, moved: far)
+        case .projection(let start):
+            guard let from = projectionStart, let drag = handleDrag, var mapping = doc.projectionMapping else { return }
+            let box = doc.projectionBox
+            let shape = from.dragged(drag, [Float(p.x - start.x), Float(p.y - start.y)], right: basis.right, up: basis.up,
+                                     units: gizmo?.layoutData?.units ?? 0)
+            mapping.take(shape, center: box.center, extent: box.extent)
+            doc.previewProjection(mapping)
+        case nil: break
+        }
+    }
+
+    private func releaseHeld(cancelled: Bool) {
+        switch holding {
+        case .dial(let last, let moved): if moved <= 6, !cancelled { snapToAxis(at: last) }
+        case .projection: doc.endProjection(commit: !cancelled)
+        case nil: break
+        }
+        holding = nil
+        projectionStart = nil
+        handleDrag = nil
+    }
+
+    /// The shape around the model while the Projection tab is open. UV projections have theirs in the UV view.
+    private var projectionShape: UVProjectionShape? {
+        guard editor == nil, !isPreview, let mapping = doc.projectionMapping else { return nil }
+        let box = doc.projectionBox
+        return mapping.shape(center: box.center, extent: box.extent)
+    }
+
+    private func refreshProjection() {
+        guard let shape = projectionShape else {
+            if gizmo?.layoutData != nil || gizmo?.shape.isEmpty == false {
+                gizmo?.shape = []
+                gizmo?.seam = []
+                gizmo?.layoutData = nil
+            }
+            return
+        }
+        show(shape)
+    }
+
+    private func show(_ shape: UVProjectionShape) {
+        let vp = viewProjection()
+        gizmo?.shape = shape.outline.map { line in line.map { screenPoint($0,vp) } }
+        gizmo?.seam = shape.seam.map { screenPoint($0,vp) }
+        guard let p = screenPoint(shape.center,vp) else { gizmo?.layoutData = nil; return }
+        let depth = usesParallelProjection ? distance : simd_dot(shape.center-eye,basis.forward)
+        let units = 2*depth*tan(fovY*0.5)/Float(max(1,bounds.height))
+        gizmo?.layoutData = TransformGizmo(center:[Float(p.x),Float(p.y)],right:basis.right,up:basis.up,
+                                           units:units,frame:shape.rotation)
+    }
     private var curveDragStart: SIMD3<Float>?
     private var curveStroke = false
     private var curveLast = CGPoint.zero
@@ -262,6 +332,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
         addGestureRecognizer(undoTap)
         addGestureRecognizer(redoTap)
         if preview { return }
+        addOverlays()
 
         let hover = UIHoverGestureRecognizer(target: self, action: #selector(handleHover(_:)))
         addGestureRecognizer(hover)
@@ -289,8 +360,9 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     }
 
     @objc private func selectPaintTarget(_ gesture:UITapGestureRecognizer) {
-        guard editor == nil,!isPreview,movingStencil == nil,!doc.strokeInProgress,doc.editingNodeLayer == nil,
-              let hit = pick(at:gesture.location(in:self)) else { return }
+        guard editor == nil,!isPreview,movingStencil == nil,!doc.strokeInProgress,doc.editingNodeLayer == nil else { return }
+        if dial.frame.contains(gesture.location(in:self)) { snapToAxis(at:gesture.location(in:self)); return }
+        guard let hit = pick(at:gesture.location(in:self)) else { return }
         let mesh = result(picking:true)?.mesh ?? doc.mesh
         guard mesh.objects.indices.contains(hit.objectIndex) else { return }
         let item = mesh.objects[hit.objectIndex]
@@ -307,8 +379,9 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
 
     @objc private func handleFitTap(_ g: UITapGestureRecognizer) {
         let point = g.location(in:self)
+        guard isPreview && editor == nil || !dial.frame.contains(point) else { return }
         if let e = editor {
-            guard !dial.frame.contains(point), e.drawing == nil else { return }
+            guard e.drawing == nil else { return }
             if let i = pathHit(point,e) { e.focusObject(i); return }
         }
         if let hit = pick(at:point) {
@@ -329,7 +402,8 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
                 s.rotation = CGFloat(roll)
                 doc.requestRedraw()
             }
-            guard doc.tool == .brush || doc.tool == .eraser || doc.tool == .shade, let hit = pick(at: p) else {
+            guard doc.tool == .brush || doc.tool == .eraser || doc.tool == .shade, !dial.frame.contains(p),
+                  let hit = pick(at: p) else {
                 clearHover()
                 return
             }
@@ -459,11 +533,15 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             setNeedsDisplay()
             return
         }
-        guard !rotationLocked, t != .zero else { g.setTranslation(.zero, in: self); return }
+        g.setTranslation(.zero, in: self)
+        orbit(t)
+    }
+
+    private func orbit(_ t: CGPoint) {
+        guard !rotationLocked, t != .zero else { return }
         axisProjection.moved()
         yaw -= Float(t.x) * 0.008
         pitch = min(1.5, max(-1.5, pitch + Float(t.y) * 0.008))
-        g.setTranslation(.zero, in: self)
         cameraChanged()
     }
 
@@ -730,12 +808,14 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
                 editor.focusRequest = nil
                 frameObject(request)
             }
-            positionDial()
-            dial.refresh(basis)
             editor.cameraAxis = -basis.forward
             editor.uvEditor?.projectionView = viewProjection()
             editor.uvEditor?.projectionAspect = Float(bounds.width/max(1,bounds.height))
             refreshGizmo(editor)
+        } else if !isPreview { refreshProjection() }
+        if !isPreview || editor != nil {
+            positionDial()
+            dial.refresh(basis)
         }
         guard let pass = currentRenderPassDescriptor,
               let drawable = currentDrawable,
@@ -1063,6 +1143,7 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
             presentedPreview = doc.nodes.previewSerial
             doc.lastPencilPoint = touch.overlayLocation(from: self)
             clearHover()
+            if grab(touch.location(in: self)) { return }
             if doc.tool.paints, pick(at:touch.location(in:self))?.material == Submesh.unassigned {
                 doc.flash("Assign a material in Model before painting this object.")
                 return
@@ -1163,6 +1244,10 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if holding != nil {
+            if let pencil = touches.first(where: { $0.type == .pencil }) { dragHeld(to: pencil.location(in: self)) }
+            return
+        }
         for touch in touches where touch.type == .pencil && strokeActive {
             pencilSample = touch.timestamp
             if shape != nil {
@@ -1212,6 +1297,10 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if holding != nil {
+            if touches.contains(where: { $0.type == .pencil }) { releaseHeld(cancelled: false) }
+            return
+        }
         if strokeActive, doc.dynamics.stabilization > 0, doc.tool == .brush || doc.tool == .eraser,
            let pencil = touches.first(where: { $0.type == .pencil }) {
             process(pencil, nil, ending: true)
@@ -1220,6 +1309,10 @@ final class ViewportView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate 
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if holding != nil {
+            if touches.contains(where: { $0.type == .pencil }) { releaseHeld(cancelled: true) }
+            return
+        }
         finishStroke(touches)
     }
 
@@ -1352,16 +1445,9 @@ extension ViewportView: UIPencilInteractionDelegate {
 }
 
 extension ViewportView {
-    func configureEditor(_ model: ModelEdit) {
-        editor = model
-        let hold = UILongPressGestureRecognizer(target:self,action:#selector(handleHold(_:)))
-        hold.minimumPressDuration = 0.45
-        hold.allowedTouchTypes = [NSNumber(value:UITouch.TouchType.direct.rawValue)]
-        addGestureRecognizer(hold)
-        let pencil = UIPencilInteraction()
-        pencil.delegate = self
-        addInteraction(pencil)
-        addGestureRecognizer(UIHoverGestureRecognizer(target:self,action:#selector(editorHover(_:))))
+    /// The handles and the view gizmo, over every 3D view but the node preview.
+    private func addOverlays() {
+        clipsToBounds = true
         let overlay = GizmoOverlay(frame: bounds)
         overlay.backgroundColor = .clear
         overlay.isOpaque = false
@@ -1374,11 +1460,35 @@ extension ViewportView {
         positionDial()
         dial.autoresizingMask = [.flexibleLeftMargin,.flexibleBottomMargin]
         addSubview(dial)
+    }
+
+    /// Looks along the axis tapped on the view gizmo, or its other end when already there.
+    private func snapToAxis(at p: CGPoint) {
+        guard !rotationLocked, var i = dial.axis(at: convert(p, to: dial)) else { return }
+        axisProjection.snap(orthographic: doc.orthographic)
+        let v = TransformGizmo.axes[i%3] * Float(i < 3 ? 1 : -1)
+        if simd_dot(v,-basis.forward) > 0.99999 { i = (i+3)%6 }
+        yaw = [Float.pi/2, .pi, 0, -.pi/2, 0, 0][i]
+        pitch = i == 2 ? .pi/2-0.00001 : (i == 5 ? -.pi/2+0.00001 : 0)
+        cameraChanged()
+    }
+
+    func configureEditor(_ model: ModelEdit) {
+        editor = model
+        let hold = UILongPressGestureRecognizer(target:self,action:#selector(handleHold(_:)))
+        hold.minimumPressDuration = 0.45
+        hold.allowedTouchTypes = [NSNumber(value:UITouch.TouchType.direct.rawValue)]
+        addGestureRecognizer(hold)
+        let pencil = UIPencilInteraction()
+        pencil.delegate = self
+        addInteraction(pencil)
+        addGestureRecognizer(UIHoverGestureRecognizer(target:self,action:#selector(editorHover(_:))))
+        addOverlays()
         outline.fillColor = UIColor.systemOrange.withAlphaComponent(0.18).cgColor
         outline.strokeColor = UIColor.systemOrange.cgColor
         outline.lineWidth = 2
         outline.actions = ["path": NSNull()]
-        overlay.layer.addSublayer(outline)
+        gizmo?.layer.addSublayer(outline)
         let tap = UITapGestureRecognizer(target: self, action: #selector(modelTap(_:)))
         let drag = TouchPan(target: self, action: #selector(modelDrag(_:)))
         drag.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
@@ -1396,14 +1506,7 @@ extension ViewportView {
         gizmo?.shape = []
         gizmo?.seam = []
         if let shape = e.uvEditor?.projection {
-            let vp = viewProjection()
-            gizmo?.shape = shape.outline.map { line in line.map { screenPoint($0,vp) } }
-            gizmo?.seam = shape.seam.map { screenPoint($0,vp) }
-            guard let p = screenPoint(shape.center,vp) else { gizmo?.layoutData = nil; return }
-            let depth = usesParallelProjection ? distance : simd_dot(shape.center-eye,basis.forward)
-            let units = 2*depth*tan(fovY*0.5)/Float(max(1,bounds.height))
-            gizmo?.layoutData = TransformGizmo(center:[Float(p.x),Float(p.y)],right:basis.right,up:basis.up,
-                                               units:units,frame:shape.rotation)
+            show(shape)
             return
         }
         if let draft = e.drawing {
@@ -1625,14 +1728,7 @@ extension ViewportView {
         guard let e = editor else { return }
         let p = g.location(in: self)
         if dial.frame.contains(p) {
-            if !rotationLocked, var i = dial.axis(at: g.location(in: dial)) {
-                axisProjection.snap(orthographic: doc.orthographic)
-                let v = TransformGizmo.axes[i%3] * Float(i < 3 ? 1 : -1)
-                if simd_dot(v,-basis.forward) > 0.99999 { i = (i+3)%6 }
-                yaw = [Float.pi/2, .pi, 0, -.pi/2, 0, 0][i]
-                pitch = i == 2 ? .pi/2-0.00001 : (i == 5 ? -.pi/2+0.00001 : 0)
-                cameraChanged()
-            }
+            snapToAxis(at: p)
             return
         }
         guard e.surfaceTool == nil, e.uvEditor?.projection == nil else { return }

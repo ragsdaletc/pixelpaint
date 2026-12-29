@@ -97,6 +97,8 @@ struct GraphNode: Codable, Identifiable, Equatable {
             default: return .float(d.x)
             }
         }
+        // Disc was called Circle before build 111.
+        if name == "shape", params[name] == .option("circle") { return .option("disc") }
         if let v = params[name] { return v }
         if kind == .image, name == "wrap", params["tile"] == .bool(false) { return .option("Clamp") }
         return kind.spec.params.first { $0.name == name }?.defaultValue ?? .float(0)

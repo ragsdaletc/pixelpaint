@@ -195,6 +195,7 @@ final class PaintDocument: ObservableObject {
         recentColors.removeAll { $0 == c }
         recentColors.insert(c, at: 0)
         if recentColors.count > 16 { recentColors.removeLast() }
+        RecentColors.shared.note(c)
     }
     @Published var layout: ViewLayout = .split
     /// World-space direction toward the light. Not published (the gizmo listens to `sunChanged`)
@@ -205,6 +206,13 @@ final class PaintDocument: ObservableObject {
             sunChanged.send()
         }
     }
+    /// Set while Paint's Projection tab is showing; its handles are in the views only then.
+    var projectionOpen = false {
+        didSet { if projectionOpen != oldValue { requestRedraw() } }
+    }
+    @Published var pickedProjection: ProjectionTarget? { didSet { requestRedraw() } }
+    /// Fires when a projection changes, also during a drag.
+    let projectionChanged = PassthroughSubject<Void, Never>()
     /// A curve the Model view should open for editing when it appears.
     var curveToEdit: UUID?
     /// Shared by every 3D view and remembered on this iPad.

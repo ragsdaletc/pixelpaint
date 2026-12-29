@@ -3,6 +3,7 @@
 // "node_" + rawValue, taking NODE_ARGS. Conventions: NodeCommon.h.
 #include "NodeCommon.h"
 #include "../Render/BlendCommon.h"
+#include "Projection.h"
 
 // MARK: - Color adjusts
 
@@ -237,46 +238,49 @@ kernel void node_edgeDetect(NODE_ARGS) {
 
 // MARK: - Image
 
-static float4 sampleProjected(texture2d<float, access::read> picture, float2 coord,
-                              constant NodeParams& p) {
-    float angle = p.f[2].x * M_PI_F / 180.0;
-    float2 v = coord - float2(p.f[3].x, p.f[4].x);
-    float2 rot = float2(cos(angle)*v.x + sin(angle)*v.y, cos(angle)*v.y - sin(angle)*v.x);
-    float2 uv = rot * float2(p.f[0].x, p.f[1].x) + 0.5;
-    int wrap = nodeInt(p, 1);
-    if (wrap == 0) uv = fract(uv);
-    if (wrap == 1) uv = 1.0 - abs(fract(uv * 0.5) * 2.0 - 1.0);
-    if (wrap == 3 && (any(uv < 0.0) || any(uv > 1.0))) return float4(0.0);
-    uint2 sz = uint2(picture.get_width(), picture.get_height());
-    return picture.read(min(uint2(saturate(uv) * float2(sz)), sz - 1u));
-}
-
+/// Slots follow the Image node's settings; packAdjust turns position (6), size (8) and the rotation (9)
+/// into the model's own axes. f[15] is the model's center and largest dimension, in texels.
 kernel void node_image(NODE_ARGS) {
     NODE_GUARD
     float4 c = float4(0.0);
     if (nodeConnected(p, 1)) {
-        int projection = nodeInt(p, 0);
-        if (projection == 0) {
+        float angle = p.f[2].x * M_PI_F / 180.0;
+        ImageProjection projection;
+        projection.tile = float4(p.f[0].x, p.f[1].x, p.f[3].x, p.f[4].x);
+        projection.spin = float4(cos(angle), sin(angle), p.f[5].x, float(nodeInt(p, 1)));
+        projection.place = float4(p.f[6].xyz, float(nodeInt(p, 0)));
+        projection.size = p.f[8];
+        projection.turn = p.f[9];
+        if (nodeInt(p, 0) == 0) {
             float2 uv = nodeCoords(in0, nodeConnected(p, 0), gid, nodeSize(p)).xy;
             if (nodeTexelCoords(p)) uv /= float2(max(nodeSize(p), uint2(1)));
-            c = sampleProjected(in1, uv - 0.5, p);
+            c = projectionRead(in1, uv - 0.5, projection);
         } else {
             float3 q = (nodeIn(position, gid).xyz - p.f[15].xyz) / max(p.f[15].w, 1e-6);
-            float3 n = abs(nodeIn(normal, gid).xyz);
-            float2 front = float2(q.x, -q.y), side = float2(q.z, -q.y), top = q.xz;
-            if (projection == 4) projection = n.z >= max(n.x, n.y) ? 1 : (n.x >= n.y ? 2 : 3);
-            if (projection == 5) {
-                float3 w = pow(n, float3(clamp(p.f[5].x, 1.0, 64.0)));
-                w /= max(w.x + w.y + w.z, 1e-10);
-                c = w.x * sampleProjected(in1, side, p) + w.y * sampleProjected(in1, top, p)
-                    + w.z * sampleProjected(in1, front, p);
-            } else {
-                c = sampleProjected(in1, projection == 1 ? front : (projection == 2 ? side : top), p);
-            }
+            c = projectionSample(in1, q, nodeIn(normal, gid).xyz, projection);
         }
     }
     nodeWrite(out0, gid, c);
     nodeWrite(out1, gid, nodeValueOut(c.a));
+}
+
+/// A layer's picture as it's being mapped (MappingPreview.pictures). `points` has w = 1 on the model.
+kernel void map_picture(texture2d<float, access::read> picture [[texture(0)]],
+                        texture2d<float, access::write> target [[texture(1)]],
+                        texture2d<float, access::read> points [[texture(2)]],
+                        texture2d<float, access::read> normals [[texture(3)]],
+                        constant ImageProjection& u [[buffer(0)]],
+                        uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= target.get_width() || gid.y >= target.get_height()) { return; }
+    ImageProjection projection = u;
+    float4 c = float4(0.0);
+    if (projection.place.w < 0.5) {
+        c = projectionRead(picture, (float2(gid) + 0.5) / float2(target.get_width(), target.get_height()) - 0.5, projection);
+    } else {
+        float4 point = points.read(gid);
+        if (point.w > 0.5) { c = projectionSample(picture, point.xyz, normals.read(gid).xyz, projection); }
+    }
+    target.write(c, gid);
 }
 
 static float4 fillChannel(int slot, constant NodeParams& p) {

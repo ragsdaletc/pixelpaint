@@ -9,11 +9,6 @@ struct ViewportLighting: Codable, Equatable {
         var id: String { rawValue }
         var index: Float { Float(Self.allCases.firstIndex(of: self)!) }
     }
-    enum Tone: String, Codable, CaseIterable, Identifiable {
-        case unreal = "Unreal style", original = "Original"
-        var id: String { rawValue }
-    }
-
     var strength: Float = 1
     /// Linear RGB.
     var color = SIMD3<Float>(1, 0.96, 0.9)
@@ -21,7 +16,6 @@ struct ViewportLighting: Codable, Equatable {
     var environmentStrength: Float = 1
     /// Degrees around the vertical axis.
     var rotation: Float = 0
-    var tone = Tone.unreal
     /// In stops.
     var exposure: Float = 0
 
@@ -43,12 +37,10 @@ struct ViewportLighting: Codable, Equatable {
 struct LightingUniforms {
     var light: SIMD4<Float>       // main light radiance, exposure multiplier
     var environment: SIMD4<Float> // which, strength, sine and cosine of the rotation
-    var tone: SIMD4<Float>        // 1 = original curve
 
     init(_ s: ViewportLighting) {
         let angle = s.rotation * .pi / 180
         light = SIMD4(s.color * (2.2 * s.strength), exp2(s.exposure))
         environment = SIMD4(s.environment.index, s.environmentStrength, sin(angle), cos(angle))
-        tone = SIMD4(s.tone == .original ? 1 : 0, 0, 0, 0)
     }
 }

@@ -642,9 +642,6 @@ struct LayerSettings: View {
             if layer.isFill || !layer.sources.isEmpty {
                 SourceControls(doc: doc, layer: layer)
             }
-            if layer.canMapTexture {
-                TextureMappingControls(doc: doc, layer: layer).id(layer.id)
-            }
             ChannelProperties(doc: doc, layer: layer)
 
             if let fill = layer.fillMaterial {

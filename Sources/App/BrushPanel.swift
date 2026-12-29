@@ -105,11 +105,9 @@ struct BrushPanel: View {
                     .tint(on.wrappedValue ? .accentColor : .gray)
                 Spacer()
                 if ch == .baseColor {
-                    ColorPicker("", selection: doc.brushColorBinding, supportsOpacity: false)
-                        .labelsHidden()
+                    ColorWell("", doc.brushColorBinding.rgba)
                 } else if ch == .emissive {
-                    ColorPicker("", selection: emissiveBinding, supportsOpacity: false)
-                        .labelsHidden()
+                    ColorWell("", emissiveBinding.rgba)
                 } else {
                     Text(String(format: "%.2f", scalar(ch).wrappedValue))
                         .monospacedDigit()

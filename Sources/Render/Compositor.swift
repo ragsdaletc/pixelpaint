@@ -109,8 +109,8 @@ final class Compositor {
     private struct BlendParams {
         var a: SIMD4<Float>
         var b: SIMD4<Float>
-        var transform = SIMD4<Float>.zero
         var rotation = SIMD4<Float>.zero
+        var projection = ImageProjection(TextureMapping())
     }
 
     private func draw(_ enc: MTLRenderCommandEncoder?, layer: MTLTexture, mask: MTLTexture?, outerMask: MTLTexture?,
@@ -119,12 +119,8 @@ final class Compositor {
         var p = BlendParams(a: SIMD4(opacity, Float(blend.rawValue), premultiplied ? 1 : 0, mask != nil ? 1 : 0),
                             b: SIMD4(isColor ? 1 : 0, outerMask != nil ? 1 : 0, 0, 0))
         if let preview {
-            let t = preview.settings
-            let r = t.angle * .pi / 180
-            p.b.z = preview.normals != nil ? 3 : (preview.coordinates == nil ? 1 : 2)
-            p.b.w = Float(TextureMapping.Wrap.allCases.firstIndex(of: t.wrap) ?? 0)
-            p.transform = SIMD4(t.tileU, t.tileV, t.offsetU, t.offsetV)
-            p.rotation = SIMD4(cos(r), sin(r), t.sharpness ?? 4, 0)
+            p.b.z = preview.coordinates == nil ? 1 : 2
+            p.projection = ImageProjection(preview.settings)
         }
         p.rotation.w = adjustsStack ? 1 : 0
         enc.setFragmentTexture(preview?.normals ?? white, index: 4)
@@ -188,7 +184,9 @@ final class Compositor {
                 let mode: BlendMode = cb.mode == .passthrough ? .normal : cb.mode
                 let applies = preview?.channel.map { $0 == channel } ?? (node.overrides[channel] == nil)
                 let textured = node.sources.isEmpty || node.sources[channel] != nil
-                let live = preview?.layer == node.id && applies && textured ? preview : nil
+                // A channel the layer's graph changes comes from the graph, which gets the mapped picture.
+                let own = image != nil && image === node.images[channel] && stroke?.channels[channel] == nil
+                let live = preview?.layer == node.id && applies && textured && own ? preview : nil
                 let input = live == nil ? image : (node.sources[channel] ?? node.mappingSource?[channel] ?? image)
                 guard let texture = stroke?.channels[channel] ?? input?.gpuTexture() else { continue }
                 draw(enc, layer: texture, mask: stroke?.mask ?? node.resolvedMask?.gpuTexture(), outerMask: outerMask,

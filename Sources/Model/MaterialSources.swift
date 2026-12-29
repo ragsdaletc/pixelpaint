@@ -33,8 +33,7 @@ extension PaintDocument {
     func refreshSources(_ layer: inout LayerNode, channel: Channel? = nil, all: Bool = false, material: Int? = nil) -> Bool {
         let index = material ?? activeMaterial
         let m = materials[index]
-        let b = mesh.bounds()
-        let size = b.max - b.min
+        let box = projectionBox
         for (ch, source) in layer.sources {
             if !all && (channel != nil ? channel != ch : layer.overrides[ch] != nil) { continue }
             let settings = layer.overrides[ch] ?? layer.mapping
@@ -44,7 +43,7 @@ extension PaintDocument {
                 return false
             }
             layer.images[ch] = settings.render([ch: source], width: m.width, height: m.height, map: pm,
-                                               center: (b.min + b.max) / 2, extent: max(size.x, size.y, size.z))[ch]
+                                               center: box.center, extent: box.extent)[ch]
         }
         return true
     }
