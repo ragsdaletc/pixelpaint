@@ -271,7 +271,7 @@ struct LibraryPicture: View {
             HStack(spacing: 8) {
                 BrushSwatch(preset: b)
                 BrushSample(setup: b.setup ?? BrushSetup(dynamics: BrushDynamics(), size: 8, round: true,
-                                                        pressure: PressureMode.size.rawValue, curve: PressureCurve()))
+                                                        pressure: PressureMode.size.rawValue, curve: .preset(.default)))
                     .frame(width: 112, height: 42)
             }
         case .palette(let p):

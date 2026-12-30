@@ -739,6 +739,7 @@ final class ModelEdit: ObservableObject {
             if newValue.on && newValue.radius == nil { doc.softSelection.radius = span * 0.4 }
             weighSurroundings()
             if action != nil && surfaceTool == nil { update(value, snap: false) }
+            doc.requestRedraw()
         }
     }
 

@@ -51,7 +51,25 @@ struct ContentView: View {
     @State private var savedSerial = 0
     @State private var savingProject = false
 
+    // One long chain of modifiers takes the compiler too long, so it's in parts.
     var body: some View {
+        covered
+            .overlay {
+                if doc.isLoading {
+                    ProgressView("Working...")
+                        .padding(24)
+                        .panelStyle()
+                }
+            }
+            .overlay { MessageOverlay(doc: doc) }
+            .overlay(alignment: .bottom) { TimingReadout() }
+            .foregroundStyle(Theme.ink, Theme.dim, Theme.dim.opacity(0.6))
+            .tint(Theme.accent)
+            .background(Theme.bar.ignoresSafeArea())
+            .preferredColorScheme(.dark)
+    }
+
+    private var workspace: some View {
         VStack(spacing: 0) {
             let ribbon = ToolbarView(doc: doc, importMode: $importMode, onSaveProject: saveProject, modeling: Binding(get: { modeling }, set: { next in
                 doc.currentEditor?.saveWorkspace()
@@ -82,6 +100,10 @@ struct ContentView: View {
         .background(EndEditingOnTap())
         .background { if modeling == .paint && !doc.showStart { KeyboardShortcuts(doc: doc) } }
         .onChange(of: importMode) { _, mode in if let mode { picking = mode } }
+    }
+
+    private var filing: some View {
+        workspace
         .fileImporter(isPresented: Binding(get: { importMode != nil }, set: { if !$0 { importMode = nil } }),
                       allowedContentTypes: (importMode ?? picking).types,
                       allowsMultipleSelection: (importMode ?? picking) == .model) { result in
@@ -138,6 +160,11 @@ struct ContentView: View {
         } message: {
             Text(doc.errorMessage ?? "")
         }
+    }
+
+    /// Everything that can lie over the workspace.
+    private var covered: some View {
+        filing
         .overlay { ReferenceOverlay(doc: doc) }
         .overlay { FloatingPanelOverlay(doc: doc) }
         .overlay { if modeling == .paint { RadialMenuOverlay(doc: doc) } }
@@ -151,35 +178,23 @@ struct ContentView: View {
             }
         }
         .overlay {
-            if doc.showStart {
-                StartView(doc: doc, pick: { importMode = $0 }, open: { item in
-                    doc.showStart = false
-                    modeling = .paint
-                    doc.openRecent(item)
-                }, new: {
-                    doc.showStart = false
-                    modeling = .model
-                    doc.newModelProject()
-                }, close: { doc.showStart = false })
-                .transition(.opacity)
-            }
+            if doc.showStart { start.transition(.opacity) }
         }
         .animation(.easeOut(duration: 0.2), value: doc.showStart)
         .onAppear { doc.showStart = UserDefaults.standard.object(forKey: StartView.key) as? Bool ?? true }
         .sheet(item: Binding(get: { doc.library }, set: { doc.library = $0 })) { LibraryView(doc: doc, request: $0) }
-        .overlay {
-            if doc.isLoading {
-                ProgressView("Working...")
-                    .padding(24)
-                    .panelStyle()
-            }
-        }
-        .overlay { MessageOverlay(doc: doc) }
-        .overlay(alignment: .bottom) { TimingReadout() }
-        .foregroundStyle(Theme.ink, Theme.dim, Theme.dim.opacity(0.6))
-        .tint(Theme.accent)
-        .background(Theme.bar.ignoresSafeArea())
-        .preferredColorScheme(.dark)
+    }
+
+    private var start: some View {
+        StartView(doc: doc, pick: { importMode = $0 }, open: { item in
+            doc.showStart = false
+            modeling = .paint
+            doc.openRecent(item)
+        }, new: {
+            doc.showStart = false
+            modeling = .model
+            doc.newModelProject()
+        }, close: { doc.showStart = false })
     }
 }
 
