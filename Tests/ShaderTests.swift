@@ -205,7 +205,11 @@ final class ShaderTests: XCTestCase {
     }
 
     private func picture() throws -> Data {
-        let bytes = (0..<64).flatMap { i -> [UInt8] in [UInt8(i % 8 * 32), UInt8(i / 8 * 32), UInt8((i * 37) % 256), 255] }
+        var bytes: [UInt8] = []
+        for i in 0..<64 {
+            let x = i % 8, y = i / 8, mixed = (i * 37) % 256
+            bytes += [UInt8(x * 32), UInt8(y * 32), UInt8(mixed), UInt8(255)]
+        }
         return try XCTUnwrap(Exporter.png(Exporter.Image(name: "", width: 8, height: 8, rgba: bytes, hasAlpha: false)))
     }
 
@@ -558,6 +562,10 @@ final class ShaderTests: XCTestCase {
         XCTAssertEqual(Set(code.values.compactMap(\.name)), ["FresnelWidth", "Color", "MathB"])
         let node = try XCTUnwrap(ShaderExport(code, ShaderExport.Setup(name: "Planet", prefix: "Planet")).nodes.first)
         XCTAssertTrue(node.inputs.contains { $0.name == "FresnelWidth" && $0.source == "Scalar Parameter, 0.5" }, "\(node.inputs)")
+        // Unreal's Vector Parameter gives RGB and A apart.
+        XCTAssertTrue(node.inputs.contains { $0.name == "Color" && $0.source.hasPrefix("Vector Parameter, its RGB: ") }, "\(node.inputs)")
+        XCTAssertTrue(node.inputs.contains { $0.name == "ColorAlpha" && $0.source.hasPrefix("The same Vector Parameter, its A: ") }, "\(node.inputs)")
+        XCTAssertTrue(node.code.contains("float4(Color, ColorAlpha)"), node.code)
         XCTAssertEqual(node.outputs.map(\.pin), ["Emissive"])
         XCTAssertTrue(node.text.hasPrefix("// Planet: a material shader"))
         print("EXPORT\n" + node.text)

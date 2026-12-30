@@ -104,10 +104,14 @@ struct ShaderExport {
         for i in piece.values.sorted() where code.values.indices.contains(i) {
             guard let name = code.values[i].name else { continue }
             need(name, parameter(code.values[i]))
+            // Unreal's Vector Parameter has no output with all four numbers.
+            if code.values[i].form == .float4 {
+                need(alpha(name, code), "The same Vector Parameter, its A: \(literal(code.values[i].number.w))")
+            }
         }
         if lines.count > start { lines.append("") }
 
-        let dialect = ShaderCode.Dialect(value: { _, v in number(v) }, map: { pin, whole in
+        let dialect = ShaderCode.Dialect(value: { _, v in number(v, code) }, map: { pin, whole in
             let name = whole ? ShaderWriter.mapName(pin) : texture(pin).map
             return name + ", " + name + "Sampler"
         }, part: { texture($0).part })
@@ -240,17 +244,24 @@ struct ShaderExport {
         switch v.form {
         case .float: return "Scalar Parameter, \(literal(n.x))"
         case .int, .uint: return "Scalar Parameter, \(whole(n.x))"
-        case .float2, .float3: return "Vector Parameter, its RGB: \(literal(n.x)), \(literal(n.y)), \(literal(n.z))"
-        case .float4: return "Vector Parameter, its RGBA: \(literal(n.x)), \(literal(n.y)), \(literal(n.z)), \(literal(n.w))"
+        case .float2, .float3, .float4: return "Vector Parameter, its RGB: \(literal(n.x)), \(literal(n.y)), \(literal(n.z))"
         }
     }
 
-    private static func number(_ v: ShaderCode.Value) -> String {
+    /// The input for the fourth number of a starred color.
+    private static func alpha(_ name: String, _ code: ShaderCode) -> String {
+        var out = name + "Alpha"
+        while code.values.contains(where: { $0.name == out }) || code.pictures.contains(where: { $0.name == out }) { out += "_" }
+        return out
+    }
+
+    private static func number(_ v: ShaderCode.Value, _ code: ShaderCode) -> String {
         let n = v.number
         if let name = v.name {
             switch v.form {
             case .int: return "int(round(\(name)))"
             case .uint: return "uint(round(\(name)))"
+            case .float4: return "float4(\(name), \(alpha(name, code)))"
             default: return name
             }
         }
