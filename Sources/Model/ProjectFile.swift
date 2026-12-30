@@ -92,6 +92,8 @@ enum ProjectFile {
     struct Settings: Codable {
         var brush: BrushMaterial
         var brushSize: Int
+        /// Older projects had one size for both.
+        var eraserSize: Int? = nil
         var roundBrush: Bool
         var pressureMode: String
         var activeMaterial: Int
@@ -192,7 +194,7 @@ enum ProjectFile {
                         layers: preset.map { [rec($0)] } ?? m.layers.map(rec), activeLayerID: preset?.id ?? m.activeLayerID, editingMask: m.editingMask,
                         layerCounter: m.layerCounter, groupCounter: m.groupCounter)
         }
-        let settings = Settings(brush: preset == nil ? doc.brush : BrushMaterial(name: "Custom"), brushSize: doc.brushSize, roundBrush: doc.brushShape == .round,
+        let settings = Settings(brush: preset == nil ? doc.brush : BrushMaterial(name: "Custom"), brushSize: doc.paintSize, eraserSize: doc.eraserSize, roundBrush: doc.brushShape == .round,
                                 pressureMode: doc.pressureMode.rawValue, activeMaterial: preset == nil ? doc.activeMaterial : 0,
                                 viewMode: doc.viewMode.rawValue, dynamics: preset == nil ? doc.dynamics : nil)
         let picture = preset == nil ? doc.reference.map {

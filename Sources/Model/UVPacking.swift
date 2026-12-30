@@ -8,7 +8,14 @@ private struct UVBox {
     let low: UVPoint
     let size: UVPoint
     let scale: Float
-    var extent: UVPoint { size*scale }
+    /// Turned a quarter, so straight edges stay on the pixel grid.
+    var turned = false
+    var extent: UVPoint { (turned ? UVPoint(size.y,size.x) : size)*scale }
+
+    func place(_ p: UVPoint) -> UVPoint {
+        let q = p-low
+        return turned ? UVPoint(size.y-q.y,q.x) : q
+    }
 }
 
 extension UVChart {
@@ -20,8 +27,10 @@ extension UVChart {
         return UVPoint(area,flat)*0.5
     }
 
-    func packed(_ values: [UVPoint], margin: UVPoint, normalize: Bool, fixed: Set<Int>,
-                ignoring skipped: Set<Int> = []) throws -> [UVPoint] {
+    /// Lays the islands out side by side. `rotate` allows quarter turns where that makes them fit
+    /// better. Without `scale` every island keeps its size, whatever `normalize` asks for.
+    func packed(_ values: [UVPoint], margin: UVPoint, normalize: Bool, rotate: Bool = false, scale: Bool = true,
+                fixed: Set<Int>, ignoring skipped: Set<Int> = []) throws -> [UVPoint] {
         var movable = [UVBox]()
         var obstacles = [(UVPoint,UVPoint)]()
         for (key,ids) in groups where !skipped.contains(key) {
@@ -32,17 +41,15 @@ extension UVChart {
                 if i%3 == 0 { area += areas(i/3,values) }
             }
             if !fixed.isDisjoint(with:ids) { obstacles.append((low,high)); continue }
-            guard area.x > 0, area.y > 0 else { throw ModelingError.invalid("Unwrap or project zero-area islands before packing.") }
-            let scale = normalize ? sqrt(area.x/area.y) : 1
-            movable.append(UVBox(ids:ids,low:low,size:high-low,scale:scale))
+            guard !scale || (area.x > 0 && area.y > 0) else { throw ModelingError.invalid("Unwrap or project zero-area islands before packing.") }
+            let density = normalize && scale ? sqrt(area.x/area.y) : 1
+            movable.append(UVBox(ids:ids,low:low,size:high-low,scale:density))
         }
-        movable.sort {
-            if $0.extent.y != $1.extent.y { return $0.extent.y > $1.extent.y }
-            return $0.ids[0] < $1.ids[0]
-        }
-        guard let first = movable.first else { return values }
-        let maxX = 1-margin.x, maxY = 1-margin.y
-        func place(_ factor: Float) -> [UVPoint]? {
+        guard !movable.isEmpty else { return values }
+        // Islands packed at this size before fit again, despite rounding.
+        let slack: Float = scale ? 0 : 1e-5
+        let maxX = 1-margin.x+slack, maxY = 1-margin.y+slack
+        func place(_ movable: [UVBox], _ factor: Float) -> [UVPoint]? {
             var cursor = margin, bottom = cursor.y
             var origins = [UVPoint]()
             for box in movable {
@@ -72,15 +79,38 @@ extension UVChart {
             }
             return origins
         }
-        var lo: Float = 0, hi = 1/first.extent.y
-        for _ in 0..<28 {
-            let mid = (lo+hi)*0.5
-            if place(mid) == nil { hi = mid } else { lo = mid }
+        func largest(_ boxes: [UVBox]) -> Float {
+            var lo: Float = 0, hi = 1/max(boxes[0].extent.y,1e-9)
+            for _ in 0..<28 {
+                let mid = (lo+hi)*0.5
+                if place(boxes,mid) == nil { hi = mid } else { lo = mid }
+            }
+            return lo
         }
-        guard lo > 0, let offsets = place(lo) else { throw ModelingError.invalid("Reduce the margin or unpin islands to make room.") }
+        // As they are, then all lying down, then all standing up. Whatever fits best wins.
+        var layouts = [movable]
+        if rotate {
+            layouts.append(movable.map { box in var b = box; b.turned = b.size.y > b.size.x; return b })
+            layouts.append(movable.map { box in var b = box; b.turned = b.size.x > b.size.y; return b })
+        }
+        var best: (boxes: [UVBox], offsets: [UVPoint], factor: Float)?
+        for layout in layouts {
+            let boxes = layout.sorted {
+                if $0.extent.y != $1.extent.y { return $0.extent.y > $1.extent.y }
+                return $0.ids[0] < $1.ids[0]
+            }
+            let factor = scale ? largest(boxes) : 1
+            // Turning has to be worth it.
+            guard factor > (best?.factor ?? 0)*1.0001, let offsets = place(boxes,factor) else { continue }
+            best = (boxes,offsets,factor)
+        }
+        guard let best else {
+            throw ModelingError.invalid(scale ? "Reduce the margin or unpin islands to make room."
+                                        : "The islands don't fit at their current size. Turn on Scale islands or reduce the margin.")
+        }
         var output = values
-        for (k,box) in movable.enumerated() {
-            for i in box.ids { output[i] = offsets[k]+(values[i]-box.low)*(lo*box.scale) }
+        for (k,box) in best.boxes.enumerated() {
+            for i in box.ids { output[i] = best.offsets[k]+box.place(values[i])*(best.factor*box.scale) }
         }
         return output
     }

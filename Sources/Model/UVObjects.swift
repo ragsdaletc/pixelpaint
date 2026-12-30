@@ -17,10 +17,10 @@ extension UVEditor {
         return !item.group && !item.isPath && item.selectionLocked != true && model.visible(i)
     }
 
-    /// A hierarchy tap. A group stands for everything inside it.
+    /// A hierarchy tap. Only a group stands for what's inside it.
     func tapObject(_ i: Int) {
         guard doc.mesh.objects.indices.contains(i) else { return }
-        let hits = Set(doc.mesh.branch([i]).filter(canShow))
+        let hits = Set(doc.mesh.picked([i]).filter(canShow))
         let current = Set(shownObjects)
         guard !hits.isEmpty else { return }
         switch model.selectionOp {

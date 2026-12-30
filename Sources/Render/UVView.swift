@@ -383,7 +383,7 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     @objc private func handleHold(_ g: UILongPressGestureRecognizer) {
         guard !strokeActive, doc.editingNodeLayer == nil else { return }
         let point = overlayPoint(g.location(in:self))
-        doc.ringInput.hold(g.state,point:point) {
+        doc.ringInput.hold(g.state) {
             doc.openRadial(at:RadialLayout.holdPoint(touchDown:fingerDown,recognized:point,slop:g.allowableMovement+2))
         }
     }

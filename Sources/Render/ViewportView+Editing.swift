@@ -473,7 +473,7 @@ extension ViewportView {
             enc.drawPrimitives(type: type, vertexStart: 0, vertexCount: count)
         }
         let gold = SIMD4<Float>(1,0.62,0.08,1)
-        let selected = e.mode == .object ? e.selectedObjects : []
+        let selected = e.mode == .object ? e.pickedObjects : []
         let active = e.mode == .object ? e.selectionOrder.last : nil
         func tintFor(_ owner: Int) -> SIMD4<Float> {
             if active == owner { return SIMD4(1,0.72,0.18,1) }

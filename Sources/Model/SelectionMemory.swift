@@ -41,7 +41,13 @@ extension ModelEdit {
         }
     }
 
-    private func component(_ i:Int,_ type:MeshMode) -> Int {
+    /// Triangle corners of what's selected. They mean the same thing in a mesh with the same faces.
+    var selectedCorners: [Int] {
+        guard mode != .object, !selection.isEmpty, topology.points.count == doc.mesh.indices.count else { return [] }
+        return doc.mesh.indices.indices.filter { selection.contains(component($0,mode)) }
+    }
+
+    func component(_ i:Int,_ type:MeshMode) -> Int {
         switch type {
         case .vertex: return topology.points[i]
         case .edge: return topology.sides[i]
@@ -141,6 +147,18 @@ extension ModelEdit {
             let next = converted(selection,from:mode,to:type,corners:doc.mesh.indices.indices)
             mode = type
             selection = next
+        }
+    }
+}
+
+extension MeshData {
+    /// Whether the faces are the same ones in the same places, however their vertices are stored.
+    func sameFaces(as other: MeshData) -> Bool {
+        guard indices.count == other.indices.count, quads == other.quads,
+              objects.map(\.id) == other.objects.map(\.id) else { return false }
+        if indices == other.indices { return true }
+        return indices.indices.allSatisfy {
+            vertices[Int(indices[$0])].position == other.vertices[Int(other.indices[$0])].position
         }
     }
 }

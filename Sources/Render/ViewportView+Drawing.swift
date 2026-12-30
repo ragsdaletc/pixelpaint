@@ -201,7 +201,7 @@ extension ViewportView: MTKViewDelegate {
         enc.setDepthStencilState(depthState)
         enc.setVertexBuffer(vb,offset:0,index:0)
         enc.setVertexBytes(&frame,length:MemoryLayout<FrameUniforms>.stride,index:1)
-        let selected = e.selectedObjects
+        let selected = e.pickedObjects
         for sub in mesh.submeshes {
             guard let i = mesh.owner(sub),e.visible(i) else { continue }
             guard var key = outlineKey(i,selected:selected,active:e.selectionOrder.last,display:doc.display3D) else { continue }

@@ -22,6 +22,14 @@ final class UVEditor: ObservableObject {
     }
     @Published var margin = 2
     @Published var equalDensity = true
+    static let packRotateKey = "uv.packRotate", packScaleKey = "uv.packScale"
+    /// Packing may turn islands a quarter, and resize them to fill the sheet.
+    @Published var packRotates = UserDefaults.standard.object(forKey: UVEditor.packRotateKey) as? Bool ?? true {
+        didSet { UserDefaults.standard.set(packRotates, forKey: Self.packRotateKey) }
+    }
+    @Published var packScales = UserDefaults.standard.object(forKey: UVEditor.packScaleKey) as? Bool ?? true {
+        didSet { UserDefaults.standard.set(packScales, forKey: Self.packScaleKey) }
+    }
     static let pixelSnapKey = "uv.pixelSnap"
     /// Moving and scaling by dragging stay on the material's pixel grid.
     @Published var pixelSnap = UserDefaults.standard.bool(forKey: UVEditor.pixelSnapKey) {
@@ -138,7 +146,7 @@ final class UVEditor: ObservableObject {
         var result = [UUID]()
         for id in doc.session.objects {
             guard let i = mesh.objects.firstIndex(where:{ $0.id == id }) else { continue }
-            for k in mesh.branch([i]).sorted() where drawn.contains(k) && !result.contains(mesh.objects[k].id) {
+            for k in mesh.picked([i]).sorted() where drawn.contains(k) && !result.contains(mesh.objects[k].id) {
                 result.append(mesh.objects[k].id)
             }
         }
@@ -278,7 +286,14 @@ final class UVEditor: ObservableObject {
     func history(_ redo: Bool) {
         if projection != nil { cancelProjection(); return }
         let picking = doc.undo.isSelection(redo: redo)
+        let old = doc.mesh, face = activeFace
+        let chosen = selected.isEmpty ? [] : visibleCorners.filter { selected.contains(key($0)) }
         if redo { doc.performRedo() } else { doc.performUndo() }
-        if !picking { reload() }
+        guard !picking else { return }
+        reload()
+        if model.restore(doc.undo.landed) { return }
+        guard !chosen.isEmpty, doc.mesh.sameFaces(as: old) else { return }
+        select(Set(chosen.map(key)).subtracting([-1]))
+        if mode == .face, let face, selected.contains(face) { activeFace = face }
     }
 }

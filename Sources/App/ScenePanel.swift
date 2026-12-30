@@ -91,7 +91,7 @@ struct ScenePanel: View {
                 }.accessibilityLabel("Close panels")
             }
             if edit.isolated != nil {
-                Button("Exit isolation") { edit.releaseIdle(); edit.isolated = nil; edit.select(nil) }.disabled(edit.busy)
+                Button("Exit isolation") { edit.endIsolation() }.disabled(edit.busy)
             }
             ObjectList(edit:edit,doc:doc,collapsed:collapsed,duplicate:duplicate,delete:{ deleting = $0 }) { row($0) }
                 .disabled(edit.busy || edit.drawing != nil)
@@ -230,7 +230,7 @@ struct ScenePanel: View {
                     edit.setDetail(id,action,axis:axis,value:action == .scale ? max(0.001,next) : next,uniform:proportional,interactive:true)
                 }.onEnded { _ in
                     if let before = scrubScene, before.mesh.objects != doc.mesh.objects {
-                        doc.undo.pushScene(before)
+                        doc.undo.pushScene(before, selection: edit.selectionForUndo)
                         doc.refreshUndoState()
                     }
                     scrubScene = nil
@@ -284,7 +284,9 @@ struct ScenePanel: View {
     @ViewBuilder private func actions(_ i: Int, _ item: SceneItem) -> some View {
         Button("Rename", icon: "pencil") { title = item.name; rename = item.id }
         Button("Duplicate", icon: "duplicate") { duplicate(i) }
-        Button("Isolate", icon: "isolate") { edit.select(nil); edit.isolated = item.id }
+        Button("Isolate", icon: "isolate") {
+            edit.isolate(edit.selection.contains(i) ? edit.selection : [i])
+        }
         Menu("Parent") { parentOptions(i) }
         Button("Delete", role: .destructive) { deleting = item.id }
     }

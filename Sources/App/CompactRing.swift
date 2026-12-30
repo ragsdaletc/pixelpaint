@@ -1,55 +1,46 @@
 import SwiftUI
 import Combine
 
-// A hold starts in UIKit before SwiftUI mounts the overlay. Keep following the
-// original recognizer until it releases, even when the ring moves away from an edge.
+/// Opens a wheel from a held finger or a Pencil squeeze. Letting go does nothing: the wheel stays
+/// until something on it, or the space around it, is tapped.
 final class RingInput {
-    enum Event { case move(CGPoint), finish(CGPoint?), cancel }
-    let events = PassthroughSubject<Event,Never>()
-    private(set) var start: CGPoint?
-    private(set) var squeezing = false
-    func begin(_ p: CGPoint, pencil: Bool = false) {
-        start = p
-        squeezing = pencil
-    }
-    func reset() { start = nil; squeezing = false }
-    func send(_ event: Event) {
-        guard start != nil else { return }
-        events.send(event)
-        if case .move = event { return }
-        reset()
-    }
-    func hold(_ state: UIGestureRecognizer.State, point: CGPoint, open: () -> Void) {
+    /// The system took the hold or squeeze away before it was finished.
+    let cancelled = PassthroughSubject<Void,Never>()
+    private(set) var pressed = false
+
+    func reset() { pressed = false }
+
+    func hold(_ state: UIGestureRecognizer.State, open: () -> Void) {
         switch state {
-        case .began: begin(point); open()
-        case .changed: send(.move(point))
-        case .ended: send(.finish(point))
-        case .cancelled, .failed: send(.cancel)
+        case .began: pressed = true; open()
+        case .ended: reset()
+        case .cancelled, .failed: cancel()
         default: break
         }
     }
 
     // Decide once at squeeze-down. Dismissing removes the overlay and resets
     // tracking before squeeze-up, so an unpaired release must never reopen it.
-    func beginSqueeze(at point: CGPoint, isOpen: Bool, open: (CGPoint) -> Void, dismiss: () -> Void) {
+    func beginSqueeze(isOpen: Bool, open: () -> Void, dismiss: () -> Void) {
         reset()
         if isOpen { dismiss(); return }
-        begin(point,pencil:true)
-        open(point)
+        pressed = true
+        open()
     }
 
-    func endSqueeze(at point: CGPoint?) {
-        if squeezing { send(.finish(point)) }
+    func cancel() {
+        guard pressed else { return }
+        reset()
+        cancelled.send()
     }
 
     @available(iOS 17.5, *)
-    func squeeze(_ event: UIPencilInteraction.Squeeze, location: CGPoint?, fallback: CGPoint,
-                 isOpen: Bool, dismiss: () -> Void, open:(CGPoint)->Void) {
+    func squeeze(_ event: UIPencilInteraction.Squeeze, isOpen: Bool, dismiss: () -> Void, open: () -> Void) {
         guard UIPencilInteraction.preferredSqueezeAction != .ignore else { return }
         switch event.phase {
-        case .began: beginSqueeze(at:location ?? fallback,isOpen:isOpen,open:open,dismiss:dismiss)
-        case .ended: endSqueeze(at:location)
-        case .cancelled: send(.cancel)
+        case .began: beginSqueeze(isOpen:isOpen,open:open,dismiss:dismiss)
+        case .ended: reset()
+        case .cancelled: cancel()
         default: break
         }
     }
@@ -83,7 +74,6 @@ struct CompactRing: View {
     @State private var stage = 0
     @State private var source: CGPoint?
     @State private var highlight: String?
-    @State private var hover: CGPoint?
 
     private var radius: CGFloat { layout.radius + layout.slot/2 + 8 }
     private var inner: RadialLayout {
@@ -94,7 +84,6 @@ struct CompactRing: View {
     // Avoid carrying the previous ring's tool name into a new selection mode.
     private func invoke(_ item: RingButton, at point: CGPoint) {
         highlight = nil
-        hover = nil
         if swaps && (item.submenu || item.back) {
             source = point
             stage += 1
@@ -102,32 +91,13 @@ struct CompactRing: View {
         item.run()
     }
 
-    func target(_ point: CGPoint) -> RingButton? { spot(point)?.item }
-
-    private func spot(_ point: CGPoint) -> (item: RingButton, at: CGPoint)? {
+    /// What the Pencil is hovering over.
+    func target(_ point: CGPoint) -> RingButton? {
         let p = RadialLayout.localCenter(windowPoint:point,overlayFrameInWindow:CGRect(origin:offset,size:.zero))
         switch layout.ringHit(p, modeCount: modes.count) {
-        case .outer(let i) where items.indices.contains(i): return items[i].map { ($0, layout.slotCenters[i]) }
-        case .mode(let i) where modes.indices.contains(i): return (modes[i], inner.slotCenters[i])
+        case .outer(let i) where items.indices.contains(i): return items[i]
+        case .mode(let i) where modes.indices.contains(i): return modes[i]
         default: return nil
-        }
-    }
-
-    private func track(_ event: RingInput.Event) {
-        switch event {
-        case .cancel: dismiss()
-        case .move(let p):
-            guard let start = input.start, hypot(p.x-start.x,p.y-start.y) > 12 else {
-                highlight = nil
-                return
-            }
-            highlight = target(p)?.title
-        case .finish(let point):
-            defer { highlight = nil; hover = nil }
-            guard let p = point ?? hover, let start = input.start,
-                  hypot(p.x-start.x,p.y-start.y) > 12,
-                  let choice = spot(p), choice.item.enabled else { return }
-            invoke(choice.item, at: choice.at)
         }
     }
 
@@ -167,13 +137,11 @@ struct CompactRing: View {
                 .id(stage)
                 .position(layout.center)
         }
-        .onReceive(input.events) { track($0) }
+        .onReceive(input.cancelled) { dismiss() }
         .onContinuousHover { phase in
             switch phase {
             case .active(let local):
-                let p = CGPoint(x:local.x+offset.x,y:local.y+offset.y)
-                if input.squeezing { hover = p; track(.move(p)) }
-                else { highlight = target(p)?.title }
+                highlight = target(CGPoint(x:local.x+offset.x,y:local.y+offset.y))?.title
             case .ended: highlight = nil
             }
         }

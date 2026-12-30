@@ -70,6 +70,7 @@ final class PaintDocument {
     var tool: Tool = .brush {
         didSet {
             if oldValue != tool { previousTool = oldValue }
+            if (oldValue == .eraser) != (tool == .eraser) { swap(&brushSize, &restingSize) }
             if tool != .select { pixelLift = nil }
             if tool.retouches { lastRetouch = tool }
             if tool != .clone { pickingClone = false }
@@ -108,7 +109,18 @@ final class PaintDocument {
     @ObservationIgnored private var outlinedSelection: UUID?
     @ObservationIgnored private var selectionMask = HoverPreview()
     var dynamics = BrushDynamics()
+    /// The size of the tool in use. The eraser has its own, and every other brush shares one.
     var brushSize = 1
+    /// The one that isn't in use: the eraser's while painting, the brush's while erasing.
+    private var restingSize = 1
+    var paintSize: Int {
+        get { tool == .eraser ? restingSize : brushSize }
+        set { if tool == .eraser { restingSize = newValue } else { brushSize = newValue } }
+    }
+    var eraserSize: Int {
+        get { tool == .eraser ? brushSize : restingSize }
+        set { if tool == .eraser { brushSize = newValue } else { restingSize = newValue } }
+    }
     var brushShape: BrushShape = .square
     var pressureMode: PressureMode = .size
     /// Stylus pressure response, saved across launches.
@@ -156,8 +168,8 @@ final class PaintDocument {
             requestRedraw()
         }
     }
-    /// The one object (or group) being shown on its own, in every workspace.
-    var isolated: UUID? {
+    /// The objects (or groups) being shown on their own, in every workspace. Never empty.
+    var isolated: Set<UUID>? {
         didSet {
             guard oldValue != isolated else { return }
             wire3DCache.removeAll()
@@ -339,8 +351,8 @@ final class PaintDocument {
     }
     /// What the Pencil would paint if it touched down now.
     let hoverPreview = HoverPreview()
-    /// Where the Pencil last touched or hovered, for panels opened without a menu.
-    @ObservationIgnored var lastPencilPoint = CGPoint(x: 400, y: 300)
+    /// Where the Pencil last touched or hovered, for the wheel and panels opened without a menu.
+    @ObservationIgnored var lastPencilPoint: CGPoint?
 
     var nodeClipboard: NodeGraph?
     let undo = UndoStack()
@@ -560,7 +572,7 @@ final class PaintDocument {
     func applyPreset(_ preset: BrushMaterial) {
         if let setup = preset.setup {
             dynamics = setup.dynamics
-            brushSize = max(1, min(64, setup.size))
+            paintSize = max(1, min(64, setup.size))
             brushShape = setup.round ? .round : .square
             pressureMode = PressureMode(rawValue: setup.pressure) ?? .size
             pressureCurve = setup.curve
@@ -962,7 +974,7 @@ struct NodeInspect: Equatable {
 extension PaintDocument {
     func commitGeometry(_ vertices: [Vertex]) {
         guard vertices.count == mesh.vertices.count else { return }
-        undo.pushGeometry(mesh.vertices)
+        undo.pushGeometry(mesh.vertices, selection: currentEditor?.selectionForUndo)
         replaceGeometry(vertices)
         refreshUndoState()
     }
@@ -990,7 +1002,7 @@ extension PaintDocument {
         nodes.reset(keepingSurfaces:true)
         mesh = state.mesh
         if let id = paintObject,!mesh.objects.contains(where:{ $0.id == id }) { paintObject = nil }
-        if let id = isolated,!mesh.objects.contains(where:{ $0.id == id }) { isolated = nil }
+        isolated = mesh.stillThere(isolated)
         for i in state.materials.indices where state.mesh.materialNames.indices.contains(i) { state.materials[i].name = state.mesh.materialNames[i] }
         materials = state.materials
         activeMaterial = state.active
@@ -1004,7 +1016,7 @@ extension PaintDocument {
         var next = SceneState(self)
         change(&next)
         guard next.mesh.validScene(), next.mesh.validQuads() else { return }
-        undo.pushScene(SceneState(self))
+        undo.pushScene(SceneState(self), selection: currentEditor?.selectionForUndo)
         installScene(next)
         refreshUndoState()
     }

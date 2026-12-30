@@ -94,6 +94,7 @@ struct GraphCanvas: View {
             doubleTap: { model.doubleTap(at: $0, size: size) },
             twoFingerTap: { model.undo() },
             input: model.ringInput,
+            pencil: { model.pencilPoint },
             wheelOpen: { model.wheel != nil },
             dismissWheel: { model.dismissWheel() },
             squeeze: { p in model.openWheel(screen:p,graph:model.transform.toGraph(p)) },
@@ -454,6 +455,8 @@ struct GraphGestureView: UIViewRepresentable {
         var doubleTap: (CGPoint) -> Void
         var twoFingerTap: () -> Void
         let input: RingInput
+        /// Where the Pencil is, or was last, in overlay space.
+        let pencil: () -> CGPoint?
         let wheelOpen: () -> Bool
         let dismissWheel: () -> Void
         let squeeze: (CGPoint) -> Void
@@ -587,15 +590,15 @@ struct GraphGestureView: UIViewRepresentable {
         @objc func longPress(_ g: UILongPressGestureRecognizer) {
             guard let v = g.view else { return }
             let point = g.location(in:v)
-            handlers.input.hold(g.state,point:point) { handlers.longPress(point) }
+            handlers.input.hold(g.state) { handlers.longPress(point) }
         }
 
         @available(iOS 17.5, *)
         func pencilInteraction(_ interaction:UIPencilInteraction,didReceiveSqueeze squeeze:UIPencilInteraction.Squeeze) {
             guard let v = interaction.view, handlers.mayZoom() else { return }
-            let fallback = CGPoint(x:v.bounds.midX,y:v.bounds.midY)
-            handlers.input.squeeze(squeeze,location:squeeze.hoverPose?.location,fallback:fallback,
-                                   isOpen:handlers.wheelOpen(),dismiss:handlers.dismissWheel,open:handlers.squeeze)
+            let point = handlers.pencil().map { v.localPoint(overlay:$0) } ?? squeeze.hoverPose?.location
+                ?? CGPoint(x:v.bounds.midX,y:v.bounds.midY)
+            handlers.input.squeeze(squeeze,isOpen:handlers.wheelOpen(),dismiss:handlers.dismissWheel) { handlers.squeeze(point) }
         }
 
         /// A second finger turns a one-finger canvas drag into pan/pinch.

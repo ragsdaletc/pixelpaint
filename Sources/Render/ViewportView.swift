@@ -223,7 +223,7 @@ final class ViewportView: MTKView, UIGestureRecognizerDelegate {
     var snapField: MoveSnap?
     var initialDrag: Float = 0
     var pickVisibility = 0
-    var pickIsolation: UUID?
+    var pickIsolation: Set<UUID>?
     var pickValid = false
 
     var seenMeshRevision = -1
@@ -454,7 +454,7 @@ final class ViewportView: MTKView, UIGestureRecognizerDelegate {
     @objc func handleHold(_ g: UILongPressGestureRecognizer) {
         guard !strokeActive, doc.editingNodeLayer == nil, editor?.busy != true, editor?.drawing == nil, editor?.uvEditor?.processing != true else { return }
         let point = overlayPoint(g.location(in:self))
-        doc.ringInput.hold(g.state,point:point) {
+        doc.ringInput.hold(g.state) {
             doc.openRadial(at:RadialLayout.holdPoint(touchDown:fingerDown,recognized:point,slop:g.allowableMovement+2))
         }
     }

@@ -123,7 +123,7 @@ enum RadialAction: String, CaseIterable, Identifiable, WheelAction {
     var keepsOpen: Bool { [.mirrorX, .mirrorY, .mirrorZ].contains(self) }
 
     func perform(_ doc: PaintDocument) {
-        let at = doc.radialAt ?? doc.lastPencilPoint
+        let at = doc.radialAt ?? RadialLayout.pencilPoint(seen: doc.lastPencilPoint)
         switch self {
         case .brush: doc.tool = .brush
         case .eraser: doc.tool = .eraser

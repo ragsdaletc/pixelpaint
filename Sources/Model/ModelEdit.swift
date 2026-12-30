@@ -216,6 +216,8 @@ struct EditTopology {
 final class ModelEdit: ObservableObject {
     @Published var drawing: CurveDraft? { didSet { refreshCurve() } }
     @Published var control: Int?
+    /// What was selected before a curve was opened or drawn.
+    var beforeCurve: SelectionState?
     var curvePreview: GeneratedMesh?
     var curveBase: MeshData?
     var curveIssue: String?
@@ -276,6 +278,14 @@ final class ModelEdit: ObservableObject {
         individual = state.individual
         savedSurface = state
         if state.applied { refreshSurface() }
+        noteSurfaceSelection()
+    }
+
+    /// What the tool's last finished change left selected. The selection itself stays on the
+    /// faces the tool started from until it's done.
+    private var surfaceSelection: SelectionState?
+    private func noteSurfaceSelection() {
+        surfaceSelection = surfaceResult.map { SelectionState(self,mode:$0.mode,ids:$0.selection) }
     }
 
     // A completed drag, keypad entry or geometry control change is one document edit.
@@ -305,10 +315,11 @@ final class ModelEdit: ObservableObject {
             return
         }
         let step = SurfaceStep(session:surfaceSession,before:previous,after:current)
-        doc.undo.pushScene(SceneState(doc),surface:step)
+        doc.undo.pushScene(SceneState(doc),surface:step,selection:selectionForUndo)
         doc.installScene(next)
         doc.refreshUndoState()
         savedSurface = current
+        noteSurfaceSelection()
         if !current.applied { clearSurface() }
     }
 
@@ -328,6 +339,7 @@ final class ModelEdit: ObservableObject {
             // Crossing the start of the tool invalidates its source selection.
             endSurface(false)
             rebuildScene()
+            restore(doc.undo.landed)
         }
     }
 
@@ -456,6 +468,7 @@ final class ModelEdit: ObservableObject {
         baseVertices = nil
         baseIndices = nil
         savedSurface = nil
+        surfaceSelection = nil
         surfaceTool = nil
         action = nil
         targets.removeAll()
@@ -469,13 +482,31 @@ final class ModelEdit: ObservableObject {
         }
         return wireBuffer
     }
-    var isolated: UUID? {
+    var isolated: Set<UUID>? {
         get { doc.isolated }
         set {
             guard newValue != doc.isolated else { return }
             objectWillChange.send()
             doc.isolated = newValue
         }
+    }
+
+    /// Shows only these objects, and keeps them selected.
+    func isolate(_ objects: Set<Int>) {
+        guard mode == .object, !busy, !objects.isEmpty else { return }
+        changingSelection {
+            releaseIdle()
+            if selection != objects { selection = objects }
+        }
+        isolated = Set(objects.map { doc.mesh.objects[$0].id })
+    }
+
+    func endIsolation() {
+        releaseIdle()
+        isolated = nil
+        // One that was hidden goes back to being hidden.
+        if mode == .object { selection = selection.filter { visible($0) } }
+        else if doc.mesh.objects.indices.contains(where: { scope?.contains(doc.mesh.objects[$0].id) == true && !visible($0) }) { select(nil) }
     }
     @Published var creation: Creation?
     var faceVisibility: FaceVisibility {
@@ -515,6 +546,48 @@ final class ModelEdit: ObservableObject {
             ids = editor.regionSelection
             order = uvMode == nil ? editor.selectionOrder : []
         }
+
+        /// The same place, with something else selected.
+        init(_ editor: ModelEdit, mode: MeshMode, ids: Set<Int>) {
+            scope = editor.scope
+            objects = editor.objectOrder
+            self.mode = mode
+            uvMode = nil
+            material = editor.doc.activeMaterial
+            self.ids = ids
+            order = ids.sorted()
+        }
+
+        var estimatedBytes: Int { ids.count * 32 + order.count * 8 }
+    }
+
+    /// Set while the selection has already been cleared to make way for an edit.
+    var heldSelection: SelectionState?
+
+    /// What an edit made now should bring back when it's undone.
+    var selectionForUndo: SelectionState? {
+        if let heldSelection { return heldSelection }
+        if surfaceTool != nil { return surfaceSelection ?? SelectionState(self) }
+        // An editor that hasn't caught up with the model has nothing useful to say.
+        guard topology.points.count == doc.mesh.indices.count else { return nil }
+        return SelectionState(self)
+    }
+
+    /// Selects what was selected when a change was made. False if that was in the other kind of view.
+    @discardableResult func restore(_ state: SelectionState?) -> Bool {
+        guard let state, (state.uvMode == nil) == (uvEditor == nil) else { return false }
+        if uvEditor == nil {
+            let count: Int
+            switch state.mode {
+            case .object: count = doc.mesh.objects.count
+            case .vertex: count = doc.mesh.vertices.count
+            case .edge: count = topology.edges.count
+            case .face: count = topology.faceID.count
+            }
+            guard state.ids.allSatisfy({ $0 >= 0 && $0 < count }) else { return false }
+        }
+        restoreSelection(state)
+        return true
     }
 
     func restoreSelection(_ state: SelectionState) {
@@ -966,7 +1039,10 @@ final class ModelEdit: ObservableObject {
 }
 
 extension ModelEdit {
+    /// What a transform moves: the selected objects, and the children that follow them.
     var selectedObjects: Set<Int> { doc.mesh.branch(selection) }
+    /// What's selected and nothing else.
+    var pickedObjects: Set<Int> { doc.mesh.picked(selection) }
 
     func visible(_ i: Int) -> Bool {
         let mesh = doc.mesh
@@ -991,13 +1067,16 @@ extension ModelEdit {
         let op = action, mask = axes, snap = step
         let order = selectionOrder
         let isolation = isolated
+        let corners = oldMode == .object ? [] : selectedCorners
         releaseIdle()
         if redo { doc.performRedo() } else { doc.performUndo() }
         if !picking {
             rebuildScene()
             let mesh = doc.mesh
-            if mesh.objects.contains(where: { $0.id == isolation }) { isolated = isolation }
-            if oldMode == .object {
+            isolated = mesh.stillThere(isolation)
+            if restore(doc.undo.landed) {
+                // The step knew what was selected.
+            } else if oldMode == .object {
                 selectionOrder = []
                 let ids = order.compactMap { i -> Int? in
                     guard old.objects.indices.contains(i) else { return nil }
@@ -1009,6 +1088,9 @@ extension ModelEdit {
                         old.objects.map({ $0.id }) == mesh.objects.map({ $0.id }) {
                 selection = Set(order)
                 selectionOrder = order
+                retainVisibleSelection()
+            } else if mesh.sameFaces(as: old) {
+                selection = Set(corners.map { component($0,mode) }).subtracting([-1])
                 retainVisibleSelection()
             }
         }
@@ -1040,6 +1122,8 @@ extension ModelEdit {
         guard !busy, drawing == nil, !indices.isEmpty else { return }
         // Dismiss the old selection before publishing any shorter geometry arrays.
         releaseIdle()
+        heldSelection = selectionForUndo
+        defer { heldSelection = nil }
         selection = []
         creation = nil
         focusRequest = nil

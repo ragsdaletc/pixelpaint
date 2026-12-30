@@ -21,8 +21,9 @@ struct LayerSnapshot {
 enum UndoRecord {
     case visibility(FaceVisibility, SelectionStep, Bool)
     case selection(SelectionStep, Bool)
-    case scene(SceneState, ModelEdit.SurfaceStep?)
-    case geometry([Vertex])
+    // What was selected at the time, so going back brings that back too.
+    case scene(SceneState, ModelEdit.SurfaceStep?, ModelEdit.SelectionState?)
+    case geometry([Vertex], ModelEdit.SelectionState?)
     case pixels([TileKey: TileData])
     /// Which pixels were picked, with the ones that moved.
     case picked(PixelSelection?, [TileKey: TileData])
@@ -63,14 +64,16 @@ final class UndoStack {
                 case .pixels(let tiles), .picked(_, let tiles):
                     for tile in tiles.values { bytes += tile.bytes.count; count(tile.image) }
                 case .structure(let snap): visit(snap.layers)
-                case .scene(let state, _):
+                case .scene(let state, _, let selection):
+                    bytes += selection?.estimatedBytes ?? 0
                     bytes += state.mesh.vertices.count * MemoryLayout<Vertex>.stride + state.mesh.indices.count * 4
                     for item in state.mesh.objects {
                         for map in item.otherUVs ?? [] { bytes += map.coordinates.count * MemoryLayout<UVPoint>.stride }
                         for group in item.vertexGroups ?? [] { bytes += group.corners.count * MemoryLayout<Int>.stride }
                     }
                     for mat in state.materials { visit(mat.layers) }
-                case .geometry(let vertices): bytes += vertices.count * MemoryLayout<Vertex>.stride
+                case .geometry(let vertices, let selection):
+                    bytes += vertices.count * MemoryLayout<Vertex>.stride + (selection?.estimatedBytes ?? 0)
                 case .visibility(let state, let step, _):
                     bytes += state.estimatedBytes + step.estimatedBytes
                 case .selection(let step, _):
@@ -169,16 +172,18 @@ final class UndoStack {
         redoRecords.removeAll(where: expired)
     }
 
-    func pushScene(_ state: SceneState, surface: ModelEdit.SurfaceStep? = nil) {
-        append(.scene(state,surface))
+    func pushScene(_ state: SceneState, surface: ModelEdit.SurfaceStep? = nil, selection: ModelEdit.SelectionState?) {
+        append(.scene(state, surface, selection))
     }
 
     func surfaceStep(redo: Bool) -> ModelEdit.SurfaceStep? {
-        guard case .scene(_,let step) = (redo ? redoRecords.last : undoRecords.last) else { return nil }
+        guard case .scene(_, let step, _) = (redo ? redoRecords.last : undoRecords.last) else { return nil }
         return step
     }
 
-    func pushGeometry(_ vertices: [Vertex]) { append(.geometry(vertices)) }
+    func pushGeometry(_ vertices: [Vertex], selection: ModelEdit.SelectionState?) {
+        append(.geometry(vertices, selection))
+    }
 
     private func append(_ record: UndoRecord) {
         undoRecords.append(record)
@@ -189,8 +194,12 @@ final class UndoStack {
 
     // MARK: Undo / redo
 
+    /// What was selected in the state the last undo or redo went to, if the step recorded it.
+    private(set) var landed: ModelEdit.SelectionState?
+
     func undo(_ doc: PaintDocument) -> Bool {
         guard let record = undoRecords.popLast() else { return false }
+        landed = nil
         redoRecords.append(apply(record, doc))
         trim()
         return true
@@ -198,6 +207,7 @@ final class UndoStack {
 
     func redo(_ doc: PaintDocument) -> Bool {
         guard let record = redoRecords.popLast() else { return false }
+        landed = nil
         undoRecords.append(apply(record, doc))
         trim()
         return true
@@ -222,14 +232,16 @@ final class UndoStack {
         case .selection(let step, let forward):
             step.editor?.restoreSelection(forward ? step.after : step.before)
             return .selection(step, !forward)
-        case .scene(let state,let step):
-            let old = SceneState(doc)
+        case .scene(let state, let step, let selection):
+            let old = SceneState(doc), now = doc.currentEditor?.selectionForUndo
+            landed = selection
             doc.installScene(state)
-            return .scene(old,step)
-        case .geometry(let vertices):
-            let old = doc.mesh.vertices
+            return .scene(old, step, now)
+        case .geometry(let vertices, let selection):
+            let old = doc.mesh.vertices, now = doc.currentEditor?.selectionForUndo
+            landed = selection
             doc.replaceGeometry(vertices)
-            return .geometry(old)
+            return .geometry(old, now)
         case .mapping(let index, let id, let channel, let value):
             guard materials.indices.contains(index), var layer = materials[index].layers.find(id) else { return record }
             let old: TextureMapping?
@@ -311,6 +323,6 @@ final class SelectionStep {
     }
 
     var estimatedBytes: Int {
-        (before.ids.count + after.ids.count) * 32 + (before.order.count + after.order.count) * 8
+        before.estimatedBytes + after.estimatedBytes
     }
 }

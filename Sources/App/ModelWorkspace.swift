@@ -244,7 +244,7 @@ struct ModelWorkspace: View {
         case .origin:
             guard count == 1, let i = edit.selection.first, doc.mesh.objects.indices.contains(i) else { return false }
             return !doc.mesh.objects[i].group
-        case .isolate: return edit.isolated != nil || count == 1
+        case .isolate: return edit.isolated != nil || count > 0
         case .duplicate,.slide,.cut,.loop,.ring: return count == 1
         case .quad: return edit.joinPair != nil
         case .points,.toMesh: return edit.selectedCurve != nil
@@ -305,8 +305,7 @@ struct ModelWorkspace: View {
             edit.sceneChange { $0.group(ids) }
             edit.selection = [doc.mesh.objects.count-1]
         case .isolate:
-            if edit.isolated != nil { edit.isolated = nil }
-            else if let i = edit.selection.first { edit.isolated = doc.mesh.objects[i].id; edit.select(nil) }
+            if edit.isolated != nil { edit.endIsolation() } else { edit.isolate(edit.selection) }
         case .join: edit.performMesh { try edit.joinObjects() }
         case .delete:
             if edit.mode == .object { edit.deleteObjects(edit.selection) }

@@ -98,6 +98,7 @@ struct ContentView: View {
             if empty { modeling = .model }
         }
         .background(EndEditingOnTap())
+        .background(PencilWatch(doc: doc))
         .background { if modeling == .paint && !doc.showStart { KeyboardShortcuts(doc: doc) } }
         .onChange(of: importMode) { _, mode in if let mode { picking = mode } }
     }

@@ -36,23 +36,21 @@ final class CompactRingTests: XCTestCase {
 }
 
 extension CompactRingTests {
-    func testHoldForwardsOneReleaseAndResetsOnCancel() {
+    func testLettingGoLeavesTheWheelOpen() {
         let input = RingInput()
-        var releases = 0, cancels = 0, opens = 0
-        let token = input.events.sink { event in
-            switch event {
-            case .finish: releases += 1
-            case .cancel: cancels += 1
-            case .move: break
-            }
+        var cancels = 0, opens = 0
+        let token = input.cancelled.sink { cancels += 1 }
+        for phase in [UIGestureRecognizer.State.began,.changed,.ended,.ended] {
+            input.hold(phase) { opens += 1 }
         }
-        for phase in [UIGestureRecognizer.State.began,.changed,.ended,.ended,.began,.cancelled,.ended] {
-            input.hold(phase,point:.zero) { opens += 1 }
+        XCTAssertEqual(opens,1)
+        XCTAssertEqual(cancels,0)
+        XCTAssertFalse(input.pressed)
+        for phase in [UIGestureRecognizer.State.began,.cancelled,.ended,.cancelled] {
+            input.hold(phase) { opens += 1 }
         }
         XCTAssertEqual(opens,2)
-        XCTAssertEqual(releases,1)
         XCTAssertEqual(cancels,1)
-        XCTAssertNil(input.start)
         token.cancel()
     }
 }
@@ -60,12 +58,9 @@ extension CompactRingTests {
 extension CompactRingTests {
     func testSecondSqueezeOnlyDismisses() {
         let input = RingInput()
-        var open = false, opens = 0, closes = 0, releases = 0
-        let token = input.events.sink { event in
-            if case .finish = event { releases += 1 }
-        }
+        var open = false, opens = 0, closes = 0
         func begin() {
-            input.beginSqueeze(at:.zero,isOpen:open,open:{ _ in
+            input.beginSqueeze(isOpen:open,open:{
                 opens += 1
                 open = true
             },dismiss:{
@@ -75,15 +70,13 @@ extension CompactRingTests {
             })
         }
         begin()
-        input.endSqueeze(at:.zero)
+        input.reset()
         XCTAssertTrue(open)
         begin()
-        input.endSqueeze(at:CGPoint(x:102,y:0))
+        input.reset()
         XCTAssertFalse(open)
         XCTAssertEqual(opens,1)
         XCTAssertEqual(closes,1)
-        XCTAssertEqual(releases,1)
-        token.cancel()
     }
 
     func testSelectSitsInTheSamePlaceEverywhere() {

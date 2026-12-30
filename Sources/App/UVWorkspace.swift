@@ -93,8 +93,11 @@ struct UVWorkspace: View {
         case .pack:
             OptionCard(title:"Pack",close:{ card = nil }) {
                 Bar("Margin",$edit.margin,0...128,unit:" px")
+                Toggle("Rotate islands",isOn:$edit.packRotates)
+                Toggle("Scale islands",isOn:$edit.packScales)
                 Toggle("Same texel density",isOn:$edit.equalDensity)
-                Text("Pinned islands stay in place.").font(.note).foregroundStyle(Theme.dim)
+                    .disabled(!edit.packScales).opacity(edit.packScales ? 1 : 0.4)
+                Text(edit.packScales ? "Pinned islands stay in place." : "Every island keeps its size. Pinned islands stay in place.").font(.note).foregroundStyle(Theme.dim)
                 Button("Pack islands") {
                     card = nil
                     edit.layout(unwrap:false)
@@ -451,7 +454,7 @@ final class UVSheetView: UIView, UIGestureRecognizerDelegate {
     }
     @objc private func sheetHold(_ g:UILongPressGestureRecognizer) {
         let p = overlayPoint(g.location(in:self))
-        edit.doc.ringInput.hold(g.state,point:p) { edit.doc.openRadial(at:p) }
+        edit.doc.ringInput.hold(g.state) { edit.doc.openRadial(at:p) }
     }
     @objc private func sheetHover(_ g:UIHoverGestureRecognizer) {
         if g.state == .changed || g.state == .began { edit.doc.lastPencilPoint = overlayPoint(g.location(in:self)) }

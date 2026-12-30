@@ -58,12 +58,10 @@ extension RadialLayout {
         return d
     }
 
-    /// A squeeze opens the wheel at the hover pose only if the Pencil is over the view that
-    /// owns the Pencil interaction (`ownerFrame`); otherwise at the last point the Pencil
-    /// hovered or touched in whichever canvas it was over.
-    static func squeezePoint(hover: CGPoint?, ownerFrame: CGRect, lastPencil: CGPoint) -> CGPoint {
-        guard let h = hover, ownerFrame.width > 0, ownerFrame.height > 0, ownerFrame.contains(h) else { return lastPencil }
-        return h
+    /// Where a squeeze opens the wheel: where the Pencil last was, whatever it was over (see
+    /// `PencilWatch`). The pose that comes with the squeeze is only for when it hasn't been seen yet.
+    static func pencilPoint(seen: CGPoint?, pose: CGPoint? = nil) -> CGPoint {
+        seen ?? pose ?? CGPoint(x: 400, y: 300)
     }
 }
 

@@ -386,8 +386,8 @@ extension ViewportView: UIPencilInteractionDelegate {
         guard editor == nil, doc.editingNodeLayer == nil else { return }
         switch PencilActions.resolveTap(tapPreference(), current: doc.tool, previous: doc.previousTool) {
         case .setTool(let t): doc.tool = t
-        case .openColor: doc.openPanel(.color, at: doc.lastPencilPoint)
-        case .openBrush: doc.openPanel(.brush, at: doc.lastPencilPoint)
+        case .openColor: doc.openPanel(.color, at: RadialLayout.pencilPoint(seen: doc.lastPencilPoint))
+        case .openBrush: doc.openPanel(.brush, at: RadialLayout.pencilPoint(seen: doc.lastPencilPoint))
         case .none: break
         }
     }
@@ -405,19 +405,10 @@ extension ViewportView: UIPencilInteractionDelegate {
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
         guard doc.editingNodeLayer == nil, !strokeActive, editor?.busy != true,
               editor?.drawing == nil, editor?.uvEditor?.processing != true else { return }
-        // This interaction lives on the 3D view even when the Pencil is over the UV view or
-        // the 3D view is collapsed, so only trust the hover pose when it is over this view.
-        var hover: CGPoint?
-        var owner = CGRect.zero
-        if let view = interaction.view {
-            owner = view.overlaySpace.map { view.convert(view.bounds, to: $0) } ?? view.bounds
-            if let pose = squeeze.hoverPose { hover = view.overlayPoint(pose.location) }
-        }
-        let point = RadialLayout.squeezePoint(hover:hover,ownerFrame:owner,lastPencil:doc.lastPencilPoint)
-        // Over the other pane, the overlay's own hover is newer than the
-        // last point recorded by the underlying (now covered) canvas.
-        let localPose = hover.flatMap { owner.contains($0) ? $0 : nil }
-        doc.ringInput.squeeze(squeeze,location:localPose,fallback:point,
-                              isOpen:doc.radialAt != nil,dismiss:doc.closeRadial) { doc.openRadial(at:$0) }
+        // This interaction lives on the 3D view, wherever the Pencil is. The squeeze's own pose can be
+        // missing or left over from a slider, so it only counts if the Pencil was never seen.
+        let pose = interaction.view.flatMap { view in squeeze.hoverPose.map { view.overlayPoint($0.location) } }
+        let point = RadialLayout.pencilPoint(seen:doc.lastPencilPoint,pose:pose)
+        doc.ringInput.squeeze(squeeze,isOpen:doc.radialAt != nil,dismiss:doc.closeRadial) { doc.openRadial(at:point) }
     }
 }

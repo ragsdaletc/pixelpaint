@@ -113,6 +113,17 @@ From the audit of 2026-12-29. Builds 113, 114 and 115 hold the whole plan, combi
 - [x] Clone, smudge and blur, on the texture and on the model.
 - [x] Four nodes: Pixelate, Switch, Part mask (object, material or vertex group) and Frame.
 
+## Build 116 — ready to test
+
+- [x] Undo and redo bring back what was selected before the change, in the Model and UV views.
+- [x] Pack: Rotate islands and Scale islands can be switched off.
+- [x] Selecting an object selects only that object, in the hierarchy and the 3D view. Its children still follow its transform, and hiding still hides them. A folder stands for what's inside it.
+- [x] Isolate shows every selected object, without their children.
+- [x] A squeeze opens the wheel where the Pencil last was, also after using sliders and panels.
+- [x] The wheel stays open when the finger or Pencil lets go. Tap to choose.
+- [x] The eraser has its own size. Both sizes are saved with the project.
+- [ ] Decide whether tapping blank space in the UV view should also deselect in the hierarchy.
+
 ## Deferred — map baking and graph access
 
 - [ ] Add a per-material Bake Maps panel with selectable outputs. Group related methods under one map entry. Support the current mesh and high-poly sources projected onto a UV-mapped target.

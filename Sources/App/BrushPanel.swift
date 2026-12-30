@@ -177,7 +177,7 @@ struct BrushMenuTitle: View {
 extension PaintDocument {
     /// The brush's tip, size and stroke settings as a preset would save them.
     var brushSetup: BrushSetup {
-        BrushSetup(dynamics: dynamics, size: brushSize, round: brushShape == .round,
+        BrushSetup(dynamics: dynamics, size: paintSize, round: brushShape == .round,
                    pressure: pressureMode.rawValue, curve: pressureCurve)
     }
 

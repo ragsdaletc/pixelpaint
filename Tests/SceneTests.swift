@@ -61,7 +61,7 @@ final class SceneTests: XCTestCase {
         }
         XCTAssertNil(doc.mesh.objects[2].parent)
         XCTAssertFalse(edit.visible(0))
-        edit.isolated = doc.mesh.objects[1].id
+        edit.isolated = [doc.mesh.objects[1].id]
         XCTAssertTrue(edit.visible(1))
         XCTAssertFalse(edit.visible(0))
         let back = try ProjectFile.decode(doc.projectData())
