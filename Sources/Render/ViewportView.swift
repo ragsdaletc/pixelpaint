@@ -257,7 +257,7 @@ final class ViewportView: MTKView, UIGestureRecognizerDelegate {
     /// Middle of each submesh (by first index), for drawing see-through surfaces back to front.
     var submeshCenters = [Int:SIMD3<Float>]()
     struct MirrorKey: Equatable {
-        let object: UUID, axes: [Int], frame: MirrorFrame, mesh: Int, geometry: Int
+        let object: UUID, axes: [Int], radial: Int?, turns: Int, frame: MirrorFrame, mesh: Int, geometry: Int
     }
     var mirrorKey: MirrorKey?
     var mirrorGuides: [(axis: Int, plane: MTLBuffer?, lines: MTLBuffer?, count: Int)] = []

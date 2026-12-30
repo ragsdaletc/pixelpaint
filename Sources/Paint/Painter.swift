@@ -14,8 +14,8 @@ struct CameraBasis {
     var up: SIMD3<Float>
     var forward: SIMD3<Float>
 
-    /// This camera reflected across the mirror planes in `axes`.
-    func mirrored(_ axes: [Int], _ frame: MirrorFrame) -> CameraBasis {
+    /// This camera reflected and turned the way a copy is.
+    func mirrored(_ axes: PaintCopy, _ frame: MirrorFrame) -> CameraBasis {
         CameraBasis(eye: frame.point(eye, axes),
                     right: frame.direction(right, axes),
                     up: frame.direction(up, axes),
@@ -91,26 +91,11 @@ final class Painter {
     private var shadeDirection: ShadeDirection = .lighten
     private var shadeTouched = Set<Int>()
 
-    /// Every combination of the mirror axes that are on; one extra copy each.
-    private var mirrorSets: [[Int]] = []
+    /// Everywhere else this stroke appears: across the mirrors, and around the axis it's repeated on.
+    private var mirrorSets: [PaintCopy] = []
 
     init(doc: PaintDocument) {
         self.doc = doc
-    }
-
-    // MARK: Mirror math
-
-    /// Every non-empty combination of the active mirror axes (up to 7 extra stamps).
-    private static func subsets(_ axes: [Int]) -> [[Int]] {
-        var out: [[Int]] = []
-        let n = axes.count
-        guard n > 0 else { return out }
-        for mask in 1..<(1 << n) {
-            var s: [Int] = []
-            for i in 0..<n where mask & (1 << i) != 0 { s.append(axes[i]) }
-            out.append(s)
-        }
-        return out
     }
 
     // MARK: Stroke lifecycle
@@ -231,7 +216,7 @@ final class Painter {
         strokeTargets = doc.materials.map { m in
             shading ? Self.shadeTargets(for: m) : Self.targets(for: m, brush: brush, erasing: erasing)
         }
-        mirrorSets = Self.subsets(doc.mirrorAxes)
+        mirrorSets = doc.paintCopies
     }
 
     private func takeLimit() {
@@ -362,7 +347,7 @@ final class Painter {
     private func collectPreview(_ body: () -> Void) -> [Int: [SIMD2<Int>]] {
         var out: [Int: [SIMD2<Int>]] = [:]
         let saved = (mirrorSets, stampID)
-        mirrorSets = Self.subsets(doc.mirrorAxes)
+        mirrorSets = doc.paintCopies
         takeLimit()
         previewSink = { m, x, y in out[m, default: []].append(SIMD2(x, y)) }
         body()
@@ -420,7 +405,7 @@ final class Painter {
     /// the camera when given, otherwise against a reference normal.
     private func stampSphere(center: SIMD3<Float>, radius: Float, round: Bool, camera: CameraBasis?,
                              normal: SIMD3<Float>?, opacity: Float, nearestOnly: Bool,
-                             mirror: (axes: [Int], frame: MirrorFrame)?) {
+                             mirror: (copy: PaintCopy, frame: MirrorFrame)?) {
         // A rotated square reaches √2 further at its corners.
         let rotated = camera != nil && !round && brushRotation != 0
         let searchRadius = nearestOnly ? radius * 2 : (rotated ? radius * 1.4143 : radius)
@@ -452,7 +437,7 @@ final class Painter {
                     if best == nil || d2 < best!.d { best = (mi, idx, d2, p) }
                     return
                 }
-                let sp = mirror.map { $0.frame.point(p, $0.axes) } ?? p
+                let sp = mirror.map { $0.frame.source(p, $0.copy) } ?? p
                 var weight: Float = 1
                 if let alpha, let cam = camera, radius > 0 {
                     let dx = simd_dot(d, cam.right) / radius
@@ -466,7 +451,7 @@ final class Painter {
         }
         if let b = best {
             let pm = doc.paintMap(for: b.mi)
-            let sp = mirror.map { $0.frame.point(b.p, $0.axes) } ?? b.p
+            let sp = mirror.map { $0.frame.source(b.p, $0.copy) } ?? b.p
             let weight = camera == nil ? 1 : (alpha?.sample(0, 0) ?? 1)
             if weight > 0 { applyTexel(b.mi, b.idx % pm.width, b.idx / pm.width, opacity: opacity * weight, stencilPos: sp) }
         }
@@ -739,8 +724,8 @@ final class Painter {
                     var p = position, n = normal
                     if k >= 0 {
                         let frame = doc.mirrorFrame(owner)
-                        p = frame.point(p, mirrorSets[k])
-                        n = frame.direction(n, mirrorSets[k])
+                        p = frame.source(p, mirrorSets[k])
+                        n = frame.sourceDirection(n, mirrorSets[k])
                     }
                     guard simd_length_squared(n) == 0 || simd_dot(n, view.ray(to: p)) < 0,
                           let cell = plane.cell(p, view), sees(p, pm.texelWorldSize * 3) else { continue }

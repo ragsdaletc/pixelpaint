@@ -114,6 +114,9 @@ final class PaintDocument {
     var mirrorX = false { didSet { requestRedraw() } }
     var mirrorY = false { didSet { requestRedraw() } }
     var mirrorZ = false { didSet { requestRedraw() } }
+    /// The axis strokes are repeated around, if any, and how many there are in a full turn.
+    var radialAxis: Int? { didSet { requestRedraw() } }
+    var radialCount = 6 { didSet { requestRedraw() } }
     var mirrorAround = MirrorAround.center { didSet { mirrorFrames = [:]; requestRedraw() } }
     /// Moves the mirror planes along X, Y and Z from there, in meters.
     var mirrorOffset = SIMD3<Float>.zero { didSet { mirrorFrames = [:]; requestRedraw() } }
@@ -210,6 +213,9 @@ final class PaintDocument {
         if mirrorZ { a.append(2) }
         return a
     }
+
+    /// Whether strokes appear in more than one place.
+    var repeatsPaint: Bool { mirrorX || mirrorY || mirrorZ || radialAxis != nil }
 
     var allPalettes: [Palette] { Palette.builtIns + userPalettes }
 
@@ -392,6 +398,7 @@ final class PaintDocument {
         mirrorX = false
         mirrorY = false
         mirrorZ = false
+        radialAxis = nil
         wirePreference = nil
         display3D = .material
         tool = .brush

@@ -161,7 +161,7 @@ struct ToolbarView: View {
             if fit == .full {
                 mirrorAxes
             } else if !tight {
-                ToggleIcon(on: !doc.mirrorAxes.isEmpty, systemImage: "flipu", label: "Mirror") { showMirror = true }
+                ToggleIcon(on: doc.repeatsPaint, systemImage: doc.radialAxis == nil ? "flipu" : "radial", label: "Mirror") { showMirror = true }
                     .popover(isPresented: $showMirror) { MirrorPanel(doc: doc) }
             }
             if !roomy {
@@ -295,7 +295,7 @@ struct ToolbarView: View {
             ToggleText(on: doc.mirrorX, text: "X", label: "Mirror X") { doc.mirrorX.toggle() }
             ToggleText(on: doc.mirrorY, text: "Y", label: "Mirror Y") { doc.mirrorY.toggle() }
             ToggleText(on: doc.mirrorZ, text: "Z", label: "Mirror Z") { doc.mirrorZ.toggle() }
-            ToggleIcon(on: false, systemImage: "sliders", label: "Mirror settings") { showMirror = true }
+            ToggleIcon(on: doc.radialAxis != nil, systemImage: doc.radialAxis == nil ? "sliders" : "radial", label: "Mirror settings") { showMirror = true }
                 .popover(isPresented: $showMirror) { MirrorPanel(doc: doc) }
         }
     }
