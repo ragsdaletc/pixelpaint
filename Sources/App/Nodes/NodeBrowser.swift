@@ -58,7 +58,7 @@ extension WheelItem {
     }
     var searchTerms: String {
         switch self {
-        case .kind(let k): return ([title, k == .blend ? "Mix Lerp" : "", k.rawValue, k.spec.category.rawValue] + k.spec.params.map { $0.label }).joined(separator: " ")
+        case .kind(let k): return ([title, k == .blend ? "Mix Lerp" : k == .partMask ? "Object Material Vertex group" : k == .switcher ? "Switch Choose" : k == .frame ? "Comment Label" : "", k.rawValue, k.spec.category.rawValue] + k.spec.params.map { $0.label }).joined(separator: " ")
         case .custom: return title + " My nodes"
         }
     }

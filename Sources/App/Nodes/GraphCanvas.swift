@@ -20,6 +20,11 @@ struct GraphCanvas: View {
 
     /// The graph as drawn: a node (or box selection) being dragged sits where the finger is.
     private var shownGraph: NodeGraph {
+        if let s = canvas.sizingFrame {
+            var g = model.graph
+            for i in g.nodes.indices where g.nodes[i].id == s.id { NodeFrame.setSize(s.size, on: &g.nodes[i]) }
+            return g
+        }
         if let s = canvas.movingSelection {
             return GraphEditing.move(model.graph, nodes: s.ids, by: s.delta)
         }
@@ -37,8 +42,15 @@ struct GraphCanvas: View {
             let boxed = model.boxSelection
             ZStack(alignment: .topLeading) {
                 DotGrid(transform: t)
+                ForEach(graph.nodes.filter { $0.kind == .frame }) { node in
+                    NodeFrameView(node: node, selected: boxed.isEmpty ? model.selection == node.id : boxed.contains(node.id))
+                        .scaleEffect(t.scale, anchor: .topLeading)
+                        .offset(x: CGFloat(node.position.x) * t.scale + t.offset.x,
+                                y: CGFloat(node.position.y) * t.scale + t.offset.y)
+                }
+                .allowsHitTesting(false)
                 WireLayer(graph: graph, transform: t, live: canvas.liveWire)
-                ForEach(graph.nodes) { node in
+                ForEach(graph.nodes.filter { $0.kind != .frame }) { node in
                     let target = inspect?.node == model.flatID(node.id) ? inspect : nil
                     NodeView(node: node, connected: Self.connectedNames(node.id, connected),
                              thumbnail: canvas.thumbnails[node.id],
@@ -391,7 +403,7 @@ struct NodeMenu: View {
     }
 }
 
-/// Floating bar for a Pencil box selection: Duplicate, Delete and Group.
+/// Floating bar for a Pencil box selection: Duplicate, Delete, Group and Frame.
 struct SelectionBar: View {
     @ObservedObject var model: NodeWorkspaceModel
 
@@ -416,6 +428,12 @@ struct SelectionBar: View {
             Divider().frame(height: 24)
             Button { model.groupBoxSelection() } label: {
                 Label("Group", icon: "join")
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 44)
+            }
+            Divider().frame(height: 24)
+            Button { model.frameBoxSelection() } label: {
+                Label("Frame", icon: "frame")
                     .padding(.horizontal, 10)
                     .frame(minHeight: 44)
             }

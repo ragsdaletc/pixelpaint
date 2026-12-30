@@ -143,6 +143,13 @@ final class SurfaceProgram {
             guard let t = s.textures[ref] else { throw Failure.unavailable }
             return try sample(t)
         }
+        if node.kind == .switcher {
+            let pick = node.spec.inputs[Int(NodeParams.pack(node).int(0))]
+            let r = try s.graph.link(into:node.id,socket:pick.name).map { try input(s,layer,$0,pick.type) }
+                ?? constant(node.inputDefault(pick.name))
+            memo[layer,default:[:]][ref] = r
+            return r
+        }
         let op:Op
         switch node.kind {
         case .position: op = .position

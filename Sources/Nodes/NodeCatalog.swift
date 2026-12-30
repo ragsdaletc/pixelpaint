@@ -15,8 +15,11 @@ enum NodeKind: String, Codable, CaseIterable {
     case math, vectorMath, colorLerp, mapRange, clamp, splitColor, combineColor, splitVector, combineVector
     case blend, levels, colorRamp, invert, hsvAdjust, threshold
     case transform, warp, blur, directionalBlur, growShrink, edgeDetect, posterize, snapToPalette, dither
+    case pixelate, switcher, partMask
     case output
     case group, groupInputs, groupOutputs
+    /// A labelled box behind the nodes. It takes no part in the result.
+    case frame
 }
 
 struct SocketSpec {
@@ -122,6 +125,7 @@ enum NodeCatalog {
     static let noiseTypes = ["perlin", "simplex", "value", "cells", "white", "ridged", "billow"]
     static let cellOutputs = ["distance", "second", "edge", "random"]
     static let gradientTypes = ["linear", "radial", "angular", "diamond", "square"]
+    static let switchInputs = ["A", "B", "C", "D"]
     static let edgeModes = ["none", "repeat", "clamp", "mirror"]
     /// The order matches genShapeValue in GeneratorKernels.metal.
     static let shapes = ["square", "disc", "dome", "bell", "cone", "pyramid", "gradation", "waves", "halfBell",
@@ -229,6 +233,11 @@ enum NodeCatalog {
             return s("Ambient occlusion", .inputs, [], [v("Value")],
                      [f("strength","Strength",1,0...3).upTo(0...50),f("contrast","Contrast",1,0.1...4).upTo(0.01...50)])
         case .islandID: return s("Island ID", .inputs, [], [v("Value")])
+        case .partMask:
+            // "part" holds a name from the model, so its choices come from the model and not from here.
+            return s("Part mask", .inputs, [], [v("Value")],
+                     [p("by", "Mask by", .option(PartMask.Kind.object.rawValue), options: PartMask.Kind.allCases.map { $0.rawValue }),
+                      p("part", "Part", .option(""), options: [""])])
         case .layerInput:
             return s("Layer input", .inputs, [], layerChannels + [v("Mask")],
                      [p("layer", "Layer", .layer(nil)),
@@ -376,6 +385,9 @@ enum NodeCatalog {
                             inputs: [col("A"), SocketSpec("B", .color, default: SIMD4<Float>(repeating: 1)),
                                      SocketSpec("Factor", .value, default: SIMD4<Float>(repeating: 0.5))],
                             outputs: [col("Color")], params: [p("clampFactor", "Clamp factor", .bool(true))], listed: false)
+        case .switcher:
+            return s("Switch", .math, switchInputs.map { col($0) }, [col("Color")],
+                     [p("choice", "Use", .option("A"), options: switchInputs)])
         case .mapRange:
             return s("Map range", .math, [v("Value")], [v("Value")],
                      [f("fromMin", "From min", 0), f("fromMax", "From max", 1),
@@ -443,6 +455,10 @@ enum NodeCatalog {
         case .posterize:
             return s("Posterize", .adjust, [col("Color")], [col("Color")],
                      [p("steps", "Steps", .int(4), range: 2...32).upTo(2...256)])
+        case .pixelate:
+            return s("Pixelate", .adjust, [col("Color")], [col("Color")],
+                     [p("size", "Block size", .int(4), range: 1...64).upTo(1...1024),
+                      p("pick", "Block color", .option("middle"), options: ["middle", "average"])])
         case .snapToPalette:
             return s("Snap to palette", .adjust, [col("Color")], [col("Color")],
                      [p("palette", "Palette", .palette(nil))])
@@ -454,6 +470,8 @@ enum NodeCatalog {
             // Unwired Output channels mean "don't write this channel": no typed-in values.
             let ins = outputChannels.map { SocketSpec($0, ($0 == "Color" || $0 == "Emissive") ? .color : .value, editable: false) }
             return s("Output", .output, ins, [], [p("preserveAlpha", "Adjust existing pixels", .bool(false))])
+        case .frame:
+            return s("Frame", .group, [], [], [p("color", "Color", .color(NodeFrame.color))])
         case .group, .groupInputs, .groupOutputs:
             // Sockets come from `GraphNode.spec` (the group's pins), not the catalog.
             return NodeSpec(kind: kind, label: kind == .group ? "Group" : kind == .groupInputs ? "Group inputs" : "Group outputs",
