@@ -145,7 +145,7 @@ struct ToolbarView: View {
         let tight = fit == .tool || fit == .minimal
         return HStack(spacing: 5) {
             if fit != .minimal { toolOptions(compact: fit != .full) }
-            if !tight || (fit == .tool && doc.tool != .select) { brushColor }
+            if !doc.tool.retouches, !tight || (fit == .tool && doc.tool != .select) { brushColor }
             if !tight && usesBrush { brushSize(slider: fit == .full ? 96 : 70) }
             if roomy && usesBrush {
                 brushShape
@@ -161,7 +161,7 @@ struct ToolbarView: View {
             if fit == .full {
                 mirrorAxes
             } else if !tight {
-                ToggleIcon(on: !doc.mirrorAxes.isEmpty, systemImage: "flipu", label: "Mirror") { showMirror = true }
+                ToggleIcon(on: doc.repeatsPaint, systemImage: doc.radialAxis == nil ? "flipu" : "radial", label: "Mirror") { showMirror = true }
                     .popover(isPresented: $showMirror) { MirrorPanel(doc: doc) }
             }
             if !roomy {
@@ -178,7 +178,7 @@ struct ToolbarView: View {
             if fit == .minimal { HStack(spacing: 5) { toolOptions(compact: true) } }
             if tight {
                 HStack(spacing: 5) {
-                    if fit == .minimal || doc.tool == .select { brushColor }
+                    if !doc.tool.retouches, fit == .minimal || doc.tool == .select { brushColor }
                     if usesBrush { brushSize(slider: 170) }
                 }
             }
@@ -258,6 +258,9 @@ struct ToolbarView: View {
             ToggleIcon(on: doc.tool == .shade, systemImage: "half", label: "Shade") {
                 doc.tool = doc.tool == .shade ? .brush : .shade
             }
+            ToggleIcon(on: doc.tool.retouches, systemImage: "clone", label: "Clone, smudge and blur") {
+                doc.tool = doc.tool.retouches ? .brush : doc.lastRetouch
+            }
         }
     }
 
@@ -295,7 +298,7 @@ struct ToolbarView: View {
             ToggleText(on: doc.mirrorX, text: "X", label: "Mirror X") { doc.mirrorX.toggle() }
             ToggleText(on: doc.mirrorY, text: "Y", label: "Mirror Y") { doc.mirrorY.toggle() }
             ToggleText(on: doc.mirrorZ, text: "Z", label: "Mirror Z") { doc.mirrorZ.toggle() }
-            ToggleIcon(on: false, systemImage: "sliders", label: "Mirror settings") { showMirror = true }
+            ToggleIcon(on: doc.radialAxis != nil, systemImage: doc.radialAxis == nil ? "sliders" : "radial", label: "Mirror settings") { showMirror = true }
                 .popover(isPresented: $showMirror) { MirrorPanel(doc: doc) }
         }
     }
@@ -308,7 +311,16 @@ struct ToolbarView: View {
                       items: [(.fill, "Color"), (.islandFill, "Island"), (.triangleFill, "Triangle"), (.gradient, "Gradient")],
                       width: 290, compact: compact)
         }
+        if doc.tool.retouches {
+            BarChoice(label: "Retouch", selection: $doc.tool, items: [(.clone, "Clone"), (.smudge, "Smudge"), (.blur, "Blur")],
+                      width: 210, compact: compact)
+        }
         switch doc.tool {
+        case .clone:
+            ToggleIcon(on: doc.needsCloneSource, systemImage: "picker", label: "Set where to copy from") { doc.pickingClone.toggle() }
+            ToggleIcon(on: doc.cloneAligned, systemImage: "pin", label: "Keep the distance between strokes") { doc.cloneAligned.toggle() }
+        case .smudge, .blur:
+            Bar(percent: "Strength", $doc.retouchStrength, from: 0.05).frame(width: compact ? 130 : 160)
         case .fill:
             colorMatching("Fill options")
         case .gradient:
@@ -419,6 +431,11 @@ struct ToolbarView: View {
 
     private var fileMenu: some View {
         Menu {
+            Section {
+                Button("Start screen", icon: "home") { doc.showStart = true }
+                    .disabled(doc.strokeInProgress || doc.isLoading || doc.editingNodeLayer != nil)
+                Button("Library…", icon: "library") { doc.library = LibraryRequest(tab: .brushes) }
+            }
             Section {
                 Button("New project…",icon: "newlayer") { confirmNew = true }
                     .disabled(doc.strokeInProgress || doc.isLoading)

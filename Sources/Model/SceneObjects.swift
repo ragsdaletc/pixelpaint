@@ -71,6 +71,18 @@ extension MeshData {
         Set(objects.indices.filter { roots.contains($0) || !roots.isDisjoint(with: ancestors($0)) })
     }
 
+    /// The ones of these objects that exist, or nil if none do.
+    func stillThere(_ ids: Set<UUID>?) -> Set<UUID>? {
+        let found = ids?.intersection(objects.map(\.id)) ?? []
+        return found.isEmpty ? nil : found
+    }
+
+    /// The objects themselves, without their children. A group has nothing of its own, so it stands
+    /// for what's inside it.
+    func picked(_ roots: Set<Int>) -> Set<Int> {
+        roots.union(branch(roots.filter { objects.indices.contains($0) && objects[$0].group }))
+    }
+
     func validScene() -> Bool {
         guard Set(objects.map { $0.id }).count == objects.count else { return false }
         var v = 0, t = 0

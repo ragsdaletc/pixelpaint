@@ -3,9 +3,9 @@ import SwiftUI
 /// Actions that can sit in the radial menu.
 enum RadialAction: String, CaseIterable, Identifiable, WheelAction {
     case brush, eraser, eyedropper, fill, islandFill, triangleFill, line, rect, shade
-    case ellipse, triangle, polygon, gradient, select
+    case ellipse, triangle, polygon, gradient, select, clone, smudge, blur
     // Submenus.
-    case fillFamily, shapeFamily
+    case fillFamily, shapeFamily, retouchFamily
     case stencil, palette
     case undo, redo, sizeDown, sizeUp, roundSquare, pressure
     case mirrorX, mirrorY, mirrorZ, dither, wireframe, viewCycle, layers, newLayer, shadeFlip
@@ -23,6 +23,7 @@ enum RadialAction: String, CaseIterable, Identifiable, WheelAction {
     var children: [RadialAction] {
         switch self {
         case .fillFamily: return [.fill, .islandFill, .triangleFill, .gradient]
+        case .retouchFamily: return [.clone, .smudge, .blur]
         case .shapeFamily: return [.line, .rect, .ellipse, .triangle, .polygon]
         default: return []
         }
@@ -37,6 +38,10 @@ enum RadialAction: String, CaseIterable, Identifiable, WheelAction {
         case .eyedropper: return "Eyedropper"
         case .fillFamily: return "Fill"
         case .shapeFamily: return "Shape"
+        case .retouchFamily: return "Retouch"
+        case .clone: return "Clone"
+        case .smudge: return "Smudge"
+        case .blur: return "Blur"
         case .ellipse: return "Ellipse"
         case .triangle: return "Triangle"
         case .polygon: return "Polygon"
@@ -75,6 +80,9 @@ enum RadialAction: String, CaseIterable, Identifiable, WheelAction {
         case .eyedropper: return "picker"
         case .fillFamily: return "drop"
         case .shapeFamily: return "shape"
+        case .retouchFamily, .clone: return "clone"
+        case .smudge: return "smudge"
+        case .blur: return "blur"
         case .ellipse: return "ellipse"
         case .triangle: return "triangle"
         case .polygon: return "polygon"
@@ -115,7 +123,7 @@ enum RadialAction: String, CaseIterable, Identifiable, WheelAction {
     var keepsOpen: Bool { [.mirrorX, .mirrorY, .mirrorZ].contains(self) }
 
     func perform(_ doc: PaintDocument) {
-        let at = doc.radialAt ?? doc.lastPencilPoint
+        let at = doc.radialAt ?? RadialLayout.pencilPoint(seen: doc.lastPencilPoint)
         switch self {
         case .brush: doc.tool = .brush
         case .eraser: doc.tool = .eraser
@@ -126,7 +134,7 @@ enum RadialAction: String, CaseIterable, Identifiable, WheelAction {
         case .shade: doc.tool = .shade
         case .gradient: doc.tool = .gradient
         case .select: doc.tool = .select
-        case .line, .rect, .ellipse, .triangle, .polygon:
+        case .line, .rect, .ellipse, .triangle, .polygon, .clone, .smudge, .blur:
             doc.tool = Tool(rawValue: rawValue) ?? .line
         case .stencil: doc.openPanel(.stencil, at: at)
         case .palette: doc.openPanel(.palette, at: at)
@@ -139,7 +147,7 @@ enum RadialAction: String, CaseIterable, Identifiable, WheelAction {
         case .mirrorX: doc.mirrorX.toggle()
         case .mirrorY: doc.mirrorY.toggle()
         case .mirrorZ: doc.mirrorZ.toggle()
-        case .fillFamily, .shapeFamily: break // the wheel opens these
+        case .fillFamily, .shapeFamily, .retouchFamily: break // the wheel opens these
         case .dither: doc.dither = doc.dither == .off ? .checker : .off
         case .wireframe: doc.show3DWire.toggle()
         case .viewCycle: doc.chooseChannel(doc.viewMode == .lit ? .baseColor : .lit)
@@ -156,8 +164,8 @@ enum RadialAction: String, CaseIterable, Identifiable, WheelAction {
         case .brush: return doc.tool == .brush
         case .eraser: return doc.tool == .eraser
         case .eyedropper: return doc.tool == .eyedropper
-        case .fillFamily, .shapeFamily: return children.contains { $0.isOn(doc) }
-        case .ellipse, .triangle, .polygon, .gradient, .select: return doc.tool.rawValue == rawValue
+        case .fillFamily, .shapeFamily, .retouchFamily: return children.contains { $0.isOn(doc) }
+        case .ellipse, .triangle, .polygon, .gradient, .select, .clone, .smudge, .blur: return doc.tool.rawValue == rawValue
         case .fill: return doc.tool == .fill
         case .islandFill: return doc.tool == .islandFill
         case .triangleFill: return doc.tool == .triangleFill

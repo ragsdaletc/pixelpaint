@@ -107,14 +107,14 @@ final class Build110Tests: XCTestCase {
         doc.changeScene { $0.duplicate(0) }
         doc.changeScene { $0.duplicate(0) }
         doc.changeScene { $0.mesh.objects[1].parent = $0.mesh.objects[0].id }
-        doc.isolated = doc.mesh.objects[0].id
+        doc.isolated = [doc.mesh.objects[0].id]
         XCTAssertEqual((0..<3).map(doc.objectVisible),[true,false,false])
-        doc.isolated = doc.mesh.objects[1].id
+        doc.isolated = [doc.mesh.objects[1].id]
         XCTAssertEqual((0..<3).map(doc.objectVisible),[false,true,false])
         doc.isolated = nil
         doc.changeScene { $0.group([0,2]) }
         let group = doc.mesh.objects.firstIndex { $0.group }!
-        doc.isolated = doc.mesh.objects[group].id
+        doc.isolated = [doc.mesh.objects[group].id]
         XCTAssertTrue((0..<3).allSatisfy(doc.objectVisible))
     }
 

@@ -86,6 +86,48 @@ kernel void node_snapToPalette(NODE_ARGS) {
     nodeWrite(out0, gid, float4(pick, c.a));
 }
 
+/// One color per block of i[0].x texels, counted from the top left corner. i[0].y: 0 the block's middle
+/// texel, 1 the average of up to 8 x 8 texels spread over the block (weighted by alpha).
+kernel void node_pixelate(NODE_ARGS) {
+    NODE_GUARD
+    int n = max(nodeInt(p, 0), 1);
+    int2 size = int2(nodeSize(p));
+    int2 start = (int2(gid) / n) * n;
+    int2 end = min(start + n, size);
+    if (nodeInt(p, 1) == 0) {
+        nodeWrite(out0, gid, nodeInAt(in0, min(start + n / 2, end - 1)));
+        return;
+    }
+    int stride = max(1, (n + 7) / 8);
+    float4 sum = float4(0.0);
+    float3 plain = float3(0.0);
+    float count = 0.0;
+    for (int y = start.y + stride / 2; y < end.y; y += stride) {
+        for (int x = start.x + stride / 2; x < end.x; x += stride) {
+            float4 c = nodeInAt(in0, int2(x, y));
+            sum += float4(c.rgb * c.a, c.a);
+            plain += c.rgb;
+            count += 1.0;
+        }
+    }
+    if (count == 0.0) { nodeWrite(out0, gid, nodeInAt(in0, start)); return; }
+    float3 rgb = sum.a > 0.0 ? sum.rgb / sum.a : plain / count;
+    nodeWrite(out0, gid, float4(rgb, sum.a / count));
+}
+
+/// Passes one of its four inputs on. i[0].x = which.
+kernel void node_switcher(NODE_ARGS) {
+    NODE_GUARD
+    int k = nodeInt(p, 0);
+    nodeWrite(out0, gid, k == 0 ? nodeIn(in0, gid) : k == 1 ? nodeIn(in1, gid) : k == 2 ? nodeIn(in2, gid) : nodeIn(in3, gid));
+}
+
+/// in0 = the part's mask, made on the CPU (PartMask.swift); zero when the part isn't there.
+kernel void node_partMask(NODE_ARGS) {
+    NODE_GUARD
+    nodeWrite(out0, gid, nodeValueOut(nodeInValue(in0, gid)));
+}
+
 // MARK: - Dither
 
 /// DitherPattern.covers(x, y, amount:) for the patterns a node offers (raw values:

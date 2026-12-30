@@ -103,9 +103,26 @@ From the audit of 2026-12-29. Builds 113, 114 and 115 hold the whole plan, combi
 - [x] UV: Match 3D size counts each object's texture size, so objects with different textures get pixels of the same size. The checker shows it too.
 - [x] The 3D view and the document are split into smaller files.
 
-## Build 115 — next
+## Build 115 — done
 
-- [ ] Start screen, library and reference picture. Soft selection, snapping and radial symmetry in Model. Clone, smudge and blur, and four new nodes.
+- [x] Start screen: recent projects with pictures, New, Open and Import. It can be switched off.
+- [x] One Library with five tabs for brushes, palettes, materials, graphs and your nodes. Search, favorites, rename and delete work the same in all of them.
+- [x] A floating reference picture that can be pinned, faded and used to pick colors. It's saved with the project.
+- [x] Model: soft selection with four falloffs, and moves that land on points, edges or the grid.
+- [x] Strokes repeat around an axis, 2 to 24 times, also together with the mirrors.
+- [x] Clone, smudge and blur, on the texture and on the model.
+- [x] Four nodes: Pixelate, Switch, Part mask (object, material or vertex group) and Frame.
+
+## Build 116 — done
+
+- [x] Undo and redo bring back what was selected before the change, in the Model and UV views.
+- [x] Pack: Rotate islands and Scale islands can be switched off.
+- [x] Selecting an object selects only that object, in the hierarchy and the 3D view. Its children still follow its transform, and hiding still hides them. A folder stands for what's inside it.
+- [x] Isolate shows every selected object, without their children.
+- [x] A squeeze opens the wheel where the Pencil last was, also after using sliders and panels.
+- [x] The wheel stays open when the finger or Pencil lets go. Tap to choose.
+- [x] The eraser has its own size. Both sizes are saved with the project.
+- [ ] Decide whether tapping blank space in the UV view should also deselect in the hierarchy.
 
 ## Deferred — map baking and graph access
 

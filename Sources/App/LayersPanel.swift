@@ -8,8 +8,6 @@ struct LayersPanel: View {
     /// Asks for an image file to add as a layer on this channel.
     let addImage: (Channel) -> Void
     @State private var renamingID: UUID?
-    @State private var smartLibrary = false
-    @State private var pickingNodePreset = false
     /// The row swiped open to show Lock / Duplicate / Delete (one at a time).
     @State private var openRowID: UUID?
     /// The row lifted by press-and-hold, if any.
@@ -86,8 +84,8 @@ struct LayersPanel: View {
                     Button { doc.addLayer() } label: { action("plus") }.accessibilityLabel("New layer")
                     Button { doc.addGroup() } label: { action("foldernew") }.accessibilityLabel("New group")
                     Menu {
-                        Button("Smart materials…", icon: "library") { smartLibrary = true }
-                        Button("Graph presets…", icon: "graph") { pickingNodePreset = true }
+                        Button("Smart materials…", icon: "library") { doc.library = LibraryRequest(tab: .materials) }
+                        Button("Graph presets…", icon: "graph") { doc.library = LibraryRequest(tab: .graphs) }
                         Menu("Image as layer", icon: "photo") {
                             ForEach(Channel.allCases) { ch in Button(ch.label) { addImage(ch) } }
                         }
@@ -107,10 +105,6 @@ struct LayersPanel: View {
                 .onChange(of: g.frame(in: .global)) { _, f in panelFrame = f }
         })
         .onChange(of: rows.map(\.node.id)) { _, _ in openRowID = nil }
-        .sheet(isPresented: $smartLibrary) { SmartMaterialLibrary(doc: doc) }
-        .sheet(isPresented: $pickingNodePreset) {
-            NodePresetPicker { preset in doc.addNodeLayer(from: preset) }
-        }
     }
 
     private func action(_ icon: String) -> some View {

@@ -177,13 +177,16 @@ struct BrushMenuTitle: View {
 extension PaintDocument {
     /// The brush's tip, size and stroke settings as a preset would save them.
     var brushSetup: BrushSetup {
-        BrushSetup(dynamics: dynamics, size: brushSize, round: brushShape == .round,
+        BrushSetup(dynamics: dynamics, size: paintSize, round: brushShape == .round,
                    pressure: pressureMode.rawValue, curve: pressureCurve)
     }
 
     /// Every preset: saved favorites, other saved brushes, then the built-in ones.
     var orderedPresets: [BrushMaterial] {
-        savedPresets.filter { $0.favorite == true } + savedPresets.filter { $0.favorite != true } + BrushMaterial.builtIn
+        let builtIn = BrushMaterial.builtIn
+        let starred = Set(builtIn.filter { LibraryFavorites.contains(.brush($0)) }.map(\.id))
+        return savedPresets.filter { $0.favorite == true } + savedPresets.filter { $0.favorite != true }
+            + builtIn.filter { starred.contains($0.id) } + builtIn.filter { !starred.contains($0.id) }
     }
 
     /// The preset the brush matches now, if any.
@@ -232,7 +235,7 @@ struct BrushPresetMenu: View {
     }
 }
 
-private struct BrushSwatch: View {
+struct BrushSwatch: View {
     let preset: BrushMaterial
     var body: some View {
         let ch = preset.channels.contains(.baseColor) ? Channel.baseColor : preset.channels.first ?? .baseColor
@@ -272,6 +275,10 @@ struct BrushPresetList: View {
                     ForEach(shown.filter { !mine.contains($0.id) }) { row($0, saved: false) }
                 }
             }
+            Button("Open the Library", icon: "library") {
+                done()
+                doc.openLibrary(.brushes)
+            }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         }
         .font(.item).padding(14).frame(width: 360)
     }

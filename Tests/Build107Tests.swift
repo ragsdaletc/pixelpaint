@@ -39,14 +39,14 @@ final class Build107Tests: XCTestCase {
         let doc = twoCubes()
         let id = doc.mesh.objects[1].id
         let model = ModelEdit(doc)
-        model.isolated = id
+        model.isolated = [id]
         model.saveWorkspace()
         XCTAssertFalse(doc.objectVisible(0))
         let uv = UVEditor(doc)
         XCTAssertEqual(uv.shownObjects, [1])
         uv.reload()
         uv.model.saveWorkspace()
-        XCTAssertEqual(ModelEdit(doc, restoring: true).isolated, id)
+        XCTAssertEqual(ModelEdit(doc, restoring: true).isolated, [id])
         // An isolated object that's gone can't leave everything hidden.
         var state = SceneState(doc)
         state.remove(1)
@@ -73,7 +73,7 @@ final class Build107Tests: XCTestCase {
         XCTAssertEqual(painted(), [0])
         doc.changeScene { $0.mesh.objects[1].hidden = false }
         XCTAssertEqual(painted(), [0,1])
-        doc.isolated = doc.mesh.objects[0].id
+        doc.isolated = [doc.mesh.objects[0].id]
         XCTAssertEqual(painted(), [0])
     }
 

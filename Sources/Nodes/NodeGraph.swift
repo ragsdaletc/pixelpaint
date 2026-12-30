@@ -65,6 +65,9 @@ struct GraphNode: Codable, Identifiable, Equatable {
             // Keep the serialized output name stable for old links and named reroutes.
             return NodeSpec(kind:kind,label:"Mix · " + label,category:.math,inputs:inputs,
                             outputs:[SocketSpec("Color",type,label:label)],params:base.params)
+        case .frame:
+            let base = kind.spec
+            return NodeSpec(kind: kind, label: name ?? base.label, category: base.category, inputs: [], outputs: [], params: base.params)
         case .paint:
             let base = kind.spec
             return NodeSpec(kind: kind, label: name ?? base.label, category: base.category, inputs: [],

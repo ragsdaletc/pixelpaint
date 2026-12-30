@@ -201,7 +201,7 @@ extension ViewportView: MTKViewDelegate {
         enc.setDepthStencilState(depthState)
         enc.setVertexBuffer(vb,offset:0,index:0)
         enc.setVertexBytes(&frame,length:MemoryLayout<FrameUniforms>.stride,index:1)
-        let selected = e.selectedObjects
+        let selected = e.pickedObjects
         for sub in mesh.submeshes {
             guard let i = mesh.owner(sub),e.visible(i) else { continue }
             guard var key = outlineKey(i,selected:selected,active:e.selectionOrder.last,display:doc.display3D) else { continue }
@@ -229,6 +229,7 @@ extension ViewportView: MTKViewDelegate {
             editor.uvEditor?.projectionAspect = Float(bounds.width/max(1,bounds.height))
             refreshGizmo(editor)
         } else if !isPreview { refreshProjection() }
+        refreshCloneMark()
         if !isPreview || editor != nil {
             positionDial()
             dial.refresh(basis)
@@ -306,11 +307,14 @@ extension ViewportView: MTKViewDelegate {
         overrideType = inspect.type.gpuIndex
     }
 
+    /// The size of a square of the grid as it's shown now.
+    var gridUnit: Float { powf(10, floorf(log10(distance/4))) }
+
     func encodeGrid(_ enc: MTLRenderCommandEncoder) {
         guard doc.gridOpacity > 0 else { return }
         var frame = FrameUniforms(viewProj:viewProjection(),cameraPos:SIMD4(eye,1),lightDir:.zero,params:.zero)
         var tint = SIMD4<Float>(0.53,0.56,0.6,Float(doc.gridOpacity))
-        let unit = powf(10, floorf(log10(distance/4)))
+        let unit = gridUnit
         let (a,b) = AxisProjection.gridAxes(forward:basis.forward,parallel:usesParallelProjection)
         let x = (target[a]/unit).rounded()*unit
         let z = (target[b]/unit).rounded()*unit
@@ -357,9 +361,10 @@ extension ViewportView: MTKViewDelegate {
     /// The mirror planes of the object being painted, and the lines where they cut its surface.
     func encodeMirror(_ enc: MTLRenderCommandEncoder) {
         let axes = doc.mirrorAxes
-        guard !axes.isEmpty, let object = doc.mirrorTarget else { return }
+        guard doc.repeatsPaint, let object = doc.mirrorTarget else { return }
         let mesh = doc.paintMesh
-        let key = MirrorKey(object: mesh.objects[object].id, axes: axes, frame: doc.mirrorFrame(object),
+        let key = MirrorKey(object: mesh.objects[object].id, axes: axes, radial: doc.radialAxis,
+                            turns: doc.radialCount, frame: doc.mirrorFrame(object),
                             mesh: doc.meshRevision, geometry: doc.geometryRevision)
         if key != mirrorKey {
             mirrorKey = key
@@ -371,6 +376,10 @@ extension ViewportView: MTKViewDelegate {
                 let lines = guide.outline + guide.contour
                 return (axis, buffer(guide.plane), buffer(lines), lines.count)
             }
+            if let axis = key.radial {
+                let lines = RadialGuide.lines(mesh, object: object, frame: key.frame, axis: axis, turns: key.turns)
+                mirrorGuides.append((axis, nil, buffer(lines), lines.count))
+            }
         }
         var frame = FrameUniforms(viewProj: viewProjection(), cameraPos: SIMD4(eye, 1), lightDir: .zero, params: .zero)
         enc.setRenderPipelineState(wirePipeline)
@@ -381,11 +390,13 @@ extension ViewportView: MTKViewDelegate {
         let colors = [SIMD3<Float>(1, 0.33, 0.32), SIMD3<Float>(0.4, 0.85, 0.35), SIMD3<Float>(0.35, 0.6, 1)]
         let size = SIMD2(Double(drawableSize.width), Double(drawableSize.height))
         for guide in mirrorGuides {
-            guard let plane = guide.plane, let lines = guide.lines else { continue }
+            guard let lines = guide.lines else { continue }
             var tint = SIMD4(colors[guide.axis], 0.1)
-            enc.setFragmentBytes(&tint, length: 16, index: 1)
-            enc.setVertexBuffer(plane, offset: 0, index: 0)
-            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+            if let plane = guide.plane {
+                enc.setFragmentBytes(&tint, length: 16, index: 1)
+                enc.setVertexBuffer(plane, offset: 0, index: 0)
+                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+            }
             tint.w = 0.9
             enc.setFragmentBytes(&tint, length: 16, index: 1)
             enc.setVertexBuffer(lines, offset: 0, index: 0)

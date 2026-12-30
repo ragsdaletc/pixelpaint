@@ -123,6 +123,11 @@ enum TriangleFill {
     /// surface isn't there. `ranges` are the index ranges that may be painted, with their material.
     static func mirrored(_ t: Int, in mesh: MeshData, _ frame: MirrorFrame, _ axes: [Int],
                          among ranges: [(material: Int, range: Range<Int>)]) -> (material: Int, triangle: Int)? {
+        mirrored(t, in: mesh, frame, PaintCopy(mirror: axes), among: ranges)
+    }
+
+    static func mirrored(_ t: Int, in mesh: MeshData, _ frame: MirrorFrame, _ axes: PaintCopy,
+                         among ranges: [(material: Int, range: Range<Int>)]) -> (material: Int, triangle: Int)? {
         guard let (i0, i1, i2) = corners(t, in: mesh) else { return nil }
         let a = mesh.vertices[Int(i0)].position, b = mesh.vertices[Int(i1)].position, c = mesh.vertices[Int(i2)].position
         let normal = simd_cross(b - a, c - a)

@@ -9,6 +9,8 @@ final class PositionMap {
     let positions: [SIMD3<Float>]
     let normals: [SIMD3<Float>]
     let covered: [Bool]
+    /// Covered by a triangle itself, not only next to one.
+    let drawn: [Bool]
     /// UV island id per texel (-1 = no triangle). Triangles sharing a UV point are one island.
     let islands: [Int32]
     /// Approximate world-space size of one texel.
@@ -184,6 +186,7 @@ final class PositionMap {
         positions = outPos
         normals = outNor
         covered = outCov
+        drawn = cov
         islands = outIsl
         // Every spot counts, so stacked faces don't make a texel look larger than it is.
         let tws = coveredCount > 0 ? Float((area / Double(coveredCount + sharedCount)).squareRoot()) : 0.01

@@ -171,6 +171,7 @@ extension ModelEdit {
         guard !busy else { return }
         releaseIdle()
         let item = index.map { doc.mesh.objects[$0] }
+        beforeCurve = SelectionState(self)
         let recipe = item?.curveRecipe ?? (lathe ? CurveSurface(path:CurvePath(),lathe:true) : CurveDefaults.load().recipe(preset))
         armed = false
         knife = false
@@ -267,6 +268,8 @@ extension ModelEdit {
         guard let d = drawing else { return }
         if save {
             guard curvePreview != nil else { return }
+            heldSelection = beforeCurve
+            defer { heldSelection = nil }
             if let k = d.arraySlot, let i = d.index {
                 changeModifiers(i) { list in
                     list[k].arrayPath = d.recipe.path

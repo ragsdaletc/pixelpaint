@@ -80,7 +80,7 @@ enum NodeGeometry {
     /// Socket touch radius in screen points (44 pt targets).
     static let socketHitRadius: CGFloat = 22
 
-    static func hasThumbnail(_ kind: NodeKind) -> Bool { kind != .output && kind != .groupInputs && kind != .groupOutputs }
+    static func hasThumbnail(_ kind: NodeKind) -> Bool { kind != .output && kind != .groupInputs && kind != .groupOutputs && kind != .frame }
 
     /// The sockets a node shows, split pins included.
     static func visibleSockets(_ node: GraphNode, isInput: Bool) -> [SocketSpec] {
@@ -95,6 +95,7 @@ enum NodeGeometry {
         if let role = node.routeRole {
             return CGSize(width: role == .junction ? 76 : 168, height: 42)
         }
+        if node.kind == .frame { return NodeFrame.size(node) }
         let thumb: CGFloat = hasThumbnail(node.kind) ? thumbBlock : 0
         let body = CGFloat(rows(node)) * row
         return CGSize(width: width, height: header + thumb + body + footer)
@@ -170,14 +171,19 @@ enum NodeGeometry {
 
     /// The topmost node under `p` (later nodes draw on top).
     static func node(at p: CGPoint, in graph: NodeGraph) -> UUID? {
-        graph.nodes.last { rect($0).contains(p) }?.id
+        if let hit = graph.nodes.last(where: { $0.kind != .frame && rect($0).contains(p) }) { return hit.id }
+        // Only a frame's title and corner can be touched, so the canvas inside it still pans and selects.
+        return graph.nodes.last { $0.kind == .frame && NodeFrame.grips($0, at: p) }?.id
     }
 
     /// The nodes whose card intersects `rect` (graph points), leaving out Output (box select).
     static func nodes(touching rect: CGRect, in graph: NodeGraph) -> Set<UUID> {
         // `rect` here is the parameter; the node frame is `NodeGeometry.rect(_:)`.
         let box = rect.standardized
-        return Set(graph.nodes.filter { $0.kind != .output && NodeGeometry.rect($0).intersects(box) }.map { $0.id })
+        return Set(graph.nodes.filter { n in
+            if n.kind == .frame { return box.contains(NodeGeometry.rect(n)) }
+            return n.kind != .output && NodeGeometry.rect(n).intersects(box)
+        }.map { $0.id })
     }
 
     /// The 48 pt thumbnail square, centered in its block under the header (nil for Output).
@@ -893,13 +899,22 @@ extension GraphEditing {
             return y == other ? a < b : y < other
         }
         var bottom: [Int: CGFloat] = [:]
-        for index in rows {
+        for index in rows where source.nodes[index].kind != .frame {
             let node = source.nodes[index]
             let col = columns[node.id] ?? 0
             let y = bottom[col] ?? 0
             let x = CGFloat(col) * (NodeGeometry.width + 84)
             result.nodes[index].position = SIMD2(Float(x), Float(y))
             bottom[col] = y + NodeGeometry.size(node).height + 36
+        }
+        // Frames follow the nodes they held, the inner ones first.
+        let frames = source.nodes.indices.filter { source.nodes[$0].kind == .frame }.sorted {
+            let a = NodeGeometry.size(source.nodes[$0]), b = NodeGeometry.size(source.nodes[$1])
+            return a.width * a.height < b.width * b.height
+        }
+        for index in frames {
+            let inside = NodeFrame.members(source.nodes[index], in: source)
+            NodeFrame.wrap(&result.nodes[index], around: result.nodes.filter { inside.contains($0.id) })
         }
         return result
     }

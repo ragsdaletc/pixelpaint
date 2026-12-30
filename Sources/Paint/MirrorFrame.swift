@@ -22,9 +22,64 @@ struct MirrorFrame: Equatable {
     func direction(_ v: SIMD3<Float>, _ use: [Int]) -> SIMD3<Float> {
         use.reduce(v) { $0 - 2 * simd_dot($0, axes[$1]) * axes[$1] }
     }
+
+    func point(_ p: SIMD3<Float>, _ copy: PaintCopy) -> SIMD3<Float> {
+        center + direction(p - center, copy)
+    }
+
+    func direction(_ v: SIMD3<Float>, _ copy: PaintCopy) -> SIMD3<Float> {
+        turned(direction(v, copy.mirror), copy, 1)
+    }
+
+    /// Where a point of the copy came from.
+    func source(_ p: SIMD3<Float>, _ copy: PaintCopy) -> SIMD3<Float> {
+        center + sourceDirection(p - center, copy)
+    }
+
+    func sourceDirection(_ v: SIMD3<Float>, _ copy: PaintCopy) -> SIMD3<Float> {
+        direction(turned(v, copy, -1), copy.mirror)
+    }
+
+    private func turned(_ v: SIMD3<Float>, _ copy: PaintCopy, _ way: Float) -> SIMD3<Float> {
+        guard copy.turn != 0 else { return v }
+        return simd_quatf(angle: copy.angle * way, axis: axes[copy.axis]).act(v)
+    }
+}
+
+/// A place where everything painted appears again: reflected across planes, then turned around an axis.
+struct PaintCopy: Equatable {
+    var mirror: [Int] = []
+    var axis = 2
+    var turn = 0
+    var turns = 1
+
+    var angle: Float { Float(turn) * 2 * .pi / Float(max(1, turns)) }
+
+    /// Every copy that the mirror axes in use and `turns` around `axis` make together, without the original.
+    static func all(mirror axes: [Int], around axis: Int?, turns: Int) -> [PaintCopy] {
+        var out = [PaintCopy]()
+        var seen = [[SIMD3<Float>]]()
+        let frame = MirrorFrame(center: .zero)
+        let count = axis == nil ? 1 : max(1, turns)
+        for turn in 0..<count {
+            for mask in 0..<(1 << axes.count) {
+                let copy = PaintCopy(mirror: axes.indices.filter { mask & (1 << $0) != 0 }.map { axes[$0] },
+                                     axis: axis ?? 2, turn: turn, turns: count)
+                // Two mirrors can do the same as a half turn. Painting there twice would show.
+                let image = frame.axes.map { frame.direction($0, copy) }
+                if seen.contains(where: { old in (0..<3).allSatisfy { simd_distance(old[$0], image[$0]) < 1e-3 } }) { continue }
+                seen.append(image)
+                if turn != 0 || mask != 0 { out.append(copy) }
+            }
+        }
+        return out
+    }
 }
 
 extension PaintDocument {
+    /// Everywhere a stroke is repeated with the settings in use.
+    var paintCopies: [PaintCopy] { PaintCopy.all(mirror: mirrorAxes, around: radialAxis, turns: radialCount) }
+
     /// The mirror planes for one object of `paintMesh`; an index outside it means the whole mesh.
     func mirrorFrame(_ object: Int) -> MirrorFrame {
         if let known = mirrorFrames[object] { return known }
@@ -124,5 +179,29 @@ struct MirrorGuide {
             if cut.count == 2 { lines += cut.map { SIMD4($0, 1) } }
         }
         contour = lines
+    }
+}
+
+/// The axis strokes are repeated around, and a spoke for each repeat. Points are a line list.
+enum RadialGuide {
+    static func lines(_ mesh: MeshData, object: Int, frame: MirrorFrame, axis: Int, turns: Int) -> [SIMD4<Float>] {
+        let item = mesh.objects[object]
+        let n = frame.axes[axis], u = frame.axes[(axis + 1) % 3], v = frame.axes[(axis + 2) % 3]
+        var low: Float = 0, high: Float = 0, reach: Float = 1e-4
+        for vertex in mesh.vertices[item.vertices] {
+            let d = vertex.position - frame.center
+            let along = simd_dot(d, n)
+            low = min(low, along)
+            high = max(high, along)
+            reach = max(reach, simd_length(d - n * along))
+        }
+        let over = max(high - low, reach) * 0.12
+        var out = [SIMD4(frame.center + n * (low - over), 1), SIMD4(frame.center + n * (high + over), 1)]
+        func rim(_ angle: Float) -> SIMD4<Float> {
+            SIMD4(frame.center + (u * cosf(angle) + v * sinf(angle)) * (reach + over), 1)
+        }
+        for k in 0..<max(1, turns) { out += [SIMD4(frame.center, 1), rim(Float(k) * 2 * .pi / Float(max(1, turns)))] }
+        for k in 0..<96 { out += [rim(Float(k) * .pi / 48), rim(Float(k + 1) * .pi / 48)] }
+        return out
     }
 }

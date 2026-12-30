@@ -388,6 +388,26 @@ final class NodeLayerManager {
     }
     private var maps: [Int: Maps] = [:]
     private var mapsRequested = Set<Int>()
+    /// Masks for Part mask nodes. Every change to the model changes the generation.
+    private struct PartKey: Hashable {
+        let part: PartMask
+        let material: Int
+        let generation: Int
+        let width: Int
+        let height: Int
+    }
+    private var parts: [PartKey: MTLTexture] = [:]
+    private func partTexture(_ part: PartMask, material i: Int, _ m: PaintMaterial, mesh: MeshData, gpu: NodeGPU) -> MTLTexture? {
+        let key = PartKey(part: part, material: i, generation: m.modelMapGeneration, width: m.width, height: m.height)
+        if let done = parts[key] { return done }
+        guard let bytes = part.bake(mesh, material: i, width: m.width, height: m.height) else { return nil }
+        let texture = bytes.withUnsafeBytes {
+            gpu.makeTexture(width: m.width, height: m.height, format: .r8Unorm, bytes: $0, bytesPerRow: m.width)
+        }
+        parts = parts.filter { $0.key.material != i || $0.key.generation == m.modelMapGeneration }
+        parts[key] = texture
+        return texture
+    }
 
     /// Output channels wired at the last readback, so newly wired ones switch their chip on.
     private var lastConnected: [UUID: Set<Channel>] = [:]
@@ -490,6 +510,7 @@ final class NodeLayerManager {
         openLayer = nil
         seen = [:]
         maps = [:]
+        parts = [:]
         mapsRequested = []
         lastConnected = [:]
         straight = [:]
@@ -885,6 +906,7 @@ final class NodeLayerManager {
         var inputs = NodeInputs()
         if sameDevice { inputs.analysis = sceneAnalysis.buffer }
         if let mm = modelMaps, mm.width == m.width, mm.height == m.height { inputs.maps = mm }
+        inputs.part = { [weak self] node in self?.partTexture(PartMask(node), material: i, m, mesh: doc.paintMesh, gpu: gpu) }
         inputs.palette = Self.paletteColors(doc.activePalette?.colors ?? [])
         inputs.images = imageTextures(graph, gpu: gpu)
         if !inputs.images.isEmpty {

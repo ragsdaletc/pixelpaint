@@ -9,6 +9,7 @@ struct PalettePanel: View {
     @State private var newName = ""
     @State private var showSwap = false
     @State private var showGradient = false
+    @Environment(\.dismiss) private var dismiss
 
     private let swatchColumns = [GridItem(.adaptive(minimum: 28, maximum: 34), spacing: 4)]
 
@@ -86,6 +87,10 @@ struct PalettePanel: View {
                 Divider()
                 rowButton("New palette", "palette") { doc.newPalette() }
                 rowButton("Import palette file", "import") { importing = true }
+                rowButton("All palettes in the Library", "library") {
+                    close()
+                    doc.openLibrary(.palettes)
+                }
                 rowButton("Gradient\u{2026}", "gradient") { showGradient = true }
                 rowButton("Palette swap\u{2026}", "flipu") { showSwap = true }
             }
@@ -99,6 +104,11 @@ struct PalettePanel: View {
         }
     }
 
+    /// It's either in a popover or one of the floating panels.
+    private func close() {
+        if doc.floating != nil { doc.floating = nil } else { dismiss() }
+    }
+
     private func rowButton(_ title: String, _ icon: String, role: ButtonRole? = nil,
                            action: @escaping () -> Void) -> some View {
         Button(role: role, action: action) {
@@ -109,7 +119,7 @@ struct PalettePanel: View {
         .buttonStyle(.borderless)
     }
 
-    private static var paletteTypes: [UTType] {
+    static var paletteTypes: [UTType] {
         var types: [UTType] = [.png, .gif, .plainText, .text, .data]
         for ext in ["gpl", "hex", "pal"] {
             if let t = UTType(filenameExtension: ext) { types.append(t) }

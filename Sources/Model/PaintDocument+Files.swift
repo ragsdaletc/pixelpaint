@@ -20,7 +20,9 @@ extension PaintDocument {
         autosaveWork?.cancel()
         autosaveWork = nil
         guard !materials.isEmpty else { return }
-        AutosaveStore.shared.save(ProjectFile.snapshot(self))
+        var snapshot = ProjectFile.snapshot(self)
+        snapshot.manifest.session = ProjectFile.SessionRec(project: projectID, unsaved: unsaved)
+        AutosaveStore.shared.save(snapshot)
     }
 
     /// The whole project as a .pxpaint file.
@@ -35,9 +37,11 @@ extension PaintDocument {
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             do {
                 let decoded = try ProjectFile.decode(try Data(contentsOf: url))
+                let entry = RecentProjects.note(url)
                 DispatchQueue.main.async {
                     self.apply(decoded)
-                    self.projectURL = url
+                    self.projectSettled(at: url, id: entry)
+                    self.autosaveNow()
                     self.isLoading = false
                     self.flash("Opened \(decoded.modelName).")
                 }
@@ -54,13 +58,16 @@ extension PaintDocument {
         load(mesh: d.mesh, name: d.modelName, width: 64, height: 64, materials: d.materials)
         let st = d.settings
         brush = st.brush
-        brushSize = max(1, min(64, st.brushSize))
+        paintSize = max(1, min(64, st.brushSize))
+        eraserSize = max(1, min(64, st.eraserSize ?? st.brushSize))
         dynamics = st.dynamics ?? BrushDynamics()
         brushShape = st.roundBrush ? .round : .square
         pressureMode = PressureMode(rawValue: st.pressureMode) ?? .size
         activeMaterial = min(max(0, st.activeMaterial), max(0, materials.count - 1))
         viewMode = ViewMode(rawValue: st.viewMode) ?? .lit
         lightDirection = d.lightDirection
+        reference = d.reference
+        referenceShown = d.referenceShown
     }
 
     /// Adds an image file as a new layer on one channel of the active material.

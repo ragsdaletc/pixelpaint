@@ -20,6 +20,11 @@ struct GraphCanvas: View {
 
     /// The graph as drawn: a node (or box selection) being dragged sits where the finger is.
     private var shownGraph: NodeGraph {
+        if let s = canvas.sizingFrame {
+            var g = model.graph
+            for i in g.nodes.indices where g.nodes[i].id == s.id { NodeFrame.setSize(s.size, on: &g.nodes[i]) }
+            return g
+        }
         if let s = canvas.movingSelection {
             return GraphEditing.move(model.graph, nodes: s.ids, by: s.delta)
         }
@@ -37,8 +42,15 @@ struct GraphCanvas: View {
             let boxed = model.boxSelection
             ZStack(alignment: .topLeading) {
                 DotGrid(transform: t)
+                ForEach(graph.nodes.filter { $0.kind == .frame }) { node in
+                    NodeFrameView(node: node, selected: boxed.isEmpty ? model.selection == node.id : boxed.contains(node.id))
+                        .scaleEffect(t.scale, anchor: .topLeading)
+                        .offset(x: CGFloat(node.position.x) * t.scale + t.offset.x,
+                                y: CGFloat(node.position.y) * t.scale + t.offset.y)
+                }
+                .allowsHitTesting(false)
                 WireLayer(graph: graph, transform: t, live: canvas.liveWire)
-                ForEach(graph.nodes) { node in
+                ForEach(graph.nodes.filter { $0.kind != .frame }) { node in
                     let target = inspect?.node == model.flatID(node.id) ? inspect : nil
                     NodeView(node: node, connected: Self.connectedNames(node.id, connected),
                              thumbnail: canvas.thumbnails[node.id],
@@ -82,6 +94,7 @@ struct GraphCanvas: View {
             doubleTap: { model.doubleTap(at: $0, size: size) },
             twoFingerTap: { model.undo() },
             input: model.ringInput,
+            pencil: { model.pencilPoint },
             wheelOpen: { model.wheel != nil },
             dismissWheel: { model.dismissWheel() },
             squeeze: { p in model.openWheel(screen:p,graph:model.transform.toGraph(p)) },
@@ -391,7 +404,7 @@ struct NodeMenu: View {
     }
 }
 
-/// Floating bar for a Pencil box selection: Duplicate, Delete and Group.
+/// Floating bar for a Pencil box selection: Duplicate, Delete, Group and Frame.
 struct SelectionBar: View {
     @ObservedObject var model: NodeWorkspaceModel
 
@@ -419,6 +432,12 @@ struct SelectionBar: View {
                     .padding(.horizontal, 10)
                     .frame(minHeight: 44)
             }
+            Divider().frame(height: 24)
+            Button { model.frameBoxSelection() } label: {
+                Label("Frame", icon: "frame")
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 44)
+            }
         }
         .labelStyle(.titleAndIcon)
         .padding(.horizontal, 8)
@@ -436,6 +455,8 @@ struct GraphGestureView: UIViewRepresentable {
         var doubleTap: (CGPoint) -> Void
         var twoFingerTap: () -> Void
         let input: RingInput
+        /// Where the Pencil is, or was last, in overlay space.
+        let pencil: () -> CGPoint?
         let wheelOpen: () -> Bool
         let dismissWheel: () -> Void
         let squeeze: (CGPoint) -> Void
@@ -569,15 +590,15 @@ struct GraphGestureView: UIViewRepresentable {
         @objc func longPress(_ g: UILongPressGestureRecognizer) {
             guard let v = g.view else { return }
             let point = g.location(in:v)
-            handlers.input.hold(g.state,point:point) { handlers.longPress(point) }
+            handlers.input.hold(g.state) { handlers.longPress(point) }
         }
 
         @available(iOS 17.5, *)
         func pencilInteraction(_ interaction:UIPencilInteraction,didReceiveSqueeze squeeze:UIPencilInteraction.Squeeze) {
             guard let v = interaction.view, handlers.mayZoom() else { return }
-            let fallback = CGPoint(x:v.bounds.midX,y:v.bounds.midY)
-            handlers.input.squeeze(squeeze,location:squeeze.hoverPose?.location,fallback:fallback,
-                                   isOpen:handlers.wheelOpen(),dismiss:handlers.dismissWheel,open:handlers.squeeze)
+            let point = handlers.pencil().map { v.localPoint(overlay:$0) } ?? squeeze.hoverPose?.location
+                ?? CGPoint(x:v.bounds.midX,y:v.bounds.midY)
+            handlers.input.squeeze(squeeze,isOpen:handlers.wheelOpen(),dismiss:handlers.dismissWheel) { handlers.squeeze(point) }
         }
 
         /// A second finger turns a one-finger canvas drag into pan/pinch.

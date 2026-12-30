@@ -67,6 +67,10 @@ extension NodeKind {
         case .curvature: return "curvature"
         case .ambientOcclusion: return "occlusion"
         case .islandID: return "island"
+        case .partMask: return "part"
+        case .pixelate: return "pixelate"
+        case .switcher: return "switch"
+        case .frame: return "frame"
         case .layerInput: return "layers"
         case .everythingBelow: return "below"
         case .value: return "value"
@@ -147,6 +151,7 @@ enum NodeWheel {
         guard let cat = slice.category else { return [] }
         var kinds = NodeKind.allCases.filter { $0.spec.listed && $0.spec.category == cat }
         if slice == .inputs, !hasOutput { kinds.append(.output) }
+        if slice == .adjust { kinds.append(.frame) }
         return kinds.filter { kind in
             var g = NodeGraph(nodes: [], links: [], images: [:])
             let id = g.add(kind, at: .zero)
@@ -155,11 +160,12 @@ enum NodeWheel {
     }
 
     private static let headings: [(slice: WheelSlice, title: String, kinds: [NodeKind])] = [
-        (.inputs, "From the model", [.position, .texel, .normal, .curvature, .ambientOcclusion, .islandID]),
+        (.inputs, "From the model", [.position, .texel, .normal, .curvature, .ambientOcclusion, .islandID, .partMask]),
         (.inputs, "From layers", [.layerInput, .everythingBelow]),
         (.inputs, "Fixed values", [.materialFill, .value, .color, .image]),
-        (.adjust, "Color", [.blend, .levels, .colorRamp, .invert, .hsvAdjust, .threshold, .posterize, .snapToPalette, .dither]),
-        (.adjust, "Position and shape", [.uvMapping, .transform, .warp, .blur, .directionalBlur, .growShrink, .edgeDetect])
+        (.adjust, "Color", [.blend, .levels, .colorRamp, .invert, .hsvAdjust, .threshold, .posterize, .pixelate, .snapToPalette, .dither]),
+        (.adjust, "Position and shape", [.uvMapping, .transform, .warp, .blur, .directionalBlur, .growShrink, .edgeDetect]),
+        (.adjust, "Layout", [.frame])
     ]
 
     /// The items under their headings. Whatever has no heading comes last, without one.

@@ -76,7 +76,7 @@ extension ModelEdit {
         switch command {
         case .all, .material: selection = candidates
         case .none: selection = []
-        case .invert: selection = candidates.subtracting(mode == .object ? selectedObjects : selection)
+        case .invert: selection = candidates.subtracting(mode == .object ? pickedObjects : selection)
         case .sharp, .seams:
             var marked = Set<Int>()
             for item in doc.mesh.objects {

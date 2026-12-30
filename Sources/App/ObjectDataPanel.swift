@@ -72,7 +72,7 @@ struct UVProperties:View {
 
     private func row(_ i:Int,_ item:SceneItem)->some View {
         let shown = edit.shownObjects
-        let inside = doc.mesh.branch([i]).filter(edit.canShow)
+        let inside = doc.mesh.picked([i]).filter(edit.canShow)
         return HierarchyRow(item:item,depth:doc.mesh.ancestors(i).count,
                             hasChildren:doc.mesh.objects.contains { $0.parent == item.id },collapsed:collapsed.contains(item.id),
                             selected:shown.contains(i),active:shown.last == i,visible:edit.model.visible(i),

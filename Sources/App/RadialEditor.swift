@@ -108,7 +108,7 @@ private struct WheelEditor<Action: WheelAction>: View {
             }
         } header: { Text("On the wheel") } footer: {
             Text("Drag to reorder. Removing a tool leaves its place empty. "
-                 + "Squeeze the Pencil or press and hold a finger to open the wheel.")
+                 + "Squeeze the Pencil or press and hold a finger to open the wheel, then tap a tool.")
         }
         Section {
             ForEach(spare,id:\.self) { action in

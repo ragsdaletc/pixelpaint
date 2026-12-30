@@ -127,6 +127,8 @@ enum NodeDependencies {
             case .image:
                 if case .image(let id?) = node.value("image"), images[id] != nil { continue }
                 out.append(node.id)
+            case .partMask:
+                if PartMask(node).part.isEmpty { out.append(node.id) }
             case .group:
                 if let sub = node.subgraph, !unresolved(sub, images: images, in: layers, layer: layer).isEmpty {
                     out.append(node.id)

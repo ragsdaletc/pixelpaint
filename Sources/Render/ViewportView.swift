@@ -220,9 +220,10 @@ final class ViewportView: MTKView, UIGestureRecognizerDelegate {
     var lastCurveTap: (point: Int, time: CFTimeInterval)?
     var projectionStart: UVProjectionShape?
     var initialMovement = SIMD3<Float>.zero
+    var snapField: MoveSnap?
     var initialDrag: Float = 0
     var pickVisibility = 0
-    var pickIsolation: UUID?
+    var pickIsolation: Set<UUID>?
     var pickValid = false
 
     var seenMeshRevision = -1
@@ -256,7 +257,7 @@ final class ViewportView: MTKView, UIGestureRecognizerDelegate {
     /// Middle of each submesh (by first index), for drawing see-through surfaces back to front.
     var submeshCenters = [Int:SIMD3<Float>]()
     struct MirrorKey: Equatable {
-        let object: UUID, axes: [Int], frame: MirrorFrame, mesh: Int, geometry: Int
+        let object: UUID, axes: [Int], radial: Int?, turns: Int, frame: MirrorFrame, mesh: Int, geometry: Int
     }
     var mirrorKey: MirrorKey?
     var mirrorGuides: [(axis: Int, plane: MTLBuffer?, lines: MTLBuffer?, count: Int)] = []
@@ -428,7 +429,7 @@ final class ViewportView: MTKView, UIGestureRecognizerDelegate {
                 s.rotation = CGFloat(roll)
                 doc.requestRedraw()
             }
-            guard doc.tool == .brush || doc.tool == .eraser || doc.tool == .shade, !dial.frame.contains(p),
+            guard doc.tool.hovers, !dial.frame.contains(p),
                   let hit = pick(at: p) else {
                 clearHover()
                 return
@@ -453,7 +454,7 @@ final class ViewportView: MTKView, UIGestureRecognizerDelegate {
     @objc func handleHold(_ g: UILongPressGestureRecognizer) {
         guard !strokeActive, doc.editingNodeLayer == nil, editor?.busy != true, editor?.drawing == nil, editor?.uvEditor?.processing != true else { return }
         let point = overlayPoint(g.location(in:self))
-        doc.ringInput.hold(g.state,point:point) {
+        doc.ringInput.hold(g.state) {
             doc.openRadial(at:RadialLayout.holdPoint(touchDown:fingerDown,recognized:point,slop:g.allowableMovement+2))
         }
     }

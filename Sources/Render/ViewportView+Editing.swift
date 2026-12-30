@@ -65,6 +65,9 @@ extension ViewportView {
         gizmo?.latheAxis = nil
         gizmo?.shape = []
         gizmo?.seam = []
+        gizmo?.soft = nil
+        gizmo?.softPoints = []
+        gizmo?.snapSpot = nil
         if let shape = e.uvEditor?.projection {
             show(shape)
             return
@@ -99,6 +102,17 @@ extension ViewportView {
         }
         let depth = usesParallelProjection ? distance : simd_dot(e.gizmoCenter - eye, basis.forward)
         let units = 2 * depth * tan(fovY * 0.5) / Float(max(1,bounds.height))
+        if let spot = e.snapSpot { gizmo?.snapSpot = screenPoint(spot, viewProjection()) }
+        if e.softSelection.on, e.mode != .object, let radius = e.softSelection.radius {
+            gizmo?.soft = (p, CGFloat(radius / max(1e-9, units)))
+            // Too many dots would hide the model.
+            if e.softWeights.count <= 1500 {
+                let vp = viewProjection(), mesh = e.preview ?? doc.mesh
+                gizmo?.softPoints = e.softWeights.compactMap { i, w in
+                    mesh.vertices.indices.contains(i) ? screenPoint(mesh.vertices[i].position, vp).map { ($0, CGFloat(w)) } : nil
+                }
+            }
+        }
         gizmo?.layoutData = TransformGizmo(center: SIMD2(Float(p.x),Float(p.y)), right: basis.right,
                                             up: basis.up, units: units, frame: e.frame)
     }
@@ -199,6 +213,8 @@ extension ViewportView {
         if missedGizmo { return }
         defer {
             if g.state == .ended || g.state == .cancelled || g.state == .failed {
+                e.snapSpot = nil
+                snapField = nil
                 e.endAdjustment(cancelled: g.state != .ended)
                 handleDrag = nil
             }
@@ -208,13 +224,22 @@ extension ViewportView {
             if let h = handleDrag?.handle { e.useHandle(h.operation, h.constraint) }
             initialDrag = e.value
             initialMovement = e.movement
+            snapField = nil
+            if e.surfaceTool == nil, e.action == .move {
+                let vp = viewProjection()
+                snapField = e.snapField { [weak self] p in self?.screenPoint(p, vp).map { SIMD2(Float($0.x), Float($0.y)) } }
+            }
         }
         if let handleDrag {
             let delta = SIMD2<Float>(Float(d.x), Float(d.y))
             if handleDrag.handle.kind == .plane || handleDrag.handle.kind == .hub {
                 let offset = handleDrag.displacement(delta, right:basis.right, up:basis.up,
                                                      frame:e.frame, units:gizmo?.layoutData?.units ?? 0)
-                e.move(to:initialMovement + offset)
+                drag(e, to: initialMovement + offset)
+            } else if handleDrag.handle.kind == .arrow, doc.snapTarget != .off, e.axes.count == 1, let axis = e.axes.first {
+                let way = e.frame.act(TransformGizmo.axes[axis])
+                let along = initialDrag + handleDrag.change(delta)
+                if let offset = snapped(e, way * along) { e.update(simd_dot(offset, way), snap: false) } else { e.update(along) }
             } else {
                 e.update(initialDrag + handleDrag.change(delta))
             }
@@ -223,11 +248,37 @@ extension ViewportView {
         if e.surfaceTool == nil && e.action == .move && e.axes.count > 1 {
             let units = 2 * distance * tan(fovY * 0.5) / Float(max(1,bounds.height))
             let offset = basis.right * Float(d.x) - basis.up * Float(d.y)
-            e.move(to: initialMovement + offset * units)
+            drag(e, to: initialMovement + offset * units)
             return
         }
         let change = Float(d.x - d.y) / 400
         e.update(initialDrag + change * e.range.upperBound)
+    }
+
+    /// Moves the selection, onto something near it if that's asked for.
+    private func drag(_ e: ModelEdit, to offset: SIMD3<Float>) {
+        if let found = snapped(e, offset) { e.move(to: found, snap: false) } else { e.move(to: offset) }
+    }
+
+    /// The movement that lands on a point, an edge or the grid. Nil when nothing is near enough.
+    private func snapped(_ e: ModelEdit, _ offset: SIMD3<Float>) -> SIMD3<Float>? {
+        guard e.action == .move, e.surfaceTool == nil else { return nil }
+        let before = e.snapSpot
+        e.snapSpot = nil
+        if doc.snapTarget == .grid {
+            let goal = MoveSnap.grid(offset, source: e.pivot, size: e.step > 0 ? e.step : gridUnit) { e.masked($0) }
+            if simd_distance(goal, e.movement) > gridUnit * 0.01 { PencilFeel.tap(.snapped, in: self) }
+            return goal
+        }
+        guard let snapField else { return nil }
+        let center = e.gizmoCenter
+        let depth = usesParallelProjection ? distance : max(1e-6, simd_dot(center - eye, basis.forward))
+        let units = 2 * depth * tan(fovY * 0.5) / Float(max(1, bounds.height))
+        guard let hit = snapField.hit(e.masked(offset), sources: e.snapSources, free: e.axes.count == 3, units: units, mask: { e.masked($0) })
+        else { return nil }
+        e.snapSpot = hit.spot
+        if before != hit.spot { PencilFeel.tap(.snapped, in: self) }
+        return hit.offset
     }
 
     @discardableResult
@@ -422,7 +473,7 @@ extension ViewportView {
             enc.drawPrimitives(type: type, vertexStart: 0, vertexCount: count)
         }
         let gold = SIMD4<Float>(1,0.62,0.08,1)
-        let selected = e.mode == .object ? e.selectedObjects : []
+        let selected = e.mode == .object ? e.pickedObjects : []
         let active = e.mode == .object ? e.selectionOrder.last : nil
         func tintFor(_ owner: Int) -> SIMD4<Float> {
             if active == owner { return SIMD4(1,0.72,0.18,1) }

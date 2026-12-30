@@ -6,9 +6,14 @@ import SwiftUI
 import UIKit
 
 enum Tool: String, Hashable { case brush, eraser, eyedropper, fill, islandFill, triangleFill, line, rect, ellipse, triangle, polygon, shade, gradient, select
+    case clone, smudge, blur
 
     /// Tools that paint (and so need a paintable layer).
     var paints: Bool { self != .eyedropper && self != .select }
+    /// Brushes that work on what is already painted.
+    var retouches: Bool { self == .clone || self == .smudge || self == .blur }
+    /// Brushes that show the pixels they cover while the Pencil hovers.
+    var hovers: Bool { self == .brush || self == .eraser || self == .shade || retouches }
 }
 enum BrushShape: Hashable { case square, round }
 enum ViewLayout: CaseIterable, Hashable {
@@ -65,11 +70,28 @@ final class PaintDocument {
     var tool: Tool = .brush {
         didSet {
             if oldValue != tool { previousTool = oldValue }
+            if (oldValue == .eraser) != (tool == .eraser) { swap(&brushSize, &restingSize) }
             if tool != .select { pixelLift = nil }
+            if tool.retouches { lastRetouch = tool }
+            if tool != .clone { pickingClone = false }
+            if tool == .clone || oldValue == .clone { requestRedraw() }
         }
     }
     /// The tool before the current one (Pencil double-tap "switch to previous").
     @ObservationIgnored private(set) var previousTool: Tool = .eraser
+    /// The one of clone, smudge and blur used last.
+    @ObservationIgnored private(set) var lastRetouch = Tool.clone
+    var cloneSource: CloneSource? {
+        didSet {
+            painter.cloneStart = nil
+            requestRedraw()
+        }
+    }
+    var pickingClone = false
+    /// Every stroke copies from the same distance away. Off, each one starts at the source again.
+    var cloneAligned = true { didSet { painter.cloneStart = nil } }
+    /// How strongly smudge and blur work.
+    var retouchStrength = 0.6
     var gradient = GradientOptions()
     /// The color, and other channel values, a gradient ends in.
     var gradientEnd: BrushMaterial = {
@@ -87,7 +109,18 @@ final class PaintDocument {
     @ObservationIgnored private var outlinedSelection: UUID?
     @ObservationIgnored private var selectionMask = HoverPreview()
     var dynamics = BrushDynamics()
+    /// The size of the tool in use. The eraser has its own, and every other brush shares one.
     var brushSize = 1
+    /// The one that isn't in use: the eraser's while painting, the brush's while erasing.
+    private var restingSize = 1
+    var paintSize: Int {
+        get { tool == .eraser ? restingSize : brushSize }
+        set { if tool == .eraser { restingSize = newValue } else { brushSize = newValue } }
+    }
+    var eraserSize: Int {
+        get { tool == .eraser ? brushSize : restingSize }
+        set { if tool == .eraser { brushSize = newValue } else { restingSize = newValue } }
+    }
     var brushShape: BrushShape = .square
     var pressureMode: PressureMode = .size
     /// Stylus pressure response, saved across launches.
@@ -114,6 +147,9 @@ final class PaintDocument {
     var mirrorX = false { didSet { requestRedraw() } }
     var mirrorY = false { didSet { requestRedraw() } }
     var mirrorZ = false { didSet { requestRedraw() } }
+    /// The axis strokes are repeated around, if any, and how many there are in a full turn.
+    var radialAxis: Int? { didSet { requestRedraw() } }
+    var radialCount = 6 { didSet { requestRedraw() } }
     var mirrorAround = MirrorAround.center { didSet { mirrorFrames = [:]; requestRedraw() } }
     /// Moves the mirror planes along X, Y and Z from there, in meters.
     var mirrorOffset = SIMD3<Float>.zero { didSet { mirrorFrames = [:]; requestRedraw() } }
@@ -132,8 +168,8 @@ final class PaintDocument {
             requestRedraw()
         }
     }
-    /// The one object (or group) being shown on its own, in every workspace.
-    var isolated: UUID? {
+    /// The objects (or groups) being shown on their own, in every workspace. Never empty.
+    var isolated: Set<UUID>? {
         didSet {
             guard oldValue != isolated else { return }
             wire3DCache.removeAll()
@@ -211,6 +247,9 @@ final class PaintDocument {
         return a
     }
 
+    /// Whether strokes appear in more than one place.
+    var repeatsPaint: Bool { mirrorX || mirrorY || mirrorZ || radialAxis != nil }
+
     var allPalettes: [Palette] { Palette.builtIns + userPalettes }
 
     var activePalette: Palette? {
@@ -272,8 +311,20 @@ final class PaintDocument {
         sunChanged.send()
     }
     var importTextureSize = 256
+    var softSelection = SoftSelection()
+    /// What a selection dragged in Model lands on.
+    var snapTarget = SnapTarget(rawValue: UserDefaults.standard.string(forKey: "model.snap") ?? "") ?? .off {
+        didSet { UserDefaults.standard.set(snapTarget.rawValue, forKey: "model.snap") }
+    }
     var hierarchyOpen = false
     var projectURL:URL?
+    /// Its entry among the recent projects.
+    @ObservationIgnored var projectID: UUID?
+    /// The start screen covers the workspace.
+    var showStart = false
+    var library: LibraryRequest?
+    var reference: ReferencePicture?
+    var referenceShown = false
     @ObservationIgnored var editSerial = 0
     var unsaved = false
     var paintObject:UUID? {
@@ -300,8 +351,8 @@ final class PaintDocument {
     }
     /// What the Pencil would paint if it touched down now.
     let hoverPreview = HoverPreview()
-    /// Where the Pencil last touched or hovered, for panels opened without a menu.
-    @ObservationIgnored var lastPencilPoint = CGPoint(x: 400, y: 300)
+    /// Where the Pencil last touched or hovered, for the wheel and panels opened without a menu.
+    @ObservationIgnored var lastPencilPoint: CGPoint?
 
     var nodeClipboard: NodeGraph?
     let undo = UndoStack()
@@ -342,6 +393,7 @@ final class PaintDocument {
     private func refreshModifiers() {
         generated = nil
         mirrorFrames = [:]
+        if cloneSource != nil { cloneSource = nil }
         guard mesh.hasModifiers else { return }
         do { generated = try GeneratedMesh(mesh.evaluated()) }
         catch { errorMessage = "Cannot preview the modifier stack. Showing the base mesh. Check modifier settings." }
@@ -360,7 +412,7 @@ final class PaintDocument {
         nodes.attach(self)
         if let saved = AutosaveStore.shared.load() {
             apply(saved)
-            DispatchQueue.main.async { self.flash("Reopened your last session.") }
+            if let session = saved.session { resume(session) }
         } else {
             load(mesh: .sampleCube(), name: "Sample Cube", width: 32, height: 32)
         }
@@ -375,9 +427,12 @@ final class PaintDocument {
         var empty = MeshData()
         empty.materialNames = ["Default"]
         stencil = nil
+        reference = nil
+        referenceShown = false
         mirrorX = false
         mirrorY = false
         mirrorZ = false
+        radialAxis = nil
         wirePreference = nil
         display3D = .material
         tool = .brush
@@ -432,6 +487,7 @@ final class PaintDocument {
         activeMaterial = 0
         modelName = name
         projectURL = nil
+        projectID = nil
         paintObject = nil
         lightDirection = SunGizmo.defaultDirection
         wire3DCache = [:]
@@ -516,7 +572,7 @@ final class PaintDocument {
     func applyPreset(_ preset: BrushMaterial) {
         if let setup = preset.setup {
             dynamics = setup.dynamics
-            brushSize = max(1, min(64, setup.size))
+            paintSize = max(1, min(64, setup.size))
             brushShape = setup.round ? .round : .square
             pressureMode = PressureMode(rawValue: setup.pressure) ?? .size
             pressureCurve = setup.curve
@@ -543,6 +599,12 @@ final class PaintDocument {
         guard let index = savedPresets.firstIndex(where: { $0.id == id }) else { return }
         let value = savedPresets[index].favorite != true
         savedPresets[index].favorite = value
+        BrushPresetStore.save(savedPresets)
+    }
+
+    func renamePreset(_ id: UUID, to name: String) {
+        guard let index = savedPresets.firstIndex(where: { $0.id == id }) else { return }
+        savedPresets[index].name = name
         BrushPresetStore.save(savedPresets)
     }
 
@@ -596,6 +658,10 @@ final class PaintDocument {
             }
             if !layer.enabledChannels.contains(.baseColor) { return "This layer has the brush's channels turned off." }
             return nil
+        }
+        if tool.retouches {
+            if m.editingMask || layer.isFill || layer.isAdjustment { return nil }
+            return Painter.targets(for: m, brush: brush, erasing: true).isEmpty ? "There's nothing painted on this layer yet." : nil
         }
         if !m.editingMask && !layer.isFill && !layer.isAdjustment && tool != .eraser {
             let usable = brush.channels.intersection(layer.enabledChannels)
@@ -908,7 +974,7 @@ struct NodeInspect: Equatable {
 extension PaintDocument {
     func commitGeometry(_ vertices: [Vertex]) {
         guard vertices.count == mesh.vertices.count else { return }
-        undo.pushGeometry(mesh.vertices)
+        undo.pushGeometry(mesh.vertices, selection: currentEditor?.selectionForUndo)
         replaceGeometry(vertices)
         refreshUndoState()
     }
@@ -936,7 +1002,7 @@ extension PaintDocument {
         nodes.reset(keepingSurfaces:true)
         mesh = state.mesh
         if let id = paintObject,!mesh.objects.contains(where:{ $0.id == id }) { paintObject = nil }
-        if let id = isolated,!mesh.objects.contains(where:{ $0.id == id }) { isolated = nil }
+        isolated = mesh.stillThere(isolated)
         for i in state.materials.indices where state.mesh.materialNames.indices.contains(i) { state.materials[i].name = state.mesh.materialNames[i] }
         materials = state.materials
         activeMaterial = state.active
@@ -950,7 +1016,7 @@ extension PaintDocument {
         var next = SceneState(self)
         change(&next)
         guard next.mesh.validScene(), next.mesh.validQuads() else { return }
-        undo.pushScene(SceneState(self))
+        undo.pushScene(SceneState(self), selection: currentEditor?.selectionForUndo)
         installScene(next)
         refreshUndoState()
     }

@@ -69,23 +69,11 @@ final class RadialTests: XCTestCase {
         XCTAssertEqual(none, CGPoint(x: 300, y: 200))
     }
 
-    func testSqueezeUsesHoverOverTheOwningView() {
-        let owner = CGRect(x: 0, y: 60, width: 600, height: 900)
-        let p = RadialLayout.squeezePoint(hover: CGPoint(x: 200, y: 300), ownerFrame: owner, lastPencil: CGPoint(x: 900, y: 500))
-        XCTAssertEqual(p, CGPoint(x: 200, y: 300))
-    }
-
-    func testSqueezeOverTheOtherViewUsesLastPencilPoint() {
-        // Split layout: the Pencil is over the UV view, right of the 3D view.
-        let split = RadialLayout.squeezePoint(hover: CGPoint(x: 900, y: 300), ownerFrame: CGRect(x: 0, y: 60, width: 600, height: 900),
-                                              lastPencil: CGPoint(x: 905, y: 302))
-        XCTAssertEqual(split, CGPoint(x: 905, y: 302))
-        // UV-only layout: the 3D view is collapsed to zero width.
-        let collapsed = RadialLayout.squeezePoint(hover: CGPoint(x: 0, y: 300), ownerFrame: CGRect(x: 0, y: 60, width: 0, height: 900),
-                                                  lastPencil: CGPoint(x: 400, y: 310))
-        XCTAssertEqual(collapsed, CGPoint(x: 400, y: 310))
-        let noHover = RadialLayout.squeezePoint(hover: nil, ownerFrame: CGRect(x: 0, y: 60, width: 600, height: 900),
-                                                lastPencil: CGPoint(x: 100, y: 100))
-        XCTAssertEqual(noHover, CGPoint(x: 100, y: 100))
+    func testSqueezeOpensWherePencilWasSeen() {
+        // The squeeze's own pose can be one left behind on a slider.
+        let p = RadialLayout.pencilPoint(seen: CGPoint(x: 900, y: 500), pose: CGPoint(x: 60, y: 300))
+        XCTAssertEqual(p, CGPoint(x: 900, y: 500))
+        XCTAssertEqual(RadialLayout.pencilPoint(seen: nil, pose: CGPoint(x: 60, y: 300)), CGPoint(x: 60, y: 300))
+        XCTAssertEqual(RadialLayout.pencilPoint(seen: nil), CGPoint(x: 400, y: 300))
     }
 }

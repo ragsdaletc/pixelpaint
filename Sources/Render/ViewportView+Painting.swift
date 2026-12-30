@@ -24,6 +24,17 @@ extension ViewportView {
                 doc.flash(reason)
                 return
             }
+            if doc.needsCloneSource {
+                guard let hit = pick(at: touch.location(in: self)), let m = doc.materials[safe: hit.material] else {
+                    doc.flash("Touch the place to copy from.")
+                    return
+                }
+                let size = SIMD2(Float(m.width), Float(m.height)), t = hit.uv * size
+                doc.setCloneSource(material: hit.material,
+                                   texel: SIMD2(min(m.width - 1, max(0, Int(t.x.rounded(.down)))), min(m.height - 1, max(0, Int(t.y.rounded(.down))))),
+                                   position: hit.position)
+                return
+            }
             if doc.tool == .select {
                 selectColor(at: touch.location(in: self))
                 return
@@ -57,7 +68,7 @@ extension ViewportView {
             lastPoint = nil
             if doc.tool != .eyedropper {
                 doc.painter.beginStroke()
-                if doc.tool == .brush || doc.tool == .shade { doc.painter.stencilProject = makeStencilProjector() }
+                if doc.tool == .brush || doc.tool == .shade || doc.tool.retouches { doc.painter.stencilProject = makeStencilProjector() }
             }
             process(touch, event)
         }
@@ -123,6 +134,21 @@ extension ViewportView {
         doc.activeMaterial = hit.material
         doc.selectColor(material: hit.material, x: min(m.width - 1, Int((hit.uv.x * Float(m.width)).rounded(.down))),
                         y: min(m.height - 1, Int((hit.uv.y * Float(m.height)).rounded(.down))))
+    }
+
+    /// Shows where the clone brush copies from.
+    func refreshCloneMark() {
+        guard gradientDrag == nil else { return }
+        let source = doc.tool == .clone && editor == nil && !isPreview ? doc.painter.cloneNow ?? doc.cloneSource : nil
+        let place = source.flatMap { s -> SIMD3<Float>? in
+            if let p = s.position { return p }
+            guard doc.materials.indices.contains(s.material) else { return nil }
+            let pm = doc.positionMap(for: s.material)
+            guard s.texel.x >= 0, s.texel.y >= 0, s.texel.x < pm.width, s.texel.y < pm.height else { return nil }
+            let i = s.texel.y * pm.width + s.texel.x
+            return pm.covered[i] ? pm.positions[i] : nil
+        }
+        dragLine.show(place.flatMap { screenPoint($0, viewProjection()) }.map(DragLine.target), in: self)
     }
 
     // MARK: Gradient
@@ -360,8 +386,8 @@ extension ViewportView: UIPencilInteractionDelegate {
         guard editor == nil, doc.editingNodeLayer == nil else { return }
         switch PencilActions.resolveTap(tapPreference(), current: doc.tool, previous: doc.previousTool) {
         case .setTool(let t): doc.tool = t
-        case .openColor: doc.openPanel(.color, at: doc.lastPencilPoint)
-        case .openBrush: doc.openPanel(.brush, at: doc.lastPencilPoint)
+        case .openColor: doc.openPanel(.color, at: RadialLayout.pencilPoint(seen: doc.lastPencilPoint))
+        case .openBrush: doc.openPanel(.brush, at: RadialLayout.pencilPoint(seen: doc.lastPencilPoint))
         case .none: break
         }
     }
@@ -379,19 +405,10 @@ extension ViewportView: UIPencilInteractionDelegate {
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
         guard doc.editingNodeLayer == nil, !strokeActive, editor?.busy != true,
               editor?.drawing == nil, editor?.uvEditor?.processing != true else { return }
-        // This interaction lives on the 3D view even when the Pencil is over the UV view or
-        // the 3D view is collapsed, so only trust the hover pose when it is over this view.
-        var hover: CGPoint?
-        var owner = CGRect.zero
-        if let view = interaction.view {
-            owner = view.overlaySpace.map { view.convert(view.bounds, to: $0) } ?? view.bounds
-            if let pose = squeeze.hoverPose { hover = view.overlayPoint(pose.location) }
-        }
-        let point = RadialLayout.squeezePoint(hover:hover,ownerFrame:owner,lastPencil:doc.lastPencilPoint)
-        // Over the other pane, the overlay's own hover is newer than the
-        // last point recorded by the underlying (now covered) canvas.
-        let localPose = hover.flatMap { owner.contains($0) ? $0 : nil }
-        doc.ringInput.squeeze(squeeze,location:localPose,fallback:point,
-                              isOpen:doc.radialAt != nil,dismiss:doc.closeRadial) { doc.openRadial(at:$0) }
+        // This interaction lives on the 3D view, wherever the Pencil is. The squeeze's own pose can be
+        // missing or left over from a slider, so it only counts if the Pencil was never seen.
+        let pose = interaction.view.flatMap { view in squeeze.hoverPose.map { view.overlayPoint($0.location) } }
+        let point = RadialLayout.pencilPoint(seen:doc.lastPencilPoint,pose:pose)
+        doc.ringInput.squeeze(squeeze,isOpen:doc.radialAt != nil,dismiss:doc.closeRadial) { doc.openRadial(at:point) }
     }
 }

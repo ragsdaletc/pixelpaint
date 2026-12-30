@@ -13,6 +13,12 @@ extension UIView {
         guard let space = overlaySpace else { return p }
         return convert(p, to: space)
     }
+
+    /// A point in overlay coordinates, in this view.
+    func localPoint(overlay p: CGPoint) -> CGPoint {
+        guard let space = overlaySpace else { return p }
+        return convert(p, from: space)
+    }
 }
 
 extension UITouch {

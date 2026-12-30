@@ -21,6 +21,8 @@ struct NodeInputs {
     var below: [Channel: MTLTexture]
     /// Image node pictures by image id (rgba8, straight alpha).
     var images: [UUID: MTLTexture]
+    /// The mask a Part mask node reads, or nil when its part isn't on the model.
+    var part: (GraphNode) -> MTLTexture? = { _ in nil }
     /// The active palette (Snap to palette with "Active palette").
     var palette: [SIMD4<Float>]
 
@@ -113,7 +115,7 @@ final class NodeEvaluator {
         switch kind {
         case .paint, .paintMask, .blend, .levels, .invert, .hsvAdjust, .threshold, .posterize,
              .colorRamp, .math, .vectorMath, .colorLerp, .mapRange, .clamp, .splitColor, .combineColor,
-             .splitVector, .combineVector, .output: return true
+             .splitVector, .combineVector, .switcher, .partMask, .output: return true
         default: return false
         }
     }
@@ -150,7 +152,8 @@ final class NodeEvaluator {
                   live: Bool = false, bounds: CGRect? = nil, changedPaint: Set<Channel>? = nil) -> Bool {
         guard let gpu else { return false }
         let expanded = source.expandedForEvaluation()
-        let graph = expanded.graph
+        var graph = expanded.graph
+        graph.nodes.removeAll { $0.kind == .frame }
         let owner = expanded.owner
         let order = evaluatesAllNodes ? graph.fullEvaluationOrder() : graph.evaluationOrder()
         let shape = Structure(nodes: graph.nodes.map { NodeShape(id: $0.id, kind: $0.kind) },
@@ -321,6 +324,7 @@ final class NodeEvaluator {
             ins[2] = inputs.corrections ?? clear
             params.setInt(0, inputs.maskInverted ? 1 : 0)
         }
+        if node.kind == .partMask, let mask = inputs.part(node) { ins[0] = mask }
         if node.kind == .image {
             params.f[15] = inputs.projectionFrame
             if case .image(let imageID?) = node.value("image"), let t = inputs.images[imageID] {

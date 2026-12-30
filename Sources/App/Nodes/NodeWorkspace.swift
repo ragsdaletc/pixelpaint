@@ -12,6 +12,8 @@ final class CanvasState: ObservableObject {
     @Published var movingNode: (id: UUID, position: SIMD2<Float>)?
     /// The box-selected nodes being dragged and how far they have moved (graph points).
     @Published var movingSelection: (ids: Set<UUID>, delta: SIMD2<Float>)?
+    /// The frame being resized and its size now.
+    @Published var sizingFrame: (id: UUID, size: CGSize)?
     /// The Pencil selection box while it is being drawn (screen points).
     @Published var box: CGRect?
     @Published var thumbnails: [UUID: CGImage] = [:]
@@ -70,6 +72,10 @@ final class NodeWorkspaceModel: ObservableObject {
         case node(UUID, grab: CGPoint)
         /// A box-selected node dragging the whole selection; `start` is where it was.
         case selection(UUID, grab: CGPoint, start: SIMD2<Float>)
+        /// A frame dragging along what is inside it; `start` is where the frame was.
+        case frame(Set<UUID>, grab: CGPoint, start: SIMD2<Float>)
+        /// A frame's corner; `grab` is from the frame's bottom right corner.
+        case resize(UUID, grab: CGPoint)
         /// A Pencil selection box from `start` (screen points).
         case box(start: CGPoint)
         case wire(SocketRef)
@@ -147,6 +153,8 @@ final class NodeWorkspaceModel: ObservableObject {
     }
 
     var palettes: [Palette] { doc?.allPalettes ?? [] }
+    var mesh: MeshData { doc?.paintMesh ?? MeshData() }
+    var pencilPoint: CGPoint? { doc?.lastPencilPoint }
     var activePaletteID: UUID? { doc?.activePaletteID }
 
     /// Largest side an imported picture keeps: the material's texture size, at most 2048.
@@ -785,8 +793,17 @@ final class NodeWorkspaceModel: ObservableObject {
             canvas.liveWire = (w.source, gp)
         } else if let id = NodeGeometry.node(at: gp, in: graph), let n = graph.node(id) {
             let grab = CGPoint(x: gp.x - CGFloat(n.position.x), y: gp.y - CGFloat(n.position.y))
-            if boxSelection.contains(id) {
+            if n.kind == .frame, NodeFrame.cornerRect(n).contains(gp) {
+                let r = NodeGeometry.rect(n)
+                boxSelection = []
+                drag = .resize(id, grab: CGPoint(x: gp.x - r.maxX, y: gp.y - r.maxY))
+                selection = id
+            } else if boxSelection.contains(id) {
                 drag = .selection(id, grab: grab, start: n.position)
+            } else if n.kind == .frame {
+                boxSelection = []
+                drag = .frame(NodeFrame.members(n, in: graph).union([id]), grab: grab, start: n.position)
+                selection = id
             } else {
                 boxSelection = []
                 drag = .node(id, grab: grab)
@@ -809,6 +826,12 @@ final class NodeWorkspaceModel: ObservableObject {
         case .selection(_, let grab, let start):
             let at = SIMD2<Float>(Float(gp.x - grab.x), Float(gp.y - grab.y))
             canvas.movingSelection = (boxSelection, at - start)
+        case .frame(let ids, let grab, let start):
+            canvas.movingSelection = (ids, SIMD2<Float>(Float(gp.x - grab.x), Float(gp.y - grab.y)) - start)
+        case .resize(let id, let grab):
+            guard let n = graph.node(id) else { return }
+            canvas.sizingFrame = (id, CGSize(width: gp.x - grab.x - CGFloat(n.position.x),
+                                             height: gp.y - grab.y - CGFloat(n.position.y)))
         case .box(let start):
             canvas.box = CGRect(x: min(start.x, p.x), y: min(start.y, p.y),
                                 width: abs(p.x - start.x), height: abs(p.y - start.y))
@@ -828,12 +851,16 @@ final class NodeWorkspaceModel: ObservableObject {
         let movedSelection = canvas.movingSelection
         canvas.movingSelection = nil
         canvas.box = nil
+        let sized = canvas.sizingFrame
+        canvas.sizingFrame = nil
         guard let current else { return }
         switch current {
         case .node(let id, _):
             guard let moved, moved.id == id else { return }
             apply(GraphEditing.move(graph, node: id, to: moved.position), changed: [])
-        case .selection:
+        case .resize(let id, _):
+            if let sized, sized.id == id { resizeFrame(id, to: sized.size) }
+        case .selection, .frame:
             guard let m = movedSelection, m.delta != .zero else { return }
             apply(GraphEditing.move(graph, nodes: m.ids, by: m.delta), changed: [])
         case .box(let start):
@@ -1031,6 +1058,12 @@ struct NodeWorkspace: View {
                     browser = .find
                 }
                 .keyboardShortcut("f", modifiers: .command)
+                Button("My nodes in the Library", icon: "library") {
+                    model.dismissWheel()
+                    doc.library = LibraryRequest(tab: .nodes) { node in
+                        model.add(.custom(node), at: model.centerPoint(in: canvasSize), wire: nil)
+                    }
+                }
                 Button("Re-bake model maps", icon: "rotate") { rebake() }
                 Button("Arrange nodes", icon: "arrange") {
                     let arranged = GraphEditing.arranged(model.graph)

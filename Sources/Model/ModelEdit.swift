@@ -106,7 +106,8 @@ struct EditTopology {
 
     func transform(_ source: MeshData, targets: Set<Int>, action: MeshAction, axes: Set<Int>, value: Float,
                    viewAxis: SIMD3<Float> = SIMD3(0,0,1), translation: SIMD3<Float>? = nil,
-                   frame: simd_quatf = simd_quatf(real: 1, imag: .zero), rotateObjects: Set<Int> = [], pivot: SIMD3<Float>? = nil) -> MeshData {
+                   frame: simd_quatf = simd_quatf(real: 1, imag: .zero), rotateObjects: Set<Int> = [], pivot: SIMD3<Float>? = nil,
+                   soft: [Int: Float] = [:]) -> MeshData {
         guard !targets.isEmpty, value.isFinite, value != (action == .scale ? 1 : 0) else { return source }
         var center = SIMD3<Float>.zero
         for i in targets.sorted() { center += source.vertices[i].position }
@@ -156,8 +157,17 @@ struct EditTopology {
             case .scale: result.objects[i].origin = p + masked(p-center)*(value-1)
             }
         }
-        let whole = targets.count == Set(corner).count
+        let whole = soft.isEmpty && targets.count == Set(corner).count
         var affected = Set<Int>()
+        for i in soft.isEmpty ? 0..<0 : corner.indices {
+            guard let w = soft[corner[i]] else { continue }
+            let p = source.vertices[i].position
+            switch action {
+            case .move: result.vertices[i].position = p + delta * w
+            case .rotate: result.vertices[i].position = center + simd_quatf(angle: value * w * .pi / 180, axis: spin).act(p - center)
+            case .scale: result.vertices[i].position = p + masked(p - center) * (value - 1) * w
+            }
+        }
         for i in corner.indices where targets.contains(corner[i]) {
             let p = source.vertices[i].position
             switch action {
@@ -175,7 +185,7 @@ struct EditTopology {
         }
         if !whole {
             for i in stride(from: 0, to: points.count, by: 3) {
-                if (i...i+2).contains(where: { targets.contains(points[$0]) }) {
+                if (i...i+2).contains(where: { targets.contains(points[$0]) || soft[points[$0]] != nil }) {
                     for k in i...i+2 { affected.insert(Int(source.indices[k])) }
                 }
             }
@@ -206,6 +216,8 @@ struct EditTopology {
 final class ModelEdit: ObservableObject {
     @Published var drawing: CurveDraft? { didSet { refreshCurve() } }
     @Published var control: Int?
+    /// What was selected before a curve was opened or drawn.
+    var beforeCurve: SelectionState?
     var curvePreview: GeneratedMesh?
     var curveBase: MeshData?
     var curveIssue: String?
@@ -266,6 +278,14 @@ final class ModelEdit: ObservableObject {
         individual = state.individual
         savedSurface = state
         if state.applied { refreshSurface() }
+        noteSurfaceSelection()
+    }
+
+    /// What the tool's last finished change left selected. The selection itself stays on the
+    /// faces the tool started from until it's done.
+    private var surfaceSelection: SelectionState?
+    private func noteSurfaceSelection() {
+        surfaceSelection = surfaceResult.map { SelectionState(self,mode:$0.mode,ids:$0.selection) }
     }
 
     // A completed drag, keypad entry or geometry control change is one document edit.
@@ -295,10 +315,11 @@ final class ModelEdit: ObservableObject {
             return
         }
         let step = SurfaceStep(session:surfaceSession,before:previous,after:current)
-        doc.undo.pushScene(SceneState(doc),surface:step)
+        doc.undo.pushScene(SceneState(doc),surface:step,selection:selectionForUndo)
         doc.installScene(next)
         doc.refreshUndoState()
         savedSurface = current
+        noteSurfaceSelection()
         if !current.applied { clearSurface() }
     }
 
@@ -318,6 +339,7 @@ final class ModelEdit: ObservableObject {
             // Crossing the start of the tool invalidates its source selection.
             endSurface(false)
             rebuildScene()
+            restore(doc.undo.landed)
         }
     }
 
@@ -446,6 +468,7 @@ final class ModelEdit: ObservableObject {
         baseVertices = nil
         baseIndices = nil
         savedSurface = nil
+        surfaceSelection = nil
         surfaceTool = nil
         action = nil
         targets.removeAll()
@@ -459,13 +482,31 @@ final class ModelEdit: ObservableObject {
         }
         return wireBuffer
     }
-    var isolated: UUID? {
+    var isolated: Set<UUID>? {
         get { doc.isolated }
         set {
             guard newValue != doc.isolated else { return }
             objectWillChange.send()
             doc.isolated = newValue
         }
+    }
+
+    /// Shows only these objects, and keeps them selected.
+    func isolate(_ objects: Set<Int>) {
+        guard mode == .object, !busy, !objects.isEmpty else { return }
+        changingSelection {
+            releaseIdle()
+            if selection != objects { selection = objects }
+        }
+        isolated = Set(objects.map { doc.mesh.objects[$0].id })
+    }
+
+    func endIsolation() {
+        releaseIdle()
+        isolated = nil
+        // One that was hidden goes back to being hidden.
+        if mode == .object { selection = selection.filter { visible($0) } }
+        else if doc.mesh.objects.indices.contains(where: { scope?.contains(doc.mesh.objects[$0].id) == true && !visible($0) }) { select(nil) }
     }
     @Published var creation: Creation?
     var faceVisibility: FaceVisibility {
@@ -505,6 +546,48 @@ final class ModelEdit: ObservableObject {
             ids = editor.regionSelection
             order = uvMode == nil ? editor.selectionOrder : []
         }
+
+        /// The same place, with something else selected.
+        init(_ editor: ModelEdit, mode: MeshMode, ids: Set<Int>) {
+            scope = editor.scope
+            objects = editor.objectOrder
+            self.mode = mode
+            uvMode = nil
+            material = editor.doc.activeMaterial
+            self.ids = ids
+            order = ids.sorted()
+        }
+
+        var estimatedBytes: Int { ids.count * 32 + order.count * 8 }
+    }
+
+    /// Set while the selection has already been cleared to make way for an edit.
+    var heldSelection: SelectionState?
+
+    /// What an edit made now should bring back when it's undone.
+    var selectionForUndo: SelectionState? {
+        if let heldSelection { return heldSelection }
+        if surfaceTool != nil { return surfaceSelection ?? SelectionState(self) }
+        // An editor that hasn't caught up with the model has nothing useful to say.
+        guard topology.points.count == doc.mesh.indices.count else { return nil }
+        return SelectionState(self)
+    }
+
+    /// Selects what was selected when a change was made. False if that was in the other kind of view.
+    @discardableResult func restore(_ state: SelectionState?) -> Bool {
+        guard let state, (state.uvMode == nil) == (uvEditor == nil) else { return false }
+        if uvEditor == nil {
+            let count: Int
+            switch state.mode {
+            case .object: count = doc.mesh.objects.count
+            case .vertex: count = doc.mesh.vertices.count
+            case .edge: count = topology.edges.count
+            case .face: count = topology.faceID.count
+            }
+            guard state.ids.allSatisfy({ $0 >= 0 && $0 < count }) else { return false }
+        }
+        restoreSelection(state)
+        return true
     }
 
     func restoreSelection(_ state: SelectionState) {
@@ -716,6 +799,59 @@ final class ModelEdit: ObservableObject {
     }
     private(set) var buffer: MTLBuffer?
     private var targets = Set<Int>()
+    /// How much the points around the selection move with it.
+    private(set) var softWeights = [Int: Float]()
+    /// What the drag just landed on.
+    var snapSpot: SIMD3<Float>?
+
+    var softSelection: SoftSelection {
+        get { doc.softSelection }
+        set {
+            objectWillChange.send()
+            doc.softSelection = newValue
+            if newValue.on && newValue.radius == nil { doc.softSelection.radius = span * 0.4 }
+            weighSurroundings()
+            if action != nil && surfaceTool == nil { update(value, snap: false) }
+            doc.requestRedraw()
+        }
+    }
+
+    private func weighSurroundings() {
+        let soft = doc.softSelection
+        guard soft.on, mode != .object, action != nil, surfaceTool == nil, let radius = soft.radius else {
+            softWeights = [:]
+            return
+        }
+        softWeights = topology.falloff(doc.mesh, targets: targets, radius: radius, shape: soft.shape)
+    }
+
+    /// Keeps a movement to the axes in use.
+    func masked(_ v: SIMD3<Float>) -> SIMD3<Float> {
+        var d = frame.inverse.act(v)
+        for i in 0..<3 where !axes.contains([0,2,1][i]) { d[i] = 0 }
+        return frame.act(d)
+    }
+
+    /// The points that land on things: each selected one while there are few, otherwise the pivot.
+    var snapSources: [SIMD3<Float>] {
+        let mesh = staged ?? doc.mesh
+        return targets.count <= 8 ? targets.sorted().map { mesh.vertices[$0].position } : [pivot]
+    }
+
+    /// Everything in sight that isn't moving along.
+    func snapField(_ screen: @escaping (SIMD3<Float>) -> SIMD2<Float>?) -> MoveSnap? {
+        guard doc.snapTarget == .points || doc.snapTarget == .edges else { return nil }
+        let mesh = doc.mesh
+        var still = Set<Int>()
+        for (i, item) in mesh.objects.enumerated() where visible(i) {
+            for v in item.vertices where topology.corner[v] == v && !targets.contains(v) && softWeights[v] == nil { still.insert(v) }
+        }
+        if doc.snapTarget == .points {
+            return MoveSnap(points: still.sorted().map { mesh.vertices[$0].position }, edges: [], screen: screen)
+        }
+        let edges = topology.edges.filter { still.contains($0.x) && still.contains($0.y) }
+        return MoveSnap(points: [], edges: edges.map { (mesh.vertices[$0.x].position, mesh.vertices[$0.y].position) }, screen: screen)
+    }
     var neutral: Float { action == .scale ? 1 : 0 }
     var factor: Float { (surfaceTool == .cut || surfaceTool == .slide) ? 100 : action == .move ? units : 1 }
     var span: Float = 1
@@ -839,6 +975,7 @@ final class ModelEdit: ObservableObject {
         action = op
         value = neutral
         step = 0
+        weighSurroundings()
     }
 
     func update(_ input: Float, snap: Bool = true) {
@@ -865,7 +1002,8 @@ final class ModelEdit: ObservableObject {
         guard !allowed.isEmpty else { preview = nil; buffer = nil; return }
         let mesh = topology.transform(staged ?? doc.mesh, targets: targets, action: action, axes: allowed,
                                       value: value, viewAxis: viewAxis, translation: movement,
-                                      frame: frame, rotateObjects: mode == .object ? selectedObjects : [], pivot: pivot)
+                                      frame: frame, rotateObjects: mode == .object ? selectedObjects : [], pivot: pivot,
+                                      soft: softWeights)
         preview = mesh
         buffer = GPU.shared.device.makeBuffer(bytes: mesh.vertices, length: mesh.vertices.count * MemoryLayout<Vertex>.stride, options: .storageModeShared)
     }
@@ -895,11 +1033,16 @@ final class ModelEdit: ObservableObject {
         buffer = nil
         action = nil
         targets.removeAll()
+        softWeights = [:]
+        snapSpot = nil
     }
 }
 
 extension ModelEdit {
+    /// What a transform moves: the selected objects, and the children that follow them.
     var selectedObjects: Set<Int> { doc.mesh.branch(selection) }
+    /// What's selected and nothing else.
+    var pickedObjects: Set<Int> { doc.mesh.picked(selection) }
 
     func visible(_ i: Int) -> Bool {
         let mesh = doc.mesh
@@ -924,13 +1067,16 @@ extension ModelEdit {
         let op = action, mask = axes, snap = step
         let order = selectionOrder
         let isolation = isolated
+        let corners = oldMode == .object ? [] : selectedCorners
         releaseIdle()
         if redo { doc.performRedo() } else { doc.performUndo() }
         if !picking {
             rebuildScene()
             let mesh = doc.mesh
-            if mesh.objects.contains(where: { $0.id == isolation }) { isolated = isolation }
-            if oldMode == .object {
+            isolated = mesh.stillThere(isolation)
+            if restore(doc.undo.landed) {
+                // The step knew what was selected.
+            } else if oldMode == .object {
                 selectionOrder = []
                 let ids = order.compactMap { i -> Int? in
                     guard old.objects.indices.contains(i) else { return nil }
@@ -942,6 +1088,9 @@ extension ModelEdit {
                         old.objects.map({ $0.id }) == mesh.objects.map({ $0.id }) {
                 selection = Set(order)
                 selectionOrder = order
+                retainVisibleSelection()
+            } else if mesh.sameFaces(as: old) {
+                selection = Set(corners.map { component($0,mode) }).subtracting([-1])
                 retainVisibleSelection()
             }
         }
@@ -973,6 +1122,8 @@ extension ModelEdit {
         guard !busy, drawing == nil, !indices.isEmpty else { return }
         // Dismiss the old selection before publishing any shorter geometry arrays.
         releaseIdle()
+        heldSelection = selectionForUndo
+        defer { heldSelection = nil }
         selection = []
         creation = nil
         focusRequest = nil

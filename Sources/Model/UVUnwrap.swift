@@ -149,12 +149,14 @@ extension UVEditor {
     func layout(unwrap: Bool) {
         guard !processing else { return }
         let source = chart, gap = paddingUV, normalize = equalDensity
+        let rotate = packRotates, scale = packScales
         let revision = doc.geometryRevision
         processing = true
         DispatchQueue.global(qos:.userInitiated).async {
             let result = Result { () throws -> [UVPoint] in
                 if unwrap { return try source.unwrapped(pins:source.pinned,margin:gap) }
-                return try source.packed(source.coordinates,margin:gap,normalize:normalize,fixed:source.pinned)
+                return try source.packed(source.coordinates,margin:gap,normalize:normalize,rotate:rotate,scale:scale,
+                                         fixed:source.pinned)
             }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }

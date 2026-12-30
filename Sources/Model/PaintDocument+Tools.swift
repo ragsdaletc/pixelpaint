@@ -380,7 +380,7 @@ extension PaintDocument {
     func outlineActiveLayer() {
         // The outline paints in the brush's channels: check as the brush, and only switch
         // from Shade once it's going ahead (a refused Outline leaves the tool alone).
-        let outlineTool: Tool = tool == .shade ? .brush : tool
+        let outlineTool: Tool = tool == .shade || tool.retouches ? .brush : tool
         if let reason = paintBlockReason(as: outlineTool) { flash(reason); return }
         if tool != outlineTool { tool = outlineTool }
         painter.beginStroke()

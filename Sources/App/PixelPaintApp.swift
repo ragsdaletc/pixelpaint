@@ -51,7 +51,25 @@ struct ContentView: View {
     @State private var savedSerial = 0
     @State private var savingProject = false
 
+    // One long chain of modifiers takes the compiler too long, so it's in parts.
     var body: some View {
+        covered
+            .overlay {
+                if doc.isLoading {
+                    ProgressView("Working...")
+                        .padding(24)
+                        .panelStyle()
+                }
+            }
+            .overlay { MessageOverlay(doc: doc) }
+            .overlay(alignment: .bottom) { TimingReadout() }
+            .foregroundStyle(Theme.ink, Theme.dim, Theme.dim.opacity(0.6))
+            .tint(Theme.accent)
+            .background(Theme.bar.ignoresSafeArea())
+            .preferredColorScheme(.dark)
+    }
+
+    private var workspace: some View {
         VStack(spacing: 0) {
             let ribbon = ToolbarView(doc: doc, importMode: $importMode, onSaveProject: saveProject, modeling: Binding(get: { modeling }, set: { next in
                 doc.currentEditor?.saveWorkspace()
@@ -80,8 +98,13 @@ struct ContentView: View {
             if empty { modeling = .model }
         }
         .background(EndEditingOnTap())
-        .background { if modeling == .paint { KeyboardShortcuts(doc: doc) } }
+        .background(PencilWatch(doc: doc))
+        .background { if modeling == .paint && !doc.showStart { KeyboardShortcuts(doc: doc) } }
         .onChange(of: importMode) { _, mode in if let mode { picking = mode } }
+    }
+
+    private var filing: some View {
+        workspace
         .fileImporter(isPresented: Binding(get: { importMode != nil }, set: { if !$0 { importMode = nil } }),
                       allowedContentTypes: (importMode ?? picking).types,
                       allowsMultipleSelection: (importMode ?? picking) == .model) { result in
@@ -92,9 +115,11 @@ struct ContentView: View {
                 switch picking.handling(first) {
                 case .model:
                     modeling = .paint
+                    doc.showStart = false
                     doc.importFiles(urls)
                 case .project:
                     modeling = .paint
+                    doc.showStart = false
                     doc.openProject(url: first)
                 case .imageLayer(let ch):
                     let scoped = first.startAccessingSecurityScopedResource()
@@ -115,8 +140,9 @@ struct ContentView: View {
                                      defaultFilename: Exporter.safeName(doc.modelName.isEmpty ? "Project" : doc.modelName)) { result in
                 if case .failure(let error) = result { doc.errorMessage = error.localizedDescription }
                 else if case .success(let url) = result {
-                    doc.projectURL = url
                     if doc.editSerial == savedSerial { doc.unsaved = false }
+                    doc.projectSettled(at: url, id: RecentProjects.note(url))
+                    doc.autosaveNow()
                     doc.flash("Project saved.")
                 }
                 projectDoc = nil
@@ -135,6 +161,12 @@ struct ContentView: View {
         } message: {
             Text(doc.errorMessage ?? "")
         }
+    }
+
+    /// Everything that can lie over the workspace.
+    private var covered: some View {
+        filing
+        .overlay { ReferenceOverlay(doc: doc) }
         .overlay { FloatingPanelOverlay(doc: doc) }
         .overlay { if modeling == .paint { RadialMenuOverlay(doc: doc) } }
         .onChange(of:modeling) { _,_ in doc.paintObject = nil; doc.closeRadial() }
@@ -147,18 +179,23 @@ struct ContentView: View {
             }
         }
         .overlay {
-            if doc.isLoading {
-                ProgressView("Working...")
-                    .padding(24)
-                    .panelStyle()
-            }
+            if doc.showStart { start.transition(.opacity) }
         }
-        .overlay { MessageOverlay(doc: doc) }
-        .overlay(alignment: .bottom) { TimingReadout() }
-        .foregroundStyle(Theme.ink, Theme.dim, Theme.dim.opacity(0.6))
-        .tint(Theme.accent)
-        .background(Theme.bar.ignoresSafeArea())
-        .preferredColorScheme(.dark)
+        .animation(.easeOut(duration: 0.2), value: doc.showStart)
+        .onAppear { doc.showStart = UserDefaults.standard.object(forKey: StartView.key) as? Bool ?? true }
+        .sheet(item: Binding(get: { doc.library }, set: { doc.library = $0 })) { LibraryView(doc: doc, request: $0) }
+    }
+
+    private var start: some View {
+        StartView(doc: doc, pick: { importMode = $0 }, open: { item in
+            doc.showStart = false
+            modeling = .paint
+            doc.openRecent(item)
+        }, new: {
+            doc.showStart = false
+            modeling = .model
+            doc.newModelProject()
+        }, close: { doc.showStart = false })
     }
 }
 
@@ -182,6 +219,8 @@ extension ContentView {
                 case .success(let data):
                     guard let data else {
                         if doc.editSerial == savedSerial { doc.unsaved = false }
+                        if let destination { doc.projectSettled(at: destination, id: RecentProjects.note(destination)) }
+                        doc.autosaveNow()
                         doc.flash("Project saved.")
                         return
                     }
@@ -263,7 +302,7 @@ struct CanvasArea: View {
         .overlay(alignment: .bottomTrailing) {
             let tool = RadialAction(rawValue: doc.tool.rawValue) ?? .brush
             ToolBadge(doc: doc, icon: tool.icon, title: tool.label, detail: doc.paintingMask ? "Mask" : nil,
-                      swatch: [.eraser, .shade, .select].contains(doc.tool) ? nil : doc.displayedBrushColor,
+                      swatch: [.eraser, .shade, .select].contains(doc.tool) || doc.tool.retouches ? nil : doc.displayedBrushColor,
                       warning: doc.tool == .eraser)
         }
         .ignoresSafeArea(edges: .bottom)
@@ -291,6 +330,7 @@ private struct KeyboardShortcuts: View {
                 Button("Line") { doc.tool = .line }.keyboardShortcut("l", modifiers: [])
                 Button("Rectangle") { doc.tool = .rect }.keyboardShortcut("r", modifiers: [])
             }
+            Button("Clone") { doc.tool = .clone }.keyboardShortcut("s", modifiers: [])
             Button("Select pixels") { doc.tool = .select }.keyboardShortcut("m", modifiers: [])
             Group {
                 Button("Select all") { doc.selectAllPixels() }.keyboardShortcut("a")

@@ -125,6 +125,6 @@ extension ModelEdit {
     }
 
     private func selectedObjectsForNormals() -> Set<Int> {
-        mode == .object ? selectedObjects : []
+        mode == .object ? pickedObjects : []
     }
 }

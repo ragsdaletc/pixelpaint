@@ -44,6 +44,8 @@ struct NodeCard: View {
                         case .paintMask:
                             Text("Select the mask thumbnail to paint. White reveals and black hides. Connect a procedural pattern to Base to combine it with your painted mask.")
                                 .font(.item)
+                        case .frame:
+                            FrameControls(model: model, node: node, actions: actions(node.id, "color")).id(node.id)
                         case .group where node.routeRole != nil:
                             RouteControls(model: model, node: node).id(node.id)
                         case .group:
@@ -105,8 +107,11 @@ struct NodeCard: View {
         HStack(alignment: .top, spacing: 4) {
             control(node, p)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            ExposeStar(on: GraphEditing.isExposed(model.graph, node: node.id, param: p.name)) {
-                model.toggleExposed(node.id, p.name)
+            // The layer settings don't know the model's parts.
+            if node.kind != .partMask {
+                ExposeStar(on: GraphEditing.isExposed(model.graph, node: node.id, param: p.name)) {
+                    model.toggleExposed(node.id, p.name)
+                }
             }
         }
     }
@@ -184,6 +189,8 @@ struct NodeCard: View {
             IntControl(spec: spec, value: Self.int(value), actions: act)
         case .bool:
             BoolControl(spec: spec, value: Self.bool(value), actions: act)
+        case .option where node.kind == .partMask && spec.name == "part":
+            PartControl(label: spec.label, mask: PartMask(node), mesh: model.mesh, actions: act)
         case .option:
             if node.kind == .math && spec.name == "op" && value != .option("lerp") {
                 let visible = ParamSpec(name:spec.name,label:spec.label,defaultValue:spec.defaultValue,
