@@ -134,6 +134,15 @@ From the audit of 2026-12-29. Builds 113, 114 and 115 hold the whole plan, combi
 - [x] Transform node: a Coords input, and handles in the preview's UV view to move, turn and scale.
 - [ ] Node ideas for later: Direction mask, Bevel, dithering in Snap to palette, Bypass, Color mask, Random per part, Outline, replacing a node, dropping a node on a wire, keeping the connection when deleting.
 
+## Builds 118 to 120 — shader graph, waiting for approval
+
+Design: `docs/superpowers/specs/2026-12-30-shader-graph-design.md`
+
+- [ ] 118: a shader graph per material, new Shader nodes, an HLSL node, starred values, shaders in the Library, Share HLSL.
+- [ ] 119: a post process graph for the whole view, with Scene and Outline.
+- [ ] 120: export for Unreal as HLSL, or as nodes to paste.
+- [ ] Later: the same for Godot and Unity.
+
 ## Deferred — map baking and graph access
 
 - [ ] Add a per-material Bake Maps panel with selectable outputs. Group related methods under one map entry. Support the current mesh and high-poly sources projected onto a UV-mapped target.
