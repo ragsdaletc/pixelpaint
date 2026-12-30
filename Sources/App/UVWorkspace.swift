@@ -635,11 +635,12 @@ final class UVSheetView: UIView, UIGestureRecognizerDelegate {
             UIGraphicsGetCurrentContext()?.interpolationQuality = .none
             baseColor?.draw(in:sheet)
         case .checker:
-            let cell = size/16
+            let squares = edit.doc.checkerSquares(edit.chart.material)
+            let wide = size/CGFloat(squares.x), tall = size/CGFloat(squares.y)
             UIColor(white:0.57,alpha:1).setFill()
-            for y in 0..<16 {
-                for x in 0..<16 where (x+y)%2 == 0 {
-                    UIRectFill(CGRect(x:origin.x+CGFloat(x)*cell,y:origin.y+CGFloat(y)*cell,width:cell,height:cell))
+            for y in 0..<Int(squares.y.rounded(.up)) {
+                for x in 0..<Int(squares.x.rounded(.up)) where (x+y)%2 == 0 {
+                    UIRectFill(CGRect(x:origin.x+CGFloat(x)*wide,y:origin.y+CGFloat(y)*tall,width:wide,height:tall).intersection(sheet))
                 }
             }
         case .stretch:

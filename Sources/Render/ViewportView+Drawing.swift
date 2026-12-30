@@ -93,6 +93,10 @@ extension ViewportView: MTKViewDelegate {
             if blended && (bare || (override != nil && sub.materialIndex == overrideMaterial)) { continue }
             var surface = frame
             if bare && frame.params.y == 0 { surface.params.y = 1 }
+            if frame.params.y == 4 {
+                let squares = doc.checkerSquares(sub.materialIndex)
+                (surface.params.z, surface.params.w) = (squares.x, squares.y)
+            }
             enc.setFragmentBytes(&surface,length:MemoryLayout<FrameUniforms>.stride,index:1)
             if !shown(owner) { continue }
             let ranges = doc.faceVisibility.visibleRanges(sub, in: mesh)

@@ -123,7 +123,7 @@ fragment float4 mesh_fragment(MeshOut in [[stage_in]],
                               constant LightingUniforms& lighting [[buffer(6)]],
                               constant MaterialUniforms& mat [[buffer(2)]]) {
     if (frame.params.y > 3.5) {
-        float2 cell = floor(in.uv * 16.0);
+        float2 cell = floor(in.uv * frame.params.zw);
         float shade = fract((cell.x + cell.y) * 0.5) < 0.25 ? 0.57 : 0.18;
         return float4(shade,shade,shade,1);
     }

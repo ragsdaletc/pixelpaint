@@ -26,6 +26,26 @@ final class Build114Tests: XCTestCase {
         return out
     }
 
+    // MARK: Match 3D size between objects
+
+    func testMatchingCountsTextureSizes() throws {
+        let doc = PaintDocument()
+        doc.changeScene {
+            $0.add(.plane, size: 1, segments: 1)
+            $0.add(.plane, size: 1, segments: 1)
+        }
+        let chart = UVChart(doc.mesh, material: Submesh.unassigned, topo: EditTopology(doc.mesh))
+        let first = doc.mesh.objects[0].indices
+        // The first object's texture has twice the pixels each way.
+        let values = try XCTUnwrap(chart.matchingSize(chart.coordinates, islands: Set(chart.groups.keys), shown: Set(chart.groups.keys)) {
+            first.contains(3 * $0) ? 4 : 1
+        })
+        func area(_ range: Range<Int>) -> Float {
+            range.filter { $0 % 3 == 0 }.reduce(Float(0)) { $0 + chart.areas($1 / 3, values).y }
+        }
+        XCTAssertEqual(area(doc.mesh.objects[1].indices) / area(first), 4, accuracy: 0.001)
+    }
+
     // MARK: Big brushes
 
     func testFacesThatShareTexelsAreBothOnTheMap() {

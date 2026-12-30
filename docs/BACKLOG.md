@@ -100,6 +100,7 @@ From the audit of 2026-12-29. Builds 113, 114 and 115 hold the whole plan, combi
 - [x] Pencil Pro taps: a line at 45°, a UV on the pixel grid, a layer dropped into place.
 - [x] Select pixels: box, lasso or same color, with add and subtract. Move, copy, paste, flip, turn and delete them, on layers and masks. Painting stays inside the selection.
 - [x] Gradients on the texture or the model: straight or round, 2 to 16 colors or smooth, dithered, into a second color or fading out.
+- [x] UV: Match 3D size counts each object's texture size, so objects with different textures get pixels of the same size. The checker shows it too.
 - [x] The 3D view and the document are split into smaller files.
 
 ## Build 115 — after that
