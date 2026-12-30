@@ -253,7 +253,7 @@ final class Build114Tests: XCTestCase {
         var options = GradientOptions(steps: 0)
         XCTAssertEqual(options.level(0.3, x: 0, y: 0), 0.3)
         options = GradientOptions(steps: 4, dithered: false)
-        XCTAssertEqual((0..<4).map { options.level(Float($0) / 4 + 0.1, x: 0, y: 0) }, [0, 1.0 / 3, 2.0 / 3, 1])
+        XCTAssertEqual((0..<4).map { options.level(Float($0) / 4 + 0.1, x: 0, y: 0) }, [0, Float(1) / 3, Float(2) / 3, 1])
         options.dithered = true
         XCTAssertEqual(options.level(0, x: 1, y: 3), 0)
         XCTAssertEqual(options.level(1, x: 0, y: 2), 1)
