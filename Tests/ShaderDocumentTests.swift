@@ -162,6 +162,12 @@ extension ShaderTests {
         XCTAssertEqual(try doc.shaderFiles(m).map(\.lastPathComponent).count, 1)
     }
 
+    /// A test that waits can take long enough for an autosave, which every new document after it would open.
+    private func stopAutosave(_ doc: PaintDocument) {
+        doc.autosaveWork?.cancel()
+        doc.autosaveWork = nil
+    }
+
     /// From a graph to something that can be drawn with, the way the view asks for it.
     func testShaderCompilesInTheBackground() throws {
         try XCTSkipUnless(NodeGPU.isAvailable)
@@ -170,6 +176,7 @@ extension ShaderTests {
         doc.setShader(.starter(), for: m)
         XCTAssertNil(doc.shaders.update(m, live: false), "Nothing to do for the layers alone")
         doc.setShader(glow, for: m)
+        stopAutosave(doc)
         XCTAssertNil(doc.shaders.update(m, live: false), "Not compiled yet")
         let done = expectation(for: NSPredicate { _, _ in doc.shaders.ready(m) != nil }, evaluatedWith: nil)
         wait(for: [done], timeout: 60)
@@ -182,6 +189,7 @@ extension ShaderTests {
         broken.graph.nodes[i].code = "return Nothing;"
         try broken.graph.connect(NodeLink(from: code, fromSocket: "Result", to: out, toSocket: "Roughness"))
         doc.setShader(broken, for: m)
+        stopAutosave(doc)
         XCTAssertTrue(doc.shaders.update(m, live: false)?.build === first.build)
         let failed = expectation(for: NSPredicate { _, _ in doc.shaders.problems[m.id] != nil }, evaluatedWith: nil)
         wait(for: [failed], timeout: 60)
@@ -194,5 +202,6 @@ extension ShaderTests {
         doc.shaders.tookTooLong([m.id])
         XCTAssertNil(doc.shaders.ready(m))
         XCTAssertTrue(doc.shaders.problems[m.id]?.first?.message.contains(m.name) == true)
+        XCTAssertNil(doc.autosaveWork, "Something else scheduled an autosave")
     }
 }
