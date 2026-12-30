@@ -67,7 +67,8 @@ final class ShaderWriter {
 
     private static let taken = Set(Given.allCases.map(\.rawValue) + NodeCatalog.materialPins.map(ShaderText.identifier)
                                    + NodeCatalog.layerPins.map(layerName)
-                                   + ["LocalPosition", "BoundsMin", "BoundsMax", "BoundsSize", "PushSize", "CameraPosition"])
+                                   + ["LocalPosition", "BoundsMin", "BoundsMax", "BoundsSize", "PushSize", "CameraPosition",
+                                      "ObjectTurn", "Parameters"])
 
     // MARK: Stages
 

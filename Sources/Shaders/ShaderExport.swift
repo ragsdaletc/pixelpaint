@@ -125,11 +125,14 @@ struct ShaderExport {
         }
         let first = code.text(piece.results[0].text, dialect)
         if stage == .offset {
-            // The app measures a push in the object's largest size.
+            // The app measures a push in the object's largest size, along its axes.
             need("BoundsMin", bounds("Min"))
             need("BoundsMax", bounds("Max"))
             lines.append("float3 PushSize = BoundsMax - BoundsMin;")
-            lines.append("return (\(first)) * float3(1.0, -1.0, 1.0) * max(PushSize.x, max(PushSize.y, PushSize.z));")
+            lines.append("PushSize.x = length(TransformLocalVectorToWorld(Parameters, float3(PushSize.x, 0.0, 0.0)));")
+            lines.append("PushSize.y = length(TransformLocalVectorToWorld(Parameters, float3(0.0, PushSize.y, 0.0)));")
+            lines.append("PushSize.z = length(TransformLocalVectorToWorld(Parameters, float3(0.0, 0.0, PushSize.z)));")
+            lines.append("return mul((\(first)) * float3(1.0, -1.0, 1.0), ObjectTurn) * max(PushSize.x, max(PushSize.y, PushSize.z));")
         } else {
             lines.append("return \(first);")
         }
@@ -147,7 +150,6 @@ struct ShaderExport {
         let has = piece.given
         var lines: [String] = []
         let excluding = "Absolute World Position (Excluding Material Offsets)"
-        let toLocal = "Transform Vector, World Space to Local Space"
         let flip = " * float3(1.0, -1.0, 1.0)"
         if has.contains(.uv) || !piece.layers.isEmpty { need("UV", "Texture Coordinate") }
         if has.contains(.time) { need("Time", "Time") }
@@ -178,23 +180,31 @@ struct ShaderExport {
             need("WorldPosition", excluding)
             lines.append("WorldPosition = WorldPosition\(flip) / 100.0;")
         }
+        // A picture projected onto the model turns with it.
+        let turnsNormal = has.contains(.worldNormal) && has.contains(.modelPoint)
+        if stage == .offset || turnsNormal || !has.isDisjoint(with: [.objectNormal, .surfaceDirection, .cameraDirection]) {
+            // Unreal's own way from world to local divides by the object's scale, which bends directions.
+            // Its normals are turned with the object and never scaled.
+            lines.append("float3x3 ObjectTurn = float3x3(normalize(TransformLocalVectorToWorld(Parameters, float3(1.0, 0.0, 0.0))),")
+            lines.append("                               normalize(TransformLocalVectorToWorld(Parameters, float3(0.0, 1.0, 0.0))),")
+            lines.append("                               normalize(TransformLocalVectorToWorld(Parameters, float3(0.0, 0.0, 1.0))));")
+        }
         if has.contains(.worldNormal) {
-            // A picture projected onto the model turns with it.
-            need("WorldNormal", has.contains(.modelPoint) ? "VertexNormalWS, through \(toLocal)" : "VertexNormalWS")
-            lines.append("WorldNormal = WorldNormal\(flip);")
+            need("WorldNormal", "VertexNormalWS")
+            lines.append("WorldNormal = " + (turnsNormal ? "mul(ObjectTurn, WorldNormal)" : "WorldNormal") + "\(flip);")
         }
         if has.contains(.objectNormal) {
-            need("ObjectNormal", "VertexNormalWS, through \(toLocal)")
-            lines.append("ObjectNormal = ObjectNormal\(flip);")
+            need("ObjectNormal", "VertexNormalWS")
+            lines.append("ObjectNormal = mul(ObjectTurn, ObjectNormal)\(flip);")
         }
         if has.contains(.surfaceDirection) {
             // Unreal knows the painted normal only after the Normal pin is done.
-            need("SurfaceDirection", (stage == .surface ? "PixelNormalWS" : "VertexNormalWS") + ", through \(toLocal)")
-            lines.append("SurfaceDirection = normalize(SurfaceDirection)\(flip);")
+            need("SurfaceDirection", stage == .surface ? "PixelNormalWS" : "VertexNormalWS")
+            lines.append("SurfaceDirection = mul(ObjectTurn, SurfaceDirection)\(flip);")
         }
         if has.contains(.cameraDirection) {
-            need("CameraDirection", "Camera Vector, through \(toLocal)")
-            lines.append("CameraDirection = normalize(CameraDirection)\(flip);")
+            need("CameraDirection", "Camera Vector")
+            lines.append("CameraDirection = mul(ObjectTurn, CameraDirection)\(flip);")
         }
         return lines
     }
@@ -301,7 +311,7 @@ struct ShaderExport {
         let first = outputs[0]
         switch stage {
         case .offset:
-            add("Output Type: \(type(first.kind)). Connect it to World Position Offset, through Transform Vector, Local Space to World Space.")
+            add("Output Type: \(type(first.kind)). Connect it to World Position Offset.")
         default:
             add("Output Type: \(type(first.kind)). Connect it to \(unreal(first.pin)).")
         }
