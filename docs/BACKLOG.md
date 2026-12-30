@@ -91,7 +91,7 @@ From the audit of 2026-12-29. Builds 113, 114 and 115 hold the whole plan, combi
 - [x] View menu: a readout of how long drawing takes.
 - [x] Remove hiding whole materials, which no button used any more.
 
-## Build 114 — waiting for a test on the iPad
+## Build 114 — done, tested on the iPad and merged 2026-12-29
 
 - [x] Large brushes no longer stall the app: a stroke stamps only as often as its shape needs, and texels that already have their final color are left alone.
 - [x] Strokes keep their width on models whose faces share parts of the texture.
@@ -103,7 +103,7 @@ From the audit of 2026-12-29. Builds 113, 114 and 115 hold the whole plan, combi
 - [x] UV: Match 3D size counts each object's texture size, so objects with different textures get pixels of the same size. The checker shows it too.
 - [x] The 3D view and the document are split into smaller files.
 
-## Build 115 — after that
+## Build 115 — next
 
 - [ ] Start screen, library and reference picture. Soft selection, snapping and radial symmetry in Model. Clone, smudge and blur, and four new nodes.
 
