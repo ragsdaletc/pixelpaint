@@ -151,9 +151,9 @@ final class UnrealGraph {
 
     /// The node's code in a Custom node.
     private func typed(_ n: GraphNode) -> [String: Term] {
+        let writer = self.writer
         let sockets = n.spec.outputs.map(\.name).filter { writer.isWanted(n, $0) }
         guard !sockets.isEmpty else { return [:] }
-        let writer = self.writer
         // Once to find what it reads. Those nodes use the same writer, so they're made before it's written for good.
         var asked: [OutputRef] = []
         writer.outside = { ref, _ in
