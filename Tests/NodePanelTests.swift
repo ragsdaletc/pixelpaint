@@ -624,7 +624,8 @@ final class NodePanelTests: XCTestCase {
     }
 
     func testWheelSlicesAndTitles() {
-        XCTAssertEqual(WheelSlice.allCases.map(\.title), ["Inputs", "Generators", "Math", "Adjust", "My nodes"])
+        XCTAssertEqual(WheelSlice.allCases.map(\.title), ["Inputs", "Generators", "Shader", "Math", "Adjust", "My nodes"])
+        XCTAssertEqual(WheelSlice.slices(for: .layer).map(\.title), ["Inputs", "Generators", "Math", "Adjust", "My nodes"])
     }
 
     func testWheelItemsMatchCategories() {
@@ -635,7 +636,7 @@ final class NodePanelTests: XCTestCase {
         XCTAssertTrue(wheelKinds(.adjust).contains(.growShrink))
         XCTAssertTrue(wheelKinds(.adjust).contains(.directionalBlur))
         let all = WheelSlice.allCases.flatMap { wheelKinds($0, hasOutput: false) }
-        XCTAssertEqual(Set(all), Set(NodeKind.allCases.filter { $0.spec.listed }))
+        XCTAssertEqual(Set(all).subtracting(NodeKind.shaderKinds), Set(NodeKind.allCases.filter { $0.spec.listed }).subtracting(NodeKind.shaderKinds))
         for hidden in [NodeKind.colorLerp, .splitColor, .combineColor, .splitVector, .combineVector, .group, .groupInputs, .groupOutputs] {
             XCTAssertFalse(all.contains(hidden), "\(hidden)")
         }

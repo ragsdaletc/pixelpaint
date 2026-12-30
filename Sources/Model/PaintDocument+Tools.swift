@@ -315,13 +315,13 @@ extension PaintDocument {
 
     /// Saves a graph as a user preset ("My presets"). The same name as one of yours replaces
     /// it; a starter's name gets a number (" 2"), since starters can't be overwritten.
-    func saveNodePreset(named name: String, graph: NodeGraph) {
+    func saveNodePreset(named name: String, graph: NodeGraph, _ kind: NodePresetStore.Kind = .layer) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        let preset = NodePresetStore.preset(named: trimmed, graph: graph, existing: NodePresetStore.load())
+        let preset = NodePresetStore.preset(named: trimmed, graph: graph, existing: NodePresetStore.load(kind))
         do {
-            try NodePresetStore.save(preset)
-            flash("Saved preset \u{201C}\(preset.name)\u{201D}.")
+            try NodePresetStore.save(preset, kind)
+            flash("Saved \(kind == .layer ? "preset" : "shader") \u{201C}\(preset.name)\u{201D}.")
         } catch {
             errorMessage = error.localizedDescription
         }

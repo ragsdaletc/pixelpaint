@@ -22,8 +22,10 @@ struct WorkspaceViewMenu: View {
     let workspace: WorkspaceMode
     @State private var open = false
     @State private var radial = false
-    @AppStorage("view.menu.lighting") private var lightingPage = false
+    @AppStorage("view.menu.page") private var page = Page.display
     @AppStorage(Timing.key) private var timing = false
+
+    private enum Page: String { case display, lighting, shaders }
 
     var body: some View {
         let _ = doc.changes
@@ -33,10 +35,11 @@ struct WorkspaceViewMenu: View {
         .buttonStyle(.plain)
         .popover(isPresented:$open) {
             VStack(spacing:14) {
-                Segments("Page",selection:$lightingPage,[(false,"Display"),(true,"Lighting")]).frame(width:264)
-                if lightingPage {
-                    FittedScroll { LightingPage(doc:doc).frame(width:300) }
-                } else {
+                Segments("Page",selection:$page,[(.display,"Display"),(.lighting,"Lighting"),(.shaders,"Shaders")]).frame(width:300)
+                switch page {
+                case .lighting: FittedScroll { LightingPage(doc:doc).frame(width:300) }
+                case .shaders: ShadersPage(shaders:doc.shaders).frame(width:300)
+                case .display:
                     HStack(alignment:.top,spacing:16) {
                         display.frame(width:278)
                         Theme.line.frame(width:1)

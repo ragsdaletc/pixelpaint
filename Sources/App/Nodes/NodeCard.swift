@@ -56,6 +56,8 @@ struct NodeCard: View {
                                     rows(node, spec)
                                 }
                             }
+                        case .hlsl:
+                            codeRows(node)
                         case .groupInputs, .groupOutputs:
                             PinList(model: model, node: node)
                                 .id(node.id)
@@ -92,6 +94,10 @@ struct NodeCard: View {
             ForEach(params, id: \.name) { p in
                 paramRow(node, p)
             }
+            if node.kind == .blend, model.use == .material {
+                Text("Shaders work in linear light, so this can look a little different than the same blend in a layer.")
+                    .font(.note).foregroundStyle(Theme.dim)
+            }
             if !inputs.isEmpty {
                 Text("Inputs")
                     .font(.section)
@@ -103,36 +109,98 @@ struct NodeCard: View {
         }
     }
 
+    private var starPlace: String { model.use == .layer ? "layer settings" : "the Material tab" }
+
+    // MARK: HLSL
+
+    private func codeRows(_ node: GraphNode) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if model.codeNode != node.id {
+                Button { model.codeNode = node.id } label: { Label("Edit code", icon: "code").frame(minHeight: 32) }
+                    .buttonStyle(.main)
+            }
+            Text("Inputs").font(.section).foregroundStyle(Theme.dim)
+            ForEach(node.codeInputs, id: \.name) { input in
+                VStack(alignment: .leading, spacing: 4) {
+                    CodeInputRow(input: input,
+                                 rename: { model.apply(GraphEditing.renameCodeInput(model.graph, node: node.id, from: input.name, to: $0), changed: []) },
+                                 change: { model.apply(GraphEditing.setCodeInput(model.graph, node: node.id, name: input.name, kind: $0), changed: []) },
+                                 remove: { model.removeCodeInput(node.id, input.name) })
+                    if input.kind == .texture {
+                        textureChoice(node, input.name)
+                    } else if let s = Self.editableInputs(node, graph: model.graph).first(where: { $0.name == input.name }) {
+                        inputRow(node, s, label: "Value")
+                    }
+                }
+            }
+            Menu {
+                ForEach(GraphNode.CodeInput.Kind.allCases, id: \.self) { kind in
+                    Button(kind.rawValue) { model.apply(GraphEditing.addCodeInput(model.graph, node: node.id, kind: kind), changed: []) }
+                }
+            } label: { Label("Add input", icon: "plus").frame(minHeight: 44) }
+            Divider()
+            Text("Result").font(.section).foregroundStyle(Theme.dim)
+            Segments("Result", selection: Binding(get: { node.codeResult }, set: {
+                model.apply(GraphEditing.setCodeResult(model.graph, node: node.id, $0), changed: [])
+            }), [(SocketType.value, "Value"), (.vector, "Vector"), (.color, "Color")])
+            Text("Names here are the names in the code. Add an input for anything the code needs, including textures. A texture called Tex is read with Texture2DSample(Tex, TexSampler, UV).")
+                .font(.note).foregroundStyle(Theme.dim)
+            Text("These work without an input: " + ShaderCode.Given.allCases.map(\.rawValue).joined(separator: ", ") + ".")
+                .font(.note).foregroundStyle(Theme.dim)
+        }
+    }
+
+    @ViewBuilder
+    private func textureChoice(_ node: GraphNode, _ name: String) -> some View {
+        let key = GraphNode.textureKey(name)
+        let value = node.params[key] ?? .image(nil)
+        let source: String = { if case .option(let map) = value { return map } else { return "Picture" } }()
+        Picker("Read", selection: Binding(get: { source }, set: {
+            model.setParam(node.id, key, $0 == "Picture" ? .image(nil) : .option($0), record: true)
+        })) {
+            ForEach(NodeCatalog.textureSources, id: \.self) { Text($0).tag($0) }
+        }
+        .pickerStyle(.menu)
+        .frame(minHeight: 44)
+        if source == "Picture" {
+            let id = Self.image(value)
+            ImageControl(spec: ParamSpec(name: key, label: "Picture", defaultValue: .image(nil), range: nil, options: []),
+                         imageID: id, data: id.flatMap { model.root.images[$0] },
+                         onPick: { model.setImage(node.id, key, fileData: $0) }, onError: { model.flash($0) })
+        }
+    }
+
     private func paramRow(_ node: GraphNode, _ p: ParamSpec) -> some View {
         HStack(alignment: .top, spacing: 4) {
             control(node, p)
                 .frame(maxWidth: .infinity, alignment: .leading)
             // The layer settings don't know the model's parts.
             if node.kind != .partMask {
-                ExposeStar(on: GraphEditing.isExposed(model.graph, node: node.id, param: p.name)) {
+                ExposeStar(on: GraphEditing.isExposed(model.graph, node: node.id, param: p.name), place: starPlace) {
                     model.toggleExposed(node.id, p.name)
                 }
             }
         }
     }
 
-    private func inputRow(_ node: GraphNode, _ s: SocketSpec) -> some View {
+    private func inputRow(_ node: GraphNode, _ s: SocketSpec, label: String? = nil) -> some View {
         let key = "in:" + s.name
         return HStack(alignment: .top, spacing: 4) {
-            inputControl(node, s)
+            inputControl(node, s, label: label)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            ExposeStar(on: GraphEditing.isExposed(model.graph, node: node.id, param: key)) {
+            ExposeStar(on: GraphEditing.isExposed(model.graph, node: node.id, param: key), place: starPlace) {
                 model.toggleExposed(node.id, key)
             }
         }
     }
 
     @ViewBuilder
-    private func inputControl(_ node: GraphNode, _ s: SocketSpec) -> some View {
+    private func inputControl(_ node: GraphNode, _ s: SocketSpec, label: String? = nil) -> some View {
         let key = "in:" + s.name
         let value = node.value(key)
         let act = actions(node.id, key)
-        let spec = Self.inputSpec(s, colorFactor: node.kind == .colorLerp && s.name == "Factor" && node.value("clampFactor") == .bool(true))
+        let spec = Self.inputSpec(s, colorFactor: node.kind == .colorLerp && s.name == "Factor" && node.value("clampFactor") == .bool(true),
+                                  label: label)
         switch s.type {
         case .value:
             FloatControl(spec: spec, value: Self.float(value), actions: act)
@@ -153,7 +221,7 @@ struct NodeCard: View {
 
     /// A parameter spec for a typed-in input, so the shared controls can show it:
     /// labelled with the socket name, no range, no clamping.
-    static func inputSpec(_ s: SocketSpec, colorFactor: Bool = false) -> ParamSpec {
+    static func inputSpec(_ s: SocketSpec, colorFactor: Bool = false, label: String? = nil) -> ParamSpec {
         let d = s.defaultValue
         let def: NodeValue
         switch s.type {
@@ -161,7 +229,7 @@ struct NodeCard: View {
         case .vector: def = .vector(SIMD3<Float>(d.x, d.y, d.z))
         case .value: def = .float(d.x)
         }
-        return ParamSpec(name: "in:" + s.name, label: s.name, defaultValue: def,
+        return ParamSpec(name: "in:" + s.name, label: label ?? s.name, defaultValue: def,
                          range: colorFactor ? 0...1 : nil, options: [], clamp: colorFactor)
     }
 
@@ -272,6 +340,41 @@ struct NodeCard: View {
     static func image(_ v: NodeValue) -> UUID? {
         if case .image(let id) = v { return id }
         return nil
+    }
+}
+
+/// One input of an HLSL node: its name, its type and a remove button.
+private struct CodeInputRow: View {
+    let input: GraphNode.CodeInput
+    let rename: (String) -> Void
+    let change: (GraphNode.CodeInput.Kind) -> Void
+    let remove: () -> Void
+    @State private var name = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            TextField("Name", text: Binding(get: { name }, set: { name = ShaderText.letters($0) }))
+                .textFieldStyle(.plain).font(.system(.subheadline, design: .monospaced))
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .padding(.horizontal, 8).frame(height: 36).wellStyle()
+                .focused($focused)
+                .submitLabel(.done)
+                .onSubmit { commit() }
+                .onChange(of: focused) { _, f in if !f { commit() } }
+            Menu {
+                ForEach(GraphNode.CodeInput.Kind.allCases, id: \.self) { kind in Button(kind.rawValue) { change(kind) } }
+            } label: { Text(input.kind.rawValue).font(.item).frame(minWidth: 64, minHeight: 44) }
+            Button(role: .destructive, action: remove) { Icon("minus").frame(width: 36, height: 44) }
+                .accessibilityLabel("Remove input")
+        }
+        .onAppear { name = input.name }
+    }
+
+    private func commit() {
+        let next = name
+        name = input.name
+        if !next.isEmpty, next != input.name { rename(next) }
     }
 }
 
@@ -432,6 +535,7 @@ private struct PinRow: View {
 
 private struct ExposeStar: View {
     let on: Bool
+    let place: String
     let toggle: () -> Void
 
     var body: some View {
@@ -440,7 +544,7 @@ private struct ExposeStar: View {
                 .foregroundStyle(on ? Theme.warning : Theme.dim)
                 .frame(width: 44, height: 44)
         }
-        .accessibilityLabel(on ? "Hide from layer settings" : "Show in layer settings")
+        .accessibilityLabel(on ? "Hide from \(place)" : "Show in \(place)")
     }
 }
 

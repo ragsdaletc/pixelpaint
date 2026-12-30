@@ -36,6 +36,8 @@ struct LivePaint {
 /// One material of the model: its layer stack, per-channel GPU composites, and the
 /// values shown where nothing is painted.
 final class PaintMaterial {
+    /// For this run of the app only.
+    let id = UUID()
     var name: String
     private(set) var width: Int
     private(set) var height: Int
@@ -61,6 +63,9 @@ final class PaintMaterial {
     var fill: [Channel: SIMD4<Float>] = Dictionary(uniqueKeysWithValues: Channel.allCases.map { ($0, $0.defaultFill) })
     var normalStrength: Float = 2
     var emissiveStrength: Float = 1
+    /// How the painted layers are turned into a surface. Without one they're shown as they are.
+    var shader: ShaderGraph? { didSet { shaderRevision += 1 } }
+    private(set) var shaderRevision = 0
 
     /// Premultiplied composite per channel. Missing = no layer uses that channel.
     private(set) var composites: [Channel: MTLTexture] = [:]

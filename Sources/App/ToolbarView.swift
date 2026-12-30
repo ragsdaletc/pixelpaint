@@ -106,7 +106,7 @@ struct ToolbarView: View {
                     paintControls(.tool)
                     paintControls(.minimal)
                 }.frame(maxWidth: .infinity, alignment: .leading)
-                PanelsButton(on: $doc.showLayers).disabled(doc.editingNodeLayer != nil)
+                PanelsButton(on: $doc.showLayers).disabled(doc.editingNodes != nil)
             }
         }.padding(.horizontal, 8).frame(height: 56).foregroundStyle(Theme.ink)
     }
@@ -117,7 +117,7 @@ struct ToolbarView: View {
             doc.history(redo: redo, in: modeling)
         }
         .keyboardShortcut("z", modifiers: redo ? [.command, .shift] : .command)
-        .disabled(doc.editingNodeLayer != nil || !(drawing || (redo ? doc.canRedo : doc.canUndo)))
+        .disabled(doc.editingNodes != nil || !(drawing || (redo ? doc.canRedo : doc.canUndo)))
     }
 
     private func open(_ mode:ImportMode) {
@@ -134,7 +134,7 @@ struct ToolbarView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(modeling == model ? .isSelected : [])
-        .disabled((model != .model && doc.mesh.indices.isEmpty) || (model != .paint && (doc.strokeInProgress || doc.editingNodeLayer != nil)))
+        .disabled((model != .model && doc.mesh.indices.isEmpty) || (model != .paint && (doc.strokeInProgress || doc.editingNodes != nil)))
     }
 
     /// Whether the brush's size, shape and pressure matter to the current tool.
@@ -433,7 +433,7 @@ struct ToolbarView: View {
         Menu {
             Section {
                 Button("Start screen", icon: "home") { doc.showStart = true }
-                    .disabled(doc.strokeInProgress || doc.isLoading || doc.editingNodeLayer != nil)
+                    .disabled(doc.strokeInProgress || doc.isLoading || doc.editingNodes != nil)
                 Button("Library…", icon: "library") { doc.library = LibraryRequest(tab: .brushes) }
             }
             Section {

@@ -36,6 +36,7 @@ extension PaintMaterial {
         copy.fill = fill
         copy.normalStrength = normalStrength
         copy.emissiveStrength = emissiveStrength
+        copy.shader = shader
         copy.layerCounter = layerCounter
         copy.groupCounter = groupCounter
         copy.editingMask = editingMask

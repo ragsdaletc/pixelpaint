@@ -366,8 +366,20 @@ final class PaintDocument {
         _ = changes
         return nodeManager
     }
-    /// The node layer whose full-screen workspace is open.
-    private(set) var editingNodeLayer: UUID?
+    /// What the full-screen node workspace shows: a node layer, or a material's shader.
+    private(set) var editingNodes: NodeTarget?
+    var editingNodeLayer: UUID? {
+        guard case .layer(let id) = editingNodes else { return nil }
+        return id
+    }
+    /// The id of the material whose shader is open.
+    var editingShader: UUID? {
+        guard case .shader(let id) = editingNodes else { return nil }
+        return id
+    }
+    /// The shader when the workspace opened: the session's one undo step.
+    @ObservationIgnored private var shaderBefore: ShaderGraph?
+    let shaders = MaterialShaders()
     /// The material's layers when the workspace opened: the session's one undo step.
     private(set) var nodeOpenSnapshot: LayerSnapshot?
     /// Bumped when the open node layer finishes an evaluation (its thumbnails are fresh).
@@ -414,6 +426,7 @@ final class PaintDocument {
 
     init() {
         nodes.attach(self)
+        shaders.attach(self)
         if let saved = AutosaveStore.shared.load() {
             apply(saved)
             if let session = saved.session { resume(session) }
@@ -512,7 +525,8 @@ final class PaintDocument {
 
         undo.clear()
         nodes.reset()
-        editingNodeLayer = nil
+        shaders.reset()
+        editingNodes = nil
         nodeOpenSnapshot = nil
         refreshUndoState()
         unsaved = false
@@ -698,6 +712,9 @@ final class PaintDocument {
         }
     }
 
+    /// Goes up when a material's layers were put together again.
+    @ObservationIgnored private(set) var mixes = 0
+
     /// Re-composites any changed materials into `commands`, before views draw with them.
     /// Views also run pending node layers here (`commands` must then be committed).
     func prepareFrame(_ commands: MTLCommandBuffer, evaluateNodes: Bool = true) {
@@ -705,6 +722,7 @@ final class PaintDocument {
         for m in materials where m.compositeDirty {
             Compositor.shared.encode(m, commands)
             m.compositeDirty = false
+            mixes += 1
         }
     }
 
@@ -712,7 +730,7 @@ final class PaintDocument {
 
     func performUndo() {
         // The node workspace has its own history; its session becomes one step on close.
-        if editingNodeLayer != nil { return }
+        if editingNodes != nil { return }
         endExposedParamDrag()
         let picking = undo.isSelection(redo: false)
         let changed = undo.undo(self) && !picking
@@ -721,7 +739,7 @@ final class PaintDocument {
     }
 
     func performRedo() {
-        if editingNodeLayer != nil { return }
+        if editingNodes != nil { return }
         endExposedParamDrag()
         let picking = undo.isSelection(redo: true)
         let changed = undo.redo(self) && !picking
@@ -747,7 +765,7 @@ final class PaintDocument {
             return
         }
         // Another layer's session ends first (its undo step is kept).
-        if editingNodeLayer != nil { closeNodeWorkspace() }
+        closeNodeWorkspace()
         guard let i = materials.firstIndex(where: { $0.layers.find(layer) != nil }) else { return }
         materials[i].layers.update(layer) { $0.materializePaintGraph() }
         guard materials[i].layers.find(layer)?.hasGraph == true else { return }
@@ -757,17 +775,17 @@ final class PaintDocument {
                                          editingMask: m.editingMask)
         floating = nil
         radialAt = nil
-        editingNodeLayer = layer
+        editingNodes = .layer(layer)
         nodeInspect = nil
         nodes.setOpenLayer(layer)
     }
 
     /// Closes the workspace with the layer selected; one undo step if the graph changed.
     func closeNodeWorkspace() {
-        guard let layer = editingNodeLayer else { return }
+        guard let layer = editingNodeLayer else { closeShaderWorkspace(); return }
         let snap = nodeOpenSnapshot
         nodeOpenSnapshot = nil
-        editingNodeLayer = nil
+        editingNodes = nil
         // Closed first, so dropping a pin preview doesn't re-run the layer.
         nodes.setOpenLayer(nil)
         nodeInspect = nil
@@ -782,6 +800,38 @@ final class PaintDocument {
             m.activeLayerID = layer
         }
         refreshUndoState()
+        noteChange()
+        requestRedraw()
+    }
+
+    /// Opens the node workspace for a material's shader. A material without one starts with its layers going straight through.
+    func openShaderWorkspace(_ m: PaintMaterial) {
+        guard editingShader != m.id, let i = materials.firstIndex(where: { $0 === m }) else { return }
+        closeNodeWorkspace()
+        endExposedParamDrag()
+        if activeMaterial != i { activeMaterial = i }
+        shaderBefore = m.shader
+        if m.shader == nil { m.shader = .starter() }
+        floating = nil
+        radialAt = nil
+        nodeInspect = nil
+        editingNodes = .shader(m.id)
+        shaders.showNodes(m)
+        noteChange()
+    }
+
+    private func closeShaderWorkspace() {
+        guard let id = editingShader else { return }
+        editingNodes = nil
+        nodeInspect = nil
+        let before = shaderBefore
+        shaderBefore = nil
+        shaders.nodes.close()
+        guard let m = materials.first(where: { $0.id == id }) else { return }
+        // Looked at, and left as it was.
+        if before == nil, m.shader?.isPlain == true { m.shader = nil }
+        if m.shader != before { undo.pushShader(m, before) }
+        refreshUndoState(edited: m.shader != before)
         noteChange()
         requestRedraw()
     }
@@ -892,9 +942,9 @@ final class PaintDocument {
         Watch.follow(self, { doc in
             _ = (doc.changes, doc.materialList.count, doc.activeMaterial, doc.viewMode, doc.mesh.objects.count)
             _ = (doc.generated == nil, doc.meshRevision, doc.geometryRevision, doc.layout, doc.showLayers)
-            _ = (doc.wireColor, doc.wireOpacity, doc.paintObject, doc.editingNodeLayer)
+            _ = (doc.wireColor, doc.wireOpacity, doc.paintObject, doc.editingNodes)
             _ = (doc.nodeInspect, doc.nodeThumbnailRevision, doc.projectionOpen, doc.pickedProjection)
-            _ = doc.pixelSelection
+            _ = (doc.pixelSelection, doc.activePalette)
         }) { $0.requestRedraw() }
         Watch.follow(self, { doc in
             _ = (doc.display3D, doc.orthographic, doc.xrayOpacity, doc.showGrid, doc.gridOpacity, doc.show3DWire)
@@ -910,6 +960,15 @@ final class PaintDocument {
 
     func redrawViewports(except view: UIView) {
         for v in redrawTargets.allObjects where v !== view && v is ViewportView { v.setNeedsDisplay() }
+    }
+
+    /// Time went on, for the shaders that use it.
+    func redrawMoving() {
+        for v in redrawTargets.allObjects {
+            if (v as? ViewportView)?.showsMovement == true || (v as? UVView)?.showsMovement == true { v.setNeedsDisplay() }
+        }
+        shaders.nodes.advance(to: shaders.clock.time)
+        if shaders.nodes.usesTime { shaders.clock.keepGoing() }
     }
 
     /// The picked pixels as a picture, for the views to outline.
@@ -960,6 +1019,17 @@ struct ExposedDragKey: Equatable {
     let path: [UUID]
     let node: UUID
     let param: String
+}
+
+/// What the node workspace has open.
+enum NodeTarget: Equatable {
+    case layer(UUID)
+    /// The id of the material.
+    case shader(UUID)
+
+    var id: UUID {
+        switch self { case .layer(let id), .shader(let id): return id }
+    }
 }
 
 /// Inspect a step: which node (flat id) of which node layer the preview shows, and which

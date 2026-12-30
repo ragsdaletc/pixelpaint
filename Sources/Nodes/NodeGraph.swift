@@ -27,7 +27,7 @@ struct GraphNode: Codable, Identifiable, Equatable {
     var split: Set<String> = []
     /// A group's display name; nil shows "Group".
     var name: String? = nil
-    /// Sockets of a `.groupInputs` / `.groupOutputs` node.
+    /// Sockets of a `.groupInputs` / `.groupOutputs` node, and the inputs of an `.hlsl` node.
     var pins: [GroupPin] = []
     /// A group's inner graph (`.group` only).
     var subgraph: NodeGraph? = nil
@@ -78,6 +78,8 @@ struct GraphNode: Codable, Identifiable, Equatable {
             let outs = inner?.first { $0.kind == .groupOutputs }?.pins ?? []
             return NodeSpec(kind: .group, label: name ?? "Group", category: .group,
                             inputs: ins.map(\.socket), outputs: outs.map(\.socket), params: [], listed: false)
+        case .hlsl:
+            return codeSpec
         case .groupInputs:
             return NodeSpec(kind: kind, label: "Group inputs", category: .group,
                             inputs: [], outputs: pins.map(\.socket), params: [], listed: false)
@@ -206,14 +208,14 @@ struct NodeGraph: Codable, Equatable {
         return g
     }
 
-    var outputNode: GraphNode? { nodes.first { $0.kind == .output } }
+    var outputNode: GraphNode? { nodes.first { $0.kind.isOutput } }
 
     func node(_ id: UUID) -> GraphNode? { nodes.first { $0.id == id } }
 
     @discardableResult
     mutating func add(_ kind: NodeKind, at position: SIMD2<Float>, legacy: Bool = false) -> UUID {
         if kind.isPaintSource, let existing = nodes.first(where: { $0.kind == kind }) { return existing.id }
-        if kind == .output, let existing = outputNode { return existing.id }
+        if kind.isOutput, let existing = outputNode { return existing.id }
         var n = GraphNode(id: UUID(), kind: kind, position: position, params: [:], exposed: [])
         // Unmarked nodes (including saved graphs and presets) keep their original units.
         if !legacy && (kind == .position || kind == .normal || kind.requiresAnalysis) { n.params["_surface"] = .bool(true) }

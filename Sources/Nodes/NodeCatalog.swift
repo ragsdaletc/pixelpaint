@@ -2,7 +2,7 @@ import Foundation
 import simd
 
 enum NodeCategory: String, CaseIterable {
-    case inputs, generators, math, adjust, output, group
+    case inputs, generators, shader, math, adjust, output, group
 }
 
 /// Raw values are the stable names saved to disk.
@@ -20,6 +20,13 @@ enum NodeKind: String, Codable, CaseIterable {
     case group, groupInputs, groupOutputs
     /// A labelled box behind the nodes. It takes no part in the result.
     case frame
+    // Only in shaders (ShaderNodes.swift)
+    case shaderLayers, fresnel, textureRead, surfaceDirection
+    case shaderTime, cameraDirection, cameraDistance
+    case pan, spin, positionOffset
+    case hlsl
+    case sceneRead, outline
+    case materialOutput
 }
 
 struct SocketSpec {
@@ -223,7 +230,11 @@ enum NodeCatalog {
             // Coords already reads the mesh UVs when nothing is connected. Split pins still use this one.
             return NodeSpec(kind: kind, label: "UV", category: .inputs, inputs: [], outputs: [vec("Vector")],
                             params: [], listed: false)
-        case .position: return s("Position", .inputs, [], [vec("Vector")])
+        case .position:
+            // Layers only know the object's own box.
+            return s("Position", .inputs, [], [vec("Vector")],
+                     [ParamSpec(name: "space", label: "Measured in", defaultValue: .option("Object"), range: nil,
+                                options: ["Object", "World"], visibleWhen: VisibleWhen(param: "_shader", values: ["true"]))])
         case .texel: return s("Texel", .inputs, [], [vec("Vector")])
         case .normal: return s("Normal", .inputs, [], [vec("Vector")])
         case .curvature:
@@ -476,6 +487,9 @@ enum NodeCatalog {
             // Sockets come from `GraphNode.spec` (the group's pins), not the catalog.
             return NodeSpec(kind: kind, label: kind == .group ? "Group" : kind == .groupInputs ? "Group inputs" : "Group outputs",
                             category: .group, inputs: [], outputs: [], params: [], listed: false)
+        case .shaderLayers, .fresnel, .textureRead, .surfaceDirection, .shaderTime, .cameraDirection, .cameraDistance,
+             .pan, .spin, .positionOffset, .hlsl, .sceneRead, .outline, .materialOutput:
+            return shaderSpec(kind)
         }
     }
 }

@@ -1,22 +1,26 @@
 import SwiftUI
 
-/// The five slices of the add-node wheel.
+/// The slices of the add-node wheel. Shader is only there for a shader graph.
 enum WheelSlice: String, CaseIterable {
     var icon:String {
         switch self {
         case .inputs: return "import"
         case .generators: return "noise"
+        case .shader: return "ball"
         case .math: return "math"
         case .adjust: return "sliders"
         case .myNodes: return "library"
         }
     }
-    case inputs, generators, math, adjust, myNodes
+    case inputs, generators, shader, math, adjust, myNodes
+
+    static func slices(for use: GraphUse) -> [WheelSlice] { allCases.filter { $0 != .shader || use != .layer } }
 
     var title: String {
         switch self {
         case .inputs: return "Inputs"
         case .generators: return "Generators"
+        case .shader: return "Shader"
         case .math: return "Math"
         case .adjust: return "Adjust"
         case .myNodes: return "My nodes"
@@ -27,6 +31,7 @@ enum WheelSlice: String, CaseIterable {
         switch self {
         case .inputs: return .inputs
         case .generators: return .generators
+        case .shader: return .shader
         case .math: return .math
         case .adjust: return .adjust
         case .myNodes: return nil
@@ -42,6 +47,14 @@ enum WheelItem: Equatable {
         switch self {
         case .kind(let k): return k.spec.label
         case .custom(let c): return c.name
+        }
+    }
+
+    /// Why it can't be added to a graph with this use, or nil when it can.
+    func unusable(in use: GraphUse) -> String? {
+        switch self {
+        case .kind(let k): return k.unusable(in: use)
+        case .custom(let c): return c.node.unusable(in: use) ?? c.node.subgraph?.unusable(in: use)
         }
     }
 
@@ -104,9 +117,22 @@ extension NodeKind {
         case .posterize: return "posterize"
         case .snapToPalette: return "palette"
         case .dither: return "dither"
-        case .output, .groupOutputs: return "output"
+        case .output, .groupOutputs, .materialOutput: return "output"
         case .groupInputs: return "import"
         case .group: return "folder"
+        case .shaderLayers: return "layers"
+        case .fresnel: return "fresnel"
+        case .textureRead: return "texture"
+        case .surfaceDirection: return "normals"
+        case .shaderTime: return "clock"
+        case .cameraDirection: return "camera"
+        case .cameraDistance: return "distance"
+        case .pan: return "pan"
+        case .spin: return "rotate"
+        case .positionOffset: return "push"
+        case .hlsl: return "code"
+        case .sceneRead: return "photo"
+        case .outline: return "edgedetect"
         }
     }
 }
@@ -133,9 +159,9 @@ struct WheelState: Equatable {
 enum NodeWheel {
     /// Items of a slice, in catalog order (custom nodes by name). Output only when the graph
     /// has none, at the end of Inputs. While dropping a wire, only items with a socket on the
-    /// side the wire needs.
+    /// side the wire needs. A shader also lists what it can't use, dimmed, so it's clear that it isn't missing.
     static func items(_ slice: WheelSlice, hasOutput: Bool, blocked: Set<NodeKind>,
-                      custom: [CustomNode], wire: WireDrop?) -> [WheelItem] {
+                      custom: [CustomNode], wire: WireDrop?, use: GraphUse = .layer) -> [WheelItem] {
         func fits(_ node: GraphNode) -> Bool {
             guard let wire else { return true }
             return wire.source.isInput
@@ -150,7 +176,8 @@ enum NodeWheel {
         }
         guard let cat = slice.category else { return [] }
         var kinds = NodeKind.allCases.filter { $0.spec.listed && $0.spec.category == cat }
-        if slice == .inputs, !hasOutput { kinds.append(.output) }
+        if use == .layer { kinds.removeAll { NodeKind.shaderKinds.contains($0) } }
+        if slice == .inputs, !hasOutput { kinds.append(use == .layer ? .output : .materialOutput) }
         if slice == .adjust { kinds.append(.frame) }
         return kinds.filter { kind in
             var g = NodeGraph(nodes: [], links: [], images: [:])
@@ -163,6 +190,11 @@ enum NodeWheel {
         (.inputs, "From the model", [.position, .texel, .normal, .curvature, .ambientOcclusion, .islandID, .partMask]),
         (.inputs, "From layers", [.layerInput, .everythingBelow]),
         (.inputs, "Fixed values", [.materialFill, .value, .color, .image]),
+        (.shader, "Surface", [.shaderLayers, .fresnel, .textureRead, .surfaceDirection]),
+        (.shader, "Camera and time", [.shaderTime, .cameraDirection, .cameraDistance]),
+        (.shader, "Movement", [.pan, .spin, .positionOffset]),
+        (.shader, "Code", [.hlsl]),
+        (.shader, "Post process only", [.sceneRead, .outline]),
         (.adjust, "Color", [.blend, .levels, .colorRamp, .invert, .hsvAdjust, .threshold, .posterize, .pixelate, .snapToPalette, .dither]),
         (.adjust, "Position and shape", [.uvMapping, .transform, .warp, .blur, .directionalBlur, .growShrink, .edgeDetect]),
         (.adjust, "Layout", [.frame])
@@ -183,12 +215,13 @@ enum NodeWheel {
 
     /// Long lists open beside the wheel instead of as a ring.
     static func opensAsList(_ slice: WheelSlice, count: Int) -> Bool {
-        slice == .math || slice == .generators || slice == .adjust || count > 8
+        slice == .math || slice == .generators || slice == .adjust || slice == .shader || count > 8
     }
 }
 
-/// The add-node wheel: five slices around a centre; a slice opens its items.
+/// The add-node wheel: its slices around a centre; a slice opens its items.
 struct NodeWheelView: View {
+    var use = GraphUse.layer
     let input: RingInput
     let state: WheelState
     let size: CGSize
@@ -208,10 +241,11 @@ struct NodeWheelView: View {
     @State private var newName = ""
 
     var body: some View {
-        let layout = RadialLayout(center: state.screen, count: WheelSlice.allCases.count,
+        let slices = WheelSlice.slices(for: use)
+        let layout = RadialLayout(center: state.screen, count: slices.count,
                                   bounds: CGRect(origin: .zero, size: size))
         ZStack(alignment: .topLeading) {
-            let categories = WheelSlice.allCases.map { category in
+            let categories = slices.map { category in
                 RingButton(title:category.title,icon:category.icon,active:slice == category,submenu:true) {
                     slice = category
                 }
@@ -221,7 +255,7 @@ struct NodeWheelView: View {
                                           icon:slice == nil ? "search" : "left") {
                 if slice == nil { onSearch() } else { slice = nil }
             },dismiss:onDismiss,opened:state.screen,swaps:false)
-            if let s = slice, let i = WheelSlice.allCases.firstIndex(of: s) {
+            if let s = slice, let i = slices.firstIndex(of: s) {
                 let from = layout.slotCenters[i]
                 ZStack(alignment: .topLeading) { itemsView(for: s, layout: layout) }
                     .frame(width: size.width, height: size.height, alignment: .topLeading)
@@ -242,7 +276,7 @@ struct NodeWheelView: View {
 
     @ViewBuilder
     private func itemsView(for s: WheelSlice, layout: RadialLayout) -> some View {
-        let items = NodeWheel.items(s, hasOutput: hasOutput, blocked: blocked, custom: custom, wire: state.wire)
+        let items = NodeWheel.items(s, hasOutput: hasOutput, blocked: blocked, custom: custom, wire: state.wire, use: use)
             .filter { $0 != .kind(.directionalBlur) }
         if items.isEmpty {
             Text(s == .myNodes ? "No saved nodes yet" : "Nothing fits here")
@@ -315,11 +349,13 @@ struct NodeWheelView: View {
 
     private func itemButton(_ item: WheelItem) -> some View {
         var isBlocked = false
+        // Dimmed, but it can be tapped: that says why it isn't for shaders.
+        let dimmed = item.unusable(in: use) != nil
         if case .kind(let k) = item { isBlocked = blocked.contains(k) }
         return Button { onPick(item) } label: { rowLabel(item.title, item.icon) }
         .buttonStyle(.plain)
         .disabled(isBlocked)
-        .opacity(isBlocked ? 0.4 : 1)
+        .opacity(isBlocked || dimmed ? 0.4 : 1)
         .contextMenu {
             if case .custom(let c) = item {
                 Button("Rename", icon: "pencil") { newName = c.name; renaming = c }

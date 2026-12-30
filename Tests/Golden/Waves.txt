@@ -1,0 +1,33 @@
+// Waves, position offset: a material shader made in PixelPaint, for Unreal Engine
+//
+// 1. Add a Custom node to a material and copy this whole file into its Code.
+// 2. Output Type: CMOT Float 3. Connect it to World Position Offset.
+// 3. Inputs, by name, and what to connect to them.
+//    Time           Time
+//    LocalPosition  Absolute World Position (Excluding Material Offsets), through Transform Position, Absolute World Space to Local Space
+//    BoundsMin      Object Local Bounds, Min
+//    BoundsMax      Object Local Bounds, Max
+//    ObjectNormal   VertexNormalWS
+//    MathB          Scalar Parameter, 12.0
+//    TimeSpeed      Scalar Parameter, 3.0
+//    MathB2         Scalar Parameter, 0.02
+
+float3 BoundsSize = BoundsMax - BoundsMin;
+float3 Position = saturate((LocalPosition - BoundsMin + 0.00005) / (BoundsSize + 0.0001));
+Position.y = 1.0 - Position.y;
+float3x3 ObjectTurn = float3x3(normalize(TransformLocalVectorToWorld(Parameters, float3(1.0, 0.0, 0.0))),
+                               normalize(TransformLocalVectorToWorld(Parameters, float3(0.0, 1.0, 0.0))),
+                               normalize(TransformLocalVectorToWorld(Parameters, float3(0.0, 0.0, 1.0))));
+ObjectNormal = mul(ObjectTurn, ObjectNormal) * float3(1.0, -1.0, 1.0);
+
+float Product = Position.z * MathB;
+float Seconds = Time * TimeSpeed;
+float Difference = Product - Seconds;
+float Sine = sin(Difference);
+float Product2 = Sine * MathB2;
+float3 Offset = ObjectNormal * Product2;
+float3 PushSize = BoundsMax - BoundsMin;
+PushSize.x = length(TransformLocalVectorToWorld(Parameters, float3(PushSize.x, 0.0, 0.0)));
+PushSize.y = length(TransformLocalVectorToWorld(Parameters, float3(0.0, PushSize.y, 0.0)));
+PushSize.z = length(TransformLocalVectorToWorld(Parameters, float3(0.0, 0.0, PushSize.z)));
+return mul((Offset) * float3(1.0, -1.0, 1.0), ObjectTurn) * max(PushSize.x, max(PushSize.y, PushSize.z));

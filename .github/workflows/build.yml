@@ -56,6 +56,19 @@ jobs:
 
           find "$HOME/Library/Developer/CoreSimulator/Devices/$SIM/data/Containers/Data/Application" -name PixelPaint-ColorLerp.png -exec cp {} . \;
 
+      # The HLSL the tests wrote, to compile it with the engines' own compiler.
+      - name: Collect HLSL
+        if: always()
+        run: find "$HOME/Library/Developer/CoreSimulator/Devices" -name PixelPaint-HLSL -type d -exec cp -R {} . \; 2>/dev/null || true
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: PixelPaint-HLSL
+          path: PixelPaint-HLSL
+          if-no-files-found: ignore
+          retention-days: 30
+
       - uses: actions/upload-artifact@v7
         with:
           name: PixelPaint-ColorLerp

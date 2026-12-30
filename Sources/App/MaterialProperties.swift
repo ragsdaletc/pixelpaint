@@ -80,12 +80,14 @@ struct MaterialProperties:View {
                     let count = doc.mesh.materialUsers(doc.activeMaterial).count
                     Text(count == 1 ? "Used by 1 object" : "Used by \(count) objects").font(.note).foregroundStyle(Theme.dim)
                     setupButton
+                    ShaderSettings(doc:doc,material:doc.activeMaterialObject)
                 } else if current != nil {
                     Text("Material").font(.section)
                     chooser(bound)
                     if let m = bound, m == doc.activeMaterial {
                         DisclosureGroup("Base material",isExpanded:$base) { BaseSettings(doc:doc).padding(.top,6) }
                         setupButton
+                        ShaderSettings(doc:doc,material:doc.activeMaterialObject)
                         if let paint {
                             Button("Edit in Paint",action:paint).buttonStyle(.main)
                                 .disabled(doc.mesh.indices.isEmpty)

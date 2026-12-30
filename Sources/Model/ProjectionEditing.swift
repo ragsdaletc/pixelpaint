@@ -100,7 +100,7 @@ extension PaintDocument {
 
     /// What the handles show: nil unless the Projection tab is open on a layer that can be changed.
     var projectionMapping: TextureMapping? {
-        guard projectionOpen, editingNodeLayer == nil, let target = projectionTarget,
+        guard projectionOpen, editingNodes == nil, let target = projectionTarget,
               !activeMaterialObject.layers.isLocked(target.layer) else { return nil }
         return projection(of: target)
     }

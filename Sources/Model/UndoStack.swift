@@ -30,6 +30,7 @@ enum UndoRecord {
     case structure(LayerSnapshot)
     // Sources stay immutable until a structural edit. Regenerate only the affected maps.
     case mapping(Int, UUID, Channel?, TextureMapping?)
+    case shader(PaintMaterial, ShaderGraph?)
 }
 
 /// Undo for strokes (saved 32x32 tiles of the images they touched) and for layer
@@ -78,6 +79,8 @@ final class UndoStack {
                     bytes += state.estimatedBytes + step.estimatedBytes
                 case .selection(let step, _):
                     bytes += step.estimatedBytes
+                case .shader(_, let shader):
+                    for data in (shader?.graph.images ?? [:]).values { bytes += data.count }
                 case .mapping: break
                 }
                 if bytes > byteBudget {
@@ -146,6 +149,8 @@ final class UndoStack {
         let value: TextureMapping? = channel == nil ? layer.mapping : channel.flatMap { layer.overrides[$0] }
         append(.mapping(material, layer.id, channel, value))
     }
+
+    func pushShader(_ material: PaintMaterial, _ before: ShaderGraph?) { append(.shader(material, before)) }
 
     func pushSelection(_ editor: ModelEdit, from: ModelEdit.SelectionState, to: ModelEdit.SelectionState) {
         append(.selection(SelectionStep(editor, from, to), false))
@@ -255,6 +260,10 @@ final class UndoStack {
             guard doc.refreshSources(&layer, channel: channel, material: index) else { return record }
             materials[index].layers.update(id) { $0 = layer }
             return .mapping(index, id, channel, old)
+        case .shader(let material, let shader):
+            let old = material.shader
+            material.shader = shader
+            return .shader(material, old)
         case .pixels(let tiles):
             return .pixels(swapTiles(tiles))
         case .picked(let selection, let tiles):

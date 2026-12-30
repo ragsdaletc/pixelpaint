@@ -1,0 +1,106 @@
+// Dissolve: a material shader made in PixelPaint, for Unreal Engine
+//
+// 1. Add a Custom node to a material and copy this whole file into its Code.
+// 2. Output Type: CMOT Float 1. Connect it to Opacity or Opacity Mask.
+// 3. Additional Outputs, by name. Connect each to the pin after it.
+//    Emissive  CMOT Float 3, to Emissive Color
+// 4. Inputs, by name, and what to connect to them.
+//    UV             Texture Coordinate
+//    LocalPosition  Absolute World Position (Excluding Material Offsets), through Transform Position, Absolute World Space to Local Space
+//    BoundsMin      Object Local Bounds, Min
+//    BoundsMax      Object Local Bounds, Max
+//    OpacityMap     Texture Object of Test_Opacity.png, sRGB off
+//    EmissiveMap    Texture Object of Test_Emissive.png
+//    NoiseScale     Scalar Parameter, 6.0
+//    Value          Scalar Parameter, 0.45
+//    Color          Vector Parameter, its RGB: 1.0, 0.217638, 0.00630957
+//    ColorAlpha     The same Vector Parameter, its A: 1.0
+// 5. These come straight from the exported textures: Base Color, Metallic, Roughness, Normal, Ambient Occlusion.
+// 6. Export the painted textures with the Unreal preset. Set the Filter of every texture here to Nearest.
+
+struct PixelPaint
+{
+    float MapRange(float v, float fromMin, float fromMax, float toMin, float toMax)
+    {
+        float span = fromMax - fromMin;
+        return toMin + (abs(span) < 0.00000001 ? 0.0 : (v - fromMin) / span) * (toMax - toMin);
+    }
+
+    uint3 Scramble(uint3 v)
+    {
+        v = v * 1664525u + 1013904223u;
+        v.x += v.y * v.z;
+        v.y += v.z * v.x;
+        v.z += v.x * v.y;
+        v ^= v >> 16u;
+        v.x += v.y * v.z;
+        v.y += v.z * v.x;
+        v.z += v.x * v.y;
+        return v;
+    }
+
+    float3 Random(int3 cell, uint seed)
+    {
+        uint3 v = uint3(cell) ^ uint3(seed * 747796405u, seed * 2891336453u, seed * 277803737u);
+        return float3(Scramble(v)) * (1.0 / 4294967295.0);
+    }
+
+    float3 RandomDirection(int3 cell, uint seed)
+    {
+        float3 d = Random(cell, seed) * 2.0 - 1.0;
+        float size = length(d);
+        return size > 0.0001 ? d / size : float3(1.0, 0.0, 0.0);
+    }
+
+    float PerlinNoise(float3 q, uint seed)
+    {
+        int3 cell = int3(floor(q));
+        float3 f = q - floor(q);
+        float3 w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+        float v[8];
+        for (int k = 0; k < 8; k++)
+        {
+            int3 corner = int3(k & 1, (k >> 1) & 1, (k >> 2) & 1);
+            v[k] = dot(RandomDirection(cell + corner, seed), f - float3(corner));
+        }
+        float4 x = lerp(float4(v[0], v[2], v[4], v[6]), float4(v[1], v[3], v[5], v[7]), w.x);
+        float2 y = lerp(x.xz, x.yw, w.y);
+        return clamp(lerp(y.x, y.y, w.z) * 1.2, -1.0, 1.0);
+    }
+
+    float PerlinOctaves(float3 q, int octaves, float roughness, float lacunarity, uint seed)
+    {
+        float sum = 0.0;
+        float total = 0.0;
+        float amount = 1.0;
+        for (int i = 0; i < clamp(octaves, 1, 12); i++)
+        {
+            sum += amount * (PerlinNoise(q, seed + uint(i) * 101u) * 0.5 + 0.5);
+            total += amount;
+            amount *= saturate(roughness);
+            q *= clamp(lacunarity, 1.0, 16.0);
+        }
+        return saturate(sum / total);
+    }
+};
+PixelPaint Paint;
+
+float3 BoundsSize = BoundsMax - BoundsMin;
+float3 Position = saturate((LocalPosition - BoundsMin + 0.00005) / (BoundsSize + 0.0001));
+Position.y = 1.0 - Position.y;
+float LayerOpacity = Texture2DSample(OpacityMap, OpacityMapSampler, UV).r;
+float4 LayerEmissive = float4(Texture2DSample(EmissiveMap, EmissiveMapSampler, UV).rgb, 1.0);
+
+float Noise = Paint.PerlinOctaves((Position + float3(0.0, 0.0, 0.0)) * NoiseScale + float3(0.0, 0.0, 0.5), 3, 0.5, 2.0, 0u);
+float Difference = Noise - Value;
+float Stepped = Difference >= 0.0 ? 1.0 : 0.0;
+float Product = LayerOpacity * Stepped;
+float3 VectorMathA = LayerEmissive.rgb;
+float3 VectorMathA2 = float4(Color, ColorAlpha).rgb;
+float Range = Paint.MapRange(Difference, 0.0, 0.06, 1.0, 0.0);
+float Clamped = saturate(Range);
+float3 Vector = VectorMathA2 * Clamped;
+float3 Vector2 = VectorMathA + Vector;
+
+Emissive = Vector2;
+return Product;

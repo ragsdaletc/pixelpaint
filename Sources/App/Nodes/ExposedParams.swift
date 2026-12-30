@@ -128,13 +128,15 @@ struct ExposedParamsView: View {
     let readable: Set<UUID>
     let palettes: [Palette]
     var activePaletteID: UUID?
+    /// A material's shader instead of a node layer.
+    var inShader = false
     let actions: (ExposedParams.Entry) -> ParamActions
 
     var body: some View {
         let entries = ExposedParams.entries(graph)
         VStack(alignment: .leading, spacing: 10) {
             if entries.isEmpty {
-                Text("Star a node setting in the workspace to show it here.")
+                Text(inShader ? "Star a setting in the graph to show it here." : "Star a node setting in the workspace to show it here.")
                     .font(.note)
                     .foregroundStyle(Theme.dim)
             }

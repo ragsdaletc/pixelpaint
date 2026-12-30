@@ -80,7 +80,7 @@ enum NodeGeometry {
     /// Socket touch radius in screen points (44 pt targets).
     static let socketHitRadius: CGFloat = 22
 
-    static func hasThumbnail(_ kind: NodeKind) -> Bool { kind != .output && kind != .groupInputs && kind != .groupOutputs && kind != .frame }
+    static func hasThumbnail(_ kind: NodeKind) -> Bool { !kind.isOutput && kind != .groupInputs && kind != .groupOutputs && kind != .frame }
 
     /// The sockets a node shows, split pins included.
     static func visibleSockets(_ node: GraphNode, isInput: Bool) -> [SocketSpec] {
@@ -182,7 +182,7 @@ enum NodeGeometry {
         let box = rect.standardized
         return Set(graph.nodes.filter { n in
             if n.kind == .frame { return box.contains(NodeGeometry.rect(n)) }
-            return n.kind != .output && NodeGeometry.rect(n).intersects(box)
+            return !n.kind.isOutput && NodeGeometry.rect(n).intersects(box)
         }.map { $0.id })
     }
 
@@ -288,7 +288,7 @@ enum GraphEditing {
 
     /// A copy of the node (not Output), offset down-right, with no wires and nothing exposed.
     static func duplicate(_ id: UUID, in graph: NodeGraph) -> (graph: NodeGraph, id: UUID)? {
-        guard let n = graph.node(id), n.kind != .output, !n.kind.isPaintSource else { return nil }
+        guard let n = graph.node(id), !n.kind.isOutput, !n.kind.isPaintSource else { return nil }
         var copy = n
         copy.id = UUID()
         copy.position = n.position + SIMD2<Float>(24, 24)
@@ -305,7 +305,7 @@ enum GraphEditing {
     /// Removes the nodes (never Output) with their wires, and images nothing uses any more.
     static func delete(_ ids: Set<UUID>, in graph: NodeGraph) -> NodeGraph {
         var g = graph
-        for id in ids where g.node(id)?.kind != .output && g.node(id)?.kind.isPaintSource != true { g.remove(id) }
+        for id in ids where g.node(id)?.kind.isOutput != true && g.node(id)?.kind.isPaintSource != true { g.remove(id) }
         return pruneImages(g)
     }
 
@@ -377,7 +377,7 @@ extension GraphEditing {
 
     /// Kinds a selection edit never takes: Output, and the pin nodes of the level being edited.
     static func isFixed(_ kind: NodeKind) -> Bool {
-        kind.isPaintSource || kind == .output || kind == .groupInputs || kind == .groupOutputs
+        kind.isPaintSource || kind.isOutput || kind == .groupInputs || kind == .groupOutputs
     }
 
     /// `base`, or "base 2", "base 3"… — the first not in `existing`.
@@ -814,6 +814,88 @@ extension GraphEditing {
             }
         }
         return result
+    }
+
+    // MARK: Inputs of an HLSL node
+
+    private static func editCode(_ graph: NodeGraph, _ node: UUID, _ change: (inout NodeGraph, Int) -> Void) -> NodeGraph {
+        guard let i = graph.nodes.firstIndex(where: { $0.id == node && $0.kind == .hlsl }) else { return graph }
+        var g = graph
+        change(&g, i)
+        return g
+    }
+
+    private static func socketType(_ kind: GraphNode.CodeInput.Kind) -> SocketType {
+        kind == .color ? .color : kind == .vector ? .vector : .value
+    }
+
+    private static func codePin(_ name: String, _ kind: GraphNode.CodeInput.Kind) -> GroupPin {
+        GroupPin(name: name, type: socketType(kind), defaultValue: SIMD4(0, 0, 0, kind == .color ? 1 : 0), editable: true)
+    }
+
+    static func addCodeInput(_ graph: NodeGraph, node: UUID, kind: GraphNode.CodeInput.Kind) -> NodeGraph {
+        editCode(graph, node) { g, i in
+            var used = Set(g.nodes[i].codeInputs.map(\.name))
+            let first: String
+            switch kind {
+            case .value: first = "Amount"
+            case .vector: first = "Direction"
+            case .color: first = "Tint"
+            case .texture: first = "Tex"
+            }
+            let name = ShaderText.unique(first, in: &used)
+            if kind == .texture { g.nodes[i].textureNames.append(name) } else { g.nodes[i].pins.append(codePin(name, kind)) }
+        }
+    }
+
+    /// Its wire, its value and the code follow.
+    static func renameCodeInput(_ graph: NodeGraph, node: UUID, from: String, to: String) -> NodeGraph {
+        editCode(graph, node) { g, i in
+            var used = Set(g.nodes[i].codeInputs.map(\.name).filter { $0 != from })
+            let name = ShaderText.unique(ShaderText.corrected(to), in: &used)
+            guard name != from else { return }
+            if let k = g.nodes[i].pins.firstIndex(where: { $0.name == from }) {
+                renameSocket(&g, node: node, isInput: true, from: from, to: name)
+                g.nodes[i].pins[k].name = name
+            } else if let k = g.nodes[i].textureNames.firstIndex(of: from) {
+                g.nodes[i].textureNames[k] = name
+                g.nodes[i].params[GraphNode.textureKey(name)] = g.nodes[i].params.removeValue(forKey: GraphNode.textureKey(from))
+            } else { return }
+            g.nodes[i].code = ShaderText.renaming(from, to: name, in: g.nodes[i].code)
+        }
+    }
+
+    static func removeCodeInput(_ graph: NodeGraph, node: UUID, name: String) -> NodeGraph {
+        editCode(graph, node) { g, i in
+            if g.nodes[i].pins.contains(where: { $0.name == name }) {
+                removeSocket(&g, node: node, isInput: true, name: name)
+                g.nodes[i].pins.removeAll { $0.name == name }
+            }
+            g.nodes[i].textureNames.removeAll { $0 == name }
+            g.nodes[i].params[GraphNode.textureKey(name)] = nil
+        }
+    }
+
+    static func setCodeInput(_ graph: NodeGraph, node: UUID, name: String, kind: GraphNode.CodeInput.Kind) -> NodeGraph {
+        guard let old = graph.node(node)?.codeInputs.first(where: { $0.name == name }), old.kind != kind else { return graph }
+        if old.kind == .texture || kind == .texture {
+            return editCode(removeCodeInput(graph, node: node, name: name), node) { g, i in
+                if kind == .texture { g.nodes[i].textureNames.append(name) } else { g.nodes[i].pins.append(codePin(name, kind)) }
+            }
+        }
+        return editCode(graph, node) { g, i in
+            g.combinePin(node, name, isInput: true)
+            guard let k = g.nodes[i].pins.firstIndex(where: { $0.name == name }) else { return }
+            g.nodes[i].pins[k] = codePin(name, kind)
+            g.nodes[i].inputValues[name] = nil
+        }
+    }
+
+    static func setCodeResult(_ graph: NodeGraph, node: UUID, _ type: SocketType) -> NodeGraph {
+        editCode(graph, node) { g, i in
+            g.combinePin(node, "Result", isInput: false)
+            g.nodes[i].codeResult = type
+        }
     }
 
     // MARK: Wire-drop socket choice
