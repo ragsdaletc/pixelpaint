@@ -145,9 +145,10 @@ Design: `docs/superpowers/specs/2026-12-30-shader-graph-design.md`
 
 ## Build 121 — next, not started
 
-- [ ] A Projection node that gives Coords, so Shape, Checker, Noise and every other pattern can be projected onto the model. Same choices as the Projection tab: planar (three ways), box, cylinder and sphere, with tiling, rotation, position, angle and size. It shows up in the Projection tab next to the Image nodes, with the same handles on the model.
-  - Triplanar stays with images. It blends three readings, which one Coords wire can't carry.
-  - Works in layer graphs and material shaders. A post process has no model to project onto.
+- [ ] An input on the Image node that takes a color, so anything wired into it is projected instead of a picked picture. Every projection works, Triplanar included, and so do the Projection tab and its handles. This replaces the idea of a Projection node.
+  - While something is wired in, the picture picker steps aside.
+  - In a layer the wired part is drawn flat at the layer's size first, then projected. What follows the model by itself (Position, Curvature, Ambient occlusion) is laid out by the UVs there, so it doesn't make a useful picture.
+  - In a material shader the wired part is worked out again at the projected place, like Blur does in a post process.
 
 ## Deferred — map baking and graph access
 
