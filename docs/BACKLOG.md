@@ -124,7 +124,7 @@ From the audit of 2026-12-29. Builds 113, 114 and 115 hold the whole plan, combi
 - [x] The eraser has its own size. Both sizes are saved with the project.
 - [ ] Decide whether tapping blank space in the UV view should also deselect in the hierarchy.
 
-## Build 117
+## Build 117 — done, merged 2026-12-30
 
 - [x] Holding a row in the Model hierarchy picks up any unlocked object. When it can't, a message says why. Dropping one object inside another has a bigger target and a shorter wait.
 - [x] The row's menu has Rename, Isolate and Parent. Duplicate and Delete are behind a swipe.
