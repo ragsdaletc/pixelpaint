@@ -242,6 +242,44 @@ final class NodeAdjustTests: XCTestCase {
         XCTAssertEqual(distinct, [0, 85, 170, 255])
     }
 
+    func testPixelateMakesBlocks() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        let (id, tex) = try gradientImage(size: 16)
+        for pick in ["middle", "average"] {
+            var g = Built()
+            let img = g.add(.image, ["image": .image(id), "tile": .bool(false)])
+            let p = g.add(.pixelate, ["size": .int(4), "pick": .option(pick)])
+            try g.wire(img, "Color", p, "Color")
+            try g.wire(p, "Color", g.outputID, "Color")
+            let color = try XCTUnwrap(try run(g.graph, inputs: NodeInputs(images: [id: tex]), size: 16)[.baseColor])
+            var seen = Set<UInt8>()
+            for y in 0..<16 {
+                for x in 0..<16 {
+                    let value = color[(y * 16 + x) * 4]
+                    XCTAssertEqual(value, color[((y / 4 * 4) * 16 + x / 4 * 4) * 4], "\(pick) \(x) \(y)")
+                    seen.insert(value)
+                }
+            }
+            XCTAssertEqual(seen.count, 4, pick)
+        }
+    }
+
+    func testSwitchUsesTheChosenInputAndAMissingPartIsBlack() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        for (choice, expected) in [("A", UInt8(255)), ("B", UInt8(0))] {
+            var g = Built()
+            let a = g.add(.color, ["color": .color(SIMD4<Float>(1, 0, 0, 1))]), b = g.add(.color, ["color": .color(SIMD4<Float>(0, 0, 1, 1))])
+            let s = g.add(.switcher, ["choice": .option(choice)]), part = g.add(.partMask)
+            try g.wire(a, "Color", s, "A")
+            try g.wire(b, "Color", s, "B")
+            try g.wire(s, "Color", g.outputID, "Color")
+            try g.wire(part, "Value", g.outputID, "Roughness")
+            let out = try run(g.graph)
+            XCTAssertEqual(out[.baseColor]?[0], expected)
+            XCTAssertEqual(out[.roughness]?[0], 0)
+        }
+    }
+
     func testSnapToPaletteUsesOnlyPaletteColors() throws {
         try XCTSkipUnless(NodeGPU.isAvailable)
         let (id, tex) = try gradientImage(size: 16)
