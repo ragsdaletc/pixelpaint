@@ -366,7 +366,7 @@ final class PaintDocument {
         _ = changes
         return nodeManager
     }
-    /// What the full-screen node workspace shows: a node layer, or a material's shader.
+    /// What the full-screen node workspace shows: a node layer, a material's shader, or the post process.
     private(set) var editingNodes: NodeTarget?
     var editingNodeLayer: UUID? {
         guard case .layer(let id) = editingNodes else { return nil }
@@ -377,7 +377,11 @@ final class PaintDocument {
         guard case .shader(let id) = editingNodes else { return nil }
         return id
     }
-    /// The shader when the workspace opened: the session's one undo step.
+    var editingPost: Bool { editingNodes == .post }
+    /// Changes the finished picture of the 3D view. There's one for the whole project.
+    var postProcess: ShaderGraph? { didSet { postRevision &+= 1 } }
+    @ObservationIgnored private(set) var postRevision = 0
+    /// The shader or post process when the workspace opened: the session's one undo step.
     @ObservationIgnored private var shaderBefore: ShaderGraph?
     let shaders = MaterialShaders()
     /// The material's layers when the workspace opened: the session's one undo step.
@@ -525,6 +529,7 @@ final class PaintDocument {
 
         undo.clear()
         nodes.reset()
+        postProcess = nil
         shaders.reset()
         editingNodes = nil
         nodeOpenSnapshot = nil
@@ -820,7 +825,39 @@ final class PaintDocument {
         noteChange()
     }
 
+    /// The same for the post process.
+    func openPostWorkspace() {
+        guard !editingPost else { return }
+        closeNodeWorkspace()
+        endExposedParamDrag()
+        shaderBefore = postProcess
+        let own = postProcess ?? .starter(for: .post)
+        if postProcess == nil { postProcess = own }
+        floating = nil
+        radialAt = nil
+        nodeInspect = nil
+        editingNodes = .post
+        shaders.showPostNodes(own.graph)
+        noteChange()
+    }
+
+    private func closePostWorkspace() {
+        editingNodes = nil
+        nodeInspect = nil
+        let before = shaderBefore
+        shaderBefore = nil
+        shaders.nodes.close()
+        // Looked at, and left as it was.
+        if before == nil, postProcess?.isPlain == true { postProcess = nil }
+        let changed = postProcess != before
+        if changed { undo.pushPost(before) }
+        refreshUndoState(edited: changed)
+        noteChange()
+        requestRedraw()
+    }
+
     private func closeShaderWorkspace() {
+        if editingPost { closePostWorkspace(); return }
         guard let id = editingShader else { return }
         editingNodes = nil
         nodeInspect = nil
@@ -1026,9 +1063,13 @@ enum NodeTarget: Equatable {
     case layer(UUID)
     /// The id of the material.
     case shader(UUID)
+    case post
 
     var id: UUID {
-        switch self { case .layer(let id), .shader(let id): return id }
+        switch self {
+        case .layer(let id), .shader(let id): return id
+        case .post: return PostShader.id
+        }
     }
 }
 

@@ -1,7 +1,7 @@
 import Foundation
 import simd
 
-/// A material's shader as text for Unreal: the code of a Custom node, with what to connect to it in front.
+/// A material's shader or the post process as text for Unreal: the code of a Custom node, with what to connect to it in front.
 /// The steps in the middle are the ones the view runs. What's added turns Unreal's axes and centimeters into the
 /// app's, and reads the textures the way the Unreal preset packs them.
 struct ShaderExport {
@@ -43,7 +43,7 @@ struct ShaderExport {
     private(set) var nodes: [Node] = []
 
     init(_ code: ShaderCode, _ setup: Setup) {
-        for stage in [ShaderCode.Stage.surface, .normal, .offset] {
+        for stage in [ShaderCode.Stage.post, .surface, .normal, .offset] {
             if let piece = code.pieces[stage], !piece.results.isEmpty { nodes.append(Self.node(stage, piece, code, setup)) }
         }
     }
@@ -75,7 +75,7 @@ struct ShaderExport {
         }
 
         let start = lines.count
-        lines += given(piece, stage, setup, need)
+        lines += stage == .post ? given(piece, functions.map(\.name), need) : given(piece, stage, setup, need)
         for pin in NodeCatalog.layerPins where piece.layers.contains(pin) {
             let (map, part) = texture(pin)
             need(map, source(pin, setup))
@@ -209,6 +209,22 @@ struct ShaderExport {
         return lines
     }
 
+    /// The same for a post process.
+    private static func given(_ piece: ShaderCode.Piece, _ functions: [String], _ need: (String, String) -> Void) -> [String] {
+        var lines: [String] = []
+        // Unreal only lets code read the picture when one of its own nodes for that is part of the material.
+        let own = "Scene Texture, set to ", why = ". The code reads it by itself, and only needs the node to be there"
+        if functions.contains("SceneColor") { need("ColorNode", own + "PostProcessInput0" + why) }
+        if functions.contains("SceneDepth") { need("DepthNode", own + "SceneDepth" + why) }
+        if functions.contains("SceneNormal") { need("NormalNode", own + "WorldNormal" + why) }
+        if piece.given.contains(.uv) { lines.append("float2 UV = GetViewportUV(Parameters);") }
+        if piece.given.contains(.time) { need("Time", "Time") }
+        if piece.given.contains(.textureSize) {
+            lines.append("float2 TextureSize = GetSceneTextureViewSize(PPI_PostProcessInput0).xy;")
+        }
+        return lines
+    }
+
     private static func bounds(_ part: String) -> String { "Object Local Bounds, \(part)" }
 
     // MARK: Textures
@@ -301,13 +317,16 @@ struct ShaderExport {
 
     private static func head(_ stage: ShaderCode.Stage, _ inputs: [Input], _ outputs: [Output], _ code: ShaderCode, _ setup: Setup) -> String {
         var out = [setup.name.replacingOccurrences(of: "\n", with: " ") + (stage == .offset ? ", position offset" : stage == .normal ? ", normal" : "")
-                   + ": a material shader made in PixelPaint, for Unreal Engine", ""]
+                   + (stage == .post ? ": a post process" : ": a material shader") + " made in PixelPaint, for Unreal Engine", ""]
         var step = 0
         func add(_ text: String) {
             step += 1
             out.append("\(step). \(text)")
         }
-        add("Add a Custom node to a material and copy this whole file into its Code.")
+        if stage == .post {
+            add("Make a material. Set its Material Domain to Post Process and its Blendable Location to Scene Color After Tonemapping.")
+        }
+        add("Add a Custom node to \(stage == .post ? "it" : "a material") and copy this whole file into its Code.")
         let first = outputs[0]
         switch stage {
         case .offset:
@@ -332,6 +351,12 @@ struct ShaderExport {
         if inputs.contains(where: { $0.name.hasSuffix("Map") }) {
             add("Export the painted textures with the Unreal preset. Set the Filter of every texture here to Nearest.")
         }
+        if stage == .post {
+            add("Add the material to a camera or a Post Process Volume, under Post Process Materials.")
+            if inputs.contains(where: { $0.name == "DepthNode" || $0.name == "NormalNode" }) {
+                out += ["", "If lines flicker, that's from Unreal's anti-aliasing, which moves the scene a little in every frame. FXAA doesn't."]
+            }
+        }
         return out.map { $0.isEmpty ? "//" : "// " + $0 }.joined(separator: "\n") + "\n"
     }
 
@@ -344,7 +369,7 @@ struct ShaderExport {
     private static func unreal(_ pin: String) -> String {
         switch pin {
         case "Base color": return "Base Color"
-        case "Emissive": return "Emissive Color"
+        case "Emissive", "Color": return "Emissive Color"
         case "AO": return "Ambient Occlusion"
         case "Opacity": return "Opacity or Opacity Mask"
         case "Position offset": return "World Position Offset"
@@ -371,22 +396,39 @@ extension PaintDocument {
         }
         let setup = ShaderExport.Setup(name: m.name, prefix: exportPrefix(m), size: SIMD2(Float(m.width), Float(m.height)),
                                        emissiveStrength: m.emissiveStrength)
-        let export = ShaderExport(code, setup)
-        guard !export.nodes.isEmpty else {
-            throw Exporter.Failure(message: "Nothing in this graph reaches Material output, apart from the layers. Connect a node to it first.")
+        return try files(code, shader.graph, setup, name: m.name,
+                         empty: "Nothing in this graph reaches Material output, apart from the layers. Connect a node to it first.")
+    }
+
+    /// The post process as files to share: the code, and the pictures it reads.
+    func postFiles() throws -> [URL] {
+        guard let post = postProcess, !post.isPlain else {
+            throw Exporter.Failure(message: "This post process shows the picture as it is, so there’s no code to share yet. Change its graph first.")
         }
+        let code = ShaderCode(post.graph, for: .post, palette: activePalette?.colors.map(MaterialShaders.color) ?? [])
+        if let problem = code.problems.first ?? shaders.post.problems.first {
+            throw Exporter.Failure(message: "Fix the post process before sharing it. " + problem.message)
+        }
+        let name = (modelName.isEmpty ? "Model" : modelName) + " post process"
+        return try files(code, post.graph, ShaderExport.Setup(name: name, prefix: Exporter.safeName(name)), name: name,
+                         empty: "Nothing in this graph reaches Post output. Connect a node to it first.")
+    }
+
+    private func files(_ code: ShaderCode, _ graph: NodeGraph, _ setup: ShaderExport.Setup, name: String, empty: String) throws -> [URL] {
+        let export = ShaderExport(code, setup)
+        guard !export.nodes.isEmpty else { throw Exporter.Failure(message: empty) }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Shared HLSL", isDirectory: true)
         try? FileManager.default.removeItem(at: folder)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var urls: [URL] = []
         for node in export.nodes {
-            let name = Exporter.safeName(m.name) + (node.suffix.isEmpty ? "" : " " + node.suffix.lowercased())
-            let url = folder.appendingPathComponent(name + ".hlsl")
+            let title = Exporter.safeName(name) + (node.suffix.isEmpty ? "" : " " + node.suffix.lowercased())
+            let url = folder.appendingPathComponent(title + ".hlsl")
             try node.text.write(to: url, atomically: true, encoding: .utf8)
             urls.append(url)
         }
         for picture in code.pictures {
-            guard case .image(let id) = picture.source, let data = shader.graph.images[id] else { continue }
+            guard case .image(let id) = picture.source, let data = graph.images[id] else { continue }
             let url = folder.appendingPathComponent(ShaderExport.file(picture, setup))
             try data.write(to: url)
             urls.append(url)

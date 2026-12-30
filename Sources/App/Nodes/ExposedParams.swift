@@ -128,7 +128,7 @@ struct ExposedParamsView: View {
     let readable: Set<UUID>
     let palettes: [Palette]
     var activePaletteID: UUID?
-    /// A material's shader instead of a node layer.
+    /// A material's shader or the post process instead of a node layer.
     var inShader = false
     let actions: (ExposedParams.Entry) -> ParamActions
 

@@ -26,7 +26,7 @@ enum NodeKind: String, Codable, CaseIterable {
     case pan, spin, positionOffset
     case hlsl
     case sceneRead, outline
-    case materialOutput
+    case materialOutput, postOutput
 }
 
 struct SocketSpec {
@@ -488,7 +488,7 @@ enum NodeCatalog {
             return NodeSpec(kind: kind, label: kind == .group ? "Group" : kind == .groupInputs ? "Group inputs" : "Group outputs",
                             category: .group, inputs: [], outputs: [], params: [], listed: false)
         case .shaderLayers, .fresnel, .textureRead, .surfaceDirection, .shaderTime, .cameraDirection, .cameraDistance,
-             .pan, .spin, .positionOffset, .hlsl, .sceneRead, .outline, .materialOutput:
+             .pan, .spin, .positionOffset, .hlsl, .sceneRead, .outline, .materialOutput, .postOutput:
             return shaderSpec(kind)
         }
     }

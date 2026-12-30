@@ -10,6 +10,10 @@ final class ShaderBuild {
         case picking, hover, selection
         /// Single nodes: on the model, laid out as its UVs, as small pictures, and as plain numbers.
         case node, nodeFlat, thumbnail, numbers
+        /// Which way the model faces, for a post process that asks.
+        case normals
+        /// The post process over the whole view, one of its nodes, that node as a small picture, and as plain numbers.
+        case post, postNode, postThumbnail, postNumbers
     }
 
     struct Failure: Error {
@@ -37,10 +41,11 @@ final class ShaderBuild {
     }
 
     subscript(pass: Pass) -> MTLRenderPipelineState? { pipelines[pass] }
+    var passes: [Pass] { Array(pipelines.keys) }
 
-    /// The passes a material needs in the 3D view.
-    static func passes(for code: ShaderCode) -> [Pass] {
-        code.pieces[.offset] == nil ? [.solid, .blended] : [.solid, .blended, .picking, .hover, .selection]
+    /// The passes a material needs in the 3D view. `normals`: there's a post process that reads them.
+    static func passes(for code: ShaderCode, normals: Bool = false) -> [Pass] {
+        (code.pieces[.offset] == nil ? [.solid, .blended] : [.solid, .blended, .picking, .hover, .selection]) + (normals ? [.normals] : [])
     }
 
     private static func pipeline(_ pass: Pass, _ library: MTLLibrary, _ gpu: GPU) throws -> MTLRenderPipelineState {
@@ -68,6 +73,17 @@ final class ShaderBuild {
             if pass == .nodeFlat { vertex = "shader_uv_vertex" }
             if pass == .thumbnail { formats = [.rgba8Unorm] }
             if pass == .numbers { formats = [.rgba32Float] }
+        case .normals:
+            desc.fragmentFunction = library.makeFunction(name: "shader_normal_fragment")
+            formats = [ScenePicture.normalFormat]
+        case .post, .postNode:
+            vertex = "post_vertex"
+            desc.fragmentFunction = library.makeFunction(name: pass == .post ? "post_fragment" : "post_node_fragment")
+        case .postThumbnail, .postNumbers:
+            vertex = "post_vertex"
+            desc.fragmentFunction = library.makeFunction(name: "post_thumbnail_fragment")
+            desc.depthAttachmentPixelFormat = .invalid
+            formats = [pass == .postThumbnail ? .rgba8Unorm : .rgba32Float]
         }
         desc.vertexFunction = library.makeFunction(name: vertex)
         for (i, format) in formats.enumerated() { GPU.set(desc.colorAttachments[i], format, blending: blending) }

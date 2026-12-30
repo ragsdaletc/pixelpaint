@@ -84,6 +84,8 @@ struct NodePreviewWindow: View {
     var handles: TransformHandles?
     /// The selected Transform node: the UV side shows handles to move, turn and scale its picture.
     var frame: TransformFrame?
+    /// The post process only shows on the view.
+    var hasUV = true
     @AppStorage("nodes.preview") private var stored = ""
     @AppStorage("nodes.previewMode") private var mode = PreviewMode.model
     /// The frame while a drag or resize is under way (stored when it ends).
@@ -101,7 +103,7 @@ struct NodePreviewWindow: View {
         VStack(spacing: 0) {
             titleBar(base)
             Group {
-                if mode == .uv {
+                if mode == .uv, hasUV {
                     UVRepresentable(doc: doc, preview: true, handles: handles, frame: frame)
                 } else {
                     ViewportRepresentable(doc: doc, preview: true)
@@ -135,8 +137,10 @@ struct NodePreviewWindow: View {
                 .onEnded { g in finish(PreviewPlacement.moved(base, by: g.translation, in: container)) })
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Preview window. Drag to move.")
-            Segments("Preview", selection: $mode, [(PreviewMode.model, "Model"), (.uv, "UV")])
-            .frame(width: 128)
+            if hasUV {
+                Segments("Preview", selection: $mode, [(PreviewMode.model, "Model"), (.uv, "UV")])
+                    .frame(width: 128)
+            }
         }
         .padding(.horizontal, 8)
         .frame(height: Self.titleHeight)

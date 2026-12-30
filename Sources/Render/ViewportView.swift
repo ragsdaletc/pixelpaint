@@ -59,6 +59,9 @@ final class ViewportView: MTKView, UIGestureRecognizerDelegate {
     let wireDepth: MTLDepthStencilState
     let hoverPipeline: MTLRenderPipelineState
     let selectionPipeline: MTLRenderPipelineState
+    let normalPipeline: MTLRenderPipelineState
+    /// Replaces the depth of what it covers.
+    let coverDepth: MTLDepthStencilState
 
     // Orbit camera
     var target = SIMD3<Float>(repeating: 0)
@@ -262,6 +265,8 @@ final class ViewportView: MTKView, UIGestureRecognizerDelegate {
     var showsMovement = false
     /// The materials that were drawn with a shader of their own.
     var drewShaders = Set<UUID>()
+    /// What the model looks like before the post process.
+    var scenePicture: ScenePicture?
     let draftAnalysis = AnalysisCache()
     /// Middle of each submesh (by first index), for drawing see-through surfaces back to front.
     var submeshCenters = [Int:SIMD3<Float>]()
@@ -306,18 +311,25 @@ final class ViewportView: MTKView, UIGestureRecognizerDelegate {
                                            colorFormats: [.bgra8Unorm], depth: .depth32Float, blending: true)
         backdropPipeline = gpu.makePipeline(vertex: "uv_quad_vertex", fragment: "backdrop_fragment",
                                             colorFormats: [.bgra8Unorm], depth: .depth32Float, blending: true)
+        normalPipeline = gpu.makePipeline(vertex: "mesh_vertex", fragment: "mesh_normal_fragment",
+                                          colorFormats: [ScenePicture.normalFormat], depth: .depth32Float)
         let wd = MTLDepthStencilDescriptor()
         wd.depthCompareFunction = .lessEqual
         wd.isDepthWriteEnabled = false
         let od = MTLDepthStencilDescriptor()
         od.depthCompareFunction = .always
         od.isDepthWriteEnabled = false
+        let cd = MTLDepthStencilDescriptor()
+        cd.depthCompareFunction = .always
+        cd.isDepthWriteEnabled = true
         guard let wds = gpu.device.makeDepthStencilState(descriptor: wd),
-              let ods = gpu.device.makeDepthStencilState(descriptor: od) else {
+              let ods = gpu.device.makeDepthStencilState(descriptor: od),
+              let cds = gpu.device.makeDepthStencilState(descriptor: cd) else {
             fatalError("Depth state creation failed")
         }
         wireDepth = wds
         overlayDepth = ods
+        coverDepth = cds
         super.init(frame: .zero, device: gpu.device)
 
         colorPixelFormat = .bgra8Unorm
@@ -507,15 +519,15 @@ final class ViewportView: MTKView, UIGestureRecognizerDelegate {
         return CameraBasis(eye: e, right: r, up: u, forward: f)
     }
 
-    func viewProjection() -> simd_float4x4 {
+    func viewProjection() -> simd_float4x4 { projection() * lookAt(eye: eye, center: target, up: SIMD3<Float>(0, 1, 0)) }
+
+    func projection() -> simd_float4x4 {
         let w = Float(max(drawableSize.width, 1)), h = Float(max(drawableSize.height, 1))
         if usesParallelProjection {
             let hWorld = 2 * distance * tan(fovY * 0.5)
-            let ortho = parallelProjection(height: hWorld, aspect: w/h, near: distance*0.01, far: distance*100)
-            return ortho * lookAt(eye: eye, center: target, up: SIMD3<Float>(0,1,0))
+            return parallelProjection(height: hWorld, aspect: w/h, near: distance*0.01, far: distance*100)
         }
-        let proj = perspective(fovY: fovY, aspect: w / h, near: distance * 0.01, far: distance * 100)
-        return proj * lookAt(eye: eye, center: target, up: SIMD3<Float>(0, 1, 0))
+        return perspective(fovY: fovY, aspect: w / h, near: distance * 0.01, far: distance * 100)
     }
 
     func frameObject(_ id:UUID) {

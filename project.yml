@@ -17,6 +17,7 @@ targets:
           - Render/BlendCommon.h
           - Render/MaterialShading.h
           - Render/ShaderMaterial.h
+          - Render/ShaderPost.h
           - Render/SurfaceShader.h
       - path: Sources/Nodes/GeometryFields.h
         buildPhase: resources
@@ -29,6 +30,8 @@ targets:
       - path: Sources/Render/MaterialShading.h
         buildPhase: resources
       - path: Sources/Render/ShaderMaterial.h
+        buildPhase: resources
+      - path: Sources/Render/ShaderPost.h
         buildPhase: resources
       - path: Sources/Render/SurfaceShader.h
         buildPhase: resources
@@ -45,7 +48,7 @@ targets:
         TARGETED_DEVICE_FAMILY: "2" # iPad only
         SWIFT_VERSION: "5.0"
         MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "118"
+        CURRENT_PROJECT_VERSION: "119"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         SWIFT_OBJC_BRIDGING_HEADER: Sources/FBX/Bridging-Header.h

@@ -73,6 +73,30 @@ fragment float4 mesh_fragment(MeshOut in [[stage_in]],
     return float4(shadeSurface(in, s, bentNormal(in, front, s.normal), frame, lighting), alpha);
 }
 
+/// Which way the model faces, for a post process that asks (ViewportView+Post.swift).
+fragment float4 mesh_normal_fragment(MeshOut in [[stage_in]],
+                                     bool front [[front_facing]],
+                                     texture2d<float> baseTex [[texture(0)]],
+                                     texture2d<float> roughTex [[texture(1)]],
+                                     texture2d<float> metalTex [[texture(2)]],
+                                     texture2d<float> opacityTex [[texture(3)]],
+                                     texture2d<float> normalTex [[texture(4)]],
+                                     texture2d<float> emissiveTex [[texture(5)]],
+                                     texture2d<float> aoTex [[texture(6)]],
+                                     texture2d<float> heightTex [[texture(7)]],
+                                     constant FrameUniforms& frame [[buffer(1)]],
+                                     constant float4 *surfaceFrame [[buffer(3)]],
+                                     device const float4 *surfaceCode [[buffer(4)]],
+                                     device const float4 *surfaceScene [[buffer(5)]],
+                                     array<texture2d<float>,16> surfaceImages [[texture(8)]],
+                                     constant MaterialUniforms& mat [[buffer(2)]]) {
+    if (frame.params.y > 0.5) { return keptNormal(normalize(in.normal) * (front ? 1.0 : -1.0)); }
+    PaintedLayers p = paintedLayers(in.uv, baseTex, roughTex, metalTex, opacityTex, normalTex, emissiveTex, aoTex, heightTex, mat);
+    addLiveLayers(in, surfaceFrame, surfaceCode, surfaceImages, surfaceScene, mat, p);
+    if (skipsPass(p.opacity, mat)) { discard_fragment(); }
+    return keptNormal(bentNormal(in, front, litLayers(p, mat).normal));
+}
+
 // Inspect a step: a node's result shown unlit, nearest. type: 0 value (broadcast to gray),
 // 1 vector, 2 color (straight alpha, over dark gray).
 static float3 inspectColor(texture2d<float> tex, float2 uv, int type) {

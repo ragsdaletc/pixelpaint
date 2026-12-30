@@ -15,8 +15,6 @@ struct ShaderUniforms {
 };
 
 static float3 rows(constant float4 *m, float3 v) { return float3(dot(m[0].xyz, v), dot(m[1].xyz, v), dot(m[2].xyz, v)); }
-/// From the scene's axes, where Y is up, to the ones the app shows, where Z is.
-static float3 shownAxes(float3 v) { return float3(v.x, -v.z, v.y); }
 
 static ShaderPoint shaderPoint(float3 world, float3 normal, float2 uv, float3 eye, constant ShaderUniforms& u) {
     ShaderPoint p;
@@ -168,6 +166,16 @@ fragment float4 shader_fragment(MeshOut in [[stage_in]], bool front [[front_faci
 #endif
     if (skipsPass(s.opacity, mat)) { discard_fragment(); }
     return float4(shadeSurface(in, s, N, frame, lighting), mat.view.w > 0.5 ? s.opacity : 1.0);
+}
+
+/// Which way it faces, for a post process that asks.
+fragment float4 shader_normal_fragment(MeshOut in [[stage_in]], bool front [[front_facing]], SHADER_TEXTURES LIVE_ARGUMENTS) {
+    SHADER_START
+#if HAS_SURFACE
+    shaderSurface(at, layers, maps, V, s);
+#endif
+    if (skipsPass(s.opacity, mat)) { discard_fragment(); }
+    return keptNormal(N);
 }
 #else
 /// One output of one node. pick.x: which one. pick.y: 0 value, 1 vector, 2 linear color, 3 direction, 4 screen color,

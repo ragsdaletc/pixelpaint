@@ -18,7 +18,15 @@ final class ShaderWriter {
     private struct Pin: Hashable { let node: UUID; let socket: String }
     private struct Slot: Hashable { let node: UUID; let param: String; let form: ShaderCode.Value.Form }
 
+    /// Where the code reads: its own pixel, or for a node that needs its neighbors, one of those.
+    private struct Scope {
+        /// The name that holds the place.
+        var place = Given.uv.rawValue
+        var made: [OutputRef: Term] = [:]
+    }
+
     let graph: NodeGraph
+    let use: GraphUse
     let linear: Bool
     /// The colors of the active palette, for nodes that don't hold a copy of one.
     let palette: [SIMD4<Float>]
@@ -40,15 +48,20 @@ final class ShaderWriter {
     // One stage at a time.
     private(set) var stage = ShaderCode.Stage.surface
     private(set) var piece = ShaderCode.Piece()
-    private var made: [OutputRef: Term] = [:]
+    private var scopes = [Scope()]
+    private var indent = ""
     private var needs: [UUID: Set<Given>] = [:]
     private var working: [UUID] = []
     private var gathering: [Set<Given>] = []
     private var names: Set<String> = []
     private var wanted: Set<OutputRef>?
+    private var rows: [UUID: Int] = [:]
+    /// More than this many lines is a graph that no graphics chip gets through in time.
+    private static let lineLimit = 6000
 
-    init(_ graph: NodeGraph, labels: [UUID: [String: String]], linear: Bool, palette: [SIMD4<Float>]) {
+    init(_ graph: NodeGraph, for use: GraphUse, labels: [UUID: [String: String]], linear: Bool, palette: [SIMD4<Float>]) {
         self.graph = graph
+        self.use = use
         self.linear = linear
         self.palette = palette
         self.labels = labels
@@ -68,13 +81,18 @@ final class ShaderWriter {
     private static let taken = Set(Given.allCases.map(\.rawValue) + NodeCatalog.materialPins.map(ShaderText.identifier)
                                    + NodeCatalog.layerPins.map(layerName)
                                    + ["LocalPosition", "BoundsMin", "BoundsMax", "BoundsSize", "PushSize", "CameraPosition",
-                                      "ObjectTurn", "Parameters"])
+                                      "ObjectTurn", "Parameters", "Scene", "ColorNode", "DepthNode", "NormalNode"]
+                                   + ShaderLibrary.scene)
 
     // MARK: Stages
 
-    /// Whether Material output's pin has the painted layers, nothing, or something of its own.
+    /// Whether the output node's pin has what the graph starts from, nothing, or something of its own.
     func state(_ pin: String, of out: GraphNode) -> ShaderCode.Pin {
         if let l = links[Pin(node: out.id, socket: pin)] {
+            if use == .post {
+                guard let scene = nodes[l.from], scene.kind == .sceneRead, l.fromSocket == "Color" else { return .changed }
+                return link(scene, "Coords") == nil ? .layer : .changed
+            }
             return nodes[l.from]?.kind == .shaderLayers && l.fromSocket == pin ? .layer : .changed
         }
         guard let socket = out.spec.inputs.first(where: { $0.name == pin }), socket.editable else { return .empty }
@@ -104,7 +122,7 @@ final class ShaderWriter {
     func writeAll() -> ShaderCode.Piece {
         begin(.nodes)
         wanted = nil
-        for n in graph.nodes where !n.kind.isOutput && n.kind != .frame && n.unusable(in: .material) == nil {
+        for n in graph.nodes where !n.kind.isOutput && n.kind != .frame && n.unusable(in: use) == nil {
             for socket in n.spec.outputs {
                 let ref = OutputRef(node: n.id, socket: socket.name)
                 let term = output(ref)
@@ -119,7 +137,8 @@ final class ShaderWriter {
     private func begin(_ stage: ShaderCode.Stage) {
         self.stage = stage
         piece = ShaderCode.Piece()
-        made = [:]
+        scopes = [Scope()]
+        indent = ""
         needs = [:]
         working = []
         gathering = []
@@ -135,11 +154,16 @@ final class ShaderWriter {
     func isWanted(_ n: GraphNode, _ socket: String) -> Bool { wanted?.contains(OutputRef(node: n.id, socket: socket)) ?? true }
 
     func output(_ ref: OutputRef) -> Term {
-        if let term = made[ref] {
+        if let term = known(ref) {
             note(needs[ref.node] ?? [])
             return term
         }
-        guard let n = nodes[ref.node], !working.contains(n.id) else { return Term(text: "0.0", kind: .float, isName: false) }
+        let nothing = Term(text: "0.0", kind: .float, isName: false)
+        guard let n = nodes[ref.node], !working.contains(n.id) else { return nothing }
+        guard piece.lines.count < Self.lineLimit else {
+            problem(n, "The graph is too large here. Nodes that read their neighbors repeat everything that’s wired into them.")
+            return nothing
+        }
         working.append(n.id)
         gathering.append([])
         let results = write(n)
@@ -147,8 +171,16 @@ final class ShaderWriter {
         needs[n.id] = used
         note(used)
         working.removeLast()
-        for (socket, term) in results { made[OutputRef(node: n.id, socket: socket)] = term }
-        return made[ref] ?? Term(text: "0.0", kind: .float, isName: false)
+        for (socket, term) in results { scopes[scopes.count - 1].made[OutputRef(node: n.id, socket: socket)] = term }
+        return results[ref.socket] ?? nothing
+    }
+
+    /// What was written before. At another place, only what's the same everywhere can be used again.
+    private func known(_ ref: OutputRef) -> Term? {
+        if let term = scopes.last?.made[ref] { return term }
+        guard needs[ref.node]?.contains(.uv) == false else { return nil }
+        for scope in scopes.dropLast().reversed() { if let term = scope.made[ref] { return term } }
+        return nil
     }
 
     private func note(_ used: Set<Given>) {
@@ -158,7 +190,7 @@ final class ShaderWriter {
     func given(_ g: Given) -> Term {
         piece.given.insert(g)
         note([g])
-        return Term(text: g.rawValue, kind: g.kind)
+        return Term(text: g == .uv ? scopes.last?.place ?? g.rawValue : g.rawValue, kind: g.kind)
     }
 
     /// What reaches a socket, as the kind asked for: the wire, or the value typed in.
@@ -318,11 +350,55 @@ final class ShaderWriter {
         return Term(text: name, kind: kind)
     }
 
-    func add(_ line: String) { piece.lines.append(ShaderCode.Line(text: line, node: working.last)) }
+    func add(_ line: String) { piece.lines.append(ShaderCode.Line(text: indent + line, node: working.last)) }
+
+    // MARK: Other places
+
+    /// Writes something that reads at `place` instead of the pixel the code runs for.
+    func reading<T>(at place: String, _ body: () -> T) -> T {
+        scopes.append(Scope(place: place))
+        defer { scopes.removeLast() }
+        return body()
+    }
+
+    /// Whether this is a place some other node asked for.
+    var isElsewhere: Bool { scopes.count > 1 }
+    /// Whether some other node reads this at many places.
+    var isInLoop: Bool { !indent.isEmpty }
+
+    /// Repeats what `body` writes. It gets the name of the number that counts.
+    func loop(_ times: String, _ body: (String) -> Void) {
+        let i = ShaderText.unique("i", in: &names)
+        add("for (int \(i) = 0; \(i) < \(times); \(i)++)")
+        add("{")
+        indent += "    "
+        body(i)
+        indent.removeLast(4)
+        add("}")
+    }
+
+    /// A whole number in a variable of its own.
+    func whole(_ label: String, _ text: String) -> String {
+        let name = ShaderText.unique(ShaderText.identifier(label), in: &names)
+        add("int \(name) = \(text);")
+        return name
+    }
+
+    /// How many nodes in a row need their neighbors, up to and including this one.
+    func row(_ id: UUID) -> Int {
+        if let done = rows[id] { return done }
+        rows[id] = 0
+        let before = graph.links.filter { $0.to == id }.map { row($0.from) }.max() ?? 0
+        let own = nodes[id].map { $0.kind.readsNeighbors && !($0.kind == .pixelate && option($0, "pick") != "average") } ?? false
+        rows[id] = before + (own ? 1 : 0)
+        return before + (own ? 1 : 0)
+    }
+
+    func needsFunction(_ name: String) { piece.functions.insert(name) }
 
     /// Calls one of the shared functions.
     func call(_ function: String, _ arguments: String...) -> String {
-        piece.functions.insert(function)
+        needsFunction(function)
         return "Paint.\(function)(\(arguments.joined(separator: ", ")))"
     }
 
@@ -353,9 +429,10 @@ final class ShaderWriter {
         return name + ", " + name + "Sampler"
     }
 
-    /// Reads a picture. Where the model is moved there's no size on screen to go by, so that says which size to use.
+    /// Reads a picture. Where the model is moved, or where a loop reads, there's no size on screen to go by, so that
+    /// says which size to use.
     func sample(_ picture: String, _ uv: String) -> String {
-        stage == .offset ? "Texture2DSampleLevel(\(picture), \(uv), 0.0)" : "Texture2DSample(\(picture), \(uv))"
+        stage == .offset || isElsewhere ? "Texture2DSampleLevel(\(picture), \(uv), 0.0)" : "Texture2DSample(\(picture), \(uv))"
     }
 
     func layer(_ pin: String) -> Term {

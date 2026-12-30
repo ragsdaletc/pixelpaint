@@ -7,11 +7,23 @@ enum GraphUse {
     case layer
     /// A material's own shader, which knows one point of the surface at a time.
     case material
+    /// Changes the finished picture of the whole view.
+    case post
 
     var title: String {
         switch self {
         case .layer: return "layer"
         case .material: return "material shader"
+        case .post: return "post process"
+        }
+    }
+
+    /// The node a graph of this kind ends at.
+    var output: NodeKind {
+        switch self {
+        case .layer: return .output
+        case .material: return .materialOutput
+        case .post: return .postOutput
         }
     }
 }
@@ -19,7 +31,7 @@ enum GraphUse {
 extension NodeKind {
     /// The kinds that only shaders have.
     static let shaderKinds: Set<NodeKind> = [
-        .shaderLayers, .materialOutput, .fresnel, .textureRead, .surfaceDirection, .shaderTime, .cameraDirection,
+        .shaderLayers, .materialOutput, .postOutput, .fresnel, .textureRead, .surfaceDirection, .shaderTime, .cameraDirection,
         .cameraDistance, .pan, .spin, .positionOffset, .hlsl, .sceneRead, .outline
     ]
 
@@ -36,12 +48,14 @@ extension NodeKind {
         case .spin: return "Rotator Rotate"
         case .positionOffset: return "Displace Wave Vertex World position offset"
         case .hlsl: return "Code Custom Script"
+        case .sceneRead: return "Screen Picture Depth Normal"
+        case .outline: return "Edge Ink Toon Line"
         default: return ""
         }
     }
 
     /// The node a graph ends at.
-    var isOutput: Bool { self == .output || self == .materialOutput }
+    var isOutput: Bool { self == .output || self == .materialOutput || self == .postOutput }
 
     /// Why this node can't be in a graph, in a sentence, or nil when it can.
     func unusable(in use: GraphUse) -> String? {
@@ -51,8 +65,8 @@ extension NodeKind {
             return Self.shaderKinds.contains(self) ? label + " only works in a shader." : nil
         case .material:
             switch self {
-            case .sceneRead, .outline:
-                return label + " works on the finished picture, so it's for the post process. That comes in the next build."
+            case .sceneRead, .outline, .postOutput:
+                return label + " works on the finished picture, so it only works in the post process."
             case .blur, .directionalBlur, .growShrink, .edgeDetect, .pixelate, .transform, .warp, .dither:
                 return label + " needs a finished picture, and a material shader only knows one point at a time. Use it in a layer instead."
             case .curvature, .ambientOcclusion, .partMask, .islandID, .texel:
@@ -61,6 +75,26 @@ extension NodeKind {
                 return label + " belongs to a layer. The Layers node brings the painted layers into a shader."
             default: return nil
             }
+        case .post:
+            switch self {
+            case .shaderLayers, .fresnel, .positionOffset, .materialOutput:
+                return label + " belongs to one material, and the post process works on the finished picture. Use it in a material shader instead."
+            case .position, .normal, .surfaceDirection, .cameraDirection, .cameraDistance:
+                return label + " belongs to a point of the model, and the post process works on the finished picture. The Scene node knows how far away things are and which way they face."
+            case .curvature, .ambientOcclusion, .partMask, .islandID, .texel:
+                return label + " is measured from the model, and the post process works on the finished picture. Use it in a layer instead."
+            case .paint, .paintMask, .materialFill, .layerInput, .everythingBelow, .output:
+                return label + " belongs to a layer, and the post process works on the finished picture."
+            default: return nil
+            }
+        }
+    }
+
+    /// Reads many places of its input for each one it makes. Too many of these in a row are more than the screen can take.
+    var readsNeighbors: Bool {
+        switch self {
+        case .blur, .directionalBlur, .growShrink, .edgeDetect, .pixelate, .outline: return true
+        default: return false
         }
     }
 }
@@ -71,6 +105,9 @@ extension GraphNode {
 }
 
 extension NodeGraph {
+    /// It ends at the finished picture instead of a material's pins.
+    var isPost: Bool { outputNode?.kind == .postOutput }
+
     /// The first reason any node of the graph, groups included, can't be used there.
     func unusable(in use: GraphUse) -> String? {
         for n in flattenedNodes() { if let why = n.unusable(in: use) { return why } }
@@ -82,6 +119,10 @@ extension NodeGraph {
         var g = self
         for i in g.nodes.indices {
             if g.nodes[i].kind == .position { g.nodes[i].params["_shader"] = use == .layer ? nil : .bool(true) }
+            // Textures repeat, the screen doesn't.
+            if use == .post, g.nodes[i].params["tile"] == nil, [.transform, .directionalBlur, .growShrink].contains(g.nodes[i].kind) {
+                g.nodes[i].params["tile"] = .bool(false)
+            }
             if let sub = g.nodes[i].subgraph { g.nodes[i].subgraph = sub.adapted(to: use) }
         }
         return g
@@ -114,7 +155,7 @@ extension NodeCatalog {
             ParamSpec(name: name, label: label, defaultValue: .option(options[0]), range: nil, options: options)
         }
         func s(_ label: String, _ ins: [SocketSpec], _ outs: [SocketSpec], _ params: [ParamSpec] = []) -> NodeSpec {
-            NodeSpec(kind: kind, label: label, category: kind == .materialOutput ? .output : .shader,
+            NodeSpec(kind: kind, label: label, category: kind.isOutput ? .output : .shader,
                      inputs: ins, outputs: outs, params: params)
         }
         let coords = wired("Coords", .vector)
@@ -154,7 +195,9 @@ extension NodeCatalog {
         case .sceneRead:
             return s("Scene", [coords], [color("Color"), v("Depth"), vector("Normal")])
         case .outline:
-            return s("Outline", [v("Width", 1), v("Sensitivity", 0.5)], [v("Value")])
+            return s("Outline", [v("Width", 2), v("Sensitivity", 0.5)], [v("Value")])
+        case .postOutput:
+            return s("Post output", [wired("Color", .color)], [])
         default: // .hlsl: its sockets come from the node (GraphNode.spec)
             return s("HLSL", [], [v("Result")], [])
         }

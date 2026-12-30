@@ -70,6 +70,7 @@ extension PaintDocument {
         referenceShown = d.referenceShown
         unit = d.settings.unit.flatMap(SceneUnit.init(rawValue:)) ?? .m
         collapsedObjects = d.collapsed
+        postProcess = d.postProcess
     }
 
     /// Adds an image file as a new layer on one channel of the active material.

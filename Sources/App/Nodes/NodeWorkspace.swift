@@ -45,7 +45,7 @@ struct PinMenu: Identifiable {
 /// One level is shown at a time: the root graph, or the inner graph of the group at `path`.
 final class NodeWorkspaceModel: ObservableObject {
     let target: NodeTarget
-    /// The layer's id, or the material's when this is its shader.
+    /// The layer's id, the material's when this is its shader, or the post process's.
     var layerID: UUID { target.id }
     /// What the graph is for, which decides the nodes that work in it.
     let use: GraphUse
@@ -109,6 +109,9 @@ final class NodeWorkspaceModel: ObservableObject {
         case .shader(let id):
             use = .material
             g = doc.materials.first { $0.id == id }?.shader?.graph ?? g
+        case .post:
+            use = .post
+            g = doc.postProcess?.graph ?? g
         }
         root = g
         graph = g
@@ -132,12 +135,16 @@ final class NodeWorkspaceModel: ObservableObject {
 
     /// Puts the graph where it belongs.
     private func store(_ graph: NodeGraph, changed: Set<UUID>) {
-        if use == .layer { doc?.setNodeGraph(graph, layer: layerID, changed: changed, undoable: false) }
-        else if let material { doc?.setShaderGraph(graph, for: material) }
+        switch use {
+        case .layer: doc?.setNodeGraph(graph, layer: layerID, changed: changed, undoable: false)
+        case .material: if let material { doc?.setShaderGraph(graph, for: material) }
+        case .post: doc?.setPostGraph(graph)
+        }
     }
 
     var layerName: String {
         if use == .material { return (material?.name ?? "Material") + " \u{203A} Shader" }
+        if use == .post { return "Post process" }
         guard let layer = material?.layers.find(layerID) else { return "Node layer" }
         return layer.procedural == nil || layer.hasPaintSource ? layer.name : layer.name + " • Mask"
     }
@@ -145,11 +152,11 @@ final class NodeWorkspaceModel: ObservableObject {
     /// Layer inputs and images that point at nothing, or inputs that read this layer back
     /// (orange outline).
     var unresolved: Set<UUID> {
-        guard let m = material else { return [] }
+        guard use == .post || material != nil else { return [] }
         // Images live in the root graph, whatever level is shown.
         var level = graph
         level.images = root.images
-        var ids = Set(NodeDependencies.unresolvedInputs(level, in: use == .layer ? m.layers : [], layer: layerID))
+        var ids = Set(NodeDependencies.unresolvedInputs(level, in: layers, layer: layerID))
         let wrong = Set(problems.compactMap(\.node))
         if !wrong.isEmpty { ids.formUnion(level.nodes.filter { holds(wrong, $0, path) }.map(\.id)) }
         for n in level.nodes where n.routeRole == .reference && level.link(into: n.id, socket: "In") == nil {
@@ -159,7 +166,13 @@ final class NodeWorkspaceModel: ObservableObject {
     }
 
     /// What's wrong with the shader's code.
-    var problems: [ShaderCode.Problem] { use == .layer ? [] : doc?.shaders.problems[layerID] ?? [] }
+    var problems: [ShaderCode.Problem] {
+        switch use {
+        case .layer: return []
+        case .material: return doc?.shaders.problems[layerID] ?? []
+        case .post: return doc?.shaders.post.problems ?? []
+        }
+    }
 
     /// Whether one of these nodes of the flattened graph is this one, or inside it.
     private func holds(_ flat: Set<UUID>, _ node: GraphNode, _ path: [UUID]) -> Bool {
@@ -1015,7 +1028,7 @@ struct NodeWorkspace: View {
         _model = StateObject(wrappedValue: NodeWorkspaceModel(doc: doc, target: target))
     }
 
-    private var isShader: Bool { model.use == .material }
+    private var isShader: Bool { model.use != .layer }
 
     var body: some View {
         let _ = doc.changes
@@ -1107,7 +1120,8 @@ struct NodeWorkspace: View {
             Button("Save") { savePreset() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(isShader ? "It's kept on this iPad, under Shaders, and can be used for any material in any project."
+            Text(model.use == .post ? "It's kept on this iPad, under Shaders, and can be used in any project."
+                 : isShader ? "It's kept on this iPad, under Shaders, and can be used for any material in any project."
                  : "Presets are kept on this iPad and can be added to any project.")
         }
     }
@@ -1131,7 +1145,7 @@ struct NodeWorkspace: View {
                                 graph: model.centerPoint(in: canvasSize))
             }
             Button {
-                presetName = isShader ? doc.activeMaterialObject.name : model.layerName
+                presetName = model.use == .material ? doc.activeMaterialObject.name : model.layerName
                 savingPreset = true
             } label: {
                 Text(isShader ? "Save to Library" : "Save preset").frame(minHeight: 44)
@@ -1213,14 +1227,16 @@ struct NodeWorkspace: View {
     }
 
     private func shareCode() {
-        do { sharing = SharedFile(urls: try doc.shaderFiles(doc.activeMaterialObject)) } catch {
+        do {
+            sharing = SharedFile(urls: try model.use == .post ? doc.postFiles() : doc.shaderFiles(doc.activeMaterialObject))
+        } catch {
             doc.errorMessage = error.localizedDescription
         }
     }
 
     /// The floating live preview of the model (or UV layout).
     private func previewWindow(in size: CGSize) -> some View {
-        NodePreviewWindow(doc: doc, container: size, handles: model, frame: model.transformFrame)
+        NodePreviewWindow(doc: doc, container: size, handles: model, frame: model.transformFrame, hasUV: model.use != .post)
     }
 
     /// ⌘Z / ⇧⌘Z act on the workspace history (the painter's shortcuts are off meanwhile).
