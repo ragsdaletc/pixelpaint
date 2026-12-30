@@ -143,6 +143,12 @@ Design: `docs/superpowers/specs/2026-12-30-shader-graph-design.md`
 - [ ] 120: export for Unreal as HLSL, or as nodes to paste. Pasting nodes and wires into Unreal 5.4 works in a test project. A pasted Custom node compiles there too.
 - [ ] Later: the same for Godot and Unity.
 
+## Build 121 — next, not started
+
+- [ ] A Projection node that gives Coords, so Shape, Checker, Noise and every other pattern can be projected onto the model. Same choices as the Projection tab: planar (three ways), box, cylinder and sphere, with tiling, rotation, position, angle and size. It shows up in the Projection tab next to the Image nodes, with the same handles on the model.
+  - Triplanar stays with images. It blends three readings, which one Coords wire can't carry.
+  - Works in layer graphs and material shaders. A post process has no model to project onto.
+
 ## Deferred — map baking and graph access
 
 - [ ] Add a per-material Bake Maps panel with selectable outputs. Group related methods under one map entry. Support the current mesh and high-poly sources projected onto a UV-mapped target.
