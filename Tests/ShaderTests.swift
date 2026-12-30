@@ -7,15 +7,18 @@ import XCTest
 final class ShaderTests: XCTestCase {
     // MARK: Help
 
-    private struct Build {
+    struct Build {
         var graph: NodeGraph
         init(_ graph: NodeGraph = NodeGraph.empty()) { self.graph = graph }
 
         /// A shader with the layers wired through.
         static func shader() -> Build { Build(ShaderGraph.starter().graph.adapted(to: .material)) }
+        /// A post process with the picture wired through.
+        static func post() -> Build { Build(ShaderGraph.starter(for: .post).graph.adapted(to: .post)) }
 
         var out: UUID { graph.outputNode!.id }
         var layers: UUID { graph.nodes.first { $0.kind == .shaderLayers }!.id }
+        var scene: UUID { graph.nodes.first { $0.kind == .sceneRead }!.id }
 
         mutating func add(_ kind: NodeKind, _ params: [String: NodeValue] = [:], typed: [String: NodeValue] = [:]) -> UUID {
             let id = graph.add(kind, at: .zero)
@@ -35,7 +38,7 @@ final class ShaderTests: XCTestCase {
         }
     }
 
-    private func compile(_ code: ShaderCode, _ name: String, nodes: Bool = false, passes: [ShaderBuild.Pass]? = nil) -> ShaderBuild? {
+    func compile(_ code: ShaderCode, _ name: String, nodes: Bool = false, passes: [ShaderBuild.Pass]? = nil) -> ShaderBuild? {
         XCTAssertEqual(code.problems, [], name)
         let program = ShaderProgram(code, nodes: nodes)
         do { return try ShaderBuild(program, passes: passes ?? ShaderBuild.passes(for: code)) } catch {
@@ -51,7 +54,7 @@ final class ShaderTests: XCTestCase {
         }
     }
 
-    private func sideBySide<T>(_ count: Int, _ work: (Int) -> T?) -> [T?] {
+    func sideBySide<T>(_ count: Int, _ work: (Int) -> T?) -> [T?] {
         var out = [T?](repeating: nil, count: count)
         let lock = NSLock()
         DispatchQueue.concurrentPerform(iterations: count) { i in
@@ -63,21 +66,21 @@ final class ShaderTests: XCTestCase {
         return out
     }
 
-    private func ready(_ code: ShaderCode, _ build: ShaderBuild, images: [UUID: Data] = [:]) -> ReadyShader {
+    func ready(_ code: ShaderCode, _ build: ShaderBuild, images: [UUID: Data] = [:]) -> ReadyShader {
         let numbers = code.values.isEmpty ? [SIMD4<Float>.zero] : code.values.map(\.number)
         return ReadyShader(build: build, code: code,
                            values: GPU.shared.device.makeBuffer(bytes: numbers, length: numbers.count * 16, options: .storageModeShared),
                            pictures: LiveShader.textures(code.pictures, images))
     }
 
-    private func texture(_ size: Int) throws -> MTLTexture {
+    func texture(_ size: Int) throws -> MTLTexture {
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: size, height: size, mipmapped: false)
         desc.usage = [.renderTarget]
         desc.storageMode = .shared
         return try XCTUnwrap(GPU.shared.device.makeTexture(descriptor: desc))
     }
 
-    private func pixels(_ t: MTLTexture) -> [SIMD4<Float>] {
+    func pixels(_ t: MTLTexture) -> [SIMD4<Float>] {
         var out = [SIMD4<Float>](repeating: .zero, count: t.width * t.height)
         t.getBytes(&out, bytesPerRow: t.width * 16, from: MTLRegionMake2D(0, 0, t.width, t.height), mipmapLevel: 0)
         return out
@@ -111,7 +114,7 @@ final class ShaderTests: XCTestCase {
     }
 
     /// The same from the kernels that run nodes in a layer.
-    private func evaluate(_ graph: NodeGraph, _ nodes: [UUID], inputs: NodeInputs, size: Int) throws -> [UUID: [SIMD4<Float>]] {
+    func evaluate(_ graph: NodeGraph, _ nodes: [UUID], inputs: NodeInputs, size: Int) throws -> [UUID: [SIMD4<Float>]] {
         let gpu = try XCTUnwrap(NodeGPU.shared)
         let evaluator = NodeEvaluator(width: size, height: size)
         evaluator.evaluatesAllNodes = true
@@ -341,7 +344,7 @@ final class ShaderTests: XCTestCase {
         try moved.wire(moved.layers, "Height", push, "Amount")
         try moved.wire(push, "Offset", moved.out, "Position offset")
         out.append(("moved by height", moved.graph))
-        for s in ShaderStarters.all { out.append((s.name, s.graph)) }
+        for s in ShaderStarters.materials { out.append((s.name, s.graph)) }
         for (name, graph) in try typed() { out.append(("typed " + name, graph)) }
         return out
     }
@@ -461,7 +464,7 @@ final class ShaderTests: XCTestCase {
         var b = Build(ShaderStarters.all[3].graph)
         for kind in NodeKind.allCases where kind.unusable(in: .material) == nil && kind != .group && !kind.isOutput { _ = b.add(kind) }
         let code = ShaderCode(b.graph)
-        _ = compile(code, "Waves", passes: [.solid, .blended, .picking, .hover, .selection])
+        _ = compile(code, "Waves", passes: [.solid, .blended, .picking, .hover, .selection, .normals])
         _ = compile(ShaderCode(b.graph, every: true), "Every node", nodes: true, passes: [.node, .nodeFlat, .thumbnail, .numbers])
         let live = ShaderProgram(code, live: true)
         do { _ = try GPU.shared.device.makeLibrary(source: live.source, options: nil) } catch { XCTFail("With live layers: \(error)") }
@@ -477,7 +480,7 @@ final class ShaderTests: XCTestCase {
         XCTAssertFalse(code.usesTime)
         for s in ShaderStarters.all {
             XCTAssertFalse(ShaderGraph(graph: s.graph).isPlain, s.name)
-            XCTAssertNil(s.graph.unusable(in: .material), s.name)
+            XCTAssertNil(s.graph.unusable(in: s.graph.isPost ? .post : .material), s.name)
             XCTAssertTrue(s.graph.nodes.contains { !$0.exposed.isEmpty }, s.name + " has nothing starred")
             // Everything in an example reaches the output, and goes into a socket that exists.
             XCTAssertEqual(Set(s.graph.evaluationOrder()), Set(s.graph.nodes.map(\.id)), s.name)
@@ -597,7 +600,7 @@ final class ShaderTests: XCTestCase {
     /// A change on purpose needs that again, and new files in Tests/Golden.
     func testExportsStayTheSame() throws {
         for s in ShaderStarters.all {
-            let export = ShaderExport(ShaderCode(s.graph), ShaderExport.Setup(name: s.name, prefix: "Test"))
+            let export = ShaderExport(ShaderCode(s.graph, for: s.graph.isPost ? .post : .material), ShaderExport.Setup(name: s.name, prefix: "Test"))
             let text = export.nodes.map(\.text).joined(separator: "\n")
             let url = try XCTUnwrap(Bundle(for: ShaderTests.self).url(forResource: s.name, withExtension: "txt"), s.name)
             let checked = try String(contentsOf: url, encoding: .utf8).replacingOccurrences(of: "\r\n", with: "\n")

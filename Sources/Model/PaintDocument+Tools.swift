@@ -318,10 +318,10 @@ extension PaintDocument {
     func saveNodePreset(named name: String, graph: NodeGraph, _ kind: NodePresetStore.Kind = .layer) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        let preset = NodePresetStore.preset(named: trimmed, graph: graph, existing: NodePresetStore.load(kind))
+        let preset = NodePresetStore.preset(named: trimmed, graph: graph, existing: NodePresetStore.load(kind).filter { $0.graph.isPost == graph.isPost })
         do {
             try NodePresetStore.save(preset, kind)
-            flash("Saved \(kind == .layer ? "preset" : "shader") \u{201C}\(preset.name)\u{201D}.")
+            flash("Saved \(kind == .layer ? "preset" : graph.isPost ? "post process" : "shader") \u{201C}\(preset.name)\u{201D}.")
         } catch {
             errorMessage = error.localizedDescription
         }

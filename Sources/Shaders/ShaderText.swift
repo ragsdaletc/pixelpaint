@@ -127,6 +127,7 @@ enum ShaderText {
         transpose trunc mix fract select \
         Paint PixelPaint Parameters View Primitive Material Texture2D Texture3D TextureCube SamplerState \
         Texture2DSample Texture2DSampleLevel Result V In Maps AtPoint FromLayers Out LitSurface MeshOut Vertex \
+        Scene SceneView SceneColor SceneDepth SceneNormal ColorNode DepthNode NormalNode \
         ShaderPoint ShaderLayers ShaderMaps ShaderUniforms
         """.split(separator: " ").map(String.init))
 

@@ -1,0 +1,68 @@
+// Ink outline: a post process made in PixelPaint, for Unreal Engine
+//
+// 1. Make a material. Set its Material Domain to Post Process and its Blendable Location to Scene Color After Tonemapping.
+// 2. Add a Custom node to it and copy this whole file into its Code.
+// 3. Output Type: CMOT Float 3. Connect it to Emissive Color.
+// 4. Inputs, by name, and what to connect to them.
+//    ColorNode           Scene Texture, set to PostProcessInput0. The code reads it by itself, and only needs the node to be there
+//    DepthNode           Scene Texture, set to SceneDepth. The code reads it by itself, and only needs the node to be there
+//    NormalNode          Scene Texture, set to WorldNormal. The code reads it by itself, and only needs the node to be there
+//    Color               Vector Parameter, its RGB: 0.05, 0.04, 0.08
+//    ColorAlpha          The same Vector Parameter, its A: 1.0
+//    OutlineWidth        Scalar Parameter, 3.0
+//    OutlineSensitivity  Scalar Parameter, 0.5
+// 5. Add the material to a camera or a Post Process Volume, under Post Process Materials.
+//
+// If lines flicker, that's from Unreal's anti-aliasing, which moves the scene a little in every frame. FXAA doesn't.
+
+struct PixelPaint
+{
+    float4 Over(float4 a, float4 b, float3 mixed, float amount) // b over a, where mixed is b blended with a
+    {
+        float k = saturate(amount) * saturate(b.a);
+        float below = saturate(a.a);
+        float alpha = k + below * (1.0 - k);
+        float3 top = lerp(b.rgb, mixed, below);
+        return float4((top * k + a.rgb * below * (1.0 - k)) / max(alpha, 0.00001), alpha);
+    }
+
+    float4 SceneColor(float2 uv) { return float4(SceneTextureLookup(ClampSceneTextureUV(ViewportUVToSceneTextureUV(uv, PPI_PostProcessInput0), PPI_PostProcessInput0), PPI_PostProcessInput0, true).rgb, 1.0); }
+
+    float SceneDepth(float2 uv) { return min(SceneTextureLookup(ClampSceneTextureUV(ViewportUVToSceneTextureUV(uv, PPI_SceneDepth), PPI_SceneDepth), PPI_SceneDepth, false).r / 100.0, 100000.0); }
+
+    float3 SceneNormal(float2 uv)
+    {
+        float3 n = SceneTextureLookup(ClampSceneTextureUV(ViewportUVToSceneTextureUV(uv, PPI_WorldNormal), PPI_WorldNormal), PPI_WorldNormal, false).xyz;
+        return dot(n, n) > 2.0 ? float3(0.0, 0.0, 0.0) : n * float3(1.0, -1.0, 1.0);
+    }
+
+    float Outline(float2 uv, float2 size, float width, float sensitivity)
+    {
+        float gap = 0.5 * pow(0.001, saturate(sensitivity));
+        float bend = pow(0.004, saturate(sensitivity));
+        float away = SceneDepth(uv);
+        if (away >= 99999.0) { return 0.0; }
+        float here = 1.0 / max(away, 0.0001);
+        float3 facing = SceneNormal(uv);
+        float found = 0.0;
+        for (int i = 0; i < 4; i++)
+        {
+            float2 way = i == 0 ? float2(1.0, 0.0) : (i == 1 ? float2(0.0, 1.0) : (i == 2 ? float2(0.7071, 0.7071) : float2(-0.7071, 0.7071)));
+            float2 apart = floor(way * max(width, 1.0) + 0.5) / size;
+            float a = 1.0 / max(SceneDepth(uv + apart), 0.0001);
+            float b = 1.0 / max(SceneDepth(uv - apart), 0.0001);
+            if (2.0 * here - a - b > gap * here) { found = 1.0; }
+            if (i < 2 && abs(a - here) < gap * here && 1.0 - dot(facing, SceneNormal(uv + apart)) > bend) { found = 1.0; }
+        }
+        return found;
+    }
+};
+PixelPaint Paint;
+
+float2 UV = GetViewportUV(Parameters);
+float2 TextureSize = GetSceneTextureViewSize(PPI_PostProcessInput0).xy;
+
+float4 Picture = Paint.SceneColor(UV);
+float Outline = Paint.Outline(UV, TextureSize, OutlineWidth, OutlineSensitivity);
+float4 Blend = Paint.Over(Picture, float4(Color, ColorAlpha), float4(Color, ColorAlpha).rgb, 1.0 * Outline);
+return Blend.rgb;

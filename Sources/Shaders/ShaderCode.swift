@@ -10,6 +10,8 @@ struct ShaderCode {
         case offset, normal, surface
         /// Every node's result, for the pictures on the nodes and the preview.
         case nodes
+        /// The finished picture of the whole view.
+        case post
     }
 
     enum Kind: Int {
@@ -34,6 +36,10 @@ struct ShaderCode {
         }
         /// Differs over the model in a way a flat square can't show.
         var needsModel: Bool { self != .uv && self != .time && self != .textureSize }
+        /// The names typed code can use there. A post process doesn't know points of the model.
+        static func names(in use: GraphUse) -> [String] {
+            allCases.filter { use != .post || !$0.needsModel }.map(\.rawValue)
+        }
     }
 
     /// A number the code reads.
@@ -112,7 +118,7 @@ struct ShaderCode {
     }
 
     enum Pin: Equatable {
-        /// The painted layers, unchanged.
+        /// What the graph starts from, unchanged: the painted layers, or the finished picture.
         case layer
         /// Nothing is connected or typed.
         case empty
@@ -124,18 +130,27 @@ struct ShaderCode {
     private(set) var values: [Value] = []
     private(set) var pictures: [Picture] = []
     private(set) var problems: [Problem] = []
-    /// Material shaders work in linear light, so pictures are made linear as they're read.
+    /// Where the graph runs.
+    let use: GraphUse
+    /// Material shaders work in linear light, so pictures are made linear as they're read. A post process gets
+    /// colors as they're shown on screen.
     let linear: Bool
 
     /// Pictures of its own a shader can read, beside the layers' maps.
     static let pictureLimit = 6
 
     /// `every` writes a stage with the result of every node, for the node workspace.
-    init(_ graph: NodeGraph, palette: [SIMD4<Float>] = [], linear: Bool = true, every: Bool = false) {
-        self.linear = linear
+    init(_ graph: NodeGraph, for use: GraphUse = .material, palette: [SIMD4<Float>] = [], linear: Bool? = nil, every: Bool = false) {
+        self.use = use
+        let light = linear ?? (use != .post)
+        self.linear = light
         let expanded = graph.expandedForEvaluation()
-        let writer = ShaderWriter(expanded.graph, labels: ShaderCode.labels(graph), linear: linear, palette: palette)
-        if let out = expanded.graph.outputNode, out.kind == .materialOutput {
+        let writer = ShaderWriter(expanded.graph, for: use, labels: ShaderCode.labels(graph), linear: light, palette: palette)
+        if let out = expanded.graph.outputNode, use == .post, out.kind == .postOutput {
+            let state = writer.state("Color", of: out)
+            pins["Color"] = state
+            if state == .changed { pieces[.post] = writer.write(.post, out, ["Color"]) }
+        } else if let out = expanded.graph.outputNode, use != .post, out.kind == .materialOutput {
             for pin in NodeCatalog.materialPins { pins[pin] = writer.state(pin, of: out) }
             func changed(_ wanted: (String) -> Bool) -> [String] {
                 NodeCatalog.materialPins.filter { pins[$0] == .changed && wanted($0) }
@@ -158,7 +173,7 @@ struct ShaderCode {
     static func stage(of pin: String) -> Stage { pin == "Position offset" ? .offset : pin == "Normal" ? .normal : .surface }
 
     static func kind(of pin: String) -> Kind {
-        ["Base color", "Emissive", "Normal", "Position offset"].contains(pin) ? .float3 : .float
+        ["Base color", "Emissive", "Normal", "Position offset", "Color"].contains(pin) ? .float3 : .float
     }
 
     /// Changes by itself, so the view has to keep drawing.
@@ -167,6 +182,11 @@ struct ShaderCode {
     var offsets: Bool { pieces[.offset] != nil }
     /// The model's movement follows what's painted.
     var offsetReadsLayers: Bool { pieces[.offset].map { !$0.layers.isEmpty || !$0.maps.isEmpty } ?? false }
+    /// Asks which way the things in the picture face, which the view only keeps when it's needed.
+    var readsNormals: Bool {
+        let called = pieces.reduce(into: Set<String>()) { $0.formUnion($1.value.functions) }
+        return ShaderLibrary.closure(called).contains { $0.name == "SceneNormal" }
+    }
     /// Nodes that hold typed code.
     var hasTypedCode: Bool { pieces.contains { !$0.value.typed.isEmpty } }
 

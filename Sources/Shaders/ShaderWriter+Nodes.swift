@@ -5,7 +5,7 @@ import simd
 extension ShaderWriter {
     /// Terms for the node's outputs.
     func write(_ n: GraphNode) -> [String: Term] {
-        if let why = n.unusable(in: .material) {
+        if let why = n.unusable(in: use) {
             problem(n, why)
             return [:]
         }
@@ -103,6 +103,9 @@ extension ShaderWriter {
             let along = option(n, "along") == "A direction" ? vector(n, "direction") : given(.objectNormal).text
             return ["Offset": bind(.float3, "Offset", "\(along) * \(read(n, "Amount", .float))")]
         case .hlsl: return typedCode(n)
+        // Post process
+        case .sceneRead, .outline, .blur, .directionalBlur, .growShrink, .edgeDetect, .pixelate, .transform, .warp, .dither:
+            return beside(n)
         default: return [:]
         }
     }
@@ -376,6 +379,9 @@ extension ShaderWriter {
             return sample(map, at) + (inside.map { " * " + $0 } ?? "")
         }
         let projection = TextureMapping.Projection(rawValue: option(n, "projection")) ?? .uv
+        if use == .post && projection != .uv {
+            problem(n, "This picture is projected onto the model, and the post process works on the finished picture. Set its projection to UV.")
+        }
         let result: Term
         if projection == .uv {
             result = bind(.float4, "Image", read(flat(coords(n)) + " - 0.5"))
@@ -416,6 +422,7 @@ extension ShaderWriter {
             let t = bind(.float4, "Texture", sample(map, at) + (inside.map { " * " + $0 } ?? ""))
             return ["Color": t, "Alpha": part(t.text, "a")]
         }
+        if use == .post { problem(n, Self.noLayers) }
         let map = picture(.map(from), data: false, label: from)
         let (at, inside) = wrapped(uv, wrap, map)
         let read = sample(map, at), fade = inside.map { " * " + $0 } ?? ""
@@ -461,7 +468,8 @@ extension ShaderWriter {
             var source = ShaderCode.Picture.Source.none
             switch n.params[GraphNode.textureKey(name)] {
             case .image(let id?)?: source = .image(id)
-            case .option(let map)? where NodeCatalog.layerPins.contains(map): source = .map(map)
+            case .option(let map)? where NodeCatalog.layerPins.contains(map):
+                if use == .post { problem(n, Self.noLayers) } else { source = .map(map) }
             default: break
             }
             parameters.append("Texture2D \(name), SamplerState \(name)Sampler")
@@ -471,13 +479,20 @@ extension ShaderWriter {
         let own = Set(n.pins.map(\.name) + n.textureNames)
         let used = ShaderText.names(in: code)
         for g in Given.allCases where used.contains(g.rawValue) && !own.contains(g.rawValue) {
+            if use == .post && g.needsModel {
+                problem(n, "\(g.rawValue) belongs to a point of the model, and the post process works on the finished picture. It has UV, Time and TextureSize, and SceneColor(UV), SceneDepth(UV) and SceneNormal(UV).")
+                continue
+            }
             parameters.append("\(g.kind.text) \(g.rawValue)")
             arguments.append(given(g).text)
         }
+        if use == .post { for f in ShaderLibrary.scene where used.contains(f) { needsFunction(f) } }
         let body = used.contains("return") ? code : "return " + code + "\n;"
         let name = typed(n, header: { "\(result.text) \($0)(\(parameters.joined(separator: ", ")))" }, body: body)
         return ["Result": bind(result, Self.title(n), "Paint.\(name)(\(arguments.joined(separator: ", ")))")]
     }
+
+    private static let noLayers = "The painted layers belong to a material, and the post process works on the finished picture. Read a picture of its own instead."
 
     static func zero(_ kind: Kind) -> String {
         kind == .float ? "0.0" : "\(kind.text)(\(Array(repeating: "0.0", count: kind.rawValue).joined(separator: ", ")))"

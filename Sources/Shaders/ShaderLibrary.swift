@@ -43,7 +43,8 @@ enum ShaderLibrary {
 
     private static let sources: [String] = {
         let blends: [String] = modes.flatMap { blend($0.name, $0.channel) }
-        let parts: [[String]] = [basics, noise, shapes, patterns, splatters, hueAndValue, blends, mixing, pictures]
+        let parts: [[String]] = [basics, noise, shapes, patterns, splatters, hueAndValue, blends, mixing, pictures, places,
+                                 scene.map { sceneText($0, for: .unreal) }, outline]
         return Array(parts.joined())
     }()
 
@@ -694,6 +695,190 @@ enum ShaderLibrary {
             float s = clamp(sharpness, 0.1, 64.0);
             float3 w = pow(abs(n), float3(s, s, s));
             return w / max(w.x + w.y + w.z, 0.0000000001);
+        }
+        """
+    ]
+
+    // MARK: Places beside a pixel
+
+    /// Steps are whole pixels. `most`: how many places may be read in all.
+    private static let places: [String] = [
+        """
+        float2 Stay(float2 uv, float2 size) { return clamp(uv, 0.5 / size, 1.0 - 0.5 / size); }
+        """,
+        """
+        int BoxReads(int r, int most) { return min((2 * r + 1) * (2 * r + 1), most); }
+        """,
+        """
+        float2 BoxPlace(int i, int r, int most) // every pixel of a square while there are few, else some all over it
+        {
+            int side = 2 * r + 1;
+            if (side * side <= most) { return float2(float(int(uint(i) % uint(side))), float(int(uint(i) / uint(side)))) - float(r); }
+            float2 at = float2((float(i) + 0.5) / float(most), frac((float(i) + 0.5) * 0.61803399));
+            return floor(at * float(side)) - float(r);
+        }
+        """,
+        """
+        float2 DiskPlace(int i, int r, int most)
+        {
+            int side = 2 * r + 1;
+            float2 at = BoxPlace(i, r, most);
+            if (side * side <= most) { return dot(at, at) <= float(r * r) ? at : float2(0.0, 0.0); }
+            float turn = float(i) * 2.3999632;
+            return floor(float2(cos(turn), sin(turn)) * float(r) * sqrt(float(i) / float(most - 1)) + 0.5);
+        }
+        """,
+        """
+        float2 EdgePlace(int i, int r, int most)
+        {
+            float2 at = BoxPlace(i, r, most);
+            return min(abs(at.x), abs(at.y)) >= float(r) ? float2(0.0, 0.0) : at;
+        }
+        """,
+        """
+        float Differs(float a, float b, float2 away) // more than a soft change would over that many pixels
+        {
+            float steps = max(abs(away.x), abs(away.y));
+            return steps > 0.0 && abs(a - b) >= steps / 255.0 - 0.0001 ? 1.0 : 0.0;
+        }
+        """,
+        """
+        int LineReads(int r, bool both, int most) { return min(both ? 2 * r + 1 : r + 1, most); }
+        """,
+        """
+        float2 LinePlace(int i, int r, bool both, int reads, float angle)
+        {
+            float span = both ? float(2 * r + 1) : float(r + 1);
+            float along = floor((float(i) + 0.5) * span / float(reads)) - float(r);
+            return floor(float2(cos(angle), sin(angle)) * along + 0.5);
+        }
+        """,
+        """
+        float4 Averaged(float4 sum, int reads) { return float4(sum.a > 0.000001 ? sum.rgb / sum.a : float3(0.0, 0.0, 0.0), sum.a / float(reads)); }
+        """,
+        """
+        float2 BlockMiddle(float2 uv, float2 size, int block)
+        {
+            float side = float(block);
+            float2 at = floor(uv * size / side) * side + floor(side * 0.5);
+            return (min(at, size - 1.0) + 0.5) / size;
+        }
+        """,
+        """
+        float BlockGap(int block, int most) { return ceil(float(block) / float(most)); }
+        """,
+        """
+        int BlockReads(int block, int most) // along one side
+        {
+            float gap = BlockGap(block, most);
+            return int(floor((float(block) - 1.0 - floor(gap * 0.5)) / gap)) + 1;
+        }
+        """,
+        """
+        float2 BlockPlace(int i, float2 uv, float2 size, int block, int most)
+        {
+            float side = float(block);
+            float gap = BlockGap(block, most);
+            uint count = uint(BlockReads(block, most));
+            float2 cell = float2(float(int(uint(i) % count)), float(int(uint(i) / count)));
+            return (floor(uv * size / side) * side + floor(gap * 0.5) + cell * gap + 0.5) / size;
+        }
+        """,
+        """
+        float2 Moved(float2 uv, float2 size, float2 offset, float angle, float2 stretch) // where the pixel that ends up at uv was
+        {
+            float2 from = Turn((uv - 0.5) * size, -1.0 * angle) / max(stretch, 0.001) + size * 0.5 - offset;
+            return (floor(from) + 0.5) / size;
+        }
+        """,
+        """
+        bool Uncropped(float2 uv, float4 crop) { return uv.x >= crop.x && uv.x < 1.0 - crop.y && uv.y >= crop.z && uv.y < 1.0 - crop.w; }
+        """,
+        """
+        bool Covers(float2 p, int pattern) // the patterns of the brush: checker, 25%, 75%, rows, columns, diagonal
+        {
+            float2 odd = p - 2.0 * floor(p * 0.5);
+            float sum = p.x + p.y;
+            if (pattern == 2) { return odd.x + odd.y < 0.5; }
+            if (pattern == 3) { return odd.x + odd.y < 1.5; }
+            if (pattern == 4) { return odd.y < 0.5; }
+            if (pattern == 5) { return odd.x < 0.5; }
+            if (pattern == 6) { return sum - 4.0 * floor(sum * 0.25) < 0.5; }
+            return sum - 2.0 * floor(sum * 0.5) < 0.5;
+        }
+        """,
+        """
+        float Dither(float v, float2 p, int pattern)
+        {
+            float2 a = p - 2.0 * floor(p * 0.5);
+            float2 b = floor(p * 0.5) - 2.0 * floor(p * 0.25);
+            float order = 4.0 * (2.0 * a.x + 3.0 * a.y - 4.0 * a.x * a.y) + 2.0 * b.x + 3.0 * b.y - 4.0 * b.x * b.y;
+            float level = (order + 0.5) / 16.0;
+            float part = pattern == 2 || pattern == 6 ? 0.25 : (pattern == 3 ? 0.75 : 0.5);
+            if (v <= 0.0) { return 0.0; }
+            if (v >= 1.0) { return 1.0; }
+            if (Covers(p, pattern)) { return v >= part * level ? 1.0 : 0.0; }
+            return v > part + (1.0 - part) * level ? 1.0 : 0.0;
+        }
+        """
+    ]
+
+    // MARK: The finished picture
+
+    enum Place { case unreal, app }
+
+    /// Color as it's shown on screen, how far away it is in meters, and the direction it faces in the world.
+    /// Typed code can use them too.
+    static let scene = ["SceneColor", "SceneDepth", "SceneNormal"]
+
+    /// Unreal's distances are in centimeters, and its Y points the other way.
+    static func sceneText(_ name: String, for place: Place) -> String {
+        func look(_ id: String, _ smooth: Bool) -> String {
+            "SceneTextureLookup(ClampSceneTextureUV(ViewportUVToSceneTextureUV(uv, \(id)), \(id)), \(id), \(smooth))"
+        }
+        switch (name, place) {
+        case ("SceneColor", .unreal):
+            return "float4 SceneColor(float2 uv) { return float4(\(look("PPI_PostProcessInput0", true)).rgb, 1.0); }"
+        case ("SceneDepth", .unreal):
+            return "float SceneDepth(float2 uv) { return min(\(look("PPI_SceneDepth", false)).r / 100.0, 100000.0); }"
+        case ("SceneNormal", .unreal):
+            // Unreal's is three times too long where nothing was drawn. There it's zero, as in the app.
+            return """
+                float3 SceneNormal(float2 uv)
+                {
+                    float3 n = \(look("PPI_WorldNormal", false)).xyz;
+                    return dot(n, n) > 2.0 ? float3(0.0, 0.0, 0.0) : n * float3(1.0, -1.0, 1.0);
+                }
+                """
+        case ("SceneColor", .app): return "float4 SceneColor(float2 uv) { return Scene.Color(uv); }"
+        case ("SceneDepth", .app): return "float SceneDepth(float2 uv) { return Scene.Depth(uv); }"
+        default: return "float3 SceneNormal(float2 uv) { return Scene.Normal(uv); }"
+        }
+    }
+
+    /// Depth is compared as one over the distance, which is even along anything flat. Only the nearer side of a gap
+    /// is marked, so the line is as wide as asked for.
+    private static let outline: [String] = [
+        """
+        float Outline(float2 uv, float2 size, float width, float sensitivity)
+        {
+            float gap = 0.5 * pow(0.001, saturate(sensitivity));
+            float bend = pow(0.004, saturate(sensitivity));
+            float away = SceneDepth(uv);
+            if (away >= 99999.0) { return 0.0; }
+            float here = 1.0 / max(away, 0.0001);
+            float3 facing = SceneNormal(uv);
+            float found = 0.0;
+            for (int i = 0; i < 4; i++)
+            {
+                float2 way = i == 0 ? float2(1.0, 0.0) : (i == 1 ? float2(0.0, 1.0) : (i == 2 ? float2(0.7071, 0.7071) : float2(-0.7071, 0.7071)));
+                float2 apart = floor(way * max(width, 1.0) + 0.5) / size;
+                float a = 1.0 / max(SceneDepth(uv + apart), 0.0001);
+                float b = 1.0 / max(SceneDepth(uv - apart), 0.0001);
+                if (2.0 * here - a - b > gap * here) { found = 1.0; }
+                if (i < 2 && abs(a - here) < gap * here && 1.0 - dot(facing, SceneNormal(uv + apart)) > bend) { found = 1.0; }
+            }
+            return found;
         }
         """
     ]

@@ -139,7 +139,7 @@ From the audit of 2026-12-29. Builds 113, 114 and 115 hold the whole plan, combi
 Design: `docs/superpowers/specs/2026-12-30-shader-graph-design.md`
 
 - [x] 118: a shader graph per material, new Shader nodes, an HLSL node, starred values, shaders in the Library, Share HLSL. Sent for iPad testing on 2026-12-30.
-- [ ] 119: a post process graph for the whole view, with Scene and Outline.
+- [x] 119: a post process graph for the whole view, with Scene and Outline. Blur, Grow and shrink, Edge detect, Pixelate, Transform, Warp and Dither work in it. Five examples, starred values in the View menu, Library, Share HLSL. Sent for iPad testing on 2026-12-30.
 - [ ] 120: export for Unreal as HLSL, or as nodes to paste. Pasting nodes and wires into Unreal 5.4 works in a test project. Still to prove there: that the pasted Custom node also compiles.
 - [ ] Later: the same for Godot and Unity.
 

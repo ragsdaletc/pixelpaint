@@ -76,11 +76,15 @@ final class LiveShader {
         guard let code, let program else { return }
         guard code.problems.isEmpty else { problems = code.problems; return }
         guard !stopped.contains(program.key) else { return }
-        if let build = ready?.build, build.program.key == program.key { use(build); return }
-        if let build = Self.builds.object(forKey: program.key as NSString) { use(build); return }
+        let known = ready?.build.program.key == program.key ? ready?.build : Self.builds.object(forKey: program.key as NSString)
+        if let known {
+            use(known)
+            if passes.allSatisfy({ known[$0] != nil }) { return }
+        }
         guard !compiling else { return }
         compiling = true
-        let wanted = passes
+        // The same code can be drawn in another way now. What it could do before stays.
+        let wanted = passes + (known?.passes ?? []).filter { !passes.contains($0) }
         Self.queue.async { [weak self] in
             let result = Result { try ShaderBuild(program, passes: wanted) }
             DispatchQueue.main.async { self?.compiled(program, result) }
@@ -96,8 +100,9 @@ final class LiveShader {
     private func compiled(_ done: ShaderProgram, _ result: Result<ShaderBuild, Error>) {
         compiling = false
         if case .success(let build) = result { Self.builds.setObject(build, forKey: done.key as NSString) }
-        if program?.key != done.key {
-            // The graph changed in the meantime.
+        let missing = (try? result.get()).map { build in passes.contains { build[$0] == nil } } ?? false
+        if program?.key != done.key || missing {
+            // The graph changed in the meantime, or it has to draw in more ways than it did then.
             follow()
         } else {
             switch result {

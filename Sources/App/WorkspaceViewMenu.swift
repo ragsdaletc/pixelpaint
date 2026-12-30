@@ -38,7 +38,7 @@ struct WorkspaceViewMenu: View {
                 Segments("Page",selection:$page,[(.display,"Display"),(.lighting,"Lighting"),(.shaders,"Shaders")]).frame(width:300)
                 switch page {
                 case .lighting: FittedScroll { LightingPage(doc:doc).frame(width:300) }
-                case .shaders: ShadersPage(shaders:doc.shaders).frame(width:300)
+                case .shaders: FittedScroll { ShadersPage(doc:doc,shaders:doc.shaders,close:{ open = false }).frame(width:300) }
                 case .display:
                     HStack(alignment:.top,spacing:16) {
                         display.frame(width:278)

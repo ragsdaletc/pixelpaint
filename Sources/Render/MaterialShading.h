@@ -30,6 +30,11 @@ struct MeshOut {
     float2 uv;
 };
 
+/// From the scene's axes, where Y is up, to the ones the app shows, where Z is.
+static float3 shownAxes(float3 v) { return float3(v.x, -v.z, v.y); }
+/// A direction as a post process reads it (SceneView.Normal).
+static float4 keptNormal(float3 n) { return float4(shownAxes(n) * 0.5 + 0.5, 1.0); }
+
 // Layer composites are premultiplied; show the material's fill where unpainted.
 static float4 channelValue(texture2d<float> tex, float2 uv, float4 fill) {
     float4 t = tex.sample(pixelSampler, uv);

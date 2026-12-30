@@ -18,7 +18,7 @@ enum LibraryTab: String, CaseIterable, Identifiable {
 /// Anything the Library keeps.
 enum LibraryItem: Identifiable {
     case brush(BrushMaterial), palette(Palette), material(SmartMaterial), graph(NodePreset), node(CustomNode)
-    /// A material's shader.
+    /// A material's shader, or a post process.
     case shader(NodePreset)
 
     var name: String {
@@ -193,7 +193,9 @@ extension PaintDocument {
         switch item {
         case .brush, .palette: return nil
         case .material, .graph: return editingNodes == nil ? nil : "Close the node graph to add this as a layer."
-        case .shader: return editingNodes == nil ? nil : "Close the node graph to give this shader to a material."
+        case .shader(let s):
+            return editingNodes == nil ? nil : s.graph.isPost ? "Close the node graph to use another post process."
+                : "Close the node graph to give this shader to a material."
         case .node: return placing ? nil : "Open a node layer's graph to place your nodes."
         }
     }
@@ -212,6 +214,9 @@ extension PaintDocument {
             try applySmartMaterial(m)
             flash("Added \(m.name).")
         case .graph(let g): addNodeLayer(from: g)
+        case .shader(let s) where s.graph.isPost:
+            setPost(ShaderGraph(graph: s.graph.withFreshIDs()))
+            flash("The post process is \(s.name). It's in the View menu, under Shaders.")
         case .shader(let s):
             let m = activeMaterialObject
             setShader(ShaderGraph(graph: s.graph.withFreshIDs()), for: m)

@@ -124,6 +124,7 @@ enum ProjectFile {
         var reference: ReferencePicture.Record?
         /// Objects folded in the hierarchy.
         var collapsed: [UUID]?
+        var postProcess: ShaderGraph?
         /// Only in the autosave: which project file the session belongs to.
         var session: SessionRec?
     }
@@ -215,7 +216,7 @@ enum ProjectFile {
                                 materialNames: mesh.materialNames, hasUVs: mesh.hasUVs, materials: mats,
                                 settings: settings, blobs: [],
                                 lightDir: [doc.lightDirection.x, doc.lightDirection.y, doc.lightDirection.z], reference: picture,
-                                collapsed: closed.isEmpty ? nil : closed)
+                                collapsed: closed.isEmpty ? nil : closed, postProcess: preset == nil ? doc.postProcess : nil)
         return Snapshot(manifest: manifest, rawBlobs: blobs)
     }
 
@@ -268,6 +269,7 @@ enum ProjectFile {
         var reference: ReferencePicture?
         var referenceShown = false
         var collapsed = Set<UUID>()
+        var postProcess: ShaderGraph?
         var session: SessionRec?
     }
 
@@ -421,7 +423,7 @@ enum ProjectFile {
         return Decoded(mesh: mesh, materials: materials, settings: manifest.settings, modelName: manifest.modelName,
                        lightDirection: SunGizmo.direction(saved: manifest.lightDir), reference: reference,
                        referenceShown: reference != nil && manifest.reference?.shown == true,
-                       collapsed: Set(manifest.collapsed ?? []), session: manifest.session)
+                       collapsed: Set(manifest.collapsed ?? []), postProcess: manifest.postProcess, session: manifest.session)
     }
 
     private static func appendU32(_ d: inout Data, _ v: UInt32) {

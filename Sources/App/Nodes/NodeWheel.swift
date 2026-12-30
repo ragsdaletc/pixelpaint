@@ -117,7 +117,7 @@ extension NodeKind {
         case .posterize: return "posterize"
         case .snapToPalette: return "palette"
         case .dither: return "dither"
-        case .output, .groupOutputs, .materialOutput: return "output"
+        case .output, .groupOutputs, .materialOutput, .postOutput: return "output"
         case .groupInputs: return "import"
         case .group: return "folder"
         case .shaderLayers: return "layers"
@@ -177,7 +177,7 @@ enum NodeWheel {
         guard let cat = slice.category else { return [] }
         var kinds = NodeKind.allCases.filter { $0.spec.listed && $0.spec.category == cat }
         if use == .layer { kinds.removeAll { NodeKind.shaderKinds.contains($0) } }
-        if slice == .inputs, !hasOutput { kinds.append(use == .layer ? .output : .materialOutput) }
+        if slice == .inputs, !hasOutput { kinds.append(use.output) }
         if slice == .adjust { kinds.append(.frame) }
         return kinds.filter { kind in
             var g = NodeGraph(nodes: [], links: [], images: [:])
@@ -194,14 +194,17 @@ enum NodeWheel {
         (.shader, "Camera and time", [.shaderTime, .cameraDirection, .cameraDistance]),
         (.shader, "Movement", [.pan, .spin, .positionOffset]),
         (.shader, "Code", [.hlsl]),
-        (.shader, "Post process only", [.sceneRead, .outline]),
+        (.shader, ofPost, [.sceneRead, .outline]),
         (.adjust, "Color", [.blend, .levels, .colorRamp, .invert, .hsvAdjust, .threshold, .posterize, .pixelate, .snapToPalette, .dither]),
         (.adjust, "Position and shape", [.uvMapping, .transform, .warp, .blur, .directionalBlur, .growShrink, .edgeDetect]),
         (.adjust, "Layout", [.frame])
     ]
 
-    /// The items under their headings. Whatever has no heading comes last, without one.
-    static func sections(_ slice: WheelSlice, _ items: [WheelItem]) -> [NodeSection] {
+    private static let ofPost = "Post process only"
+
+    /// The items under their headings. Whatever has no heading comes last, without one. A post process starts with its
+    /// own, and headings with nothing that works in `use` come after the others.
+    static func sections(_ slice: WheelSlice, _ items: [WheelItem], use: GraphUse = .layer) -> [NodeSection] {
         var rest = items
         var found = [NodeSection]()
         for heading in headings where heading.slice == slice {
@@ -210,7 +213,11 @@ enum NodeWheel {
             if !under.isEmpty { found.append(NodeSection(title: heading.title, items: under)) }
         }
         if !rest.isEmpty { found.append(NodeSection(title: "", items: rest)) }
-        return found
+        func rank(_ section: NodeSection) -> Int {
+            if section.items.allSatisfy({ $0.unusable(in: use) != nil }) { return 2 }
+            return use == .post && section.title == ofPost ? 0 : 1
+        }
+        return (0...2).flatMap { r in found.filter { rank($0) == r } }
     }
 
     /// Long lists open beside the wheel instead of as a ring.
@@ -285,7 +292,7 @@ struct NodeWheelView: View {
                 .position(x: layout.center.x, y: layout.center.y + layout.radius + 60)
         } else if s == .inputs || NodeWheel.opensAsList(s, count: items.count) {
             let onRight = layout.center.x < size.width/2
-            let sections = NodeWheel.sections(s, items)
+            let sections = NodeWheel.sections(s, items, use: use)
             let wires = s == .inputs ? 2 + (state.wire == nil ? routes.count : 0) : 0
             let titles = sections.filter { !$0.title.isEmpty }.count + (wires > 0 ? 1 : 0) + (wires > 2 ? 1 : 0)
             let height = min(CGFloat(items.count + wires)*48 + CGFloat(titles)*30 + 16,max(120,size.height-24))

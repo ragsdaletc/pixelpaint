@@ -171,7 +171,7 @@ extension ViewportView: MTKViewDelegate {
                     program.bind(enc,frame:basis,empty:Compositor.shared.transparent,scene:scene,owner:owner)
                 } else { noSurface.bind(enc,frame:nil,empty:Compositor.shared.transparent) }
             }
-            if let shownNode, let m = doc.materials[safe: sub.materialIndex], m === shownNode.material, let item = mesh.objects[safe: owner],
+            if pipeline !== normalPipeline, let shownNode, let m = doc.materials[safe: sub.materialIndex], m === shownNode.material, let item = mesh.objects[safe: owner],
                let nodePipeline = shownNode.shader.build[.node] {
                 if blended { continue }
                 enc.setRenderPipelineState(nodePipeline)
@@ -220,7 +220,7 @@ extension ViewportView: MTKViewDelegate {
             if pipeline !== pickPipeline { // picking needs no textures
                 for (i, map) in m.maps.enumerated() { enc.setFragmentTexture(map, index: i) }
             }
-            if let own, let item, let ownPipeline = own.build[pipeline === pickPipeline ? .picking : blended ? .blended : .solid] {
+            if let own, let item, let ownPipeline = own.build[pipeline === pickPipeline ? .picking : pipeline === normalPipeline ? .normals : blended ? .blended : .solid] {
                 let u = shaderUniforms(mesh, item, m, vb)
                 enc.setRenderPipelineState(ownPipeline)
                 if pipeline !== pickPipeline { own.bind(enc, u) }
@@ -320,22 +320,30 @@ extension ViewportView: MTKViewDelegate {
         Timing.add("Layers", CACurrentMediaTime() - mixing)
         Timing.watch("3D view, graphics chip", commands)
         let mask = objectMask(commands,drawable.texture)
-        guard let enc = commands.makeRenderCommandEncoder(descriptor: pass) else {
-            commands.commit()
-            return
-        }
-        if !isPreview || editor != nil { encodeBackdrop(enc) }
         updateOverride()
         let override = editor == nil && doc.display3D == .material ? overrideTexture : nil
         showsMovement = false
         drewShaders = []
-        if doc.display3D != .wire || doc.xrayOpacity > 0 {
-            encodeMesh(enc, pipeline: (doc.display3D == .xray || doc.display3D == .wire) ? xrayPipeline : mainPipeline,
-                       override: override)
+        let effect = postEffect(override: override)
+        let picture = encodeScene(commands, drawable.texture, for: effect)
+        guard let enc = commands.makeRenderCommandEncoder(descriptor: pass) else {
+            commands.commit()
+            return
         }
-        if doc.showGrid { encodeGrid(enc) }
-        // After the grid, so it shows through.
-        if doc.display3D == .material { encodeMesh(enc, pipeline: xrayPipeline, override: override, blended: true) }
+        if let effect, let picture {
+            encodePost(enc, effect, picture)
+            if doc.showGrid { encodeGrid(enc) }
+        } else {
+            if !isPreview || editor != nil { encodeBackdrop(enc) }
+            if doc.display3D != .wire || doc.xrayOpacity > 0 {
+                encodeMesh(enc, pipeline: (doc.display3D == .xray || doc.display3D == .wire) ? xrayPipeline : mainPipeline,
+                           override: override)
+            }
+            if doc.showGrid { encodeGrid(enc) }
+            // After the grid, so it shows through.
+            if doc.display3D == .material { encodeMesh(enc, pipeline: xrayPipeline, override: override, blended: true) }
+        }
+        let drewPost = effect != nil && picture != nil
         if !isPreview && doc.display3D != .wire && !doc.hoverPreview.isEmpty { encodeHover(enc) }
         if !isPreview, editor == nil, doc.display3D != .wire, doc.paintLimit != nil {
             encodeTexels(enc, selectionPipeline) { doc.selectionTexture(for: $0) }
@@ -356,11 +364,11 @@ extension ViewportView: MTKViewDelegate {
         if !isPreview, doc.stencilVisible, let s = doc.stencil, let tex = s.texture { encodeStencil(enc, s, tex) }
         enc.endEncoding()
         if showsMovement { doc.shaders.clock.keepGoing() }
-        if !drewShaders.isEmpty {
+        if !drewShaders.isEmpty || drewPost {
             let drawn = drewShaders
             commands.addCompletedHandler { [weak doc] done in
                 guard done.gaveUp else { return }
-                DispatchQueue.main.async { doc?.shaders.tookTooLong(drawn) }
+                DispatchQueue.main.async { doc?.shaders.tookTooLong(drawn, withPost: drewPost) }
             }
         }
         #if !targetEnvironment(simulator)

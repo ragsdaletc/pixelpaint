@@ -80,7 +80,9 @@ struct NodeCard: View {
     }
 
     private func rows(_ node: GraphNode, _ spec: NodeSpec) -> some View {
-        let params = spec.params.filter { $0.isVisible(in: node) }
+        // A post process has no layers to read, so there's nothing to choose.
+        let onlyPicture = model.use == .post && node.kind == .textureRead && node.value("source") == .option("Picture")
+        let params = spec.params.filter { $0.isVisible(in: node) && !(onlyPicture && $0.name == "source") }
         let inputs = Self.editableInputs(node, graph: model.graph)
         return VStack(alignment: .leading, spacing: 12) {
             if params.isEmpty && inputs.isEmpty {
@@ -109,7 +111,13 @@ struct NodeCard: View {
         }
     }
 
-    private var starPlace: String { model.use == .layer ? "layer settings" : "the Material tab" }
+    private var starPlace: String {
+        switch model.use {
+        case .layer: return "layer settings"
+        case .material: return "the Material tab"
+        case .post: return "the View menu"
+        }
+    }
 
     // MARK: HLSL
 
@@ -145,8 +153,12 @@ struct NodeCard: View {
             }), [(SocketType.value, "Value"), (.vector, "Vector"), (.color, "Color")])
             Text("Names here are the names in the code. Add an input for anything the code needs, including textures. A texture called Tex is read with Texture2DSample(Tex, TexSampler, UV).")
                 .font(.note).foregroundStyle(Theme.dim)
-            Text("These work without an input: " + ShaderCode.Given.allCases.map(\.rawValue).joined(separator: ", ") + ".")
+            Text("These work without an input: " + ShaderCode.Given.names(in: model.use).joined(separator: ", ") + ".")
                 .font(.note).foregroundStyle(Theme.dim)
+            if model.use == .post {
+                Text("SceneColor(UV), SceneDepth(UV) and SceneNormal(UV) read the picture at any place.")
+                    .font(.note).foregroundStyle(Theme.dim)
+            }
         }
     }
 
@@ -155,13 +167,15 @@ struct NodeCard: View {
         let key = GraphNode.textureKey(name)
         let value = node.params[key] ?? .image(nil)
         let source: String = { if case .option(let map) = value { return map } else { return "Picture" } }()
-        Picker("Read", selection: Binding(get: { source }, set: {
-            model.setParam(node.id, key, $0 == "Picture" ? .image(nil) : .option($0), record: true)
-        })) {
-            ForEach(NodeCatalog.textureSources, id: \.self) { Text($0).tag($0) }
+        if model.use != .post || source != "Picture" {
+            Picker("Read", selection: Binding(get: { source }, set: {
+                model.setParam(node.id, key, $0 == "Picture" ? .image(nil) : .option($0), record: true)
+            })) {
+                ForEach(NodeCatalog.textureSources, id: \.self) { Text($0).tag($0) }
+            }
+            .pickerStyle(.menu)
+            .frame(minHeight: 44)
         }
-        .pickerStyle(.menu)
-        .frame(minHeight: 44)
         if source == "Picture" {
             let id = Self.image(value)
             ImageControl(spec: ParamSpec(name: key, label: "Picture", defaultValue: .image(nil), range: nil, options: []),

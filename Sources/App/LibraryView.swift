@@ -133,7 +133,7 @@ struct LibraryView: View {
         case .materials: return "Save a layer as a material from its menu."
         case .graphs: return "Open a node layer and tap Save preset."
         case .nodes: return "Group some nodes in a graph, then save the group from its menu."
-        case .shaders: return "Open a material's shader and tap Save to Library."
+        case .shaders: return "Open a material's shader or the post process and tap Save to Library."
         }
     }
 
@@ -208,7 +208,7 @@ struct LibraryView: View {
         case .palette(let p): return "\(p.colors.count) colors"
         case .material(let m): return m.category
         case .graph, .node: return source
-        case .shader: return "Material shader"
+        case .shader(let s): return s.graph.isPost ? "Post process" : "Material shader"
         }
     }
 
@@ -286,7 +286,7 @@ struct LibraryPicture: View {
             .padding(.horizontal, 6)
         case .material(let m): MaterialSphere(item: m).frame(width: 88, height: 88)
         case .graph, .node, .shader:
-            let kinds = item.kinds.filter { $0 != .shaderLayers }
+            let kinds = item.kinds.filter { $0 != .shaderLayers && $0 != .sceneRead }
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(34), spacing: 4), count: 3), spacing: 4) {
                 ForEach(Array(kinds.prefix(6)), id: \.self) { kind in
                     Icon(kind.icon).foregroundStyle(Theme.ink)
