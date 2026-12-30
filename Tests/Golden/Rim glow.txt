@@ -1,0 +1,27 @@
+// Rim glow: a material shader made in PixelPaint, for Unreal Engine
+//
+// 1. Add a Custom node to a material and copy this whole file into its Code.
+// 2. Output Type: CMOT Float 3. Connect it to Emissive Color.
+// 3. Inputs, by name, and what to connect to them.
+//    UV                Texture Coordinate
+//    SurfaceDirection  PixelNormalWS, through Transform Vector, World Space to Local Space
+//    CameraDirection   Camera Vector, through Transform Vector, World Space to Local Space
+//    EmissiveMap       Texture Object of Test_Emissive.png
+//    Color             Vector Parameter, its RGB: 0.0993001, 0.531049, 1.0
+//    ColorAlpha        The same Vector Parameter, its A: 1.0
+//    FresnelWidth      Scalar Parameter, 0.5
+//    MathB             Scalar Parameter, 1.5
+// 4. These come straight from the exported textures: Base Color, Metallic, Roughness, Normal, Opacity or Opacity Mask, Ambient Occlusion.
+// 5. Export the painted textures with the Unreal preset. Set the Filter of every texture here to Nearest.
+
+SurfaceDirection = normalize(SurfaceDirection) * float3(1.0, -1.0, 1.0);
+CameraDirection = normalize(CameraDirection) * float3(1.0, -1.0, 1.0);
+float4 LayerEmissive = float4(Texture2DSample(EmissiveMap, EmissiveMapSampler, UV).rgb, 1.0);
+
+float3 VectorMathA = LayerEmissive.rgb;
+float3 VectorMathA2 = float4(Color, ColorAlpha).rgb;
+float Fresnel = pow(1.0 - saturate(dot(SurfaceDirection, CameraDirection)), lerp(7.0, 1.0, saturate(FresnelWidth)));
+float Product = Fresnel * MathB;
+float3 Vector = VectorMathA2 * Product;
+float3 Vector2 = VectorMathA + Vector;
+return Vector2;

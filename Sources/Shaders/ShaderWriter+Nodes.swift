@@ -353,11 +353,11 @@ extension ShaderWriter {
 
     // MARK: Pictures
 
-    private func wrapped(_ uv: String, _ wrap: String) -> (uv: String, inside: String?) {
+    private func wrapped(_ uv: String, _ wrap: String, _ map: String) -> (uv: String, inside: String?) {
         switch wrap {
-        case "Mirror": return ("clamp(\(call("MirrorTile", uv)), 0.0001, 0.9999)", nil)
-        case "Clamp": return ("clamp(\(uv), 0.0001, 0.9999)", nil)
-        case "Clip": return ("clamp(\(uv), 0.0001, 0.9999)", call("Inside", uv))
+        case "Mirror": return (call("Inset", map, call("MirrorTile", uv)), nil)
+        case "Clamp": return (call("Inset", map, uv), nil)
+        case "Clip": return (call("Inset", map, uv), call("Inside", uv))
         default: return (uv, nil)
         }
     }
@@ -372,7 +372,7 @@ extension ShaderWriter {
         let angle = "radians(\(number(n, "angle")))"
         func read(_ plane: String) -> String {
             let uv = bind(.float2, "ImageCoords", call("Place", plane, tiling, offset, angle)).text
-            let (at, inside) = wrapped(uv, wrap)
+            let (at, inside) = wrapped(uv, wrap, map)
             return sample(map, at) + (inside.map { " * " + $0 } ?? "")
         }
         let projection = TextureMapping.Projection(rawValue: option(n, "projection")) ?? .uv
@@ -407,15 +407,18 @@ extension ShaderWriter {
 
     private func texture(_ n: GraphNode) -> [String: Term] {
         let from = option(n, "source")
-        let (at, inside) = wrapped(flat(coords(n)), option(n, "wrap"))
-        let fade = inside.map { " * " + $0 } ?? ""
+        let uv = flat(coords(n)), wrap = option(n, "wrap")
         if from == "Picture" || !NodeCatalog.layerPins.contains(from) {
             var source = ShaderCode.Picture.Source.none
             if case .image(let id?) = n.value("image") { source = .image(id) }
-            let t = bind(.float4, "Texture", sample(picture(source, data: flag(n, "data"), label: "Texture"), at) + fade)
+            let map = picture(source, data: flag(n, "data"), label: "Texture")
+            let (at, inside) = wrapped(uv, wrap, map)
+            let t = bind(.float4, "Texture", sample(map, at) + (inside.map { " * " + $0 } ?? ""))
             return ["Color": t, "Alpha": part(t.text, "a")]
         }
-        let read = sample(picture(.map(from), data: false, label: from), at)
+        let map = picture(.map(from), data: false, label: from)
+        let (at, inside) = wrapped(uv, wrap, map)
+        let read = sample(map, at), fade = inside.map { " * " + $0 } ?? ""
         switch from {
         case "Base color", "Emissive":
             let t = bind(.float4, "Texture", read + fade)

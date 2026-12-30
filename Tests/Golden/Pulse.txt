@@ -1,0 +1,32 @@
+// Pulse: a material shader made in PixelPaint, for Unreal Engine
+//
+// 1. Add a Custom node to a material and copy this whole file into its Code.
+// 2. Output Type: CMOT Float 3. Connect it to Emissive Color.
+// 3. Inputs, by name, and what to connect to them.
+//    UV             Texture Coordinate
+//    Time           Time
+//    EmissiveMap    Texture Object of Test_Emissive.png
+//    TimeSpeed      Scalar Parameter, 3.0
+//    MapRangeToMin  Scalar Parameter, 0.25
+//    MapRangeToMax  Scalar Parameter, 1.5
+// 4. These come straight from the exported textures: Base Color, Metallic, Roughness, Normal, Opacity or Opacity Mask, Ambient Occlusion.
+// 5. Export the painted textures with the Unreal preset. Set the Filter of every texture here to Nearest.
+
+struct PixelPaint
+{
+    float MapRange(float v, float fromMin, float fromMax, float toMin, float toMax)
+    {
+        float span = fromMax - fromMin;
+        return toMin + (abs(span) < 0.00000001 ? 0.0 : (v - fromMin) / span) * (toMax - toMin);
+    }
+};
+PixelPaint Paint;
+
+float4 LayerEmissive = float4(Texture2DSample(EmissiveMap, EmissiveMapSampler, UV).rgb, 1.0);
+
+float3 VectorMathA = LayerEmissive.rgb;
+float Seconds = Time * TimeSpeed;
+float Sine = sin(Seconds);
+float Range = Paint.MapRange(Sine, -1.0, 1.0, MapRangeToMin, MapRangeToMax);
+float3 Vector = VectorMathA * Range;
+return Vector;

@@ -136,10 +136,16 @@ enum ShaderBridge {
             Texture2D Picture0, Picture1, Picture2, Picture3, Picture4, Picture5;
         };
         \(renames.map { "#define \($0) hl_\($0)" }.joined(separator: "\n"))
+        \(sizes.map { "#define \($0.from) \($0.to)" }.joined(separator: "\n"))
 
         """
 
-    static let ending = renames.map { "#undef \($0)" }.joined(separator: "\n") + "\n"
+    static let ending = (renames + sizes.map(\.from)).map { "#undef \($0)" }.joined(separator: "\n") + "\n"
+
+    /// Every number has the same size, as in an engine on a computer. Metal would keep `half` apart, and has no `double`.
+    private static let sizes: [(from: String, to: String)] = ["half", "double"].flatMap { type in
+        ["", "2", "3", "4", "2x2", "3x3", "4x4"].map { (from: type + $0, to: "float" + $0) }
+    }
 
     /// Functions both languages have, where only HLSL lets the arguments differ.
     private static let renames = [

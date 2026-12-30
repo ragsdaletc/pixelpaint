@@ -650,6 +650,16 @@ enum ShaderLibrary {
         }
         """,
         """
+        float2 Inset(Texture2D t, SamplerState s, float2 uv) // half a pixel from the edge, so rounding can't reach the other side
+        {
+            float w;
+            float h;
+            t.GetDimensions(w, h);
+            float2 margin = 0.5 / float2(w, h);
+            return clamp(uv, margin, 1.0 - margin);
+        }
+        """,
+        """
         float Inside(float2 uv) { return min(uv.x, uv.y) >= 0.0 && max(uv.x, uv.y) <= 1.0 ? 1.0 : 0.0; }
         """,
         """

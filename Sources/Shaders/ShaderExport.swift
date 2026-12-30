@@ -280,7 +280,7 @@ struct ShaderExport {
     /// Six digits, and always a point, so nothing is taken for a whole number.
     static func literal(_ x: Float) -> String {
         guard x.isFinite else { return "0.0" }
-        let text = String(format: "%.6g", locale: Locale(identifier: "en_US_POSIX"), Double(x))
+        let text = String(format: "%.6g", Double(x))
         if text == "-0" { return "0.0" }
         return text.contains(".") || text.contains("e") ? text : text + ".0"
     }

@@ -51,6 +51,18 @@ final class ShaderTests: XCTestCase {
         }
     }
 
+    private func sideBySide<T>(_ count: Int, _ work: (Int) -> T?) -> [T?] {
+        var out = [T?](repeating: nil, count: count)
+        let lock = NSLock()
+        DispatchQueue.concurrentPerform(iterations: count) { i in
+            let made = work(i)
+            lock.lock()
+            out[i] = made
+            lock.unlock()
+        }
+        return out
+    }
+
     private func ready(_ code: ShaderCode, _ build: ShaderBuild, images: [UUID: Data] = [:]) -> ReadyShader {
         let numbers = code.values.isEmpty ? [SIMD4<Float>.zero] : code.values.map(\.number)
         return ReadyShader(build: build, code: code,
@@ -225,6 +237,8 @@ final class ShaderTests: XCTestCase {
         for (_, all) in Dictionary(grouping: cases, by: \.kind).sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
             groups += stride(from: 0, to: all.count, by: 8).map { Array(all[$0..<min($0 + 8, all.count)]) }
         }
+        // Compiling takes longest by far, and can be done side by side.
+        var made: [(group: [Case], graph: NodeGraph, ids: [UUID], code: ShaderCode)] = []
         for group in groups {
             let kind = group[0].kind
             var b = Build()
@@ -253,12 +267,15 @@ final class ShaderTests: XCTestCase {
                 }
             }
             b.graph.images[id] = data
-            let expected = try evaluate(b.graph, ids, inputs: NodeInputs(images: [id: map], palette: palette), size: size)
-            let code = ShaderCode(b.graph, palette: palette, linear: false, every: true)
-            guard let build = compile(code, "\(kind)", nodes: true, passes: [.numbers]) else { continue }
+            made.append((group, b.graph, ids, ShaderCode(b.graph, palette: palette, linear: false, every: true)))
+        }
+        let builds = sideBySide(made.count) { self.compile(made[$0].code, "\(made[$0].group[0].kind)", nodes: true, passes: [.numbers]) }
+        for (i, (group, graph, ids, code)) in made.enumerated() {
+            guard let build = builds[i] else { continue }
+            let expected = try evaluate(graph, ids, inputs: NodeInputs(images: [id: map], palette: palette), size: size)
             let outputs = try XCTUnwrap(code.pieces[.nodes]).outputs
             let places = ids.map { id in outputs.firstIndex { $0.ref.node == id }! }
-            let got = try draw(code, ready(code, build, images: b.graph.images), places, size: size)
+            let got = try draw(code, ready(code, build, images: graph.images), places, size: size)
             for (c, (node, place)) in zip(group, zip(ids, places)) {
                 let type = outputs[place].type
                 let wanted = expected[node]!, shown = got[place]!
@@ -414,12 +431,17 @@ final class ShaderTests: XCTestCase {
     func testEveryNodeAndExampleCompiles() throws {
         try XCTSkipUnless(NodeGPU.isAvailable)
         var records: [[String: Any]] = []
-        for (name, graph) in try examples() {
-            let code = ShaderCode(graph)
-            _ = compile(code, name, passes: code.offsets ? [.solid, .picking] : [.solid])
+        let all = try examples()
+        _ = sideBySide(all.count) { i -> Bool? in
+            let (name, graph) = all[i], code = ShaderCode(graph)
+            _ = self.compile(code, name, passes: code.offsets ? [.solid, .picking] : [.solid])
             if !name.hasPrefix("node ") {
-                _ = compile(ShaderCode(graph, every: true), name + ", its nodes", nodes: true, passes: [.thumbnail])
+                _ = self.compile(ShaderCode(graph, every: true), name + ", its nodes", nodes: true, passes: [.thumbnail])
             }
+            return nil
+        }
+        for (name, graph) in all {
+            let code = ShaderCode(graph)
             let export = ShaderExport(code, ShaderExport.Setup(name: name, prefix: "Test"))
             XCTAssertFalse(export.nodes.isEmpty && !graph.links.isEmpty && code.pins.values.contains(.changed), name)
             for node in export.nodes {

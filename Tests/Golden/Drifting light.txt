@@ -1,0 +1,38 @@
+// Drifting light: a material shader made in PixelPaint, for Unreal Engine
+//
+// 1. Add a Custom node to a material and copy this whole file into its Code.
+// 2. Output Type: CMOT Float 3. Connect it to Emissive Color.
+// 3. Inputs, by name, and what to connect to them.
+//    UV                      Texture Coordinate
+//    Time                    Time
+//    EmissiveMap             Texture Object of Test_Emissive.png
+//    DriftingLightScale      Scalar Parameter, 12.0
+//    DriftingLightSpeed      Scalar Parameter, 0.8
+//    DriftingLightTint       Vector Parameter, its RGB: 0.172611, 0.612066, 0.79311
+//    DriftingLightTintAlpha  The same Vector Parameter, its A: 1.0
+// 4. These come straight from the exported textures: Base Color, Metallic, Roughness, Normal, Opacity or Opacity Mask, Ambient Occlusion.
+// 5. Export the painted textures with the Unreal preset. Set the Filter of every texture here to Nearest.
+
+struct PixelPaint
+{
+    float3 DriftingLightCode(float Scale, float Speed, float4 Tint, float2 UV, float Time)
+    {
+    // Bright lines that drift over the surface, as light does under water.
+    float2 p = UV * Scale;
+    float light = 1.0;
+    for (int i = 1; i <= 3; i++)
+    {
+        p += 0.6 / i * sin(p.yx * i + Time * Speed + i);
+        light = min(light, abs(sin(p.x + p.y)));
+    }
+    return Tint.rgb * pow(1.0 - light, 6.0);
+    }
+};
+PixelPaint Paint;
+
+float4 LayerEmissive = float4(Texture2DSample(EmissiveMap, EmissiveMapSampler, UV).rgb, 1.0);
+
+float3 VectorMathA = LayerEmissive.rgb;
+float3 DriftingLight = Paint.DriftingLightCode(DriftingLightScale, DriftingLightSpeed, float4(DriftingLightTint, DriftingLightTintAlpha), UV, Time);
+float3 Vector = VectorMathA + DriftingLight;
+return Vector;
