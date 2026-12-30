@@ -15,7 +15,7 @@ final class Build114Tests: XCTestCase {
         return doc
     }
 
-    private func image(_ doc: PaintDocument) -> PixelImage {
+    private func picture(_ doc: PaintDocument) -> PixelImage {
         let m = doc.activeMaterialObject
         return m.ensureImage(layerID: m.activeLayerID!, channel: .baseColor)!
     }
@@ -71,7 +71,7 @@ final class Build114Tests: XCTestCase {
             }
             if spaced, doc.painter.takeOwedStamp() { doc.painter.stampUV(material: 0, at: to, pressure: 1) }
             doc.painter.endStroke()
-            return painted(image(doc))
+            return painted(picture(doc))
         }
         XCTAssertEqual(line(SIMD2(100, 24), spaced: true), line(SIMD2(100, 24), spaced: false))
         let every = line(SIMD2(100, 80), spaced: false), some = line(SIMD2(100, 80), spaced: true)
@@ -81,7 +81,7 @@ final class Build114Tests: XCTestCase {
 
     // MARK: Refreshing and gliding
 
-    @Observable final class Value { var a = 0, b = 0 }
+    @Observable final class Value { var a = 0; var b = 0 }
 
     func testWatchReportsOnlyWhatItReads() async throws {
         let value = Value()
@@ -154,7 +154,7 @@ final class Build114Tests: XCTestCase {
 
     func testPaintingStaysInside() {
         let doc = document()
-        let image = image(doc)
+        let image = picture(doc)
         doc.selectPixels(PixelArea.box(SIMD2(10, 10), SIMD2(13, 13), width: 64, height: 64), on: 0)
         doc.tool = .brush
         doc.brushSize = 20
@@ -171,7 +171,7 @@ final class Build114Tests: XCTestCase {
 
     func testMovedPixelsLeaveWhatTheyPassOverAlone() throws {
         let doc = document()
-        let image = image(doc)
+        let image = picture(doc)
         let blue = SIMD4<UInt8>(0, 0, 255, 255)
         for y in 0..<2 { for x in 0..<2 { image.set(x, y, red); image.set(x + 4, y, blue) } }
         let area = try XCTUnwrap(PixelArea.box(SIMD2(0, 0), SIMD2(1, 1), width: 64, height: 64))
@@ -205,7 +205,7 @@ final class Build114Tests: XCTestCase {
 
     func testCopyPasteTurnAndDelete() throws {
         let doc = document()
-        let image = image(doc)
+        let image = picture(doc)
         image.set(0, 0, red)
         doc.tool = .select
         doc.selectPixels(PixelArea.box(SIMD2(0, 0), SIMD2(2, 1), width: 64, height: 64), on: 0)
@@ -244,7 +244,7 @@ final class Build114Tests: XCTestCase {
 
     func testGradientFillsAndUndoes() {
         let doc = document()
-        let image = image(doc)
+        let image = picture(doc)
         doc.gradient = GradientOptions(steps: 0)
         doc.tool = .gradient
         XCTAssertTrue(doc.painter.beginGradient(material: 0, at: SIMD2(0, 0)))
@@ -266,7 +266,7 @@ final class Build114Tests: XCTestCase {
 
     func testGradientStaysInsideTheSelection() {
         let doc = document()
-        let image = image(doc)
+        let image = picture(doc)
         doc.selectPixels(PixelArea.box(SIMD2(4, 4), SIMD2(7, 7), width: 64, height: 64), on: 0)
         doc.gradient = GradientOptions(steps: 0, fades: true)
         doc.tool = .gradient
@@ -287,7 +287,7 @@ final class Build114Tests: XCTestCase {
         XCTAssertTrue(doc.painter.beginGradient(on: hit) { SIMD2($0.x, $0.y) })
         doc.painter.updateGradient(from: SIMD2(0, -0.5), to: SIMD2(0, 0.5))
         doc.painter.endGradient(keep: true)
-        let image = image(doc)
+        let image = picture(doc)
         for i in map.covered.indices where map.covered[i] {
             XCTAssertEqual(image.get(i % map.width, i / map.width).w, 255)
         }
