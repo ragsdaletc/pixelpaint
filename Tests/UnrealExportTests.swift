@@ -18,7 +18,7 @@ final class UnrealExportTests: XCTestCase {
     /// Also puts them where the build can pick them up, to paste them into Unreal.
     func testEveryNodeAndExample() throws {
         var records: [[String: Any]] = []
-        for (name, graph) in try ShaderTests.examples() + PostProcessTests.postExamples() {
+        for (name, graph) in try ShaderTests.examples() + ShaderTests.postExamples() {
             for (form, paste) in pastes(name, graph) {
                 let title = name + ", " + form
                 check(paste, title)

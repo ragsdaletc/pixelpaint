@@ -350,7 +350,7 @@ final class ShaderTests: XCTestCase {
     }
 
     /// Ways to write HLSL that people bring along.
-    private func typed() throws -> [(String, NodeGraph)] {
+    private static func typed() throws -> [(String, NodeGraph)] {
         func one(_ code: String, _ result: SocketType = .vector, _ inputs: [GraphNode.CodeInput] = [], source: String? = nil) throws -> NodeGraph {
             var b = Build.shader()
             let node = b.add(.hlsl)
