@@ -114,6 +114,16 @@ enum ProjectFile {
         var blobs: [BlobInfo]
         /// World-space direction toward the light (optional: older files have none).
         var lightDir: [Float]?
+        /// The floating picture to work from, if there is one.
+        var reference: ReferencePicture.Record?
+        /// Only in the autosave: which project file the session belongs to.
+        var session: SessionRec?
+    }
+
+    struct SessionRec: Codable, Equatable {
+        /// Its entry among the recent projects.
+        var project: UUID?
+        var unsaved: Bool
     }
 
     // MARK: Snapshot (taken on the main thread; encoding can then run anywhere)
@@ -185,12 +195,15 @@ enum ProjectFile {
         let settings = Settings(brush: preset == nil ? doc.brush : BrushMaterial(name: "Custom"), brushSize: doc.brushSize, roundBrush: doc.brushShape == .round,
                                 pressureMode: doc.pressureMode.rawValue, activeMaterial: preset == nil ? doc.activeMaterial : 0,
                                 viewMode: doc.viewMode.rawValue, dynamics: preset == nil ? doc.dynamics : nil)
+        let picture = preset == nil ? doc.reference.map {
+            ReferencePicture.Record(blob: add($0.data), place: $0.place, shown: doc.referenceShown)
+        } : nil
         let manifest = Manifest(modelName: preset?.name ?? doc.modelName, vertexCount: mesh.vertices.count, vertexBlob: vb,
                                 indexBlob: ib, quads: mesh.quads.isEmpty ? nil : mesh.quads, objects: mesh.objects.isEmpty ? nil : mesh.objects,
                                 submeshes: mesh.submeshes.map { SubmeshRec(start: $0.indexStart, count: $0.indexCount, material: $0.materialIndex) },
                                 materialNames: mesh.materialNames, hasUVs: mesh.hasUVs, materials: mats,
                                 settings: settings, blobs: [],
-                                lightDir: [doc.lightDirection.x, doc.lightDirection.y, doc.lightDirection.z])
+                                lightDir: [doc.lightDirection.x, doc.lightDirection.y, doc.lightDirection.z], reference: picture)
         return Snapshot(manifest: manifest, rawBlobs: blobs)
     }
 
@@ -240,6 +253,9 @@ enum ProjectFile {
         var settings: Settings
         var modelName: String
         var lightDirection = SunGizmo.defaultDirection
+        var reference: ReferencePicture?
+        var referenceShown = false
+        var session: SessionRec?
     }
 
     static func decode(_ data: Data) throws -> Decoded {
@@ -384,8 +400,13 @@ enum ProjectFile {
             }
             materials.append(m)
         }
+        // A picture that can't be read is no reason to lose the project.
+        let reference = manifest.reference.flatMap { record in
+            (try? blob(record.blob)).flatMap { ReferencePicture(data: $0, place: record.place) }
+        }
         return Decoded(mesh: mesh, materials: materials, settings: manifest.settings, modelName: manifest.modelName,
-                       lightDirection: SunGizmo.direction(saved: manifest.lightDir))
+                       lightDirection: SunGizmo.direction(saved: manifest.lightDir), reference: reference,
+                       referenceShown: reference != nil && manifest.reference?.shown == true, session: manifest.session)
     }
 
     private static func appendU32(_ d: inout Data, _ v: UInt32) {

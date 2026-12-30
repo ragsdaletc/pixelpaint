@@ -1057,6 +1057,12 @@ struct NodeWorkspace: View {
                     browser = .find
                 }
                 .keyboardShortcut("f", modifiers: .command)
+                Button("My nodes in the Library", icon: "library") {
+                    model.dismissWheel()
+                    doc.library = LibraryRequest(tab: .nodes) { node in
+                        model.add(.custom(node), at: model.centerPoint(in: canvasSize), wire: nil)
+                    }
+                }
                 Button("Re-bake model maps", icon: "rotate") { rebake() }
                 Button("Arrange nodes", icon: "arrange") {
                     let arranged = GraphEditing.arranged(model.graph)

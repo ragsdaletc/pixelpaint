@@ -420,6 +420,11 @@ struct ToolbarView: View {
     private var fileMenu: some View {
         Menu {
             Section {
+                Button("Start screen", icon: "home") { doc.showStart = true }
+                    .disabled(doc.strokeInProgress || doc.isLoading || doc.editingNodeLayer != nil)
+                Button("Library…", icon: "library") { doc.library = LibraryRequest(tab: .brushes) }
+            }
+            Section {
                 Button("New project…",icon: "newlayer") { confirmNew = true }
                     .disabled(doc.strokeInProgress || doc.isLoading)
                 Button("Import model…", icon: "cube") { open(.model) }

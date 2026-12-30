@@ -68,6 +68,10 @@ struct WorkspaceViewMenu: View {
             if workspace == .paint, doc.isolated != nil {
                 Button("Exit isolation") { doc.isolated = nil }.frame(height:44)
             }
+            Toggle("Reference picture",isOn:Binding(get:{ doc.referenceShown },set:{ on in
+                doc.referenceShown = on
+                if on && doc.reference == nil { open = false }
+            })).frame(height:44)
             line
             ColorWell("Wire overlays",$doc.wireColor.rgba).font(.section).frame(height:44)
             HStack(spacing:20) {

@@ -274,6 +274,13 @@ final class PaintDocument {
     var importTextureSize = 256
     var hierarchyOpen = false
     var projectURL:URL?
+    /// Its entry among the recent projects.
+    @ObservationIgnored var projectID: UUID?
+    /// The start screen covers the workspace.
+    var showStart = false
+    var library: LibraryRequest?
+    var reference: ReferencePicture?
+    var referenceShown = false
     @ObservationIgnored var editSerial = 0
     var unsaved = false
     var paintObject:UUID? {
@@ -360,7 +367,7 @@ final class PaintDocument {
         nodes.attach(self)
         if let saved = AutosaveStore.shared.load() {
             apply(saved)
-            DispatchQueue.main.async { self.flash("Reopened your last session.") }
+            if let session = saved.session { resume(session) }
         } else {
             load(mesh: .sampleCube(), name: "Sample Cube", width: 32, height: 32)
         }
@@ -375,6 +382,8 @@ final class PaintDocument {
         var empty = MeshData()
         empty.materialNames = ["Default"]
         stencil = nil
+        reference = nil
+        referenceShown = false
         mirrorX = false
         mirrorY = false
         mirrorZ = false
@@ -432,6 +441,7 @@ final class PaintDocument {
         activeMaterial = 0
         modelName = name
         projectURL = nil
+        projectID = nil
         paintObject = nil
         lightDirection = SunGizmo.defaultDirection
         wire3DCache = [:]
@@ -543,6 +553,12 @@ final class PaintDocument {
         guard let index = savedPresets.firstIndex(where: { $0.id == id }) else { return }
         let value = savedPresets[index].favorite != true
         savedPresets[index].favorite = value
+        BrushPresetStore.save(savedPresets)
+    }
+
+    func renamePreset(_ id: UUID, to name: String) {
+        guard let index = savedPresets.firstIndex(where: { $0.id == id }) else { return }
+        savedPresets[index].name = name
         BrushPresetStore.save(savedPresets)
     }
 
