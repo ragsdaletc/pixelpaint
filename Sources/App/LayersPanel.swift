@@ -4,7 +4,7 @@ import QuartzCore
 /// Layer stack for the active material: rows (press and hold to move, swipe left for
 /// actions), the pinned Base row, action buttons, and the selected layer's settings.
 struct LayersPanel: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     /// Asks for an image file to add as a layer on this channel.
     let addImage: (Channel) -> Void
     @State private var renamingID: UUID?
@@ -40,6 +40,7 @@ struct LayersPanel: View {
     }
 
     var body: some View {
+        let _ = doc.changes
         let m = doc.activeMaterialObject
         let rows = m.layers.flattened()
         let channel = doc.viewMode.thumbnailChannel
@@ -208,6 +209,7 @@ struct LayersPanel: View {
         let layers = doc.activeMaterialObject.layers
         guard !LayerDrop.isNoOp(layers, moving: l.id, to: slot.target, slot.pos) else { return }
         withAnimation(.easeOut(duration: 0.2)) { doc.moveLayer(l.id, to: slot.target, slot.pos) }
+        Task { @MainActor in PencilFeel.tap(.dropped) }
     }
 
     private func cancelLift() {
@@ -328,7 +330,7 @@ private struct ThumbView: View {
 }
 
 private struct LayerRow: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     let node: LayerNode
     let depth: Int
     let channel: Channel
@@ -347,6 +349,7 @@ private struct LayerRow: View {
     static let height: CGFloat = 46
 
     var body: some View {
+        let _ = doc.changes
         HStack(spacing: 0) {
             Menu { menuItems } label: {
                 Icon("more")
@@ -547,11 +550,12 @@ private struct LayerRow: View {
 
 /// The material's base values, pinned under the layers. Can't be moved, hidden or deleted.
 private struct BaseRow: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     let channel: Channel
     let selected: Bool
 
     var body: some View {
+        let _ = doc.changes
         let s = CGFloat(LayerThumbnail.size)
         HStack(spacing: 8) {
             Color.clear.frame(width: 76, height: 1)
@@ -572,12 +576,13 @@ private struct BaseRow: View {
 }
 
 struct LayerSettings: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     let layer: LayerNode
     /// Locked itself or by a group it's in: the settings are read-only.
     let locked: Bool
 
     var body: some View {
+        let _ = doc.changes
         VStack(alignment: .leading, spacing: 10) {
             if locked { lockedBanner }
             settings.disabled(locked)
@@ -686,10 +691,11 @@ struct LayerSettings: View {
 }
 
 private struct FillLayerSettings: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     let fill: BrushMaterial
 
     var body: some View {
+        let _ = doc.changes
         VStack(alignment: .leading, spacing: 10) {
             Divider()
             Text("Fill material").font(.section)
@@ -707,10 +713,11 @@ private struct FillLayerSettings: View {
 }
 
 private struct AdjustmentSettings: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     let adjustment: Adjustment
 
     var body: some View {
+        let _ = doc.changes
         VStack(alignment: .leading, spacing: 8) {
             Divider()
             if adjustment.kind == .hueSaturation {

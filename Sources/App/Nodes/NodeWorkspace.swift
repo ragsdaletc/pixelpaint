@@ -648,9 +648,19 @@ final class NodeWorkspaceModel: ObservableObject {
 
     // MARK: Canvas
 
-    func fit(in size: CGSize) {
+    /// Carries the canvas to a fit. A touch on it stops it.
+    private let glide = Glide()
+
+    func fit(in size: CGSize, gliding: Bool = false) {
         canvasSize = size
-        transform = CanvasTransform.fit(NodeGeometry.bounds(graph), in: size)
+        let goal = CanvasTransform.fit(NodeGeometry.bounds(graph), in: size)
+        glide.stop()
+        guard gliding else { transform = goal; return }
+        let start = SheetPlace(origin: transform.offset, scale: transform.scale)
+        glide.start { [weak self] t in
+            let next = start.toward(SheetPlace(origin: goal.offset, scale: goal.scale), t)
+            self?.transform = CanvasTransform(scale: next.scale, offset: next.origin)
+        }
     }
 
     /// Fits once, when the canvas first knows its size.
@@ -667,6 +677,7 @@ final class NodeWorkspaceModel: ObservableObject {
     }
 
     func tap(at p: CGPoint) {
+        glide.stop()
         menu = nil
         pinMenu = nil
         let gp = transform.toGraph(p)
@@ -707,7 +718,7 @@ final class NodeWorkspaceModel: ObservableObject {
                 addRoute(.junction, at: point, source: SocketRef(node: link.from, socket: link.fromSocket, isInput: false), replacing: link)
                 return
             }
-            fit(in: size)
+            fit(in: size, gliding: true)
             return
         }
         if graph.node(id)?.kind == .group {
@@ -762,6 +773,7 @@ final class NodeWorkspaceModel: ObservableObject {
     /// A drag starts: a socket starts a wire, a node moves (with the whole box selection when it
     /// is part of it), and empty canvas pans, or with the Pencil draws a selection box.
     func dragBegan(at p: CGPoint, isPencil: Bool = false) {
+        glide.stop()
         menu = nil
         pinMenu = nil
         let gp = transform.toGraph(p)
@@ -855,7 +867,10 @@ final class NodeWorkspaceModel: ObservableObject {
         }
     }
 
-    func pinchBegan() { pinchBase = transform }
+    func pinchBegan() {
+        glide.stop()
+        pinchBase = transform
+    }
 
     func pinchChanged(scale: CGFloat, center: CGPoint) {
         guard let base = pinchBase else { return }
@@ -865,6 +880,7 @@ final class NodeWorkspaceModel: ObservableObject {
     func pinchEnded() { pinchBase = nil }
 
     func pan(by delta: CGSize) {
+        glide.stop()
         transform.offset = CGPoint(x: transform.offset.x + delta.width, y: transform.offset.y + delta.height)
     }
 }
@@ -872,7 +888,7 @@ final class NodeWorkspaceModel: ObservableObject {
 /// The full-screen node workspace (layout A): top bar, graph canvas, settings card, and a
 /// slot for the floating preview.
 struct NodeWorkspace: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     @StateObject private var model: NodeWorkspaceModel
     @AppStorage("nodes.previewVisible") private var previewVisible = true
     @State private var browser: BrowserMode?
@@ -886,6 +902,7 @@ struct NodeWorkspace: View {
     }
 
     var body: some View {
+        let _ = doc.changes
         VStack(spacing: 0) {
             topBar
             Divider()
@@ -908,25 +925,30 @@ struct NodeWorkspace: View {
                             .padding(.top, 12)
                             .frame(maxWidth: .infinity, alignment: .top)
                     }
-                    if let w = model.wheel {
-                        NodeWheelView(
-                            input:model.ringInput,state: w, size: geo.size,
-                            // Inside a group there is no Output to add (the group's outputs take its place).
-                            hasOutput: model.graph.outputNode != nil || !model.path.isEmpty,
-                            blocked: model.blockedKinds, custom: doc.customNodes,
-                            routes: model.graph.declarations,
-                            onRoute: { role, source in
-                                model.addRoute(role, at: w.graph, source: source)
-                            },
-                            onPick: { item in
-                                model.wheel = nil
-                                model.add(item, at: w.graph, wire: w.wire)
-                            },
-                            onDismiss: { model.dismissWheel() },
-                            onSearch: { browser = .add },
-                            onRename: { c, name in doc.renameCustomNode(c.id, to: name) },
-                            onDelete: { c in doc.deleteCustomNode(c.id) })
+                    ZStack {
+                        if let w = model.wheel {
+                            NodeWheelView(
+                                input:model.ringInput,state: w, size: geo.size,
+                                // Inside a group there is no Output to add (the group's outputs take its place).
+                                hasOutput: model.graph.outputNode != nil || !model.path.isEmpty,
+                                blocked: model.blockedKinds, custom: doc.customNodes,
+                                routes: model.graph.declarations,
+                                onRoute: { role, source in
+                                    model.addRoute(role, at: w.graph, source: source)
+                                },
+                                onPick: { item in
+                                    model.wheel = nil
+                                    model.add(item, at: w.graph, wire: w.wire)
+                                },
+                                onDismiss: { model.dismissWheel() },
+                                onSearch: { browser = .add },
+                                onRename: { c, name in doc.renameCustomNode(c.id, to: name) },
+                                onDelete: { c in doc.deleteCustomNode(c.id) })
+                            .transition(.asymmetric(insertion: .identity, removal: .opacity))
+                        }
                     }
+                    .allowsHitTesting(model.wheel != nil)
+                    .animation(.easeOut(duration: 0.12), value: model.wheel == nil)
                     if let pin = model.pinMenu {
                         PinMenuView(model: model, menu: pin)
                             .position(x: min(max(pin.point.x + 90, 100), geo.size.width - 100),
@@ -1013,9 +1035,9 @@ struct NodeWorkspace: View {
                 Button("Arrange nodes", icon: "arrange") {
                     let arranged = GraphEditing.arranged(model.graph)
                     if arranged != model.graph { model.apply(arranged, changed: []) }
-                    model.fit(in: canvasSize)
+                    model.fit(in: canvasSize, gliding: true)
                 }
-                Button("Fit", icon: "expand") { model.fit(in: canvasSize) }
+                Button("Fit", icon: "expand") { model.fit(in: canvasSize, gliding: true) }
                 Button("Delete selection", icon: "trash", role: .destructive) {
                     if let s = model.selection { model.delete([s]) }
                 }

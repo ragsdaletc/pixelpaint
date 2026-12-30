@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct MaterialProperties:View {
-    @ObservedObject var doc:PaintDocument
+    @Bindable var doc: PaintDocument
     var edit:ModelEdit? = nil
     var object:Int? = nil
     var paint:(()->Void)? = nil
@@ -36,6 +36,7 @@ struct MaterialProperties:View {
     private var painting:Bool { object == nil && edit == nil }
 
     var body:some View {
+        let _ = doc.changes
         Group {
             if pickerOnly { chooser(bound) } else { settings }
         }

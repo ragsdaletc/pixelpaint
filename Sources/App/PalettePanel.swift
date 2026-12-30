@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 /// Palettes: choose one, restrict painting to it, edit, import, swap.
 struct PalettePanel: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     @State private var importing = false
     @State private var renaming = false
     @State private var newName = ""
@@ -13,6 +13,7 @@ struct PalettePanel: View {
     private let swatchColumns = [GridItem(.adaptive(minimum: 28, maximum: 34), spacing: 4)]
 
     var body: some View {
+        let _ = doc.changes
         // A plain ScrollView, not a List: inside a List row, SwiftUI drags and context menus
         // lift the whole row (here, the entire swatch grid) instead of the one swatch.
         ScrollView {

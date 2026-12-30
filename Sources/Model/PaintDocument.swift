@@ -1,13 +1,14 @@
 import Combine
+import Observation
 import simd
 import Metal
 import SwiftUI
 import UIKit
 
-enum Tool: String, Hashable { case brush, eraser, eyedropper, fill, islandFill, triangleFill, line, rect, ellipse, triangle, polygon, shade
+enum Tool: String, Hashable { case brush, eraser, eyedropper, fill, islandFill, triangleFill, line, rect, ellipse, triangle, polygon, shade, gradient, select
 
     /// Tools that paint (and so need a paintable layer).
-    var paints: Bool { self != .eyedropper }
+    var paints: Bool { self != .eyedropper && self != .select }
 }
 enum BrushShape: Hashable { case square, round }
 enum ViewLayout: CaseIterable, Hashable {
@@ -38,25 +39,59 @@ enum PressureMode: String, CaseIterable, Identifiable {
 }
 
 /// Shared state for the open model: mesh, materials, tool settings, undo.
-final class PaintDocument: ObservableObject {
-    var session = SelectionSession()
-    weak var currentEditor: ModelEdit?
-    @Published private(set) var mesh = MeshData()
-    @Published private(set) var materials: [PaintMaterial] = []
-    @Published var activeMaterial = 0
-    @Published var tool: Tool = .brush {
+///
+/// A panel is refreshed only when something it reads here changes, so changing the brush size
+/// leaves the layer list alone. What sits inside a material or a layer isn't tracked: call
+/// `noteChange` after changing that.
+@Observable
+final class PaintDocument {
+    /// Goes up when layers, pictures or node results change.
+    private(set) var changes = 0
+
+    func noteChange() {
+        changes &+= 1
+    }
+
+    @ObservationIgnored var session = SelectionSession()
+    @ObservationIgnored weak var currentEditor: ModelEdit?
+    private(set) var mesh = MeshData()
+    private var materialList: [PaintMaterial] = []
+    /// Reading this also follows `changes`, since most of what a material holds isn't tracked.
+    private(set) var materials: [PaintMaterial] {
+        get { _ = changes; return materialList }
+        set { materialList = newValue }
+    }
+    var activeMaterial = 0
+    var tool: Tool = .brush {
         didSet {
             if oldValue != tool { previousTool = oldValue }
+            if tool != .select { pixelLift = nil }
         }
     }
     /// The tool before the current one (Pencil double-tap "switch to previous").
-    private(set) var previousTool: Tool = .eraser
-    @Published var dynamics = BrushDynamics()
-    @Published var brushSize = 1
-    @Published var brushShape: BrushShape = .square
-    @Published var pressureMode: PressureMode = .size
+    @ObservationIgnored private(set) var previousTool: Tool = .eraser
+    var gradient = GradientOptions()
+    /// The color, and other channel values, a gradient ends in.
+    var gradientEnd: BrushMaterial = {
+        var end = BrushMaterial(name: "Gradient end")
+        end.color = SIMD4(255, 255, 255, 255)
+        return end
+    }()
+    /// The pixels picked on a texture. Painting there stays inside them.
+    var pixelSelection: PixelSelection?
+    var pixelSelectionOp = SelectionOp.replace
+    var selectMethod = SelectMethod.box
+    var pixelClip: PixelClip?
+    @ObservationIgnored var pixelLift: PixelLift?
+    @ObservationIgnored var pixelsBefore: PixelSelection?
+    @ObservationIgnored private var outlinedSelection: UUID?
+    @ObservationIgnored private var selectionMask = HoverPreview()
+    var dynamics = BrushDynamics()
+    var brushSize = 1
+    var brushShape: BrushShape = .square
+    var pressureMode: PressureMode = .size
     /// Stylus pressure response, saved across launches.
-    @Published var pressureCurve: PressureCurve = PaintDocument.loadPressureCurve() {
+    var pressureCurve: PressureCurve = PaintDocument.loadPressureCurve() {
         didSet {
             if let d = try? JSONEncoder().encode(pressureCurve) {
                 UserDefaults.standard.set(d, forKey: "pressureCurve.v1")
@@ -68,29 +103,29 @@ final class PaintDocument: ObservableObject {
               let c = try? JSONDecoder().decode(PressureCurve.self, from: d) else { return .preset(.default) }
         return c
     }
-    @Published var brush = BrushMaterial(name: "Custom")
-    @Published var viewMode: ViewMode = .lit
-    @Published private(set) var savedPresets: [BrushMaterial] = BrushPresetStore.load()
-    @Published private(set) var customNodes: [CustomNode] = CustomNodeStore.load()
+    var brush = BrushMaterial(name: "Custom")
+    var viewMode: ViewMode = .lit
+    private(set) var savedPresets: [BrushMaterial] = BrushPresetStore.load()
+    private(set) var customNodes: [CustomNode] = CustomNodeStore.load()
 
     // M4 tool settings
-    @Published var dither: DitherPattern = .off
+    var dither: DitherPattern = .off
     /// Mirror axes as the Model view names them (Z is up).
-    @Published var mirrorX = false { didSet { requestRedraw() } }
-    @Published var mirrorY = false { didSet { requestRedraw() } }
-    @Published var mirrorZ = false { didSet { requestRedraw() } }
-    @Published var mirrorAround = MirrorAround.center { didSet { mirrorFrames = [:]; requestRedraw() } }
+    var mirrorX = false { didSet { requestRedraw() } }
+    var mirrorY = false { didSet { requestRedraw() } }
+    var mirrorZ = false { didSet { requestRedraw() } }
+    var mirrorAround = MirrorAround.center { didSet { mirrorFrames = [:]; requestRedraw() } }
     /// Moves the mirror planes along X, Y and Z from there, in meters.
-    @Published var mirrorOffset = SIMD3<Float>.zero { didSet { mirrorFrames = [:]; requestRedraw() } }
-    @Published var fillContiguous = true
-    @Published var fillAllLayers = true
-    @Published var fillTolerance = 0
-    @Published var polygonSides = 6
-    @Published var cornerRadius = 0
-    @Published var fromCenter = false
-    @Published var constrainShape = false
-    @Published var shapeFilled = false
-    @Published var faceVisibility = FaceVisibility() {
+    var mirrorOffset = SIMD3<Float>.zero { didSet { mirrorFrames = [:]; requestRedraw() } }
+    var fillContiguous = true
+    var fillAllLayers = true
+    var fillTolerance = 0
+    var polygonSides = 6
+    var cornerRadius = 0
+    var fromCenter = false
+    var constrainShape = false
+    var shapeFilled = false
+    var faceVisibility = FaceVisibility() {
         didSet {
             wire3DCache.removeAll()
             for material in materials { material.wireframe = nil; material.visibleMap = nil }
@@ -98,7 +133,7 @@ final class PaintDocument: ObservableObject {
         }
     }
     /// The one object (or group) being shown on its own, in every workspace.
-    @Published var isolated: UUID? {
+    var isolated: UUID? {
         didSet {
             guard oldValue != isolated else { return }
             wire3DCache.removeAll()
@@ -107,17 +142,17 @@ final class PaintDocument: ObservableObject {
         }
     }
     /// Where every 3D view is looking from.
-    var camera: ViewCamera?
+    @ObservationIgnored var camera: ViewCamera?
     // View preferences belong to the session, shared by Model, UV and Paint.
-    @Published var display3D = ModelEdit.Display.material
-    @Published var orthographic = false
-    @Published var xrayOpacity: Float = 0.35
-    @Published var showGrid = false
-    @Published var gridOpacity = 0.32
-    @Published var showUVWire = true
+    var display3D = ModelEdit.Display.material
+    var orthographic = false
+    var xrayOpacity: Float = 0.35
+    var showGrid = false
+    var gridOpacity = 0.32
+    var showUVWire = true
     var uvWireRGBA: SIMD4<Float> { wireRGBA }
-    @Published var wireColor = Color.white
-    @Published var wireOpacity = 0.4
+    var wireColor = Color.white
+    var wireOpacity = 0.4
 
     var wireRGBA: SIMD4<Float> {
         let c = wireColor.resolve(in: EnvironmentValues())
@@ -125,7 +160,7 @@ final class PaintDocument: ObservableObject {
     }
 
     // Until explicitly changed, show topology in the editors and a clean Paint preview.
-    @Published private var wirePreference: Bool?
+    private var wirePreference: Bool?
     var show3DWire: Bool {
         get { wirePreference ?? false }
         set { wirePreference = newValue }
@@ -138,34 +173,34 @@ final class PaintDocument: ObservableObject {
     }
 
     // Palettes
-    @Published var userPalettes: [Palette] = PaletteStore.load()
-    @Published var activePaletteID: UUID? = UserDefaults.standard.string(forKey: "activePalette").flatMap(UUID.init) {
+    var userPalettes: [Palette] = PaletteStore.load()
+    var activePaletteID: UUID? = UserDefaults.standard.string(forKey: "activePalette").flatMap(UUID.init) {
         didSet { UserDefaults.standard.set(activePaletteID?.uuidString, forKey: "activePalette") }
     }
-    @Published var restrictToPalette = false
+    var restrictToPalette = false
     /// The shading brush steps toward the palette's light end (lighten) or dark end.
-    @Published var shadeDirection: ShadeDirection =
+    var shadeDirection: ShadeDirection =
         ShadeDirection(rawValue: UserDefaults.standard.string(forKey: "shadeDirection") ?? "") ?? .lighten {
         didSet { UserDefaults.standard.set(shadeDirection.rawValue, forKey: "shadeDirection") }
     }
-    @Published private(set) var recentColors: [RGB8] = []
+    private(set) var recentColors: [RGB8] = []
 
     // Stencil
-    @Published var stencil: Stencil?
-    @Published var stencilVisible = true
-    @Published var stencilEditing = false
-    @Published var stencilUseColor = true
-    @Published var stencilOverlayOpacity: Double = 0.5
+    var stencil: Stencil?
+    var stencilVisible = true
+    var stencilEditing = false
+    var stencilUseColor = true
+    var stencilOverlayOpacity: Double = 0.5
     /// Set by the 3D view: projects the whole stencil onto the model.
-    var projectStencilAction: (() -> Void)?
+    @ObservationIgnored var projectStencilAction: (() -> Void)?
     /// Size of the 3D view in points (for placing a new stencil).
-    var viewportSize = CGSize(width: 800, height: 600)
+    @ObservationIgnored var viewportSize = CGSize(width: 800, height: 600)
 
     /// Mirror planes by object, worked out when first needed (see MirrorFrame).
-    var mirrorFrames: [Int: MirrorFrame] = [:]
+    @ObservationIgnored var mirrorFrames: [Int: MirrorFrame] = [:]
     /// The object last painted, hovered or picked in the 3D view.
-    var mirrorObject: UUID?
-    private var wire3DCache: [Int: (buffer: MTLBuffer?, count: Int)] = [:]
+    @ObservationIgnored var mirrorObject: UUID?
+    @ObservationIgnored var wire3DCache: [Int: (buffer: MTLBuffer?, count: Int)] = [:]
 
     /// 0 = X, 1 = Y, 2 = Z.
     var mirrorAxes: [Int] {
@@ -200,10 +235,10 @@ final class PaintDocument: ObservableObject {
         if recentColors.count > 16 { recentColors.removeLast() }
         RecentColors.shared.note(c)
     }
-    @Published var layout: ViewLayout = .split
+    var layout: ViewLayout = .split
     /// World-space direction toward the light. Not published (the gizmo listens to `sunChanged`)
     /// and not an undo step; the 3D views redraw.
-    var lightDirection: SIMD3<Float> = SunGizmo.defaultDirection {
+    @ObservationIgnored var lightDirection: SIMD3<Float> = SunGizmo.defaultDirection {
         didSet {
             requestRedraw()
             sunChanged.send()
@@ -213,13 +248,13 @@ final class PaintDocument: ObservableObject {
     var projectionOpen = false {
         didSet { if projectionOpen != oldValue { requestRedraw() } }
     }
-    @Published var pickedProjection: ProjectionTarget? { didSet { requestRedraw() } }
+    var pickedProjection: ProjectionTarget? { didSet { requestRedraw() } }
     /// Fires when a projection changes, also during a drag.
     let projectionChanged = PassthroughSubject<Void, Never>()
     /// A curve the Model view should open for editing when it appears.
-    var curveToEdit: UUID?
+    @ObservationIgnored var curveToEdit: UUID?
     /// Shared by every 3D view and remembered on this iPad.
-    @Published var lighting = ViewportLighting.load() {
+    var lighting = ViewportLighting.load() {
         didSet {
             guard lighting != oldValue else { return }
             lighting.save()
@@ -227,7 +262,7 @@ final class PaintDocument: ObservableObject {
         }
     }
     /// The main 3D view's camera, kept current for the sun gizmo.
-    private(set) var cameraBasis = CameraBasis(eye: .zero, right: SIMD3<Float>(1, 0, 0),
+    @ObservationIgnored private(set) var cameraBasis = CameraBasis(eye: .zero, right: SIMD3<Float>(1, 0, 0),
                                                up: SIMD3<Float>(0, 1, 0), forward: SIMD3<Float>(0, 0, -1))
     /// Fires when the light or the main camera changes.
     let sunChanged = PassthroughSubject<Void, Never>()
@@ -236,52 +271,52 @@ final class PaintDocument: ObservableObject {
         cameraBasis = basis
         sunChanged.send()
     }
-    @Published var importTextureSize = 256
+    var importTextureSize = 256
     var hierarchyOpen = false
     var projectURL:URL?
-    var editSerial = 0
-    var unsaved = false {
-        didSet {
-            if unsaved != oldValue && !strokeInProgress { objectWillChange.send() }
-        }
-    }
-    @Published var paintObject:UUID? {
+    @ObservationIgnored var editSerial = 0
+    var unsaved = false
+    var paintObject:UUID? {
         didSet {
             if let paintObject { mirrorObject = paintObject }
             if oldValue != paintObject { for m in materials { m.wireframe = nil } }
         }
     }
-    @Published private(set) var modelName = ""
-    @Published private(set) var canUndo = false
-    @Published private(set) var canRedo = false
-    @Published var isLoading = false
-    @Published var errorMessage: String?
-    @Published var toast: String?
-    @Published var showLayers = true
+    private(set) var modelName = ""
+    private(set) var canUndo = false
+    private(set) var canRedo = false
+    var isLoading = false
+    var errorMessage: String?
+    var toast: String?
+    var showLayers = true
 
     // Radial menu and floating panels (window coordinates).
     let ringInput = RingInput()
-    @Published var radialAt: CGPoint?
-    @Published var floating: FloatingPanelState?
+    var radialAt: CGPoint?
+    var floating: FloatingPanelState?
     /// Pencil barrel roll rotates a square brush (and the stencil while placing it).
-    @Published var barrelRoll = UserDefaults.standard.bool(forKey: "pencil.roll") {
+    var barrelRoll = UserDefaults.standard.bool(forKey: "pencil.roll") {
         didSet { UserDefaults.standard.set(barrelRoll, forKey: "pencil.roll") }
     }
     /// What the Pencil would paint if it touched down now.
     let hoverPreview = HoverPreview()
     /// Where the Pencil last touched or hovered, for panels opened without a menu.
-    var lastPencilPoint = CGPoint(x: 400, y: 300)
+    @ObservationIgnored var lastPencilPoint = CGPoint(x: 400, y: 300)
 
     var nodeClipboard: NodeGraph?
     let undo = UndoStack()
     /// When node layers re-evaluate, and with what inputs.
-    let nodes = NodeLayerManager()
+    @ObservationIgnored private let nodeManager = NodeLayerManager()
+    var nodes: NodeLayerManager {
+        _ = changes
+        return nodeManager
+    }
     /// The node layer whose full-screen workspace is open.
-    @Published private(set) var editingNodeLayer: UUID?
+    private(set) var editingNodeLayer: UUID?
     /// The material's layers when the workspace opened: the session's one undo step.
     private(set) var nodeOpenSnapshot: LayerSnapshot?
     /// Bumped when the open node layer finishes an evaluation (its thumbnails are fresh).
-    @Published private(set) var nodeThumbnailRevision = 0
+    private(set) var nodeThumbnailRevision = 0
     /// The node (or output pin) whose result the workspace preview shows instead of the
     /// layer's (inspect a step). A pin target becomes its layer's evaluator `previewSocket`.
     private(set) var nodeInspect: NodeInspect? {
@@ -296,12 +331,12 @@ final class PaintDocument: ObservableObject {
     /// The exposed parameter being dragged in the layer settings (its undo step is taken).
     var exposedDrag: ExposedDragKey?
     /// Ends a drag that has no end event (color wells) shortly after its last change.
-    var exposedDragEnd: DispatchWorkItem?
+    @ObservationIgnored var exposedDragEnd: DispatchWorkItem?
     /// A brush stroke (or shape) is being drawn; node layers update at a reduced rate.
-    @Published private(set) var strokeInProgress = false
-    private(set) lazy var painter = Painter(doc: self)
-    private(set) var vertexBuffer: MTLBuffer?
-    private(set) var indexBuffer: MTLBuffer?
+    private(set) var strokeInProgress = false
+    @ObservationIgnored private(set) lazy var painter = Painter(doc: self)
+    @ObservationIgnored private(set) var vertexBuffer: MTLBuffer?
+    @ObservationIgnored private(set) var indexBuffer: MTLBuffer?
     private(set) var generated: GeneratedMesh?
     var paintMesh: MeshData { generated?.mesh ?? mesh }
     private func refreshModifiers() {
@@ -318,9 +353,8 @@ final class PaintDocument: ObservableObject {
     private(set) var uvFitRequest = 0
 
     private let redrawTargets = NSHashTable<UIView>.weakObjects()
-    private var cancellables = Set<AnyCancellable>()
 
-    private var autosaveWork: DispatchWorkItem?
+    @ObservationIgnored var autosaveWork: DispatchWorkItem?
 
     init() {
         nodes.attach(self)
@@ -330,9 +364,7 @@ final class PaintDocument: ObservableObject {
         } else {
             load(mesh: .sampleCube(), name: "Sample Cube", width: 32, height: 32)
         }
-        objectWillChange
-            .sink { [weak self] _ in DispatchQueue.main.async { self?.requestRedraw() } }
-            .store(in: &cancellables)
+        followWhatViewsShow()
     }
 
     var activeMaterialObject: PaintMaterial {
@@ -405,6 +437,8 @@ final class PaintDocument: ObservableObject {
         wire3DCache = [:]
         mirrorObject = nil
         mirrorOffset = .zero
+        pixelSelection = nil
+        pixelLift = nil
 
         let device = GPU.shared.device
         vertexBuffer = mesh.vertices.isEmpty ? nil : device.makeBuffer(
@@ -444,160 +478,6 @@ final class PaintDocument: ObservableObject {
                 }
             }
         }
-    }
-
-    // MARK: Painting support
-
-    func positionMap(for index: Int) -> PositionMap {
-        let m = materials[index]
-        if let pm = m.positionMap { return pm }
-        let pm = PositionMap(mesh: paintMesh, materialIndex: index, width: m.width, height: m.height)
-        m.positionMap = pm
-        return pm
-    }
-
-    /// What a brush on the model can reach: the position map without hidden objects and faces.
-    func paintMap(for index: Int) -> PositionMap {
-        let m = materials[index]
-        if let pm = m.visibleMap { return pm }
-        let full = positionMap(for: index)
-        let base = showBaseForHiddenFaces
-        let mesh = base ? self.mesh : paintMesh
-        var parts = [Int: [Range<Int>]]()
-        var hides = base
-        for sub in mesh.submeshes where sub.materialIndex == index {
-            let ranges = mesh.owner(sub).map(objectVisible) == false ? [] : faceVisibility.visibleRanges(sub, in: mesh)
-            if ranges.reduce(0, { $0 + $1.count }) != sub.indexCount { hides = true }
-            parts[sub.indexStart] = ranges
-        }
-        let pm = hides ? PositionMap(mesh: mesh, materialIndex: index, width: m.width, height: m.height, parts: parts) : full
-        m.visibleMap = pm
-        return pm
-    }
-
-    /// Model maps (position in texels, normal, curvature, AO, island, coverage) for node
-    /// inputs. Cached per material; the completion runs on the main thread. Concurrent
-    /// requests for one material share a single bake.
-    func modelMaps(for index: Int, completion: @escaping (ModelMapData) -> Void) {
-        guard let m = materials[safe: index] else { return }
-        if let cached = m.modelMaps {
-            completion(cached)
-            return
-        }
-        m.modelMapWaiters.append(completion)
-        startModelMapBake(m, index: index)
-    }
-
-    private func startModelMapBake(_ m: PaintMaterial, index: Int) {
-        guard !m.modelMapBaking else { return }
-        m.modelMapBaking = true
-        let generation = m.modelMapGeneration
-        let pm = positionMap(for: index)
-        let meshCopy = paintMesh
-        DispatchQueue.global(qos: .userInitiated).async {
-            let data = ModelMapData.build(mesh: meshCopy, positionMap: pm)
-            DispatchQueue.main.async {
-                m.modelMapBaking = false
-                if generation != m.modelMapGeneration {
-                    // Mesh, UVs or size changed while baking; the result is stale.
-                    if !m.modelMapWaiters.isEmpty, let i = self.materials.firstIndex(where: { $0 === m }) {
-                        self.startModelMapBake(m, index: i)
-                    }
-                    return
-                }
-                m.modelMaps = data
-                let waiters = m.modelMapWaiters
-                m.modelMapWaiters = []
-                for w in waiters { w(data) }
-            }
-        }
-    }
-
-    /// Drops every cached model map (curvature, AO, ...) so the next request re-bakes.
-    func rebakeModelMaps() {
-        for m in materials { m.positionMap = nil; m.invalidateModelMaps() }
-    }
-
-    /// UV wireframe as a line list (pairs of UV points) for a material.
-    func wireframe(for index: Int) -> (buffer: MTLBuffer?, count: Int) {
-        let m = materials[index]
-        if let w = m.wireframe { return w }
-        let mesh = showBaseForHiddenFaces ? self.mesh : paintMesh
-        var seen = Set<UInt64>()
-        var points: [SIMD2<Float>] = []
-        for sub in mesh.submeshes where sub.materialIndex == index {
-            if let id = paintObject,let i = mesh.owner(sub),mesh.objects[i].id != id { continue }
-            if let i = mesh.owner(sub), !objectVisible(i) { continue }
-            for range in faceVisibility.visibleRanges(sub, in: mesh) {
-                for t in stride(from: range.lowerBound, to: range.upperBound, by: 3) {
-                    let tri = [mesh.indices[t], mesh.indices[t + 1], mesh.indices[t + 2]]
-                    for e in 0..<3 {
-                        let a = tri[e], b = tri[(e + 1) % 3]
-                        let key = (UInt64(min(a, b)) << 32) | UInt64(max(a, b))
-                        if seen.insert(key).inserted {
-                            points.append(mesh.vertices[Int(a)].uv)
-                            points.append(mesh.vertices[Int(b)].uv)
-                        }
-                    }
-                }
-            }
-        }
-        let buffer = points.isEmpty ? nil : GPU.shared.device.makeBuffer(
-            bytes: points, length: points.count * MemoryLayout<SIMD2<Float>>.stride,
-            options: .storageModeShared)
-        let result = (buffer: buffer, count: points.count)
-        m.wireframe = result
-        return result
-    }
-
-    /// Model edges of one material as a line list in world space, for the 3D wireframe.
-    func wireframe3D(for index: Int) -> (buffer: MTLBuffer?, count: Int) {
-        if let w = wire3DCache[index] { return w }
-        let mesh = showBaseForHiddenFaces ? self.mesh : paintMesh
-        var seen = Set<UInt64>()
-        var points: [SIMD4<Float>] = []
-        // Weld by position so UV seams don't show as doubled edges.
-        var weld: [SIMD3<Float>: UInt32] = [:]
-        func id(_ i: UInt32) -> UInt32 {
-            let p = mesh.vertices[Int(i)].position
-            if let w = weld[p] { return w }
-            weld[p] = i
-            return i
-        }
-        for sub in mesh.submeshes where sub.materialIndex == index {
-            if let i = mesh.owner(sub), !objectVisible(i) { continue }
-            for range in faceVisibility.visibleRanges(sub, in: mesh) {
-                for t in stride(from: range.lowerBound, to: range.upperBound, by: 3) {
-                    let tri = [id(mesh.indices[t]), id(mesh.indices[t + 1]), id(mesh.indices[t + 2])]
-                    for e in 0..<3 {
-                        let a = tri[e], b = tri[(e + 1) % 3]
-                        let key = (UInt64(min(a, b)) << 32) | UInt64(max(a, b))
-                        if seen.insert(key).inserted {
-                            points.append(SIMD4(mesh.vertices[Int(a)].position, 1))
-                            points.append(SIMD4(mesh.vertices[Int(b)].position, 1))
-                        }
-                    }
-                }
-            }
-        }
-        let buffer = points.isEmpty ? nil : GPU.shared.device.makeBuffer(
-            bytes: points, length: points.count * MemoryLayout<SIMD4<Float>>.stride,
-            options: .storageModeShared)
-        let result = (buffer: buffer, count: points.count)
-        wire3DCache[index] = result
-        return result
-    }
-
-    func sampleColor(material: Int, x: Int, y: Int) {
-        guard material < materials.count else { return }
-        let m = materials[material]
-        guard x >= 0, y >= 0, x < m.width, y < m.height else { return }
-        // Pick up every channel's value, so the brush reproduces this exact material.
-        var b = brush
-        for ch in Channel.allCases {
-            b.setValue(ch, m.displayValue(ch, x, y))
-        }
-        brush = b
     }
 
     // MARK: Custom nodes
@@ -683,7 +563,7 @@ final class PaintDocument: ObservableObject {
     func strokeEnded() {
         strokeInProgress = false
         // Readbacks during the stroke didn't tell SwiftUI; one change now.
-        if nodes.strokeEnded() { objectWillChange.send() }
+        if nodes.strokeEnded() { noteChange() }
         // The final full-resolution evaluation needs a frame to run in.
         if nodes.hasPendingWork { requestRedraw() }
         refreshUndoState()
@@ -780,7 +660,7 @@ final class PaintDocument: ObservableObject {
     /// Node layers that read what changed are found by the per-frame comparison.
     private func afterUndoRedo() {
         for m in materials { m.compositeDirty = true }
-        objectWillChange.send()
+        noteChange()
         requestRedraw()
     }
 
@@ -830,7 +710,7 @@ final class PaintDocument: ObservableObject {
             m.activeLayerID = layer
         }
         refreshUndoState()
-        objectWillChange.send()
+        noteChange()
         requestRedraw()
     }
 
@@ -864,443 +744,10 @@ final class PaintDocument: ObservableObject {
         return (i, r.texture, r.type)
     }
 
-    // MARK: Layers
-
-    /// `refusingLoops`: if the edit would make a node layer read itself, it is undone and a
-    /// toast says why.
-    func editLayers(undoable: Bool = true, refusingLoops: Bool = false, _ body: (PaintMaterial) -> Void) {
-        guard !materials.isEmpty else { return }
-        let m = activeMaterialObject
-        let before = LayerSnapshot(material: activeMaterial, layers: m.layers,
-                                   activeLayerID: m.activeLayerID, editingMask: m.editingMask)
-        let baseWasSelected = m.baseSelected
-        body(m)
-        if refusingLoops, NodeDependencies.introducesCycle(from: before.layers, to: m.layers) {
-            m.layers = before.layers
-            m.activeLayerID = before.activeLayerID
-            m.baseSelected = baseWasSelected
-            m.editingMask = before.editingMask
-            flash(NodeDependencies.selfReadMessage)
-            return
-        }
-        if undoable { undo.push(before) }
-        m.compositeDirty = true
-        refreshUndoState()
-        objectWillChange.send()
-        requestRedraw()
-    }
-
-    func selectBase() {
-        editLayers(undoable: false) { m in m.baseSelected = true; m.maskView = false }
-    }
-
-    func selectLayer(_ id: UUID) {
-        editLayers(undoable: false) { m in
-            guard m.baseSelected || m.activeLayerID != id, let layer = m.layers.find(id) else { return }
-            m.activeLayerID = id
-            m.editingMask = layer.isFill || layer.isAdjustment
-            m.maskView = false
-        }
-    }
-
-    func addLayer() {
-        editLayers { m in
-            var node = LayerNode.paint(name: m.nextLayerName(), width: m.width, height: m.height)
-            node.materializePaintGraph()
-            m.insertAboveActive(node)
-            m.activeLayerID = node.id
-            m.editingMask = false
-        }
-    }
-
-    func addGroup() {
-        editLayers { m in
-            let node = LayerNode.group(name: m.nextGroupName(), children: [])
-            m.insertAboveActive(node)
-            m.activeLayerID = node.id
-            m.editingMask = false
-        }
-    }
-
-    static let lockedMessage = "This layer is locked."
-
-    /// True (after flashing the lock toast) if a lock forbids editing this layer of the
-    /// active material. Nil (no layer) is never refused.
-    func refusedByLock(_ id: UUID?) -> Bool {
-        guard !materials.isEmpty, let id, activeMaterialObject.layers.isLocked(id) else { return false }
-        flash(Self.lockedMessage)
-        return true
-    }
-
-    /// Locks or unlocks a layer or group (one undo step). A layer inside a locked group
-    /// can't be changed: only the locked group can be unlocked.
-    func toggleLock(_ id: UUID) {
-        guard !materials.isEmpty, let node = activeMaterialObject.layers.find(id) else { return }
-        let layers = activeMaterialObject.layers
-        if let p = layers.location(of: id)?.parent, layers.isLocked(p) {
-            flash(Self.lockedMessage)
-            return
-        }
-        let on = !node.locked
-        editLayers { m in m.layers.update(id) { n in n.locked = on } }
-    }
-
-    func duplicateActive() {
-        guard !materials.isEmpty, let id = activeMaterialObject.activeLayerID else { return }
-        duplicateLayer(id)
-    }
-
-    /// Adds an unlocked copy just above the layer (above its group if that's locked) and
-    /// selects it.
-    func duplicateLayer(_ id: UUID) {
-        guard !materials.isEmpty, let layer = activeMaterialObject.layers.find(id) else { return }
-        editLayers { m in
-            let copy = layer.duplicated()
-            m.insert(copy, above: id)
-            m.activeLayerID = copy.id
-        }
-    }
-
-    func deleteActive() {
-        guard !materials.isEmpty, let id = activeMaterialObject.activeLayerID else { return }
-        deleteLayer(id)
-    }
-
-    /// Deletes a layer or group. Refused if it's locked or holds a locked layer. If the
-    /// selection goes with it, the next layer is selected.
-    func deleteLayer(_ id: UUID) {
-        guard !materials.isEmpty, let node = activeMaterialObject.layers.find(id) else { return }
-        if refusedByLock(id) { return }
-        if node.children.containsLock() { flash(Self.lockedMessage); return }
-        editLayers { m in
-            let selectionGoes = m.activeLayerID.map { m.layers.isSelfOrDescendant($0, of: id) } ?? true
-            let loc = m.layers.location(of: id)
-            m.layers.removeNode(id)
-            guard selectionGoes else { return }
-            m.editingMask = false
-            guard let loc = loc else { m.activeLayerID = m.layers.first?.id; return }
-            let sibs = m.layers.siblings(parent: loc.parent)
-            if loc.index < sibs.count {
-                m.activeLayerID = sibs[loc.index].id
-            } else if !sibs.isEmpty {
-                m.activeLayerID = sibs[sibs.count - 1].id
-            } else {
-                m.activeLayerID = loc.parent ?? m.layers.first?.id
-            }
-        }
-    }
-
-    /// Drag and drop: one undo step, nothing happens if the move isn't allowed.
-    func moveLayer(_ id: UUID, to target: UUID, _ pos: DropPosition) {
-        guard !materials.isEmpty else { return }
-        var probe = activeMaterialObject.layers
-        if probe.find(id) != nil, probe.find(target) != nil, !probe.canMove(id, to: target, pos) {
-            flash(Self.lockedMessage)
-            return
-        }
-        guard probe.move(id, to: target, pos) else { return }
-        editLayers(refusingLoops: true) { m in
-            m.layers.move(id, to: target, pos)
-            if pos == .inside { m.layers.update(target) { $0.isExpanded = true } }
-        }
-    }
-
-    func setLayerVisible(_ id: UUID, _ visible: Bool) {
-        editLayers { m in _ = m.layers.update(id) { n in n.visible = visible } }
-    }
-
-    func toggleExpanded(_ id: UUID) {
-        editLayers(undoable: false) { m in _ = m.layers.update(id) { n in n.isExpanded.toggle() } }
-    }
-
-    func renameLayer(_ id: UUID, _ name: String) {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !refusedByLock(id) else { return }
-        editLayers { m in _ = m.layers.update(id) { n in n.name = trimmed } }
-    }
-
-    func groupLayer(_ id: UUID) {
-        if refusedByLock(id) { return }
-        editLayers(refusingLoops: true) { m in
-            guard let loc = m.layers.location(of: id), let node = m.layers.removeNode(id) else { return }
-            let group = LayerNode.group(name: m.nextGroupName(), children: [node])
-            m.layers.insertNode(group, parent: loc.parent, at: loc.index)
-        }
-    }
-
-    func ungroup(_ id: UUID) {
-        if refusedByLock(id) { return }
-        editLayers(refusingLoops: true) { m in
-            guard let loc = m.layers.location(of: id), let group = m.layers.find(id), group.isGroup else { return }
-            m.layers.removeNode(id)
-            for (k, child) in group.children.enumerated() {
-                m.layers.insertNode(child, parent: loc.parent, at: loc.index + k)
-            }
-            if m.activeLayerID == id { m.activeLayerID = group.children.first?.id }
-        }
-    }
-
-    /// Call when a slider drag starts, so the whole drag is one undo step.
-    func beginLayerPropertyEdit() {
-        if refusedByLock(activeLayerIDForEdit) { return }
-        editLayers { _ in }
-    }
-
-    func setLayerOpacity(_ value: Float) {
-        if refusedByLock(activeLayerIDForEdit) { return }
-        editLayers(undoable: false) { m in
-            guard let id = m.activeLayerID else { return }
-            m.layers.update(id) { n in n.opacity = value }
-        }
-    }
-
-    /// Live change of one channel's blend (nil = every channel). Call beginLayerPropertyEdit()
-    /// first for undo.
-    func setChannelBlend(_ ch: Channel?, _ b: ChannelBlend) {
-        if refusedByLock(activeLayerIDForEdit) { return }
-        editLayers(undoable: false) { m in
-            guard let id = m.activeLayerID else { return }
-            m.layers.update(id) { n in
-                for c in ch.map({ [$0] }) ?? Channel.allCases {
-                    if b.isDefault { n.channelBlend[c] = nil } else { n.channelBlend[c] = b }
-                }
-            }
-            m.dirtyChannels.formUnion(ch.map { [$0] } ?? Set(Channel.allCases))
-        }
-    }
-
-    func setLayerLockAlpha(_ on: Bool) {
-        if refusedByLock(activeLayerIDForEdit) { return }
-        editLayers { m in
-            guard let id = m.activeLayerID else { return }
-            m.layers.update(id) { n in n.lockAlpha = on }
-        }
-    }
-
-    func setLayerChannel(_ channel: Channel, _ on: Bool) {
-        if refusedByLock(activeLayerIDForEdit) { return }
-        editLayers { m in
-            guard let id = m.activeLayerID else { return }
-            m.layers.update(id) { n in
-                if on { n.enabledChannels.insert(channel) } else { n.enabledChannels.remove(channel) }
-            }
-        }
-    }
-
-    func addMask(white: Bool) {
-        if refusedByLock(activeLayerIDForEdit) { return }
-        editLayers { m in
-            guard let id = m.activeLayerID else { return }
-            let v: UInt8 = white ? 255 : 0
-            let mask = PixelImage(width: m.width, height: m.height, fill: SIMD4(v, v, v, 255))
-            m.layers.update(id) { n in
-                n.mask = mask
-                if n.hasPaintSource { n.nodeGraph?.attachPaintMask() }
-            }
-            m.editingMask = true
-        }
-    }
-
-    func removeMask() {
-        if refusedByLock(activeLayerIDForEdit) { return }
-        editLayers { m in
-            guard let id = m.activeLayerID else { return }
-            m.layers.update(id) { n in
-                n.mask = nil
-                if n.hasPaintSource, var graph = n.nodeGraph {
-                    if let source = graph.maskID { graph.remove(source) }
-                    if let output = graph.outputNode { graph.disconnect(to: output.id, socket: "Mask") }
-                    n.nodeGraph = graph
-                    n.processedMask = nil
-                }
-                if n.procedural != nil {
-                    if !n.hasPaintSource { n.nodeGraph = nil }
-                    n.procedural = nil
-                }
-            }
-            m.editingMask = false
-        }
-    }
-
-    func invertMask() {
-        guard let id = activeLayerIDForEdit, !refusedByLock(id),
-              let source = activeMaterialObject.activeLayer?.mask else { return }
-        if activeMaterialObject.activeLayer?.procedural != nil {
-            editLayers { m in m.layers.update(id) { $0.procedural?.inverted.toggle() } }
-            return
-        }
-        // Layer snapshots share images. Replace the image so undo retains the original.
-        let mask = source.copy()
-        var bytes = source.pixels
-        for i in stride(from: 0, to: bytes.count, by: 4) {
-            let v = 255 - bytes[i]
-            bytes[i] = v
-            bytes[i + 1] = v
-            bytes[i + 2] = v
-        }
-        mask.replacePixels(bytes)
-        editLayers { m in m.layers.update(id) { $0.mask = mask } }
-    }
-
-    func paintLayer(_ id: UUID) {
-        editLayers(undoable: false) { m in
-            guard let layer = m.layers.find(id) else { return }
-            m.activeLayerID = id
-            m.editingMask = layer.isFill || layer.isAdjustment
-            m.maskView = false
-        }
-    }
-
-    func paintMask(_ id: UUID) {
-        if let layer = activeMaterialObject.layers.find(id), layer.hasPaintSource,
-           layer.mask == nil, layer.nodeGraph?.hasMaskOutput == true {
-            guard !refusedByLock(id) else { return }
-            editLayers { m in
-                m.activeLayerID = id
-                m.layers.update(id) { n in
-                    n.mask = PixelImage(width: m.width, height: m.height, fill: SIMD4(repeating: 255))
-                    n.procedural = ProceduralMask(generated: n.processedMask ?? PixelImage(width: m.width, height: m.height),
-                                                  corrections: PixelImage(width: m.width, height: m.height))
-                    n.nodeGraph?.attachPaintMask(corrections: true)
-                }
-                m.editingMask = true
-                m.maskView = false
-            }
-            return
-        }
-        selectMask(id, toggleView: false)
-    }
-    func toggleMaskView(_ id: UUID) { selectMask(id, toggleView: true) }
-
-    private func selectMask(_ id: UUID, toggleView: Bool) {
-        guard !materials.isEmpty, let target = activeMaterialObject.layers.find(id), target.mask != nil || target.resolvedMask != nil else { return }
-        editLayers(undoable: false) { m in
-            m.activeLayerID = id
-            m.editingMask = m.activeLayer?.mask != nil
-            m.maskView = toggleView && !m.maskView
-        }
-    }
-
-    func maskViewLayer(material: Int) -> UUID? {
-        guard materials.indices.contains(material) else { return nil }
-        let m = materials[material]
-        return m.maskView && m.activeLayer?.resolvedMask != nil ? m.activeLayerID : nil
-    }
-
-    func maskViewTexture(material: Int) -> MTLTexture? {
-        guard maskViewLayer(material: material) != nil else { return nil }
-        return materials[material].activeLayer?.resolvedMask?.gpuTexture()
-    }
-
-    var paintingMask: Bool {
-        guard !materials.isEmpty else { return false }
-        let m = activeMaterialObject
-        return !m.baseSelected && m.editingMask && m.activeLayer?.mask != nil
-    }
-
-    var displayedBrushColor: Color {
-        let c = Self.swatchColor(brush: brush.color, onMask: paintingMask)
-        return Color(red: Double(c.x) / 255, green: Double(c.y) / 255, blue: Double(c.z) / 255)
-    }
-
-    static func swatchColor(brush: SIMD4<UInt8>, onMask: Bool) -> SIMD4<UInt8> {
-        guard onMask else { return brush }
-        let g = Painter.maskGray(brush)
-        return SIMD4(g, g, g, 255)
-    }
-
-    /// The selected layer, if a layer (not the base) is selected.
-    var activeLayerIDForEdit: UUID? {
-        guard !materials.isEmpty, !activeMaterialObject.baseSelected else { return nil }
-        return activeMaterialObject.activeLayerID
-    }
-
     func refreshUndoState(edited:Bool = true) {
-        canUndo = undo.canUndo
-        canRedo = undo.canRedo
+        if canUndo != undo.canUndo { canUndo = undo.canUndo }
+        if canRedo != undo.canRedo { canRedo = undo.canRedo }
         if edited { markEdited() }
-    }
-
-    // MARK: Project files and autosave
-
-    /// Schedules an autosave a few seconds after the last change.
-    func markEdited() {
-        editSerial &+= 1
-        unsaved = true
-        autosaveWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.autosaveNow() }
-        autosaveWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
-    }
-
-    func autosaveNow() {
-        autosaveWork?.cancel()
-        autosaveWork = nil
-        guard !materials.isEmpty else { return }
-        AutosaveStore.shared.save(ProjectFile.snapshot(self))
-    }
-
-    /// The whole project as a .pxpaint file.
-    func projectData() throws -> Data {
-        try ProjectFile.encode(ProjectFile.snapshot(self))
-    }
-
-    func openProject(url: URL) {
-        isLoading = true
-        DispatchQueue.global(qos: .userInitiated).async {
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            do {
-                let decoded = try ProjectFile.decode(try Data(contentsOf: url))
-                DispatchQueue.main.async {
-                    self.apply(decoded)
-                    self.projectURL = url
-                    self.isLoading = false
-                    self.flash("Opened \(decoded.modelName).")
-                }
-            } catch {
-                DispatchQueue.main.async {
-                    self.isLoading = false
-                    self.errorMessage = error.localizedDescription
-                }
-            }
-        }
-    }
-
-    private func apply(_ d: ProjectFile.Decoded) {
-        load(mesh: d.mesh, name: d.modelName, width: 64, height: 64, materials: d.materials)
-        let st = d.settings
-        brush = st.brush
-        brushSize = max(1, min(64, st.brushSize))
-        dynamics = st.dynamics ?? BrushDynamics()
-        brushShape = st.roundBrush ? .round : .square
-        pressureMode = PressureMode(rawValue: st.pressureMode) ?? .size
-        activeMaterial = min(max(0, st.activeMaterial), max(0, materials.count - 1))
-        viewMode = ViewMode(rawValue: st.viewMode) ?? .lit
-        lightDirection = d.lightDirection
-    }
-
-    /// Adds an image file as a new layer on one channel of the active material.
-    /// Scalar channels use the image's brightness.
-    func importImageLayer(data: Data, name: String, channel: Channel) {
-        guard !materials.isEmpty, let src = PixelImage.decodeRGBA(data) else {
-            errorMessage = "That image couldn't be read."
-            return
-        }
-        let m = activeMaterialObject
-        let original = Self.sourceImage(src, channel: channel)
-        let img = original.resizedNearest(width: m.width, height: m.height)
-        editLayers { mat in
-            var node = LayerNode.paint(name: name, width: mat.width, height: mat.height)
-            node.images = [channel: img]
-            node.sources = [channel: original]
-            mat.insertAboveActive(node)
-            mat.activeLayerID = node.id
-            mat.editingMask = false
-        }
-        if src.width != m.width || src.height != m.height {
-            flash("Source preserved. Preview scaled from \(src.width)×\(src.height) to \(m.width)×\(m.height).")
-        }
     }
 
     // MARK: Materials
@@ -1312,19 +759,21 @@ final class PaintDocument: ObservableObject {
             if refreshSources(&node, all: true) { m.layers.update(node.id) { $0 = node } }
         }
         nodes.sizeChanged(material: activeMaterial)
+        pixelSelection = nil
+        pixelLift = nil
         undo.clear()
         // Undo is gone, so an open node workspace no longer adds its step on close.
         nodeOpenSnapshot = nil
         refreshUndoState()
         uvFitRequest += 1
-        objectWillChange.send()
+        noteChange()
     }
 
     /// Call after changing a material's fill values or strengths.
     func materialChanged() {
         activeMaterialObject.compositeDirty = true
         markEdited()
-        objectWillChange.send()
+        noteChange()
     }
 
     func fillBinding(_ channel: Channel) -> Binding<Double> {
@@ -1365,8 +814,43 @@ final class PaintDocument: ObservableObject {
         redrawTargets.add(view)
     }
 
+    /// Redraws the views that show something when it changes. What isn't here either redraws by
+    /// itself (`requestRedraw` where it changes) or isn't on screen.
+    private func followWhatViewsShow() {
+        Watch.follow(self, { doc in
+            _ = (doc.changes, doc.materialList.count, doc.activeMaterial, doc.viewMode, doc.mesh.objects.count)
+            _ = (doc.generated == nil, doc.meshRevision, doc.geometryRevision, doc.layout, doc.showLayers)
+            _ = (doc.wireColor, doc.wireOpacity, doc.paintObject, doc.editingNodeLayer)
+            _ = (doc.nodeInspect, doc.nodeThumbnailRevision, doc.projectionOpen, doc.pickedProjection)
+            _ = doc.pixelSelection
+        }) { $0.requestRedraw() }
+        Watch.follow(self, { doc in
+            _ = (doc.display3D, doc.orthographic, doc.xrayOpacity, doc.showGrid, doc.gridOpacity, doc.show3DWire)
+            _ = (doc.stencil, doc.stencilVisible, doc.stencilEditing, doc.stencilOverlayOpacity, doc.frameRequest)
+        }) { doc in
+            for v in doc.redrawTargets.allObjects where v is ViewportView { v.setNeedsDisplay() }
+        }
+        Watch.follow(self, { _ = ($0.showUVWire, $0.uvFitRequest) }) { doc in
+            for v in doc.redrawTargets.allObjects where v is UVView { v.setNeedsDisplay() }
+        }
+    }
+
     func redrawViewports(except view: UIView) {
         for v in redrawTargets.allObjects where v !== view && v is ViewportView { v.setNeedsDisplay() }
+    }
+
+    /// The picked pixels as a picture, for the views to outline.
+    func selectionTexture(for material: Int) -> MTLTexture? {
+        guard let selection = pixelSelection, let limit = paintLimit, limit.material == material else { return nil }
+        if outlinedSelection != selection.id {
+            outlinedSelection = selection.id
+            let area = limit.area
+            let list = area.on.indices.compactMap { i -> SIMD2<Int>? in
+                area.on[i] ? SIMD2(area.x + i % area.width, area.y + i / area.width) : nil
+            }
+            selectionMask.set([material: list]) { _ in (selection.width, selection.height) }
+        }
+        return selectionMask.texture(for: material)
     }
 
     func requestRedraw() {

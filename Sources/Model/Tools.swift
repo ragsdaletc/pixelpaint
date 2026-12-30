@@ -27,9 +27,13 @@ enum DitherPattern: Int, CaseIterable, Identifiable {
 
     private static let bayer: [Float] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
 
+    /// Between 0 and 1, spread evenly over every 4 by 4 texels.
+    static func threshold(_ x: Int, _ y: Int) -> Float {
+        (bayer[(y & 3) * 4 + (x & 3)] + 0.5) / 16
+    }
+
     /// Whether texel (x, y) gets paint. `amount` is the stroke's opacity (used by .pressure).
     func covers(_ x: Int, _ y: Int, amount: Float) -> Bool {
-        let px = ((x % 4) + 4) % 4, py = ((y % 4) + 4) % 4
         switch self {
         case .off: return true
         case .checker: return (x + y) & 1 == 0
@@ -38,7 +42,7 @@ enum DitherPattern: Int, CaseIterable, Identifiable {
         case .rows: return y & 1 == 0
         case .columns: return x & 1 == 0
         case .diagonal: return ((x + y) % 4 + 4) % 4 == 0
-        case .pressure: return (Self.bayer[py * 4 + px] + 0.5) / 16 < amount
+        case .pressure: return Self.threshold(x, y) < amount
         }
     }
 

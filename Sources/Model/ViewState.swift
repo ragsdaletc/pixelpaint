@@ -8,6 +8,18 @@ struct ViewCamera: Equatable {
     var pitch: Float
     var axis = AxisProjection()
     var mesh: Int
+
+    /// Part of the way to another view, turning the short way round.
+    func toward(_ goal: ViewCamera, _ t: Float) -> ViewCamera {
+        if t >= 1 { return goal }
+        var c = self
+        c.target += (goal.target - target) * t
+        c.distance = distance * powf(max(goal.distance, 1e-6) / max(distance, 1e-6), t)
+        c.yaw += remainderf(goal.yaw - yaw, 2 * .pi) * t
+        c.pitch += (goal.pitch - pitch) * t
+        if axis != goal.axis { c.axis.moved() }
+        return c
+    }
 }
 
 extension PaintDocument {

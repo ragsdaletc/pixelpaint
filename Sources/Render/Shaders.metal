@@ -123,7 +123,7 @@ fragment float4 mesh_fragment(MeshOut in [[stage_in]],
                               constant LightingUniforms& lighting [[buffer(6)]],
                               constant MaterialUniforms& mat [[buffer(2)]]) {
     if (frame.params.y > 3.5) {
-        float2 cell = floor(in.uv * 16.0);
+        float2 cell = floor(in.uv * frame.params.zw);
         float shade = fract((cell.x + cell.y) * 0.5) < 0.25 ? 0.57 : 0.18;
         return float4(shade,shade,shade,1);
     }
@@ -539,6 +539,39 @@ fragment float4 hover_mesh_fragment(MeshOut in [[stage_in]], texture2d<float> pr
 
 fragment float4 hover_uv_fragment(UVOut in [[stage_in]], texture2d<float> preview [[texture(0)]]) {
     float4 c = hoverColor(hoverState(preview, in.uv));
+    if (c.a <= 0.0) { discard_fragment(); }
+    return c;
+}
+
+// Dashes just inside the edge of the picked texels, as thick on screen at any zoom.
+static float4 selectionColor(texture2d<float> t, float2 uv, float2 screen, float thick) {
+    int2 size = int2(t.get_width(), t.get_height());
+    float2 p = uv * float2(size);
+    float2 perPixel = max(fwidth(p), float2(1e-6));
+    int2 c = int2(floor(p));
+    if (any(c < 0) || any(c >= size) || t.read(uint2(c)).r < 0.5) { return float4(0.0); }
+    float2 f = p - floor(p);
+    int2 n[4] = { int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1) };
+    float away[4] = { f.x / perPixel.x, (1.0 - f.x) / perPixel.x, f.y / perPixel.y, (1.0 - f.y) / perPixel.y };
+    for (int i = 0; i < 4; i++) {
+        if (away[i] > thick) { continue; }
+        int2 q = c + n[i];
+        if (any(q < 0) || any(q >= size) || t.read(uint2(q)).r < 0.5) {
+            float dash = fmod(floor((screen.x + screen.y) / 9.0), 2.0);
+            return float4(float3(dash), 1.0);
+        }
+    }
+    return float4(0.0);
+}
+
+fragment float4 selection_mesh_fragment(MeshOut in [[stage_in]], texture2d<float> picked [[texture(0)]]) {
+    float4 c = selectionColor(picked, in.uv, in.position.xy, 3.0);
+    if (c.a <= 0.0) { discard_fragment(); }
+    return c;
+}
+
+fragment float4 selection_uv_fragment(UVOut in [[stage_in]], texture2d<float> picked [[texture(0)]]) {
+    float4 c = selectionColor(picked, in.uv, in.position.xy, 3.0);
     if (c.a <= 0.0) { discard_fragment(); }
     return c;
 }

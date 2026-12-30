@@ -3,13 +3,14 @@ import simd
 
 struct ModifierPanel: View {
     @ObservedObject var edit: ModelEdit
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     let index: Int
     let subject:SceneItem
     @State private var expanded: UUID?
     private var stack: [MeshModifier] { subject.modifiers ?? [] }
 
     var body: some View {
+        let _ = doc.changes
         VStack(spacing: 6) {
             Text(subject.name).lineLimit(1).font(.panelTitle)
             Menu("Add modifier", icon: "plus") {

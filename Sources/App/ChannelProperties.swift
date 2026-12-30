@@ -1,10 +1,11 @@
 import SwiftUI
 
 struct ChannelProperties: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     let layer: LayerNode
 
     var body: some View {
+        let _ = doc.changes
         VStack(spacing: 4) {
             ForEach(Channel.allCases) { channel in
                 Divider()
@@ -15,7 +16,7 @@ struct ChannelProperties: View {
 }
 
 private struct ChannelControls: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     let layer: LayerNode
     let channel: Channel
 
@@ -23,6 +24,7 @@ private struct ChannelControls: View {
     private var current: ChannelBlend { doc.activeMaterialObject.activeLayer?.blend(for: channel) ?? .normal }
 
     var body: some View {
+        let _ = doc.changes
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Button {

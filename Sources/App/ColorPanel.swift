@@ -4,9 +4,10 @@ import UniformTypeIdentifiers
 
 /// Brush color, with the app's shared picker.
 struct ColorPanel: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
 
     var body: some View {
+        let _ = doc.changes
         ScrollView {
             NodeColorPicker(color: Binding(
                 get: { SIMD4<Float>(doc.brush.color) / 255 },
@@ -24,7 +25,7 @@ struct ColorPanel: View {
 
 /// Recolors base-color pixels from one palette to another.
 struct PaletteSwapSheet: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     @Environment(\.dismiss) private var dismiss
     @State private var fromID: UUID?
     @State private var toID: UUID?
@@ -32,6 +33,7 @@ struct PaletteSwapSheet: View {
     @State private var scope: SwapScope = .layer
 
     var body: some View {
+        let _ = doc.changes
         NavigationStack {
             Form {
                 Group {

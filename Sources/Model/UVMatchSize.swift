@@ -6,11 +6,15 @@ extension UVChart {
     /// keeps its center, turn and shape; nothing is packed. Pinned islands stay, and when some are
     /// chosen the others are matched to them. A single island is matched to the rest of `shown`;
     /// otherwise the chosen islands keep their total size. Nil when there is nothing to compare with.
-    func matchingSize(_ values: [UVPoint], islands chosen: Set<Int>, shown: Set<Int>) -> [UVPoint]? {
+    /// `pixels` is how many pixels the texture of a triangle has, so objects with textures of
+    /// different sizes end up with pixels of the same size.
+    func matchingSize(_ values: [UVPoint], islands chosen: Set<Int>, shown: Set<Int>,
+                      pixels: (Int) -> Float = { _ in 1 }) -> [UVPoint]? {
         let groups = self.groups
         var areas = [Int: UVPoint]()
         for (key, corners) in groups {
-            let area = corners.reduce(UVPoint.zero) { $1 % 3 == 0 ? $0 + self.areas($1 / 3, values) : $0 }
+            var area = UVPoint.zero
+            for i in corners where i % 3 == 0 { area += self.areas(i / 3, values) * UVPoint(1, pixels(i / 3)) }
             if area.x > 0, area.y > 0 { areas[key] = area }
         }
         let usable = chosen.filter { areas[$0] != nil }
@@ -34,12 +38,29 @@ extension UVChart {
     }
 }
 
+extension PaintDocument {
+    /// How many squares the checker has across a material's texture. The largest texture has 16, and
+    /// a smaller one has fewer, so a square always stands for the same number of pixels.
+    func checkerSquares(_ material: Int) -> SIMD2<Float> {
+        guard let m = materials[safe: material], let side = materials.map({ max($0.width, $0.height) }).max() else { return SIMD2(16, 16) }
+        return SIMD2(Float(m.width), Float(m.height)) * 16 / Float(side)
+    }
+}
+
 extension UVEditor {
     /// Match 3D size: the islands with something selected, or everything shown.
     func matchSize() {
         let shown = Set(visibleTriangles.map { chart.island[$0] })
         let picked = Set(affected.map { chart.island[$0 / 3] })
-        guard let values = chart.matchingSize(uv, islands: picked.isEmpty ? shown : picked, shown: shown) else {
+        var sizes = [Int: Float]()
+        for sub in chart.mesh.submeshes {
+            guard let m = doc.materials[safe: sub.materialIndex] else { continue }
+            for t in sub.indexStart / 3..<(sub.indexStart + sub.indexCount) / 3 { sizes[t] = Float(m.width * m.height) }
+        }
+        // Without a material there's no texture yet; it counts as the largest one.
+        let largest = sizes.values.max() ?? 1
+        guard let values = chart.matchingSize(uv, islands: picked.isEmpty ? shown : picked, shown: shown,
+                                              pixels: { sizes[$0] ?? largest }) else {
             doc.flash("There is no other island to match.")
             return
         }

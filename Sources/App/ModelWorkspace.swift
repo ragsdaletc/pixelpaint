@@ -35,7 +35,7 @@ private struct ModelViewportSurface: UIViewRepresentable {
 
 struct ModelWorkspace: View {
     let ribbon: ToolbarView
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     @StateObject private var edit: ModelEdit
     @State private var offset = CGSize.zero
     @GestureState private var dragging = CGSize.zero
@@ -136,6 +136,7 @@ struct ModelWorkspace: View {
     }
 
     var body: some View {
+        let _ = doc.changes
         VStack(spacing: 0) {
             HStack(spacing: 2) {
                 ribbon.duringCurve(edit.drawing != nil || edit.busy).fixedSize(horizontal: true, vertical: false)
@@ -190,10 +191,11 @@ struct ModelWorkspace: View {
                     }
                 }
             }
-            if edit.expandedObjects {
+            SidePanel(open: edit.expandedObjects) {
                 ScenePanel(edit:edit,doc:doc,paint:{ doc.showLayers = true; ribbon.modeling = .paint })
             }
             }
+            .modifier(Arrive())
         }
         .overlay {
             EditingRing(doc:doc,page:ringPage,change:{ page in

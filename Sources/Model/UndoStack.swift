@@ -24,6 +24,8 @@ enum UndoRecord {
     case scene(SceneState, ModelEdit.SurfaceStep?)
     case geometry([Vertex])
     case pixels([TileKey: TileData])
+    /// Which pixels were picked, with the ones that moved.
+    case picked(PixelSelection?, [TileKey: TileData])
     case structure(LayerSnapshot)
     // Sources stay immutable until a structural edit. Regenerate only the affected maps.
     case mapping(Int, UUID, Channel?, TextureMapping?)
@@ -58,7 +60,7 @@ final class UndoStack {
         func keep(_ records: inout [UndoRecord], minimum: Int) {
             for i in records.indices.reversed() {
                 switch records[i] {
-                case .pixels(let tiles):
+                case .pixels(let tiles), .picked(_, let tiles):
                     for tile in tiles.values { bytes += tile.bytes.count; count(tile.image) }
                 case .structure(let snap): visit(snap.layers)
                 case .scene(let state, _):
@@ -116,6 +118,21 @@ final class UndoStack {
         append(.pixels(record))
     }
 
+    /// Ends a change that also moved the picked pixels; `selection` is where they were.
+    func end(selection: PixelSelection?) {
+        defer { drop() }
+        guard let record = current, !record.isEmpty else { return }
+        append(.picked(selection, record))
+    }
+
+    /// Forgets a stroke that left everything as it was.
+    func drop() {
+        current = nil
+        lastKey = nil
+    }
+
+    func push(selection: PixelSelection?) { append(.picked(selection, [:])) }
+
     // MARK: Layer changes
 
     func push(_ snapshot: LayerSnapshot) {
@@ -139,6 +156,7 @@ final class UndoStack {
     func isSelection(redo: Bool) -> Bool {
         if case .visibility = (redo ? redoRecords.last : undoRecords.last) { return true }
         if case .selection = (redo ? redoRecords.last : undoRecords.last) { return true }
+        if case .picked(_, let tiles) = (redo ? redoRecords.last : undoRecords.last) { return tiles.isEmpty }
         return false
     }
 
@@ -226,12 +244,11 @@ final class UndoStack {
             materials[index].layers.update(id) { $0 = layer }
             return .mapping(index, id, channel, old)
         case .pixels(let tiles):
-            var opposite: [TileKey: TileData] = [:]
-            for (key, data) in tiles {
-                opposite[key] = TileData(image: data.image, bytes: Self.copyTile(data.image, key))
-                Self.pasteTile(data.bytes, into: data.image, key)
-            }
-            return .pixels(opposite)
+            return .pixels(swapTiles(tiles))
+        case .picked(let selection, let tiles):
+            let now = doc.pixelSelection
+            doc.pixelSelection = selection
+            return .picked(now, swapTiles(tiles))
         case .structure(let snap):
             guard snap.material < materials.count else { return record }
             let m = materials[snap.material]
@@ -245,6 +262,15 @@ final class UndoStack {
     }
 
     // MARK: Tiles
+
+    private func swapTiles(_ tiles: [TileKey: TileData]) -> [TileKey: TileData] {
+        var opposite: [TileKey: TileData] = [:]
+        for (key, data) in tiles {
+            opposite[key] = TileData(image: data.image, bytes: Self.copyTile(data.image, key))
+            Self.pasteTile(data.bytes, into: data.image, key)
+        }
+        return opposite
+    }
 
     private static func tileRect(_ image: PixelImage, _ key: TileKey) -> (x0: Int, y0: Int, w: Int, h: Int) {
         let x0 = key.tx * tileSize, y0 = key.ty * tileSize

@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Texture size, texel density and automatic UVs for the active material.
 struct TextureSetupSheet: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     @Environment(\.dismiss) private var dismiss
     @State private var width = 256
     @State private var height = 256
@@ -10,6 +10,7 @@ struct TextureSetupSheet: View {
     @State private var confirmUV = false
 
     var body: some View {
+        let _ = doc.changes
         let m = doc.activeMaterialObject
         NavigationStack {
             Form {

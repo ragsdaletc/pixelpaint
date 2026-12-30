@@ -91,11 +91,19 @@ From the audit of 2026-12-29. Builds 113, 114 and 115 hold the whole plan, combi
 - [x] View menu: a readout of how long drawing takes.
 - [x] Remove hiding whole materials, which no button used any more.
 
-## Build 114 — next
+## Build 114 — done, tested on the iPad and merged 2026-12-29
 
-- [ ] Motion, speed, a pixel selection and gradients.
+- [x] Large brushes no longer stall the app: a stroke stamps only as often as its shape needs, and texels that already have their final color are left alone.
+- [x] Strokes keep their width on models whose faces share parts of the texture.
+- [x] A panel refreshes only for what it shows, and a view redraws only when something in it changed. What's under the Pencil is worked out right after the camera stops, and the UV view's texture is copied in the background.
+- [x] Every wheel grows from where it was opened, and submenus from the place that was tapped. Framing, fitting and the view dial glide; a touch stops them. Side panels slide and workspaces fade.
+- [x] Pencil Pro taps: a line at 45°, a UV on the pixel grid, a layer dropped into place.
+- [x] Select pixels: box, lasso or same color, with add and subtract. Move, copy, paste, flip, turn and delete them, on layers and masks. Painting stays inside the selection.
+- [x] Gradients on the texture or the model: straight or round, 2 to 16 colors or smooth, dithered, into a second color or fading out.
+- [x] UV: Match 3D size counts each object's texture size, so objects with different textures get pixels of the same size. The checker shows it too.
+- [x] The 3D view and the document are split into smaller files.
 
-## Build 115 — after that
+## Build 115 — next
 
 - [ ] Start screen, library and reference picture. Soft selection, snapping and radial symmetry in Model. Clone, smudge and blur, and four new nodes.
 

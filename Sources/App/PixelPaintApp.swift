@@ -34,8 +34,14 @@ enum ImportMode: Equatable {
     }
 }
 
+/// Makes the document once. `@State` would build a new one each time the view is made again.
+private final class OpenDocument: ObservableObject {
+    let doc = PaintDocument()
+}
+
 struct ContentView: View {
-    @StateObject private var doc = PaintDocument()
+    @StateObject private var open = OpenDocument()
+    private var doc: PaintDocument { open.doc }
     @Environment(\.scenePhase) private var scenePhase
     @State private var importMode: ImportMode?
     /// The last thing asked for. The picker can close, clearing importMode, before it hands over the file.
@@ -60,11 +66,12 @@ struct ContentView: View {
             Theme.line.frame(height: 1)
             HStack(spacing: 0) {
                 CanvasArea(doc: doc)
-                if doc.showLayers {
+                SidePanel(open: doc.showLayers) {
                     Theme.line.frame(width: 1)
                     PaintProperties(doc:doc) { importMode = .imageLayer($0) }
                 }
             }
+            .modifier(Arrive())
             }
         }
         .ignoresSafeArea(.container, edges: modeling == .paint ? [] : .bottom)
@@ -147,7 +154,7 @@ struct ContentView: View {
             }
         }
         .overlay { MessageOverlay(doc: doc) }
-        .overlay(alignment: .bottom) { TimingReadout(doc: doc) }
+        .overlay(alignment: .bottom) { TimingReadout() }
         .foregroundStyle(Theme.ink, Theme.dim, Theme.dim.opacity(0.6))
         .tint(Theme.accent)
         .background(Theme.bar.ignoresSafeArea())
@@ -219,7 +226,7 @@ struct WorkspaceDivider: View {
 /// Keeps both canvases alive (so camera and zoom survive layout changes) and
 /// collapses the hidden one to zero width.
 struct CanvasArea: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
 
     @State private var split: CGFloat = 0.5
 
@@ -252,10 +259,11 @@ struct CanvasArea: View {
         }
         .background(Theme.canvas)
         .overlay(alignment: .topLeading) { ChannelChip(doc: doc).padding(12) }
+        .overlay(alignment: .bottom) { PixelSelectionBar(doc: doc).padding(16) }
         .overlay(alignment: .bottomTrailing) {
             let tool = RadialAction(rawValue: doc.tool.rawValue) ?? .brush
             ToolBadge(doc: doc, icon: tool.icon, title: tool.label, detail: doc.paintingMask ? "Mask" : nil,
-                      swatch: doc.tool == .eraser || doc.tool == .shade ? nil : doc.displayedBrushColor,
+                      swatch: [.eraser, .shade, .select].contains(doc.tool) ? nil : doc.displayedBrushColor,
                       warning: doc.tool == .eraser)
         }
         .ignoresSafeArea(edges: .bottom)
@@ -264,7 +272,7 @@ struct CanvasArea: View {
 
 /// Paint's keyboard shortcuts (invisible buttons). Undo, Redo and Panels have theirs on the bar.
 private struct KeyboardShortcuts: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
 
     var body: some View {
         // Off while the node workspace is open: it has its own shortcuts and history.
@@ -273,14 +281,26 @@ private struct KeyboardShortcuts: View {
 
     private var shortcuts: some View {
         ZStack {
-            Button("Brush") { doc.tool = .brush }.keyboardShortcut("b", modifiers: [])
-            Button("Eraser") { doc.tool = .eraser }.keyboardShortcut("e", modifiers: [])
-            Button("Eyedropper") { doc.tool = .eyedropper }.keyboardShortcut("i", modifiers: [])
-            Button("Fill") { doc.tool = .fill }.keyboardShortcut("g", modifiers: [])
-            Button("Island fill") { doc.tool = .islandFill }.keyboardShortcut("f", modifiers: [])
-            Button("Triangle fill") { doc.tool = .triangleFill }
-            Button("Line") { doc.tool = .line }.keyboardShortcut("l", modifiers: [])
-            Button("Rectangle") { doc.tool = .rect }.keyboardShortcut("r", modifiers: [])
+            Group {
+                Button("Brush") { doc.tool = .brush }.keyboardShortcut("b", modifiers: [])
+                Button("Eraser") { doc.tool = .eraser }.keyboardShortcut("e", modifiers: [])
+                Button("Eyedropper") { doc.tool = .eyedropper }.keyboardShortcut("i", modifiers: [])
+                Button("Fill") { doc.tool = .fill }.keyboardShortcut("g", modifiers: [])
+                Button("Island fill") { doc.tool = .islandFill }.keyboardShortcut("f", modifiers: [])
+                Button("Triangle fill") { doc.tool = .triangleFill }
+                Button("Line") { doc.tool = .line }.keyboardShortcut("l", modifiers: [])
+                Button("Rectangle") { doc.tool = .rect }.keyboardShortcut("r", modifiers: [])
+            }
+            Button("Select pixels") { doc.tool = .select }.keyboardShortcut("m", modifiers: [])
+            Group {
+                Button("Select all") { doc.selectAllPixels() }.keyboardShortcut("a")
+                Button("Deselect") { doc.deselectPixels() }.keyboardShortcut("d")
+                Button("Copy pixels") { doc.copyPixels() }.keyboardShortcut("c")
+                Button("Cut pixels") { doc.copyPixels(); doc.deletePixels() }.keyboardShortcut("x")
+                Button("Paste pixels") { doc.pastePixels() }.keyboardShortcut("v")
+                Button("Delete pixels") { doc.deletePixels() }.keyboardShortcut(.delete, modifiers: [])
+            }
+            .disabled(doc.tool != .select || doc.strokeInProgress)
             Button("Cycle dither") {
                 let all = DitherPattern.allCases
                 doc.dither = all[(all.firstIndex(of: doc.dither)! + 1) % all.count]

@@ -3,7 +3,7 @@ import SwiftUI
 struct ScenePanel: View {
     static let panelWidth: CGFloat = 320
     @ObservedObject var edit: ModelEdit
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     @State private var proportional = false
     @State private var scrubStart:Float?
     @State private var scrubScene:SceneState?
@@ -36,6 +36,7 @@ struct ScenePanel: View {
     }
 
     var body: some View {
+        let _ = doc.changes
         PropertyDock("model",tabs:[.object,.modifiers,.data,.material]) {
             hierarchy.padding(.horizontal,10)
         } lower: { tab in

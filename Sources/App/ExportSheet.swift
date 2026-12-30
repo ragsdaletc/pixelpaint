@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Picks an engine preset and options, builds the files, then asks where to save the folder.
 struct ExportSheet: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     @Environment(\.dismiss) private var dismiss
     @AppStorage("export.preset") private var presetRaw = ExportPreset.gltf.rawValue
     @AppStorage("export.scale") private var scale = 1
@@ -15,6 +15,7 @@ struct ExportSheet: View {
     private var preset: ExportPreset { ExportPreset(rawValue: presetRaw) ?? .gltf }
 
     var body: some View {
+        let _ = doc.changes
         NavigationStack {
             Form {
                 Group {

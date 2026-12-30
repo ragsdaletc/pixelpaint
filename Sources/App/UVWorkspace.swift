@@ -3,7 +3,7 @@ import CoreImage
 import simd
 
 struct UVWorkspace: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     let ribbon: ToolbarView
     @StateObject var edit: UVEditor
     @AppStorage("properties.uv.open") private var panel = false
@@ -109,6 +109,7 @@ struct UVWorkspace: View {
     }
 
     var body: some View {
+        let _ = doc.changes
         VStack(spacing: 0) {
             HStack(spacing:2) {
                 ribbon.fixedSize(horizontal: true,vertical:false)
@@ -151,10 +152,13 @@ struct UVWorkspace: View {
                     options.position(x:max(175,geo.size.width-185),y:geo.size.height/2)
                 }
             }
-            if let shape = edit.projection { UVProjectionPanel(edit:edit,shape:shape) }
-            else if panel { UVProperties(doc:doc,edit:edit,open:$panel,paint:{ doc.showLayers = true; ribbon.modeling = .paint },
-                                        model:{ ribbon.modeling = .model }) }
+            SidePanel(open:panel || edit.projection != nil) {
+                if let shape = edit.projection { UVProjectionPanel(edit:edit,shape:shape) }
+                else { UVProperties(doc:doc,edit:edit,open:$panel,paint:{ doc.showLayers = true; ribbon.modeling = .paint },
+                                    model:{ ribbon.modeling = .model }) }
             }
+            }
+            .modifier(Arrive())
         }
         .overlay {
             EditingRing(doc:doc,page:ringPage,change:{ page in
@@ -246,7 +250,7 @@ struct UVWorkspace: View {
 }
 
 private struct UVSheet: UIViewRepresentable {
-    @ObservedObject var doc: PaintDocument
+    let doc: PaintDocument
     @ObservedObject var edit: UVEditor
     func makeUIView(context: Context) -> UVSheetView { UVSheetView(edit) }
     func updateUIView(_ view: UVSheetView, context: Context) { view.refresh() }
@@ -257,6 +261,8 @@ final class UVSheetView: UIView, UIGestureRecognizerDelegate {
     private let move = UIPanGestureRecognizer(), pinch = UIPinchGestureRecognizer()
     private var region:RegionStroke?
     private var brushPoint: CGPoint?
+    /// Where a dragged point last landed on the pixel grid.
+    private var snappedAt: UVPoint?
     private var brushBefore = Set<Int>()
     private var brushed = Set<Int>()
     private let wire = CAShapeLayer(), seams = CAShapeLayer(), dots = CAShapeLayer()
@@ -274,29 +280,35 @@ final class UVSheetView: UIView, UIGestureRecognizerDelegate {
     private var zoom: CGFloat = 1
     private var fit = 0
     private var baseColor: UIImage?
-    private var snapshotMode: ViewMode?
-    private var snapshotID = -1
-    private var snapshotRevision = -1
-    private lazy var ci = CIContext(mtlDevice: GPU.shared.device, options:[.workingColorSpace:NSNull()])
+    /// What `baseColor` shows, or will once it's ready.
+    private struct Snapshot: Equatable { let mode: ViewMode, material: Int, revision: Int, changes: Int }
+    private var snapshot: Snapshot?
+    private let ci = CIContext(mtlDevice: GPU.shared.device, options:[.workingColorSpace:NSNull()])
 
     private func texturePreview() {
         let doc = edit.doc
-        guard edit.inspection == .texture else { baseColor = nil; return }
-        if baseColor != nil && snapshotMode == doc.viewMode && snapshotID == doc.activeMaterial && snapshotRevision == doc.geometryRevision { return }
-        baseColor = nil
-        snapshotMode = doc.viewMode
-        snapshotID = doc.activeMaterial
-        snapshotRevision = doc.geometryRevision
-        guard let commands = GPU.shared.queue.makeCommandBuffer() else { return }
+        guard edit.inspection == .texture else { baseColor = nil; snapshot = nil; return }
+        let wanted = Snapshot(mode: doc.viewMode, material: doc.activeMaterial, revision: doc.geometryRevision, changes: doc.changes)
+        guard wanted != snapshot, let commands = GPU.shared.queue.makeCommandBuffer() else { return }
+        // Another material's picture would only be in the way until the new one is ready.
+        if wanted.material != snapshot?.material { baseColor = nil }
+        snapshot = wanted
         doc.prepareFrame(commands,evaluateNodes:false)
-        commands.commit()
-        commands.waitUntilCompleted()
         let m = doc.activeMaterialObject
-        let sourceTexture = doc.viewMode == .normal ? m.normalTexture : m.existingComposite(doc.viewMode.channel)
-        guard let texture = sourceTexture,
-              let source = CIImage(mtlTexture:texture,options:[.colorSpace:NSNull()]) else { return }
-        let flipped = source.oriented(.downMirrored)
-        if let image = ci.createCGImage(flipped,from:flipped.extent) { baseColor = UIImage(cgImage:image) }
+        let texture = wanted.mode == .normal ? m.normalTexture : m.existingComposite(wanted.mode.channel)
+        commands.addCompletedHandler { [ci,weak self] _ in
+            var picture: UIImage?
+            if let texture, let source = CIImage(mtlTexture:texture,options:[.colorSpace:NSNull()]) {
+                let flipped = source.oriented(.downMirrored)
+                picture = ci.createCGImage(flipped,from:flipped.extent).map { UIImage(cgImage:$0) }
+            }
+            DispatchQueue.main.async {
+                guard let self, self.snapshot == wanted else { return }
+                self.baseColor = picture
+                self.setNeedsDisplay()
+            }
+        }
+        commands.commit()
     }
     private var size: CGFloat { max(1,min(bounds.width,bounds.height)*0.92*zoom) }
     private var origin: CGPoint { CGPoint(x:bounds.midX+pan.x-size/2,y:bounds.midY+pan.y-size/2) }
@@ -350,6 +362,11 @@ final class UVSheetView: UIView, UIGestureRecognizerDelegate {
             history.require(toFail:pinch)
             addGestureRecognizer(history)
         }
+        Watch.follow(self,{ view in
+            let doc = view.edit.doc
+            _ = (doc.changes,doc.viewMode,doc.activeMaterial,doc.geometryRevision,doc.meshRevision)
+            _ = (doc.showUVWire,doc.wireColor,doc.wireOpacity,doc.isolated,doc.faceVisibility.revision,doc.faceVisibility.showHidden)
+        }) { $0.refresh() }
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -359,8 +376,22 @@ final class UVSheetView: UIView, UIGestureRecognizerDelegate {
     }
     func refresh() {
         texturePreview()
-        if fit != edit.fit { fit = edit.fit; zoom = 1; pan = .zero }
+        if fit != edit.fit {
+            fit = edit.fit
+            let start = SheetPlace(origin:pan,scale:zoom), goal = SheetPlace(origin:.zero,scale:1)
+            glide.start { [weak self] t in
+                let next = start.toward(goal,t)
+                self?.pan = next.origin
+                self?.zoom = next.scale
+                self?.redraw()
+            }
+        }
         redraw()
+    }
+    private let glide = Glide()
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        glide.stop()
+        super.touchesBegan(touches,with:event)
     }
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -490,7 +521,12 @@ final class UVSheetView: UIView, UIGestureRecognizerDelegate {
         guard edit.transformTool != .select, !edit.affected.isEmpty else { return }
         let delta = g.translation(in:self)
         switch edit.transformTool {
-        case .move: edit.transform(by:UVPoint(Float(delta.x/size),Float(delta.y/size)),snapping:edit.pixelSnap)
+        case .move:
+            edit.transform(by:UVPoint(Float(delta.x/size),Float(delta.y/size)),snapping:edit.pixelSnap)
+            if edit.pixelSnap, let i = edit.affected.first {
+                if let last = snappedAt, last != edit.uv[i] { PencilFeel.tap(.snapped,in:self,at:g.location(in:self)) }
+                snappedAt = edit.uv[i]
+            }
         case .rotate:
             let angle = Float(delta.x-delta.y)*0.5
             let snap = edit.angleStep
@@ -498,6 +534,7 @@ final class UVSheetView: UIView, UIGestureRecognizerDelegate {
         case .scale: edit.transform(by:UVPoint(repeating:expf(Float(delta.x-delta.y)/180)),snapping:edit.pixelSnap)
         case .select,.box,.lasso,.brush: break
         }
+        if g.state != .began && g.state != .changed { snappedAt = nil }
         if g.state == .ended { edit.commit(edit.uv) }
         if g.state == .cancelled || g.state == .failed { edit.cancelPreview() }
         redraw()
@@ -598,11 +635,12 @@ final class UVSheetView: UIView, UIGestureRecognizerDelegate {
             UIGraphicsGetCurrentContext()?.interpolationQuality = .none
             baseColor?.draw(in:sheet)
         case .checker:
-            let cell = size/16
+            let squares = edit.doc.checkerSquares(edit.chart.material)
+            let wide = size/CGFloat(squares.x), tall = size/CGFloat(squares.y)
             UIColor(white:0.57,alpha:1).setFill()
-            for y in 0..<16 {
-                for x in 0..<16 where (x+y)%2 == 0 {
-                    UIRectFill(CGRect(x:origin.x+CGFloat(x)*cell,y:origin.y+CGFloat(y)*cell,width:cell,height:cell))
+            for y in 0..<Int(squares.y.rounded(.up)) {
+                for x in 0..<Int(squares.x.rounded(.up)) where (x+y)%2 == 0 {
+                    UIRectFill(CGRect(x:origin.x+CGFloat(x)*wide,y:origin.y+CGFloat(y)*tall,width:wide,height:tall).intersection(sheet))
                 }
             }
         case .stretch:

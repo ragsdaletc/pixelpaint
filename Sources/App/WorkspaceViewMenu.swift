@@ -18,7 +18,7 @@ struct FittedScroll<Content: View>: View {
 }
 
 struct WorkspaceViewMenu: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     let workspace: WorkspaceMode
     @State private var open = false
     @State private var radial = false
@@ -26,6 +26,7 @@ struct WorkspaceViewMenu: View {
     @AppStorage(Timing.key) private var timing = false
 
     var body: some View {
+        let _ = doc.changes
         Button { open = true } label: {
             Text("View").font(.item).foregroundStyle(Theme.ink).frame(width:48,height:44).contentShape(Rectangle())
         }

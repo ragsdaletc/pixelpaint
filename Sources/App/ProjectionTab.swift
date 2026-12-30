@@ -4,7 +4,7 @@ import simd
 /// Paint's Projection tab: how the active layer's pictures are laid on the model. The same settings
 /// have handles in the UV view (UV) or around the model (the others) while the tab is open.
 struct ProjectionTab: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     @State private var draft = TextureMapping()
 
     private var layer: LayerNode? {
@@ -13,6 +13,7 @@ struct ProjectionTab: View {
     }
 
     var body: some View {
+        let _ = doc.changes
         ScrollView {
             if let layer {
                 let choices = doc.projectionChoices(layer)
@@ -38,7 +39,8 @@ struct ProjectionTab: View {
             doc.projectionOpen = false
         }
         .onReceive(doc.projectionChanged) { sync() }
-        .onReceive(doc.objectWillChange) { DispatchQueue.main.async { sync() } }
+        .onChange(of: doc.changes) { _, _ in sync() }
+        .onChange(of: doc.projectionTarget) { _, _ in sync() }
     }
 
     private func sync() {

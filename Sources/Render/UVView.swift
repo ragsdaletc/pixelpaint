@@ -27,6 +27,7 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     private let overridePipeline: MTLRenderPipelineState
     private let linePipeline: MTLRenderPipelineState
     private let hoverPipeline: MTLRenderPipelineState
+    private let selectionPipeline: MTLRenderPipelineState
 
     /// Top-left of the texture, in points, and points per texel.
     private var origin = CGPoint.zero
@@ -61,6 +62,126 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         if doc.painter.fillTriangles(material: mi, batch) {
             filledAny = true
             doc.requestRedraw()
+        }
+    }
+
+    // MARK: Picking pixels and dragging a gradient
+
+    private enum Drag {
+        /// Drawing a box or a lasso, in texels.
+        case outline([SIMD2<Float>])
+        /// Moving the picked pixels from where they were.
+        case pixels(PixelArea, from: SIMD2<Int>, by: SIMD2<Int>?)
+        case gradient(from: SIMD2<Float>, to: SIMD2<Float>)
+    }
+    private var drag: Drag?
+    private let dragLine = DragLine()
+
+    private func screen(_ t: SIMD2<Float>) -> CGPoint {
+        CGPoint(x: origin.x + CGFloat(t.x) * scale, y: origin.y + CGFloat(t.y) * scale)
+    }
+
+    /// The texels in opposite corners of the box being drawn.
+    private func corners(_ points: [SIMD2<Float>]) -> (SIMD2<Int>, SIMD2<Int>) {
+        func texel(_ p: SIMD2<Float>) -> SIMD2<Int> { SIMD2(Int(p.x.rounded(.down)), Int(p.y.rounded(.down))) }
+        return (texel(points[0]), texel(points[points.count - 1]))
+    }
+
+    private func refreshDragLine() {
+        switch drag {
+        case .outline(let points):
+            if doc.selectMethod == .box {
+                let (a, b) = corners(points)
+                let from = screen(SIMD2(Float(min(a.x, b.x)), Float(min(a.y, b.y))))
+                let to = screen(SIMD2(Float(max(a.x, b.x) + 1), Float(max(a.y, b.y) + 1)))
+                dragLine.show(CGPath(rect: CGRect(x: from.x, y: from.y, width: to.x - from.x, height: to.y - from.y), transform: nil), in: self)
+            } else {
+                let line = CGMutablePath()
+                line.addLines(between: points.map(screen))
+                line.closeSubpath()
+                dragLine.show(line, in: self)
+            }
+        case .gradient(let a, let b): dragLine.show(DragLine.path(from: screen(a), to: screen(b)), in: self)
+        case .pixels, nil: dragLine.show(nil, in: self)
+        }
+    }
+
+    private func beginSelecting(_ p: CGPoint) {
+        let t = texelInt(p)
+        if doc.pixelSelectionOp == .replace, let area = doc.selectedPixels, area.contains(t.x, t.y) {
+            drag = .pixels(area, from: t, by: nil)
+        } else if doc.selectMethod == .color {
+            doc.selectColor(material: activeIndex, x: t.x, y: t.y)
+            return
+        } else {
+            drag = .outline([texelPoint(p)])
+        }
+        strokeActive = true
+        setNeedsDisplay()
+    }
+
+    private func beginGradient(_ p: CGPoint) {
+        guard doc.painter.beginGradient(material: activeIndex, at: texelInt(p)) else {
+            doc.flash(doc.gradient.island ? "No UV island there." : "Nothing to fill there.")
+            return
+        }
+        strokeActive = true
+        drag = .gradient(from: texelPoint(p), to: texelPoint(p))
+        setNeedsDisplay()
+    }
+
+    private func moveDrag(_ touch: UITouch, _ event: UIEvent?) {
+        let p = touch.location(in: self)
+        switch drag {
+        case .outline(var points):
+            points.append(contentsOf: (event?.coalescedTouches(for: touch) ?? [touch]).map { texelPoint($0.location(in: self)) })
+            drag = .outline(points)
+        case .pixels(let area, let from, let by):
+            let next = texelInt(p) &- from
+            guard next != by, by != nil || next != .zero else { return }
+            if by == nil {
+                if let reason = doc.pixelBlockReason() {
+                    doc.flash(reason)
+                    drag = nil
+                    strokeActive = false
+                    return
+                }
+                doc.beginPixelMove()
+            }
+            drag = .pixels(area, from: from, by: next)
+            doc.movePixels(to: area.moved(next))
+        case .gradient(let from, _):
+            let to = texelPoint(p)
+            drag = .gradient(from: from, to: to)
+            doc.painter.updateGradient(from: from, to: to)
+            doc.requestRedraw()
+        case nil: return
+        }
+        setNeedsDisplay()
+    }
+
+    private func endDrag(cancelled: Bool) {
+        guard let ended = drag else { return }
+        drag = nil
+        strokeActive = false
+        defer { doc.requestRedraw() }
+        switch ended {
+        case .pixels(_, let from, let by):
+            if by != nil { doc.endPixelMove() }
+            else if cancelled { return }
+            else if doc.selectMethod == .color { doc.selectColor(material: activeIndex, x: from.x, y: from.y) }
+            else { doc.deselectPixels() }
+        case .outline(let points):
+            guard !cancelled, let m = doc.materials[safe: activeIndex] else { return }
+            let (a, b) = corners(points)
+            // So short that it was meant as a tap: that lets go of what was picked.
+            let tap = points.allSatisfy { simd_length($0 - points[0]) * Float(scale) < 8 }
+            if tap, doc.pixelSelectionOp == .replace, doc.pixelSelection != nil { doc.deselectPixels(); return }
+            let area = tap || doc.selectMethod == .box ? PixelArea.box(a, tap ? a : b, width: m.width, height: m.height)
+                : PixelArea.inside(points, width: m.width, height: m.height)
+            doc.selectPixels(area, doc.pixelSelectionOp, on: activeIndex)
+        case .gradient(let from, let to):
+            doc.painter.endGradient(keep: simd_length(to - from) * Float(scale) > 6)
         }
     }
 
@@ -135,6 +256,7 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     /// Where the current lone finger went down (window coordinates), so a hold opens the wheel there.
     private var fingerDown: CGPoint?
     private var lastTexel: SIMD2<Float>?
+    private var lineHeading: Int?
     /// Start texel of a line/rectangle being drawn.
     private var shapeStart: SIMD2<Int>?
 
@@ -150,6 +272,8 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
                                         colorFormats: [.bgra8Unorm], blending: true)
         hoverPipeline = gpu.makePipeline(vertex: "uv_quad_vertex", fragment: "hover_uv_fragment",
                                          colorFormats: [.bgra8Unorm], blending: true)
+        selectionPipeline = gpu.makePipeline(vertex: "uv_quad_vertex", fragment: "selection_uv_fragment",
+                                             colorFormats: [.bgra8Unorm], blending: true)
         super.init(frame: .zero, device: gpu.device)
 
         colorPixelFormat = .bgra8Unorm
@@ -215,8 +339,8 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
 
     @objc private func handleFitTap(_ g: UITapGestureRecognizer) {
         if isPreview {
-            fitKey = nil
-            setNeedsDisplay()
+            guard !doc.materials.isEmpty, bounds.width > 0, bounds.height > 0 else { return }
+            fit(doc.materials[activeIndex], gliding: true)
         } else {
             doc.requestUVFit()
         }
@@ -267,10 +391,23 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
 
     // MARK: Navigation
 
-    private func fit(_ m: PaintMaterial) {
+    private let glide = Glide()
+    private var place: SheetPlace {
+        get { SheetPlace(origin: origin, scale: scale) }
+        set { (origin, scale) = (newValue.origin, newValue.scale) }
+    }
+
+    private func fit(_ m: PaintMaterial, gliding: Bool) {
         let w = CGFloat(m.width), h = CGFloat(m.height)
-        scale = min(bounds.width / w, bounds.height / h) * 0.9
-        origin = CGPoint(x: (bounds.width - w * scale) / 2, y: (bounds.height - h * scale) / 2)
+        let scale = min(bounds.width / w, bounds.height / h) * 0.9
+        let goal = SheetPlace(origin: CGPoint(x: (bounds.width - w * scale) / 2, y: (bounds.height - h * scale) / 2), scale: scale)
+        glide.stop()
+        guard gliding, scale > 0 else { place = goal; return }
+        let start = place
+        glide.start { [weak self] t in
+            self?.place = start.toward(goal, t)
+            self?.setNeedsDisplay()
+        }
     }
 
     @objc private func handlePan(_ g: UIPanGestureRecognizer) {
@@ -308,10 +445,12 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         let m = doc.materials[mi]
         let key = FitKey(material: mi, width: m.width, height: m.height, request: doc.uvFitRequest)
         if key != fitKey {
-            fit(m)
+            // Only a fit that was asked for glides; another texture is simply shown.
+            fit(m, gliding: fitKey.map { $0.material == mi && $0.width == m.width && $0.height == m.height } ?? false)
             fitKey = key
         }
         refreshFrame()
+        refreshDragLine()
 
         guard let pass = currentRenderPassDescriptor,
               let drawable = currentDrawable,
@@ -374,6 +513,13 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
             enc.drawPrimitives(type: .line, vertexStart: 0, vertexCount: wire.count)
         }
 
+        if !isPreview, let picked = doc.selectionTexture(for: mi) {
+            enc.setRenderPipelineState(selectionPipeline)
+            enc.setVertexBytes(&u, length: MemoryLayout<UVUniforms>.stride, index: 0)
+            enc.setFragmentTexture(picked, index: 0)
+            enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+        }
+
         enc.endEncoding()
         commands.present(drawable)
         commands.commit()
@@ -412,6 +558,7 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        glide.stop()
         if isPreview { return }
         if EndEditingOnTap.dismissIfEditing(in: window) { return }
         noteFingerDown(touches, event)
@@ -446,6 +593,12 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
                 doc.painter.beginStroke()
                 paintTriangles(touch, event)
                 return
+            case .select:
+                beginSelecting(touch.location(in: self))
+                return
+            case .gradient:
+                beginGradient(touch.location(in: self))
+                return
             case .line, .rect, .ellipse, .triangle, .polygon:
                 strokeActive = true
                 shapeStart = t
@@ -472,6 +625,10 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
             return
         }
         for touch in touches where touch.type == .pencil && strokeActive {
+            if drag != nil {
+                moveDrag(touch, event)
+                continue
+            }
             if triangleMaterial != nil {
                 paintTriangles(touch, event)
                 continue
@@ -480,11 +637,19 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
                 let t = texelInt(touch.location(in: self))
                 doc.painter.updateShape(material: activeIndex, kind: ShapeKind(rawValue: doc.tool.rawValue) ?? .line,
                                         from: start, to: t, filled: doc.shapeFilled)
+                feelLine(touch.location(in: self))
                 doc.requestRedraw()
                 continue
             }
             process(touch, event)
         }
+    }
+
+    /// A tap when the line being drawn comes to one of the 45° directions.
+    private func feelLine(_ p: CGPoint) {
+        let now = doc.painter.heading
+        if let now, now != lineHeading { PencilFeel.tap(.snapped, in: self, at: p) }
+        lineHeading = now
     }
 
     /// Remembers where a lone finger went down; a second finger means no hold point.
@@ -506,6 +671,10 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         if releaseFrame(touches, commit: true) { return }
+        if drag != nil {
+            if touches.contains(where: { $0.type == .pencil }) { endDrag(cancelled: false) }
+            return
+        }
         if strokeActive, doc.dynamics.stabilization > 0, doc.tool == .brush || doc.tool == .eraser,
            let pencil = touches.first(where: { $0.type == .pencil }) {
             process(pencil, nil, ending: true)
@@ -518,6 +687,10 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         if releaseFrame(touches, commit: false) { return }
+        if drag != nil {
+            if touches.contains(where: { $0.type == .pencil }) { endDrag(cancelled: true) }
+            return
+        }
         finishStroke(touches)
     }
 
@@ -543,6 +716,9 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     private func process(_ touch: UITouch, _ event: UIEvent?, ending: Bool = false) {
         guard !doc.materials.isEmpty else { return }
         let mi = min(max(doc.activeMaterial, 0), doc.materials.count - 1)
+        let started = CACurrentMediaTime()
+        defer { Timing.add("Brush", CACurrentMediaTime() - started) }
+        var last: (texel: SIMD2<Float>, pressure: Float)?
         let samples = event?.coalescedTouches(for: touch) ?? [touch]
         for sample in samples {
             let location = sample.location(in: self)
@@ -570,11 +746,17 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
             let steps = max(1, Int(max(abs(d.x), abs(d.y)).rounded(.up)))
             for k in 1...steps {
                 let q = from + d * (Float(k) / Float(steps))
+                last = (q, pressure)
                 if doc.painter.spaced(SIMD3(q.x, q.y, 0), pressure: pressure, unit: 1) {
                     doc.painter.stampUV(material: mi, at: q, pressure: pressure)
+                } else {
+                    doc.painter.passOver(q)
                 }
             }
             lastTexel = t
+        }
+        if let last, doc.painter.takeOwedStamp() {
+            doc.painter.stampUV(material: mi, at: last.texel, pressure: last.pressure)
         }
         doc.requestRedraw()
     }

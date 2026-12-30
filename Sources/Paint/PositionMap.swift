@@ -6,18 +6,32 @@ import simd
 final class PositionMap {
     let width: Int
     let height: Int
-    private(set) var positions: [SIMD3<Float>]
-    private(set) var normals: [SIMD3<Float>]
-    private(set) var covered: [Bool]
+    let positions: [SIMD3<Float>]
+    let normals: [SIMD3<Float>]
+    let covered: [Bool]
     /// UV island id per texel (-1 = no triangle). Triangles sharing a UV point are one island.
-    private(set) var islands: [Int32]
+    let islands: [Int32]
     /// Approximate world-space size of one texel.
     let owners: [Int32]
     let texelWorldSize: Float
 
+    /// Another spot on the model that shows a texel. Faces that share UVs give one texel several
+    /// spots: `positions` holds the last one, and these are the rest.
+    struct Place {
+        var position: SIMD3<Float>
+        var normal: SIMD3<Float>
+        var texel: Int32
+        var owner: Int32
+    }
+    let shared: [Place]
+    /// Keeps a model with very many stacked faces from using up the memory.
+    static let sharedLimit = 1_500_000
+
+    private typealias Grid = [SIMD3<Int32>: [Int32]]
     private let cellSize: Float
-    private var grid: [SIMD3<Int32>: [Int32]] = [:]
-    private var coveredIndices: [Int32] = []
+    private let grid: Grid
+    private let sharedGrid: Grid
+    private let coveredIndices: [Int32]
 
     /// `parts` limits submeshes (by first index) to these index ranges.
     init(mesh: MeshData, materialIndex: Int, width: Int, height: Int, parts: [Int: [Range<Int>]]? = nil) {
@@ -70,7 +84,8 @@ final class PositionMap {
         }
         var triIndex = 0
         var area: Double = 0
-        var coveredCount = 0
+        var coveredCount = 0, sharedCount = 0
+        var others: [Place] = []
         let W = Float(width), H = Float(height)
 
         for piece in pieces {
@@ -84,7 +99,8 @@ final class PositionMap {
                 t += 3
                 let island = Int32(find(triRoots[triIndex]))
                 triIndex += 1
-                area += Double(simd_length(simd_cross(b.position - a.position, c.position - a.position)) * 0.5)
+                let face = simd_length(simd_cross(b.position - a.position, c.position - a.position)) * 0.5
+                area += Double(face)
 
                 let p0 = SIMD2<Float>(a.uv.x * W, a.uv.y * H)
                 let p1 = SIMD2<Float>(b.uv.x * W, b.uv.y * H)
@@ -93,6 +109,8 @@ final class PositionMap {
                       p2.x.isFinite, p2.y.isFinite else { continue }
                 let denom = (p1.y - p2.y) * (p0.x - p2.x) + (p2.x - p1.x) * (p0.y - p2.y)
                 if abs(denom) < 1e-10 { continue }
+                // Half a texel on this face. Triangles that only share an edge are closer than that.
+                let apart = 0.5 * face / abs(denom)
 
                 let minX = max(0, Int(max(-1, min(p0.x, p1.x, p2.x).rounded(.down))))
                 let maxX = min(width - 1, Int(min(W, max(p0.x, p1.x, p2.x).rounded(.up))))
@@ -110,11 +128,19 @@ final class PositionMap {
                         let eps: Float = -1e-4
                         if w0 < eps || w1 < eps || w2 < eps { continue }
                         let i = y * width + x
-                        if !cov[i] { coveredCount += 1 }
+                        let p = a.position * w0 + b.position * w1 + c.position * w2
+                        if !cov[i] {
+                            coveredCount += 1
+                        } else if simd_distance_squared(pos[i], p) > apart {
+                            sharedCount += 1
+                            if others.count < Self.sharedLimit {
+                                others.append(Place(position: pos[i], normal: nor[i], texel: Int32(i), owner: owner[i]))
+                            }
+                        }
                         cov[i] = true
                         owner[i] = object
                         isl[i] = island
-                        pos[i] = a.position * w0 + b.position * w1 + c.position * w2
+                        pos[i] = p
                         let nn = a.normal * w0 + b.normal * w1 + c.normal * w2
                         nor[i] = simd_length_squared(nn) > 1e-20 ? simd_normalize(nn) : .zero
                     }
@@ -125,6 +151,8 @@ final class PositionMap {
         // Dilate by one texel: edge texels whose centers miss every triangle are still
         // visible on the model (nearest sampling), so give them a neighbor's position.
         var outPos = pos, outNor = nor, outCov = cov, outIsl = isl
+        var stacked: [Int32: [Int]] = [:]
+        for k in others.indices { stacked[others[k].texel, default: []].append(k) }
         for y in 0..<height {
             for x in 0..<width {
                 let i = y * width + x
@@ -140,6 +168,11 @@ final class PositionMap {
                             outCov[i] = true
                             owner[i] = owner[j]
                             outIsl[i] = isl[j]
+                            for k in stacked[Int32(j)] ?? [] {
+                                var place = others[k]
+                                place.texel = Int32(i)
+                                others.append(place)
+                            }
                             break search
                         }
                     }
@@ -152,18 +185,27 @@ final class PositionMap {
         normals = outNor
         covered = outCov
         islands = outIsl
-        let tws = coveredCount > 0 ? Float((area / Double(coveredCount)).squareRoot()) : 0.01
+        // Every spot counts, so stacked faces don't make a texel look larger than it is.
+        let tws = coveredCount > 0 ? Float((area / Double(coveredCount + sharedCount)).squareRoot()) : 0.01
         texelWorldSize = tws > 0 ? tws : 0.01
-        cellSize = max(texelWorldSize * 4, 1e-5)
+        let cell = max(texelWorldSize * 4, 1e-5)
+        cellSize = cell
 
+        var cells: Grid = [:], indices: [Int32] = []
         for i in 0..<n where outCov[i] {
-            grid[cellKey(outPos[i]), default: []].append(Int32(i))
-            coveredIndices.append(Int32(i))
+            cells[Self.cellKey(outPos[i], cell), default: []].append(Int32(i))
+            indices.append(Int32(i))
         }
+        grid = cells
+        coveredIndices = indices
+        var sharedCells: Grid = [:]
+        for k in others.indices { sharedCells[Self.cellKey(others[k].position, cell), default: []].append(Int32(k)) }
+        sharedGrid = sharedCells
+        shared = others
     }
 
-    private func cellKey(_ p: SIMD3<Float>) -> SIMD3<Int32> {
-        let q = (p / cellSize).rounded(.down)
+    private static func cellKey(_ p: SIMD3<Float>, _ size: Float) -> SIMD3<Int32> {
+        let q = (p / size).rounded(.down)
         func clampInt(_ v: Float) -> Int32 {
             guard v.isFinite else { return 0 }
             return Int32(max(-1_000_000, min(1_000_000, v)))
@@ -171,23 +213,47 @@ final class PositionMap {
         return SIMD3(clampInt(q.x), clampInt(q.y), clampInt(q.z))
     }
 
-    /// Calls `body` with every texel index that might lie within `radius` of `center`.
-    func forEachCandidate(near center: SIMD3<Float>, radius: Float, _ body: (Int) -> Void) {
-        let lo = cellKey(center - radius)
-        let hi = cellKey(center + radius)
+    /// Calls `body` with the lists of every cell that touches the ball. False if going through
+    /// everything is less work.
+    private func visit(_ grid: Grid, _ center: SIMD3<Float>, _ radius: Float, _ body: ([Int32]) -> Void) -> Bool {
+        let lo = Self.cellKey(center - radius, cellSize), hi = Self.cellKey(center + radius, cellSize)
         let span = Int64(hi.x - lo.x + 1) * Int64(hi.y - lo.y + 1) * Int64(hi.z - lo.z + 1)
-        if span > Int64(grid.count) {
-            for i in coveredIndices { body(Int(i)) }
-            return
-        }
+        if span > Int64(grid.count) { return false }
         for z in lo.z...hi.z {
             for y in lo.y...hi.y {
                 for x in lo.x...hi.x {
-                    if let list = grid[SIMD3(x, y, z)] {
-                        for i in list { body(Int(i)) }
-                    }
+                    if let list = grid[SIMD3(x, y, z)] { body(list) }
                 }
             }
+        }
+        return true
+    }
+
+    /// Calls `body` with the texel, position and normal of every spot that might lie within
+    /// `radius` of `center`. A texel that several faces share can come up more than once.
+    func forEachPlace(near center: SIMD3<Float>, radius: Float,
+                      _ body: (Int, SIMD3<Float>, SIMD3<Float>) -> Void) {
+        forEachCandidate(near: center, radius: radius) { body($0, positions[$0], normals[$0]) }
+        guard !shared.isEmpty else { return }
+        func give(_ k: Int) { body(Int(shared[k].texel), shared[k].position, shared[k].normal) }
+        if !visit(sharedGrid, center, radius, { for k in $0 { give(Int(k)) } }) {
+            for k in shared.indices { give(k) }
+        }
+    }
+
+    /// Calls `body` with the texel, position, normal and object of every spot there is.
+    func forEachPlace(_ body: (Int, SIMD3<Float>, SIMD3<Float>, Int) -> Void) {
+        for i in coveredIndices {
+            let i = Int(i)
+            body(i, positions[i], normals[i], Int(owners[i]))
+        }
+        for place in shared { body(Int(place.texel), place.position, place.normal, Int(place.owner)) }
+    }
+
+    /// Calls `body` with every texel index that might lie within `radius` of `center`.
+    func forEachCandidate(near center: SIMD3<Float>, radius: Float, _ body: (Int) -> Void) {
+        if !visit(grid, center, radius, { for i in $0 { body(Int(i)) } }) {
+            for i in coveredIndices { body(Int(i)) }
         }
     }
 }

@@ -3,9 +3,10 @@ import SwiftUI
 /// The brush menu: presets, the channels a stroke writes, the tip, stroke settings and pressure curve.
 /// Two columns where there's room, as in the View window.
 struct BrushPanel: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
 
     var body: some View {
+        let _ = doc.changes
         GeometryReader { geo in
             ScrollView {
                 BrushMenu(doc: doc, wide: geo.size.width >= BrushMenu.wideWidth)
@@ -18,7 +19,7 @@ struct BrushPanel: View {
 struct BrushMenu: View {
     /// The narrowest panel that shows two columns.
     static let wideWidth: CGFloat = 430
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     let wide: Bool
     @State private var showStroke = false
     @State private var showCurve = false
@@ -26,6 +27,7 @@ struct BrushMenu: View {
     @State private var newName = ""
 
     var body: some View {
+        let _ = doc.changes
         VStack(alignment: .leading, spacing: 12) {
             presets
             Divider()
@@ -201,10 +203,11 @@ extension PaintDocument {
 struct BrushPresetMenu: View {
     /// Saved brushes it takes for the filter box to appear.
     static let filterAfter = 10
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     @State private var open = false
 
     var body: some View {
+        let _ = doc.changes
         Button { open = true } label: {
             HStack(spacing: 8) {
                 Text("Preset").foregroundStyle(Theme.dim)
@@ -242,7 +245,7 @@ private struct BrushSwatch: View {
 }
 
 struct BrushPresetList: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     let done: () -> Void
     @State private var filter = ""
     /// The saved brush whose trash was tapped; the next tap deletes it.
@@ -251,6 +254,7 @@ struct BrushPresetList: View {
     private var filters: Bool { doc.savedPresets.count > BrushPresetMenu.filterAfter }
 
     var body: some View {
+        let _ = doc.changes
         let shown = doc.orderedPresets.filter {
             !filters || filter.isEmpty || $0.name.localizedCaseInsensitiveContains(filter)
         }

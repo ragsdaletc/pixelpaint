@@ -2,7 +2,7 @@ import SwiftUI
 import simd
 
 struct UVProperties:View {
-    @ObservedObject var doc:PaintDocument
+    @Bindable var doc: PaintDocument
     @ObservedObject var edit:UVEditor
     @Binding var open:Bool
     let paint:()->Void
@@ -12,6 +12,7 @@ struct UVProperties:View {
     @State private var title = ""
     private var object:Int? { edit.model.propertyObject ?? edit.shownObjects.last }
     var body:some View {
+        let _ = doc.changes
         PropertyDock("uv",tabs:[.uv,.data,.material]) {
             hierarchy.padding(.horizontal,10)
         } lower: { tab in
@@ -86,12 +87,13 @@ struct UVProperties:View {
 }
 
 struct ObjectDataPanel:View {
-    @ObservedObject var doc:PaintDocument
+    @Bindable var doc: PaintDocument
     @ObservedObject var edit:ModelEdit
     let index:Int?
     /// Editing a curve's points happens in the Model view.
     var editCurve:((Int)->Void)? = nil
     var body:some View {
+        let _ = doc.changes
         if let i = index, edit.canEdit(i), !doc.mesh.objects[i].group {
             ScrollView {
                 let item = doc.mesh.objects[i]
@@ -114,7 +116,7 @@ struct ObjectDataPanel:View {
 }
 
 private struct MeshProperties:View {
-    @ObservedObject var doc:PaintDocument
+    @Bindable var doc: PaintDocument
     @ObservedObject var edit:ModelEdit
     let index:Int
     @State private var mapsOpen = true
@@ -129,6 +131,7 @@ private struct MeshProperties:View {
     private var trimmed:String { name.trimmingCharacters(in:.whitespacesAndNewlines) }
 
     var body:some View {
+        let _ = doc.changes
         VStack(alignment:.leading,spacing:12) {
             DisclosureGroup("Geometry") { statistics }
             DisclosureGroup("UV maps",isExpanded:$mapsOpen) { mapList }
@@ -337,7 +340,7 @@ extension ModelEdit {
 
 struct ObjectDimensions:View {
     @ObservedObject var edit:ModelEdit
-    @ObservedObject var doc:PaintDocument
+    @Bindable var doc: PaintDocument
     let index:Int
     @State private var linked = false
     @State private var unit:Float = 1
@@ -358,6 +361,7 @@ struct ObjectDimensions:View {
         return SIMD3(size.x,size.z,size.y)*unit
     }
     var body:some View {
+        let _ = doc.changes
         DisclosureGroup("Dimensions") {
             let d = dimensions
             Segments("Units",selection:$unit,[(Float(1),"m"),(Float(100),"cm"),(Float(1000),"mm")])

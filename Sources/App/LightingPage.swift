@@ -3,7 +3,7 @@ import simd
 
 /// The View menu's Lighting page, for Model, UV and Paint. Narrow, so the model stays in sight while adjusting.
 struct LightingPage: View {
-    @ObservedObject var doc: PaintDocument
+    @Bindable var doc: PaintDocument
     @State private var light = SunGizmo.defaultDirection
     @State private var camera: CameraBasis?
     /// Kept while the light is straight overhead, where it has no direction.
