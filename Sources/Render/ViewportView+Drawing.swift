@@ -246,6 +246,7 @@ extension ViewportView: MTKViewDelegate {
             commands.commit()
             return
         }
+        if !isPreview || editor != nil { encodeBackdrop(enc) }
         updateOverride()
         let override = editor == nil && doc.display3D == .material ? overrideTexture : nil
         if doc.display3D != .wire || doc.xrayOpacity > 0 {
@@ -407,6 +408,24 @@ extension ViewportView: MTKViewDelegate {
             }
             enc.setViewport(MTLViewport(originX: 0, originY: 0, width: size.x, height: size.y, znear: 0, zfar: 1))
         }
+    }
+
+    /// The reference picture, when it's behind the model.
+    func encodeBackdrop(_ enc: MTLRenderCommandEncoder) {
+        guard doc.referenceBehind, let picture = doc.reference, let texture = picture.texture() else { return }
+        let rect = picture.look.backdrop(in: bounds.size, ratio: picture.ratio)
+        let magnified: Float = rect.width > picture.image.size.width * 2 ? 1 : 0
+        var u = UVUniforms(
+            originSize: SIMD4(Float(rect.minX), Float(rect.minY), Float(rect.width), Float(rect.height)),
+            viewSize: SIMD4(Float(bounds.width), Float(bounds.height), Float(picture.place.opacity), 0),
+            fill: SIMD4(magnified, 0, 0, 0))
+        enc.setRenderPipelineState(backdropPipeline)
+        enc.setDepthStencilState(overlayDepth)
+        enc.setCullMode(.none)
+        enc.setVertexBytes(&u, length: MemoryLayout<UVUniforms>.stride, index: 0)
+        enc.setFragmentBytes(&u, length: MemoryLayout<UVUniforms>.stride, index: 0)
+        enc.setFragmentTexture(texture, index: 0)
+        enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
     }
 
     func encodeStencil(_ enc: MTLRenderCommandEncoder, _ s: Stencil, _ tex: MTLTexture) {

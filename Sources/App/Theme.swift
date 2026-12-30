@@ -208,17 +208,19 @@ struct Bar: View {
     var limits: ClosedRange<Float>?
     var integer = false
     var unit = ""
+    var least: Float = 0.01
     var onStart: () -> Void = {}
     var onEnd: () -> Void = {}
 
     init(_ label: String, _ value: Binding<Float>, _ range: ClosedRange<Float>, limits: ClosedRange<Float>? = nil,
-         integer: Bool = false, unit: String = "", onStart: @escaping () -> Void = {}, onEnd: @escaping () -> Void = {}) {
+         integer: Bool = false, unit: String = "", least: Float = 0.01, onStart: @escaping () -> Void = {}, onEnd: @escaping () -> Void = {}) {
         self.label = label
         self.value = value
         self.range = range
         self.limits = limits
         self.integer = integer
         self.unit = unit
+        self.least = least
         self.onStart = onStart
         self.onEnd = onEnd
     }
@@ -242,6 +244,6 @@ struct Bar: View {
 
     var body: some View {
         NumberField(value: value, range: range, clamp: true, limits: limits, integer: integer, width: nil,
-                    label: label, unit: unit, onStart: onStart, onEnd: onEnd)
+                    label: label, unit: unit, least: least, onStart: onStart, onEnd: onEnd)
     }
 }

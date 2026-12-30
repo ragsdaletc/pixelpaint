@@ -912,6 +912,35 @@ final class NodeWorkspaceModel: ObservableObject {
     }
 }
 
+/// A Transform node's handles in the preview window.
+extension NodeWorkspaceModel: TransformHandles {
+    var transformFrame: TransformFrame? {
+        guard boxSelection.isEmpty, let id = selection, let node = graph.node(id), node.kind == .transform,
+              let doc, let m = material, doc.materials[safe: doc.activeMaterial] === m else { return nil }
+        let offset = NodeCard.vector(node.value("offset"))
+        func number(_ name: String) -> Float { NodeCard.float(node.value(name)) }
+        return TransformFrame(node: id, size: SIMD2(Float(m.width), Float(m.height)), offset: SIMD2(offset.x, offset.y),
+                              rotation: number("rotation"), scale: SIMD2(number("scaleX"), number("scaleY")))
+    }
+
+    func moveTransform(to frame: TransformFrame) {
+        guard let node = graph.node(frame.node) else { return }
+        var offset = NodeCard.vector(node.value("offset"))
+        offset.x = frame.offset.x
+        offset.y = frame.offset.y
+        var g = graph
+        let values: [(String, NodeValue)] = [("offset", .vector(offset)), ("rotation", .float(frame.rotation)),
+                                             ("scaleX", .float(frame.scale.x)), ("scaleY", .float(frame.scale.y))]
+        for (name, value) in values where node.value(name) != value {
+            g = GraphEditing.setParam(g, node: frame.node, param: name, value)
+        }
+        guard g != graph else { return }
+        apply(g, changed: [frame.node], record: false)
+    }
+
+    func endTransform() { commit() }
+}
+
 /// The full-screen node workspace (layout A): top bar, graph canvas, settings card, and a
 /// slot for the floating preview.
 struct NodeWorkspace: View {
@@ -1106,7 +1135,7 @@ struct NodeWorkspace: View {
 
     /// The floating live preview of the model (or UV layout).
     private func previewWindow(in size: CGSize) -> some View {
-        NodePreviewWindow(doc: doc, container: size)
+        NodePreviewWindow(doc: doc, container: size, handles: model, frame: model.transformFrame)
     }
 
     /// ⌘Z / ⇧⌘Z act on the workspace history (the painter's shortcuts are off meanwhile).

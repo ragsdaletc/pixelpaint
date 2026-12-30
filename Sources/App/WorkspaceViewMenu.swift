@@ -61,7 +61,10 @@ struct WorkspaceViewMenu: View {
             }
             line
             Segments("Projection",selection:$doc.orthographic,[(false,"Perspective"),(true,"Orthographic")])
-            Button("Frame whole model",icon:"viewfinder") { open = false; doc.requestFrame() }.frame(height:44)
+            HStack(spacing:10) {
+                Text("Units")
+                Segments("Units",selection:Binding(get:{ doc.unit },set:{ doc.chooseUnit($0) }),SceneUnit.allCases.map { ($0,$0.rawValue) })
+            }.frame(height:44)
             Toggle("Show hidden faces",isOn:$doc.faceVisibility.showHidden).frame(height:44)
             Button("Unhide all faces",icon:"eye") { doc.unhideFaces() }.frame(height:44).disabled(doc.faceVisibility.isEmpty)
             // Model and UV have this above their hierarchies.

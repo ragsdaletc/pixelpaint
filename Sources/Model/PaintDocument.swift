@@ -317,6 +317,10 @@ final class PaintDocument {
         didSet { UserDefaults.standard.set(snapTarget.rawValue, forKey: "model.snap") }
     }
     var hierarchyOpen = false
+    /// Objects whose children are folded away in the hierarchies of Model and UV. Saved with the project.
+    var collapsedObjects = Set<UUID>()
+    /// What sizes and positions are shown and typed in. The scene itself stays in meters.
+    var unit = SceneUnit.m
     var projectURL:URL?
     /// Its entry among the recent projects.
     @ObservationIgnored var projectID: UUID?
@@ -449,6 +453,8 @@ final class PaintDocument {
         mesh.computeTangents()
         faceVisibility = FaceVisibility()
         isolated = nil
+        collapsedObjects = []
+        unit = .m
         camera = nil
         currentEditor = nil
         session = SelectionSession()
@@ -893,6 +899,7 @@ final class PaintDocument {
         Watch.follow(self, { doc in
             _ = (doc.display3D, doc.orthographic, doc.xrayOpacity, doc.showGrid, doc.gridOpacity, doc.show3DWire)
             _ = (doc.stencil, doc.stencilVisible, doc.stencilEditing, doc.stencilOverlayOpacity, doc.frameRequest)
+            _ = doc.referenceShown
         }) { doc in
             for v in doc.redrawTargets.allObjects where v is ViewportView { v.setNeedsDisplay() }
         }

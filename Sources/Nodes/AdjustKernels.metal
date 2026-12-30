@@ -183,13 +183,19 @@ static int2 adjustWrap(int2 q, uint2 size, bool tile) {
 
 /// f[0].xy offset (texels), f[1].x rotation (degrees), f[2].x scale X, f[3].x scale Y, i[0].x tile.
 /// Inverse-maps each texel about the grid center, then reads the nearest source texel.
+/// A connected Coords says which place of the picture each texel shows, instead of its own.
 kernel void node_transform(NODE_ARGS) {
     NODE_GUARD
     float2 size = float2(p.info.x, p.info.y);
     float a = p.f[1].x * (M_PI_F / 180.0);
     float2 s = float2(max(p.f[2].x, 1e-3), max(p.f[3].x, 1e-3));
     float ca = cos(a), sa = sin(a);
-    float2 d = float2(gid) + 0.5 - size * 0.5;
+    float2 at = float2(gid) + 0.5;
+    if (nodeConnected(p, 1)) {
+        at = nodeInVector(in1, gid).xy;
+        if (!nodeTexelCoords(p)) { at *= size; }
+    }
+    float2 d = at - size * 0.5;
     float2 r = float2(ca * d.x + sa * d.y, -sa * d.x + ca * d.y) / s;
     float2 src = r + size * 0.5 - p.f[0].xy;
     int2 q = adjustWrap(int2(floor(src)), nodeSize(p), nodeInt(p, 0) != 0);

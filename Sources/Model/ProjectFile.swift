@@ -99,6 +99,8 @@ enum ProjectFile {
         var activeMaterial: Int
         var viewMode: Int
         var dynamics: BrushDynamics? = nil
+        /// What sizes are shown in. Older projects show meters.
+        var unit: String? = nil
     }
 
     struct Manifest: Codable {
@@ -118,6 +120,8 @@ enum ProjectFile {
         var lightDir: [Float]?
         /// The floating picture to work from, if there is one.
         var reference: ReferencePicture.Record?
+        /// Objects folded in the hierarchy.
+        var collapsed: [UUID]?
         /// Only in the autosave: which project file the session belongs to.
         var session: SessionRec?
     }
@@ -196,16 +200,19 @@ enum ProjectFile {
         }
         let settings = Settings(brush: preset == nil ? doc.brush : BrushMaterial(name: "Custom"), brushSize: doc.paintSize, eraserSize: doc.eraserSize, roundBrush: doc.brushShape == .round,
                                 pressureMode: doc.pressureMode.rawValue, activeMaterial: preset == nil ? doc.activeMaterial : 0,
-                                viewMode: doc.viewMode.rawValue, dynamics: preset == nil ? doc.dynamics : nil)
+                                viewMode: doc.viewMode.rawValue, dynamics: preset == nil ? doc.dynamics : nil,
+                                unit: preset == nil ? doc.unit.rawValue : nil)
         let picture = preset == nil ? doc.reference.map {
             ReferencePicture.Record(blob: add($0.data), place: $0.place, shown: doc.referenceShown)
         } : nil
+        let closed = preset == nil ? mesh.objects.map(\.id).filter(doc.collapsedObjects.contains) : []
         let manifest = Manifest(modelName: preset?.name ?? doc.modelName, vertexCount: mesh.vertices.count, vertexBlob: vb,
                                 indexBlob: ib, quads: mesh.quads.isEmpty ? nil : mesh.quads, objects: mesh.objects.isEmpty ? nil : mesh.objects,
                                 submeshes: mesh.submeshes.map { SubmeshRec(start: $0.indexStart, count: $0.indexCount, material: $0.materialIndex) },
                                 materialNames: mesh.materialNames, hasUVs: mesh.hasUVs, materials: mats,
                                 settings: settings, blobs: [],
-                                lightDir: [doc.lightDirection.x, doc.lightDirection.y, doc.lightDirection.z], reference: picture)
+                                lightDir: [doc.lightDirection.x, doc.lightDirection.y, doc.lightDirection.z], reference: picture,
+                                collapsed: closed.isEmpty ? nil : closed)
         return Snapshot(manifest: manifest, rawBlobs: blobs)
     }
 
@@ -257,6 +264,7 @@ enum ProjectFile {
         var lightDirection = SunGizmo.defaultDirection
         var reference: ReferencePicture?
         var referenceShown = false
+        var collapsed = Set<UUID>()
         var session: SessionRec?
     }
 
@@ -408,7 +416,8 @@ enum ProjectFile {
         }
         return Decoded(mesh: mesh, materials: materials, settings: manifest.settings, modelName: manifest.modelName,
                        lightDirection: SunGizmo.direction(saved: manifest.lightDir), reference: reference,
-                       referenceShown: reference != nil && manifest.reference?.shown == true, session: manifest.session)
+                       referenceShown: reference != nil && manifest.reference?.shown == true,
+                       collapsed: Set(manifest.collapsed ?? []), session: manifest.session)
     }
 
     private static func appendU32(_ d: inout Data, _ v: UInt32) {

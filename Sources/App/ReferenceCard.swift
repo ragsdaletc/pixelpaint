@@ -7,9 +7,26 @@ struct ReferenceOverlay: View {
 
     var body: some View {
         GeometryReader { geo in
-            if doc.referenceShown { ReferenceCard(doc: doc, room: geo.size).modifier(Arrive(scale: 0.96)) }
+            if doc.referenceShown && !doc.referenceBehind { ReferenceCard(doc: doc, room: geo.size).modifier(Arrive(scale: 0.96)) }
         }
-        .allowsHitTesting(doc.referenceShown)
+        .allowsHitTesting(doc.referenceShown && !doc.referenceBehind)
+    }
+}
+
+/// Brings the reference picture back from behind the model. It sits beside the 3D view's display menu.
+struct ReferenceChip: View {
+    @Bindable var doc: PaintDocument
+
+    var body: some View {
+        if doc.referenceBehind {
+            Button { doc.putReferenceBehind(false) } label: {
+                Text("Reference").font(.item).lineLimit(1).fixedSize().foregroundStyle(Theme.ink)
+                    .padding(.horizontal, 12).frame(height: 36).chipStyle()
+                    .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Put the reference picture back in its window")
+        }
     }
 }
 
@@ -18,7 +35,6 @@ struct ReferenceCard: View {
     let room: CGSize
 
     static let bar: CGFloat = 44
-    private static let space = "reference"
     @State private var picking = false
     @State private var fading = false
     @State private var choosing = false
@@ -39,7 +55,6 @@ struct ReferenceCard: View {
         .background { if !place.pinned { Color.clear.panelStyle() } }
         .shadow(radius: place.pinned ? 0 : 10)
         .position(x: middle.x, y: middle.y)
-        .coordinateSpace(name: Self.space)
         .onChange(of: photo) { _, item in
             guard let item else { return }
             item.loadTransferable(type: Data.self) { result in
@@ -107,13 +122,15 @@ struct ReferenceCard: View {
                 button("unpin", "Unpin the reference picture") { change { $0.pinned = false } }
                     .chipStyle().padding(.trailing, 4)
             } else {
-                Icon("grip").foregroundStyle(Theme.dim).frame(maxWidth: .infinity, maxHeight: .infinity)
+                Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
+                    .onTapGesture(count: 2) { putBehind() }
                     .gesture(move)
-                    .accessibilityLabel("Move the reference picture")
+                    .accessibilityElement()
+                    .accessibilityLabel("Reference picture. Drag to move, double-tap to put it behind the model.")
+                    .accessibilityAction { putBehind() }
                 if doc.reference != nil {
                     if let picked { Stepped(.small).fill(ColorPanel.color(picked)).frame(width: 22, height: 22).padding(.trailing, 4) }
-                    ToggleIcon(on: picking, systemImage: "picker", label: "Pick colors from the picture") { picking.toggle() }
                     button("sliders", "Picture settings") { fading = true }
                         .popover(isPresented: $fading) { settings }
                     button("pin", "Pin the picture in place") {
@@ -135,8 +152,15 @@ struct ReferenceCard: View {
 
     private var settings: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Bar(percent: "Opacity", Binding(get: { doc.reference?.place.opacity ?? 1 },
-                                            set: { v in change { $0.opacity = v } }), from: 0.1)
+            HStack(spacing: 8) {
+                Bar(percent: "Opacity", Binding(get: { doc.reference?.place.opacity ?? 1 },
+                                                set: { v in change { $0.opacity = v } }), from: 0.1)
+                ToggleIcon(on: picking, systemImage: "picker", label: "Pick a color from the picture") {
+                    picking.toggle()
+                    fading = false
+                    if picking { doc.flash("Touch the picture to pick a color.") }
+                }
+            }
             PhotosPicker(selection: $photo, matching: .images) { Label("Replace from Photos", icon: "photo") }.frame(height: 44)
             Button("Replace from Files", icon: "folder") {
                 fading = false
@@ -156,15 +180,18 @@ struct ReferenceCard: View {
     private func content(_ size: CGSize) -> some View {
         if let picture = doc.reference {
             let pinned = picture.place.pinned
+            let rect = picture.look.rect(in: size)
             Image(uiImage: picture.image).resizable()
-                .interpolation(size.width > picture.image.size.width * 2 ? .none : .medium)
+                .interpolation(rect.width > picture.image.size.width * 2 ? .none : .medium)
                 .opacity(picture.place.opacity)
-                .contentShape(Rectangle())
-                .gesture(pick(size), including: picking ? .all : .subviews)
-                .gesture(move, including: picking ? .subviews : .all)
-                .allowsHitTesting(!pinned)
-                .overlay(alignment: .bottomTrailing) { if !pinned { corner } }
+                .frame(width: rect.width, height: rect.height)
+                .position(x: rect.midX, y: rect.midY)
+                .frame(width: size.width, height: size.height)
+                .clipped()
+                .allowsHitTesting(false)
                 .accessibilityLabel("Reference picture")
+                .overlay { if !pinned { touches(size) } }
+                .overlay(alignment: .bottomTrailing) { if !pinned { corner } }
         } else {
             VStack(spacing: 6) {
                 Text("A picture to work from").font(.item).foregroundStyle(Theme.dim)
@@ -192,26 +219,42 @@ struct ReferenceCard: View {
 
     private var move: some Gesture {
         DragGesture(minimumDistance: 3, coordinateSpace: .global)
-            .onChanged { drag in
-                guard let picture = doc.reference else { return }
-                let from = start ?? picture.place
-                start = from
-                doc.reference?.place = Self.moved(from, by: drag.translation, size: Self.size(from, ratio: picture.ratio, in: room), in: room)
-            }
+            .onChanged { drag in moveWindow(drag.translation) }
             .onEnded { _ in finish() }
     }
 
-    private func pick(_ size: CGSize) -> some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .local)
-            .onChanged { drag in
-                guard let color = doc.reference?.color(drag.location.x / size.width, drag.location.y / size.height) else { return }
-                picked = color
-                doc.brush.color = color.simd
-            }
-            .onEnded { _ in
-                if let picked { doc.pickPaletteColor(picked) }
-                picked = nil
-            }
+    private func moveWindow(_ by: CGSize) {
+        guard let picture = doc.reference else { return }
+        let from = start ?? picture.place
+        start = from
+        doc.reference?.place = Self.moved(from, by: by, size: Self.size(from, ratio: picture.ratio, in: room), in: room)
+    }
+
+    private func touches(_ size: CGSize) -> some View {
+        PictureTouches(picking: picking, move: { moveWindow($0) }, look: { by, scale, p in
+            guard let picture = doc.reference else { return }
+            doc.reference?.place.look = picture.look.moved(by: by, scale: scale, around: p, in: size)
+        }, ended: { finish() }, pick: { p in
+            guard let picture = doc.reference else { return }
+            let rect = picture.look.rect(in: size)
+            guard let color = picture.color((p.x - rect.minX) / rect.width, (p.y - rect.minY) / rect.height) else { return }
+            picked = color
+            doc.brush.color = color.simd
+        }, picked: {
+            // A touch beside the picture leaves it ready for another.
+            guard let color = picked else { return }
+            doc.pickPaletteColor(color)
+            picked = nil
+            picking = false
+        })
+    }
+
+    /// What the window shows, behind the model. The window comes back where it was.
+    private func putBehind() {
+        guard doc.reference != nil else { return }
+        picking = false
+        doc.putReferenceBehind(true)
+        doc.flash("The picture is behind the model. Tap Reference to bring its window back.")
     }
 
     private func change(_ edit: (inout ReferencePicture.Place) -> Void) {

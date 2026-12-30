@@ -81,6 +81,9 @@ struct NodePreviewWindow: View {
     /// Not observed: the views inside redraw themselves when the document asks.
     let doc: PaintDocument
     let container: CGSize
+    var handles: TransformHandles?
+    /// The selected Transform node: the UV side shows handles to move, turn and scale its picture.
+    var frame: TransformFrame?
     @AppStorage("nodes.preview") private var stored = ""
     @AppStorage("nodes.previewMode") private var mode = PreviewMode.model
     /// The frame while a drag or resize is under way (stored when it ends).
@@ -99,7 +102,7 @@ struct NodePreviewWindow: View {
             titleBar(base)
             Group {
                 if mode == .uv {
-                    UVRepresentable(doc: doc, preview: true)
+                    UVRepresentable(doc: doc, preview: true, handles: handles, frame: frame)
                 } else {
                     ViewportRepresentable(doc: doc, preview: true)
                 }

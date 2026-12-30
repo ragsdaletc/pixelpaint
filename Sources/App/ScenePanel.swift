@@ -23,7 +23,6 @@ struct ScenePanel: View {
         guard edit.mode != .object else { return nil }
         return items.indices.first { items[$0].id == lastObject && edit.canEdit($0) } ?? items.indices.first(where:edit.canEdit)
     }
-    @State private var collapsed: Set<UUID> = []
     @State private var rename: UUID?
     @State private var title = ""
     @State private var deleting: UUID?
@@ -93,10 +92,10 @@ struct ScenePanel: View {
             if edit.isolated != nil {
                 Button("Exit isolation") { edit.endIsolation() }.disabled(edit.busy)
             }
-            ObjectList(edit:edit,doc:doc,collapsed:collapsed,duplicate:duplicate,delete:{ deleting = $0 }) { row($0) }
+            ObjectList(edit:edit,doc:doc,duplicate:duplicate,delete:{ deleting = $0 }) { row($0) }
                 .disabled(edit.busy || edit.drawing != nil)
         }
-        .sheet(isPresented: $curveDefaults) { CurveDefaultsPanel() }
+        .sheet(isPresented: $curveDefaults) { CurveDefaultsPanel(unit: doc.unit) }
         .alert("Rename", isPresented: Binding(get: { rename != nil }, set: { if !$0 { rename = nil } })) {
             TextField("Name", text: $title)
             Button("Cancel", role: .cancel) {}
@@ -133,7 +132,7 @@ struct ScenePanel: View {
                         Text("Y").foregroundStyle(Theme.color(0x8fdd7f))
                         Text("Z").foregroundStyle(Theme.color(0x8fb0ff))
                     }.bold()
-                    components(items[i].id, .move, "Position", values.position, "m")
+                    components(items[i].id, .move, "Position", values.position, doc.unit.suffix)
                     components(items[i].id, .rotate, "Rotation", values.degrees, "°")
                     components(items[i].id, .scale, "Scale", values.scale, "")
                 }.font(.note.monospacedDigit())
@@ -207,10 +206,13 @@ struct ScenePanel: View {
                 }
             }.gridColumnAlignment(.leading)
             ForEach(0..<3, id: \.self) { axis in
-                let value: Float = abs(vector[axis]) < 0.0005 ? 0 : vector[axis]
+                // Positions are shown and typed in the scene's unit.
+                let unitFor: SceneUnit = action == .move ? doc.unit : .m
+                let number = unitFor.shown(vector[axis])
+                let value: Float = abs(number) < 0.0005 ? 0 : number
                 let key = DetailField(id: id, action: action, axis: axis)
                 Button {
-                    entry = KeypadEntry(value: vector[axis], integer: false, precise: true)
+                    entry = KeypadEntry(value: number, integer: false, precise: true)
                     field = key
                 } label: {
                     Text(value.formatted(.number.precision(.fractionLength(0...3))) + unit)
@@ -226,7 +228,7 @@ struct ScenePanel: View {
                         scrubScene = SceneState(doc)
                     }
                     let delta = Float(drag.translation.width) * (action == .rotate ? 0.5 : 0.01)
-                    let next = (scrubStart ?? value)+delta
+                    let next = (scrubStart ?? vector[axis])+delta
                     edit.setDetail(id,action,axis:axis,value:action == .scale ? max(0.001,next) : next,uniform:proportional,interactive:true)
                 }.onEnded { _ in
                     if let before = scrubScene, before.mesh.objects != doc.mesh.objects {
@@ -241,8 +243,8 @@ struct ScenePanel: View {
                 .popover(isPresented: Binding(get: { field == key }, set: { if !$0 { field = nil } })) {
                     NumberKeypad(entry: $entry, integer: false) {
                         field = nil
-                        if !entry.fresh, let number = entry.result(range: nil, clamp: false) {
-                            edit.setDetail(id, action, axis: axis, value: number, uniform:proportional)
+                        if !entry.fresh, let typed = entry.result(range: nil, clamp: false) {
+                            edit.setDetail(id, action, axis: axis, value: unitFor.meters(typed), uniform:proportional)
                         }
                     }
                 }
@@ -254,11 +256,11 @@ struct ScenePanel: View {
         let item = items[i]
         let selected = edit.mode == .object ? edit.selection.contains(i) : edit.canEdit(i)
         return HierarchyRow(item:item,depth:doc.mesh.ancestors(i).count,
-                            hasChildren:items.contains { $0.parent == item.id },collapsed:collapsed.contains(item.id),
+                            hasChildren:items.contains { $0.parent == item.id },collapsed:doc.collapsedObjects.contains(item.id),
                             selected:selected,active:edit.selectionOrder.last == i,visible:edit.visible(i),
                             canSelect:edit.mode == .object && edit.visible(i) && item.selectionLocked != true,
                             canHide:edit.isolated == nil,showsActions:edit.mode == .object,
-                            collapse:{ if !collapsed.insert(item.id).inserted { collapsed.remove(item.id) } },
+                            collapse:{ doc.toggleCollapsed(item.id) },
                             select:{ edit.selectHierarchyItem(i) },focus:{ edit.focusObject(i) },
                             hide:{ edit.toggleVisibility(i) }) { actions(i,item) }
     }
@@ -281,14 +283,13 @@ struct ScenePanel: View {
         }
     }
 
+    /// Lock, Duplicate and Delete are behind the row: swipe it left.
     @ViewBuilder private func actions(_ i: Int, _ item: SceneItem) -> some View {
         Button("Rename", icon: "pencil") { title = item.name; rename = item.id }
-        Button("Duplicate", icon: "duplicate") { duplicate(i) }
         Button("Isolate", icon: "isolate") {
             edit.isolate(edit.selection.contains(i) ? edit.selection : [i])
         }
         Menu("Parent") { parentOptions(i) }
-        Button("Delete", role: .destructive) { deleting = item.id }
     }
 }
 
@@ -316,8 +317,8 @@ struct PrimitivePanel: View {
                     Icon("close").foregroundStyle(Theme.dim).frame(width:44,height:44).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel("Close object settings")
             }
-            Bar(shape.round ? "Diameter" : "Size", $settings.size, 0.001...10000, unit: " m")
-            if depth { Bar("Height", $settings.height, 0.001...10000, unit: " m") }
+            Bar(length: shape.round ? "Diameter" : "Size", $settings.size, 0.001...10000, in: edit.doc.unit)
+            if depth { Bar(length: "Height", $settings.height, 0.001...10000, in: edit.doc.unit) }
             if shape == .plane { Bar("Divisions", $settings.divisions, 1...64) }
             if shape == .sphere || shape == .torus { Bar("Rings", $settings.rings, 3...64) }
             if shape == .torus { Bar("Tube", $settings.tube, 0.02...0.48) }

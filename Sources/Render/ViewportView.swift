@@ -54,6 +54,7 @@ final class ViewportView: MTKView, UIGestureRecognizerDelegate {
     let depthState: MTLDepthStencilState
     let wirePipeline: MTLRenderPipelineState
     let stencilPipeline: MTLRenderPipelineState
+    let backdropPipeline: MTLRenderPipelineState
     let overlayDepth: MTLDepthStencilState
     let wireDepth: MTLDepthStencilState
     let hoverPipeline: MTLRenderPipelineState
@@ -295,6 +296,8 @@ final class ViewportView: MTKView, UIGestureRecognizerDelegate {
                                              colorFormats: [.bgra8Unorm], depth: .depth32Float, blending: true)
         stencilPipeline = gpu.makePipeline(vertex: "stencil_vertex", fragment: "stencil_fragment",
                                            colorFormats: [.bgra8Unorm], depth: .depth32Float, blending: true)
+        backdropPipeline = gpu.makePipeline(vertex: "uv_quad_vertex", fragment: "backdrop_fragment",
+                                            colorFormats: [.bgra8Unorm], depth: .depth32Float, blending: true)
         let wd = MTLDepthStencilDescriptor()
         wd.depthCompareFunction = .lessEqual
         wd.isDepthWriteEnabled = false

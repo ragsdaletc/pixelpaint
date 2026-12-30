@@ -19,7 +19,12 @@ struct ModelViewport: View {
                 .padding(.top, 136)
                 .padding(.trailing, 50)
             }
-            .overlay(alignment: .topLeading) { DisplayChip(doc: edit.doc).padding(12) }
+            .overlay(alignment: .topLeading) {
+                HStack(spacing: 8) {
+                    DisplayChip(doc: edit.doc)
+                    ReferenceChip(doc: edit.doc)
+                }.padding(12)
+            }
     }
 }
 
@@ -363,7 +368,7 @@ struct ModelWorkspace: View {
                         ForEach(MergeTarget.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }.onChange(of: edit.mergeTarget) { _,_ in edit.refreshSurface() }
                     if edit.mergeTarget == .distance {
-                        NumberField(value: $edit.mergeDistance, range: 0...10000, clamp: true, integer: false)
+                        NumberField(length: $edit.mergeDistance, in: doc.unit, range: 0...10000)
                             .onChange(of: edit.mergeDistance) { _,_ in edit.refreshSurface() }
                     }
                 }
@@ -426,10 +431,10 @@ struct ModelWorkspace: View {
             HStack {
                 // A button has no text input responder for iPadOS Scribble to target.
                 Button {
-                    entry = KeypadEntry(value: edit.value * edit.factor, integer: false, precise: true)
+                    entry = KeypadEntry(value: edit.shownValue, integer: false, precise: true)
                     keypad = true
                 } label: {
-                    Text(edit.value * edit.factor, format: .number.precision(.fractionLength(0...7)))
+                    Text(edit.shownValue, format: .number.precision(.fractionLength(0...7)))
                         .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .wellStyle()
@@ -446,13 +451,7 @@ struct ModelWorkspace: View {
                     }
                 }
                 if edit.surfaceTool == .cut || edit.surfaceTool == .slide { Text("Slide %") } else if op == .move {
-                    Picker("Unit", selection: $edit.units) {
-                        Text("m").tag(Float(1))
-                        Text("cm").tag(Float(100))
-                        Text("mm").tag(Float(1000))
-                        Text("in").tag(Float(39.37008))
-                        Text("ft").tag(Float(3.28084))
-                    }.labelsHidden()
+                    Text(doc.unit.rawValue)
                 } else { Text(op == .rotate ? "°" : "×") }
             }
             Slider(value: Binding(get: { min(edit.range.upperBound,max(edit.range.lowerBound,edit.value)) },
@@ -465,7 +464,7 @@ struct ModelWorkspace: View {
                 Picker("Steps", selection: $edit.step) {
                     Text("Off").tag(Float(0))
                     ForEach(increments(op), id: \.self) { n in
-                        Text(n * edit.factor, format: .number.precision(.fractionLength(0...4))).tag(n)
+                        Text(edit.shown(n), format: .number.precision(.fractionLength(0...4))).tag(n)
                     }
                 }.labelsHidden()
             }
@@ -489,7 +488,10 @@ struct ModelWorkspace: View {
     private func increments(_ op: MeshAction) -> [Float] {
         if edit.surfaceTool == .cut || edit.surfaceTool == .slide { return [0.01,0.05,0.1,0.25] }
         switch op {
-        case .move: return [0.001,0.01,0.1,1]
+        case .move:
+            // One chosen in another unit stays in the list.
+            let steps = doc.unit.steps
+            return edit.step == 0 || steps.contains(edit.step) ? steps : (steps + [edit.step]).sorted()
         case .rotate: return [1,5,15,45,90]
         case .scale: return [0.01,0.1,0.25]
         }

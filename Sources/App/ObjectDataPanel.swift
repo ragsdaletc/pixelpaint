@@ -7,7 +7,6 @@ struct UVProperties:View {
     @Binding var open:Bool
     let paint:()->Void
     let model:()->Void
-    @State private var collapsed = Set<UUID>()
     @State private var rename:UUID?
     @State private var title = ""
     private var object:Int? { edit.model.propertyObject ?? edit.shownObjects.last }
@@ -62,7 +61,7 @@ struct UVProperties:View {
             }
             ScrollView {
                 LazyVStack(spacing:0) {
-                    ForEach(doc.mesh.hierarchyOrder(collapsed:collapsed).map { doc.mesh.objects[$0] }) { item in
+                    ForEach(doc.mesh.hierarchyOrder(collapsed:doc.collapsedObjects).map { doc.mesh.objects[$0] }) { item in
                         if let i = doc.mesh.objects.firstIndex(where:{ $0.id == item.id }) { row(i,item) }
                     }
                 }
@@ -74,10 +73,10 @@ struct UVProperties:View {
         let shown = edit.shownObjects
         let inside = doc.mesh.picked([i]).filter(edit.canShow)
         return HierarchyRow(item:item,depth:doc.mesh.ancestors(i).count,
-                            hasChildren:doc.mesh.objects.contains { $0.parent == item.id },collapsed:collapsed.contains(item.id),
+                            hasChildren:doc.mesh.objects.contains { $0.parent == item.id },collapsed:doc.collapsedObjects.contains(item.id),
                             selected:shown.contains(i),active:shown.last == i,visible:edit.model.visible(i),
                             canSelect:!inside.isEmpty && edit.model.visible(i),canHide:doc.isolated == nil,showsActions:true,
-                            collapse:{ if !collapsed.insert(item.id).inserted { collapsed.remove(item.id) } },
+                            collapse:{ doc.toggleCollapsed(item.id) },
                             select:{ edit.tapObject(i) },focus:{ edit.model.focusObject(i) },
                             hide:{ edit.changeObjects { $0.mesh.objects[i].hidden.toggle() } }) {
             Button("Select UVs",icon:"all") { edit.selectUVs(i) }.disabled(!edit.canShow(i))
@@ -343,7 +342,6 @@ struct ObjectDimensions:View {
     @Bindable var doc: PaintDocument
     let index:Int
     @State private var linked = false
-    @State private var unit:Float = 1
     @State private var pending:[Int:Float] = [:]
 
     let objectID:UUID
@@ -358,20 +356,19 @@ struct ObjectDimensions:View {
             hi = simd_max(hi,p)
         }
         let size = hi-lo
-        return SIMD3(size.x,size.z,size.y)*unit
+        return SIMD3(size.x,size.z,size.y)
     }
     var body:some View {
         let _ = doc.changes
         DisclosureGroup("Dimensions") {
             let d = dimensions
-            Segments("Units",selection:$unit,[(Float(1),"m"),(Float(100),"cm"),(Float(1000),"mm")])
             Toggle("Link proportions",isOn:$linked)
             ForEach(0..<3,id:\.self) { axis in
                 HStack {
                     Text(["Width","Depth","Height"][axis])
                     Spacer()
-                    NumberField(value:Binding(get:{ pending[axis] ?? d[axis] },set:{ pending[axis] = $0 }),
-                                range:0.00001...1000000,clamp:true,onEnd:{
+                    NumberField(length:Binding(get:{ pending[axis] ?? d[axis] },set:{ pending[axis] = $0 }),
+                                in:doc.unit,range:0.00001...1000000,onEnd:{
                         guard doc.mesh.objects.indices.contains(index), doc.mesh.objects[index].id == objectID, let value = pending.removeValue(forKey:axis), d[axis] > 0 else { return }
                         let scale = edit.objectDetails(index).scale[axis]*value/d[axis]
                         edit.setDetail(doc.mesh.objects[index].id,.scale,axis:axis,value:scale,uniform:linked)

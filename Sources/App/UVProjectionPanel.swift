@@ -16,6 +16,14 @@ struct UVProjectionPanel: View {
         }
     }
 
+    private func length(_ title: String, _ value: Binding<Float>, _ range: ClosedRange<Float>? = nil) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            NumberField(length: value, in: edit.doc.unit, range: range, clamp: range != nil)
+        }
+    }
+
     /// X, Y and Z as the handles label them.
     private func position(_ axis: Int) -> Binding<Float> {
         let way = TransformGizmo.axes[axis]
@@ -79,13 +87,13 @@ struct UVProjectionPanel: View {
                     Toggle("Mark seams automatically", isOn: $edit.projectionSeams)
 
                     Text("Position").font(.section)
-                    ForEach(0..<3, id: \.self) { row(["X", "Y", "Z"][$0], position($0)) }
+                    ForEach(0..<3, id: \.self) { length(["X", "Y", "Z"][$0], position($0)) }
                     Text("Rotation").font(.section)
                     ForEach(0..<3, id: \.self) { row(["X °", "Y °", "Z °"][$0], angle($0), -360...360) }
                     Text("Size").font(.section)
-                    row("Width", size(0), UVProjectionShape.sizes)
-                    row("Height", size(1), UVProjectionShape.sizes)
-                    if shape.method != .flat { row("Depth", size(2), UVProjectionShape.sizes) }
+                    length("Width", size(0), UVProjectionShape.sizes)
+                    length("Height", size(1), UVProjectionShape.sizes)
+                    if shape.method != .flat { length("Depth", size(2), UVProjectionShape.sizes) }
                 }.padding()
             }
             Divider()
