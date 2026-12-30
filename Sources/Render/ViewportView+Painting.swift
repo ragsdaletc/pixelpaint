@@ -24,6 +24,17 @@ extension ViewportView {
                 doc.flash(reason)
                 return
             }
+            if doc.needsCloneSource {
+                guard let hit = pick(at: touch.location(in: self)), let m = doc.materials[safe: hit.material] else {
+                    doc.flash("Touch the place to copy from.")
+                    return
+                }
+                let size = SIMD2(Float(m.width), Float(m.height)), t = hit.uv * size
+                doc.setCloneSource(material: hit.material,
+                                   texel: SIMD2(min(m.width - 1, max(0, Int(t.x.rounded(.down)))), min(m.height - 1, max(0, Int(t.y.rounded(.down))))),
+                                   position: hit.position)
+                return
+            }
             if doc.tool == .select {
                 selectColor(at: touch.location(in: self))
                 return
@@ -57,7 +68,7 @@ extension ViewportView {
             lastPoint = nil
             if doc.tool != .eyedropper {
                 doc.painter.beginStroke()
-                if doc.tool == .brush || doc.tool == .shade { doc.painter.stencilProject = makeStencilProjector() }
+                if doc.tool == .brush || doc.tool == .shade || doc.tool.retouches { doc.painter.stencilProject = makeStencilProjector() }
             }
             process(touch, event)
         }
@@ -123,6 +134,21 @@ extension ViewportView {
         doc.activeMaterial = hit.material
         doc.selectColor(material: hit.material, x: min(m.width - 1, Int((hit.uv.x * Float(m.width)).rounded(.down))),
                         y: min(m.height - 1, Int((hit.uv.y * Float(m.height)).rounded(.down))))
+    }
+
+    /// Shows where the clone brush copies from.
+    func refreshCloneMark() {
+        guard gradientDrag == nil else { return }
+        let source = doc.tool == .clone && editor == nil && !isPreview ? doc.painter.cloneNow ?? doc.cloneSource : nil
+        let place = source.flatMap { s -> SIMD3<Float>? in
+            if let p = s.position { return p }
+            guard doc.materials.indices.contains(s.material) else { return nil }
+            let pm = doc.positionMap(for: s.material)
+            guard s.texel.x >= 0, s.texel.y >= 0, s.texel.x < pm.width, s.texel.y < pm.height else { return nil }
+            let i = s.texel.y * pm.width + s.texel.x
+            return pm.covered[i] ? pm.positions[i] : nil
+        }
+        dragLine.show(place.flatMap { screenPoint($0, viewProjection()) }.map(DragLine.target), in: self)
     }
 
     // MARK: Gradient

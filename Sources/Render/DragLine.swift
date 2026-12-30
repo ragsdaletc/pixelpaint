@@ -20,6 +20,16 @@ final class DragLine {
         light.path = path
     }
 
+    /// A cross in a circle.
+    static func target(at p: CGPoint) -> CGPath {
+        let mark = UIBezierPath(ovalIn: CGRect(x: p.x - 10, y: p.y - 10, width: 20, height: 20))
+        for (x, y) in [(CGFloat(1), CGFloat(0)), (0, 1)] {
+            mark.move(to: CGPoint(x: p.x - x * 15, y: p.y - y * 15))
+            mark.addLine(to: CGPoint(x: p.x + x * 15, y: p.y + y * 15))
+        }
+        return mark.cgPath
+    }
+
     /// A line with a dot at each end.
     static func path(from a: CGPoint, to b: CGPoint) -> CGPath {
         let line = UIBezierPath()

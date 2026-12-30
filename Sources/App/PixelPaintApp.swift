@@ -286,7 +286,7 @@ struct CanvasArea: View {
         .overlay(alignment: .bottomTrailing) {
             let tool = RadialAction(rawValue: doc.tool.rawValue) ?? .brush
             ToolBadge(doc: doc, icon: tool.icon, title: tool.label, detail: doc.paintingMask ? "Mask" : nil,
-                      swatch: [.eraser, .shade, .select].contains(doc.tool) ? nil : doc.displayedBrushColor,
+                      swatch: [.eraser, .shade, .select].contains(doc.tool) || doc.tool.retouches ? nil : doc.displayedBrushColor,
                       warning: doc.tool == .eraser)
         }
         .ignoresSafeArea(edges: .bottom)
@@ -314,6 +314,7 @@ private struct KeyboardShortcuts: View {
                 Button("Line") { doc.tool = .line }.keyboardShortcut("l", modifiers: [])
                 Button("Rectangle") { doc.tool = .rect }.keyboardShortcut("r", modifiers: [])
             }
+            Button("Clone") { doc.tool = .clone }.keyboardShortcut("s", modifiers: [])
             Button("Select pixels") { doc.tool = .select }.keyboardShortcut("m", modifiers: [])
             Group {
                 Button("Select all") { doc.selectAllPixels() }.keyboardShortcut("a")

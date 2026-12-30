@@ -429,7 +429,7 @@ final class ViewportView: MTKView, UIGestureRecognizerDelegate {
                 s.rotation = CGFloat(roll)
                 doc.requestRedraw()
             }
-            guard doc.tool == .brush || doc.tool == .eraser || doc.tool == .shade, !dial.frame.contains(p),
+            guard doc.tool.hovers, !dial.frame.contains(p),
                   let hit = pick(at: p) else {
                 clearHover()
                 return

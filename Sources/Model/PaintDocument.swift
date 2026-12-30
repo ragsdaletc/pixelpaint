@@ -6,9 +6,14 @@ import SwiftUI
 import UIKit
 
 enum Tool: String, Hashable { case brush, eraser, eyedropper, fill, islandFill, triangleFill, line, rect, ellipse, triangle, polygon, shade, gradient, select
+    case clone, smudge, blur
 
     /// Tools that paint (and so need a paintable layer).
     var paints: Bool { self != .eyedropper && self != .select }
+    /// Brushes that work on what is already painted.
+    var retouches: Bool { self == .clone || self == .smudge || self == .blur }
+    /// Brushes that show the pixels they cover while the Pencil hovers.
+    var hovers: Bool { self == .brush || self == .eraser || self == .shade || retouches }
 }
 enum BrushShape: Hashable { case square, round }
 enum ViewLayout: CaseIterable, Hashable {
@@ -66,10 +71,26 @@ final class PaintDocument {
         didSet {
             if oldValue != tool { previousTool = oldValue }
             if tool != .select { pixelLift = nil }
+            if tool.retouches { lastRetouch = tool }
+            if tool != .clone { pickingClone = false }
+            if tool == .clone || oldValue == .clone { requestRedraw() }
         }
     }
     /// The tool before the current one (Pencil double-tap "switch to previous").
     @ObservationIgnored private(set) var previousTool: Tool = .eraser
+    /// The one of clone, smudge and blur used last.
+    @ObservationIgnored private(set) var lastRetouch = Tool.clone
+    var cloneSource: CloneSource? {
+        didSet {
+            painter.cloneStart = nil
+            requestRedraw()
+        }
+    }
+    var pickingClone = false
+    /// Every stroke copies from the same distance away. Off, each one starts at the source again.
+    var cloneAligned = true { didSet { painter.cloneStart = nil } }
+    /// How strongly smudge and blur work.
+    var retouchStrength = 0.6
     var gradient = GradientOptions()
     /// The color, and other channel values, a gradient ends in.
     var gradientEnd: BrushMaterial = {
@@ -360,6 +381,7 @@ final class PaintDocument {
     private func refreshModifiers() {
         generated = nil
         mirrorFrames = [:]
+        if cloneSource != nil { cloneSource = nil }
         guard mesh.hasModifiers else { return }
         do { generated = try GeneratedMesh(mesh.evaluated()) }
         catch { errorMessage = "Cannot preview the modifier stack. Showing the base mesh. Check modifier settings." }
@@ -624,6 +646,10 @@ final class PaintDocument {
             }
             if !layer.enabledChannels.contains(.baseColor) { return "This layer has the brush's channels turned off." }
             return nil
+        }
+        if tool.retouches {
+            if m.editingMask || layer.isFill || layer.isAdjustment { return nil }
+            return Painter.targets(for: m, brush: brush, erasing: true).isEmpty ? "There's nothing painted on this layer yet." : nil
         }
         if !m.editingMask && !layer.isFill && !layer.isAdjustment && tool != .eraser {
             let usable = brush.channels.intersection(layer.enabledChannels)

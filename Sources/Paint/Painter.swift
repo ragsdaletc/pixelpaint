@@ -60,6 +60,7 @@ final class Painter {
         var buildsUp = false
         var stencilColors = false
         var palette: Palette?
+        var strength: Float = 1
     }
     private var ink = Ink()
     /// Texels this stroke has already given their final color, per material. Overlapping stamps
@@ -93,6 +94,29 @@ final class Painter {
 
     /// Everywhere else this stroke appears: across the mirrors, and around the axis it's repeated on.
     private var mirrorSets: [PaintCopy] = []
+
+    // Clone, smudge and blur.
+    /// Set by the first stroke after the source is picked.
+    var cloneStart: CloneStart?
+    /// Where the clone brush is copying from at this moment.
+    private(set) var cloneNow: CloneSource?
+    private var cloningTexture = false
+    /// The source of each texel looked up so far, or -1 without one.
+    private var cloned: [Int: Int] = [:]
+    /// A stamp of smudge or blur is worked out as a whole, so texels don't pick up each other's result.
+    private struct Gathered {
+        var m: Int, x: Int, y: Int
+        var opacity: Float
+        /// Where it is on the model and how far the brush moved there, when that decides what is dragged along.
+        var place: SIMD3<Float>?
+        var move: SIMD3<Float>
+    }
+    private var gathered: [Gathered] = []
+    private var lastSpot: SIMD3<Float>?
+    private var lastTexel: SIMD2<Int>?
+    /// How far the brush moved since its last stamp, on the model and on the texture.
+    private var moved = SIMD3<Float>.zero
+    private var slid = SIMD2<Int>.zero
 
     init(doc: PaintDocument) {
         self.doc = doc
@@ -158,6 +182,11 @@ final class Painter {
 
     func spaced(_ point: SIMD3<Float>, pressure: Float, unit: Float) -> Bool {
         let size = brushParams(pressure: pressure).size
+        if doc.tool == .smudge || doc.tool == .blur {
+            // One stamp for each texel moved. More would only depend on how far in the view is zoomed.
+            owesStamp = false
+            return sampler.accepts(point, interval: Self.retouchStep(size) * unit)
+        }
         guard doc.dynamics.spacing > 0, doc.tool == .brush || doc.tool == .eraser else {
             let smooth = doc.brushShape == .round && tip == nil && doc.dynamics.variation == nil
             let accepted = sampler.accepts(point, interval: Self.solidStep(size: size, round: smooth) * unit)
@@ -174,6 +203,8 @@ final class Painter {
         guard size > 3 else { return 0 }
         return round ? (0.2 * Float(size)).squareRoot() : 0.5
     }
+
+    private static func retouchStep(_ size: Int) -> Float { max(1, Float(size) / 8) }
 
     /// The last place the brush passed was skipped, so the line ends just short of the Pencil.
     private var owesStamp = false
@@ -201,7 +232,12 @@ final class Painter {
         owesStamp = false
         let varied = (doc.tool == .brush || doc.tool == .eraser) && doc.dynamics.options.opacity > 0
         ink = Ink(tool: doc.tool, dither: doc.dither, buildsUp: doc.pressureMode == .opacity || tip != nil || varied,
-                  stencilColors: doc.stencilUseColor, palette: doc.restrictToPalette ? doc.activePalette : nil)
+                  stencilColors: doc.stencilUseColor, palette: doc.restrictToPalette ? doc.activePalette : nil,
+                  strength: Float(doc.retouchStrength))
+        gathered.removeAll(keepingCapacity: true)
+        cloned.removeAll(keepingCapacity: true)
+        (lastSpot, lastTexel) = (nil, nil)
+        if !doc.cloneAligned { cloneStart = nil }
         settled = doc.materials.map { _ in [] }
         strokeSizes = doc.materials.map { ($0.width, $0.height) }
         recordingShape = false
@@ -214,7 +250,7 @@ final class Painter {
         shadeRamp = shading ? (doc.activePalette?.colors ?? []) : []
         shadeDirection = doc.shadeDirection
         strokeTargets = doc.materials.map { m in
-            shading ? Self.shadeTargets(for: m) : Self.targets(for: m, brush: brush, erasing: erasing)
+            shading ? Self.shadeTargets(for: m) : Self.targets(for: m, brush: brush, erasing: erasing || doc.tool.retouches)
         }
         mirrorSets = doc.paintCopies
     }
@@ -230,6 +266,7 @@ final class Painter {
         (paintedInside, keptOut) = (false, false)
         recordingShape = false
         sheet = nil
+        cloneNow = nil
         stencilProject = nil
         doc.undo.end()
         doc.strokeEnded()
@@ -257,6 +294,8 @@ final class Painter {
         defer { brushRotation = roll }
         brushRotation += mark.angle
         let center = texel + mark.offset
+        beginRetouch(material: m, at: center)
+        defer { finishRetouch() }
         stampSquare(material: m, at: center, size: mark.size, opacity: mark.opacity)
         fillPassed(material: m, upTo: center, size: mark.size, opacity: mark.opacity)
         guard tip == nil, !mirrorSets.isEmpty, m < doc.materials.count else { return }
@@ -273,7 +312,14 @@ final class Painter {
         let p = pm.positions[idx], n = pm.normals[idx]
         let radius = max(Float(size) / 2, 0.5) * pm.texelWorldSize
         let frame = doc.mirrorFrame(Int(pm.owners[idx]))
+        let before = SIMD2(cx, cy) &- slid
+        var move = SIMD3<Float>.zero
+        if before.x >= 0, before.y >= 0, before.x < pm.width, before.y < pm.height {
+            let k = before.y * pm.width + before.x
+            if pm.covered[k], pm.islands[k] == pm.islands[idx] { move = p - pm.positions[k] }
+        }
         for axes in mirrorSets {
+            moved = frame.direction(move, axes)
             stampSphere(center: frame.point(p, axes), radius: radius,
                         round: true, camera: nil, normal: frame.direction(n, axes),
                         opacity: opacity, nearestOnly: size <= 1, mirror: (axes, frame))
@@ -378,9 +424,11 @@ final class Painter {
         let hitMat = doc.materials[hit.material]
         let hx = min(hitMat.width - 1, max(0, Int((hit.uv.x * Float(hitMat.width)).rounded(.down))))
         let hy = min(hitMat.height - 1, max(0, Int((hit.uv.y * Float(hitMat.height)).rounded(.down))))
+        let spot = beginRetouch(hit, x: hx, y: hy, size: size)
+        defer { finishRetouch() }
         if tip == nil || size == 1 {
             let weight = tip?.sample(0, 0) ?? 1
-            if weight > 0 { applyTexel(hit.material, hx, hy, opacity: opacity * weight, stencilPos: hit.position) }
+            if weight > 0 { applyTexel(hit.material, hx, hy, opacity: opacity * weight, stencilPos: spot, place: spot) }
         }
 
         let tws = doc.positionMap(for: hit.material).texelWorldSize
@@ -393,7 +441,9 @@ final class Painter {
         doc.noteMirrorObject(hit.objectIndex)
         guard !mirrorSets.isEmpty else { return }
         let frame = doc.mirrorFrame(hit.objectIndex)
+        let move = moved
         for axes in mirrorSets {
+            moved = frame.direction(move, axes)
             stampSphere(center: frame.point(hit.position, axes),
                         radius: max(radius, 0.5 * tws), round: round,
                         camera: camera.mirrored(axes, frame), normal: nil,
@@ -445,7 +495,7 @@ final class Painter {
                     weight = alpha.sample(dx*cosR - dy*sinR, dy*cosR + dx*sinR)
                 }
                 if weight > 0 {
-                    applyTexel(mi, idx % pm.width, idx / pm.width, opacity: opacity * weight, stencilPos: sp)
+                    applyTexel(mi, idx % pm.width, idx / pm.width, opacity: opacity * weight, stencilPos: sp, place: p)
                 }
             }
         }
@@ -453,7 +503,7 @@ final class Painter {
             let pm = doc.paintMap(for: b.mi)
             let sp = mirror.map { $0.frame.source(b.p, $0.copy) } ?? b.p
             let weight = camera == nil ? 1 : (alpha?.sample(0, 0) ?? 1)
-            if weight > 0 { applyTexel(b.mi, b.idx % pm.width, b.idx / pm.width, opacity: opacity * weight, stencilPos: sp) }
+            if weight > 0 { applyTexel(b.mi, b.idx % pm.width, b.idx / pm.width, opacity: opacity * weight, stencilPos: sp, place: b.p) }
         }
     }
 
@@ -903,7 +953,9 @@ final class Painter {
         }
     }
 
-    private func applyTexel(_ m: Int, _ x: Int, _ y: Int, opacity: Float, stencilPos: SIMD3<Float>?) {
+    /// `stencilPos` is where the stroke itself was; `place` is where this texel is, on a copy too.
+    private func applyTexel(_ m: Int, _ x: Int, _ y: Int, opacity: Float, stencilPos: SIMD3<Float>?,
+                            place spot: SIMD3<Float>? = nil) {
         if let sink = previewSink {
             if x >= 0, y >= 0, m != limited || limit?.contains(x, y) != false { sink(m, x, y) }
             return
@@ -938,6 +990,17 @@ final class Painter {
             return
         }
 
+        if ink.tool == .smudge || ink.tool == .blur {
+            gathered.append(Gathered(m: m, x: x, y: y, opacity: opacity * ink.strength, place: spot, move: moved))
+            return
+        }
+        let cloning = ink.tool == .clone
+        var source = 0
+        if cloning {
+            guard let found = cloneKey(m, x, y, key: texelKey, stencilPos) else { return }
+            source = found
+        }
+
         // Effective opacity for this texel (shared by every channel the brush writes).
         var amount = opacity
         let opacityMode = ink.buildsUp && !recordingShape
@@ -962,20 +1025,27 @@ final class Painter {
             guard image.contains(x, y) else { continue }
             let current = image.get(x, y)
             if target.lockAlpha && (current.w == 0 || ink.tool == .eraser) { continue }
-            doc.undo.willModify(image: image, x: x, y: y)
+            if !cloning { doc.undo.willModify(image: image, x: x, y: y) }
 
             var base = current
-            if opacityMode || recordingShape {
+            if opacityMode || recordingShape || cloning {
                 let origKey = texelKey | (t << 58)
                 if let o = strokeOriginals[origKey] { base = o } else { strokeOriginals[origKey] = current }
                 if recordingShape { base = current }
             }
 
             var src = target.color
-            if let s = stencilColor, ink.stencilColors, target.channel == .baseColor {
+            var amount = amount
+            if cloning {
+                guard let pixel = clonedPixel(source, for: target) else { continue }
+                src = pixel
+                if !target.isMask { amount *= Float(pixel.w) / 255 }
+                if amount <= 0 { continue }
+            } else if let s = stencilColor, ink.stencilColors, target.channel == .baseColor {
                 src = SIMD4(s.x, s.y, s.z, 255)
             }
 
+            if cloning { doc.undo.willModify(image: image, x: x, y: y) }
             let result = Self.mixed(target, base: base, src: src, amount: amount, erasing: ink.tool == .eraser, palette: ink.palette)
             image.set(x, y, result)
             image.markDirty(x, y)
@@ -1034,6 +1104,199 @@ final class Painter {
             image.markDirty(x, y)
             markChanged(m, target)
         }
+    }
+
+    // MARK: Clone, smudge and blur
+
+    /// A spot on the model and the texel that shows it.
+    private struct Spot { var material: Int, index: Int, position: SIMD3<Float>, normal: SIMD3<Float> }
+
+    /// The texel nearest to a place. With `facing`, how far it lies above or below the surface hardly
+    /// counts, up to `slack`, so a flat place can stand for a curved one.
+    private func nearestSpot(to goal: SIMD3<Float>, facing: SIMD3<Float> = .zero, slack: Float = 0, only: Int? = nil) -> Spot? {
+        var best: Spot?
+        var nearest = Float.greatestFiniteMagnitude
+        let flat = simd_length_squared(facing) > 0
+        for mi in doc.materials.indices where only == nil || only == mi {
+            if strokeTargets.indices.contains(mi), strokeTargets[mi].isEmpty { continue }
+            let pm = doc.paintMap(for: mi)
+            let reach = 1.5 * pm.texelWorldSize
+            pm.forEachPlace(near: goal, radius: reach + slack) { i, p, n in
+                guard pm.drawn[i] else { return }
+                let d = p - goal
+                var cost = simd_length_squared(d)
+                if flat {
+                    let above = simd_dot(d, facing)
+                    guard abs(above) <= reach + slack, simd_length_squared(n) == 0 || simd_dot(n, facing) > 0 else { return }
+                    cost -= above * above * 0.95
+                    guard cost - above * above * 0.05 <= reach * reach else { return }
+                } else if cost > reach * reach { return }
+                if cost < nearest {
+                    nearest = cost
+                    best = Spot(material: mi, index: i, position: p, normal: n)
+                }
+            }
+        }
+        return best
+    }
+
+    private static func key(_ m: Int, _ x: Int, _ y: Int) -> Int { (m << 44) | (y << 22) | x }
+
+    private func beginRetouch(material m: Int, at texel: SIMD2<Float>) {
+        guard previewSink == nil, ink.tool.retouches, doc.materials.indices.contains(m) else { return }
+        let t = SIMD2(Int(texel.x.rounded(.down)), Int(texel.y.rounded(.down)))
+        slid = lastTexel.map { t &- $0 } ?? .zero
+        if lastTexel == nil || slid != .zero { lastTexel = t }
+        guard ink.tool == .clone, let source = doc.cloneSource else { return }
+        cloningTexture = true
+        if cloneStart?.material != m { startClone(material: m, texel: t, at: nil) }
+        if let start = cloneStart {
+            cloneNow = CloneSource(material: source.material, texel: t &- start.texel &+ source.texel)
+        }
+    }
+
+    /// Gives the middle of the texel that was hit, which is what clones line up by.
+    private func beginRetouch(_ hit: PickHit, x: Int, y: Int, size: Int) -> SIMD3<Float> {
+        guard previewSink == nil, ink.tool.retouches else { return hit.position }
+        let pm = doc.positionMap(for: hit.material), i = y * pm.width + x, unit = pm.texelWorldSize
+        moved = lastSpot.map { hit.position - $0 } ?? .zero
+        // The stroke went on somewhere else.
+        if simd_length(moved) > unit * Self.retouchStep(size) * 8 { moved = .zero }
+        lastSpot = hit.position
+        var spot = hit.position
+        if pm.drawn.indices.contains(i), pm.drawn[i], simd_distance(pm.positions[i], spot) < 2 * unit { spot = pm.positions[i] }
+        guard ink.tool == .clone, doc.cloneSource != nil else { return spot }
+        cloningTexture = false
+        if cloneStart == nil || (cloneStart?.surface == nil && cloneStart?.material != hit.material) {
+            startClone(material: hit.material, texel: SIMD2(x, y), at: spot)
+        }
+        if let k = findSource(hit.material, x, y, spot) {
+            cloneNow = CloneSource(material: k >> 44, texel: SIMD2(k & 0x3FFFFF, (k >> 22) & 0x3FFFFF))
+            if let m = cloneNow?.material, let t = cloneNow?.texel {
+                let map = doc.positionMap(for: m), j = t.y * map.width + t.x
+                if map.covered.indices.contains(j), map.covered[j] { cloneNow?.position = map.positions[j] }
+            }
+        }
+        return spot
+    }
+
+    private func startClone(material m: Int, texel t: SIMD2<Int>, at place: SIMD3<Float>?) {
+        guard let source = doc.cloneSource, doc.materials.indices.contains(source.material) else { return }
+        func spot(_ m: Int, _ t: SIMD2<Int>, _ near: SIMD3<Float>?) -> (SIMD3<Float>, SIMD3<Float>)? {
+            let pm = doc.positionMap(for: m)
+            guard t.x >= 0, t.y >= 0, t.x < pm.width, t.y < pm.height else { return nil }
+            let i = t.y * pm.width + t.x
+            if pm.covered[i], near.map({ simd_distance($0, pm.positions[i]) < 2 * pm.texelWorldSize }) ?? true {
+                return (pm.positions[i], pm.normals[i])
+            }
+            return near.map { ($0, nearestSpot(to: $0, only: m)?.normal ?? .zero) }
+        }
+        var start = CloneStart(material: m, texel: t)
+        if let here = spot(m, t, place), let there = spot(source.material, source.texel, source.position) {
+            start.surface = (here.0, there.0, there.1, CloneStart.turn(from: here.1, to: there.1))
+        }
+        cloneStart = start
+    }
+
+    private func cloneKey(_ m: Int, _ x: Int, _ y: Int, key: Int, _ place: SIMD3<Float>?) -> Int? {
+        if let known = cloned[key] { return known < 0 ? nil : known }
+        let found = findSource(m, x, y, place)
+        cloned[key] = found ?? -1
+        return found
+    }
+
+    private func findSource(_ m: Int, _ x: Int, _ y: Int, _ place: SIMD3<Float>?) -> Int? {
+        guard let start = cloneStart, let source = doc.cloneSource, doc.materials.indices.contains(source.material) else { return nil }
+        if !cloningTexture, let surface = start.surface {
+            guard let place else { return nil }
+            let away = surface.turn.act(place - surface.here)
+            let unit = doc.positionMap(for: source.material).texelWorldSize
+            guard let spot = nearestSpot(to: surface.source + away, facing: surface.facing,
+                                         slack: min(0.35 * simd_length(away), 12 * unit)) else { return nil }
+            let w = doc.materials[spot.material].width
+            return Self.key(spot.material, spot.index % w, spot.index / w)
+        }
+        var at = SIMD2(x, y)
+        if let place {
+            // A mirrored copy takes what the stroke itself takes there.
+            guard let spot = nearestSpot(to: place, only: start.material) else { return nil }
+            let w = doc.materials[spot.material].width
+            at = SIMD2(spot.index % w, spot.index / w)
+        } else if m != start.material { return nil }
+        let q = at &- start.texel &+ source.texel
+        let size = doc.materials[source.material]
+        guard q.x >= 0, q.y >= 0, q.x < size.width, q.y < size.height else { return nil }
+        return Self.key(source.material, q.x, q.y)
+    }
+
+    /// The pixel a clone takes, as it was before the stroke.
+    private func clonedPixel(_ source: Int, for target: PaintTarget) -> SIMD4<UInt8>? {
+        let m = source >> 44, x = source & 0x3FFFFF, y = (source >> 22) & 0x3FFFFF
+        guard strokeTargets.indices.contains(m),
+              let t = strokeTargets[m].firstIndex(where: { $0.channel == target.channel && $0.isMask == target.isMask }),
+              strokeTargets[m][t].image.contains(x, y) else { return nil }
+        return strokeOriginals[source | (t << 58)] ?? strokeTargets[m][t].image.get(x, y)
+    }
+
+    /// Works out a whole stamp of smudge or blur, then paints it.
+    private func finishRetouch() {
+        guard !gathered.isEmpty else { return }
+        defer { gathered.removeAll(keepingCapacity: true) }
+        var changes: [(m: Int, t: Int, x: Int, y: Int, pixel: SIMD4<UInt8>)] = []
+        for g in gathered {
+            let from = ink.tool == .blur ? around(g) : dragged(g)
+            guard !from.isEmpty else { continue }
+            for (t, target) in strokeTargets[g.m].enumerated() where target.image.contains(g.x, g.y) {
+                let current = target.image.get(g.x, g.y)
+                if target.lockAlpha && current.w == 0 { continue }
+                let pixels = from.compactMap { p -> SIMD4<UInt8>? in
+                    guard p.m != g.m else { return target.image.get(p.x, p.y) }
+                    return strokeTargets[p.m].first { $0.channel == target.channel && $0.isMask == target.isMask }?.image.get(p.x, p.y)
+                }
+                guard !pixels.isEmpty else { continue }
+                var result = Retouch.mix(current, pixels.count == 1 ? pixels[0] : Retouch.average(pixels),
+                                         min(1, g.opacity), keepAlpha: target.lockAlpha)
+                if let palette = ink.palette, target.channel == .baseColor, result.w > 0 {
+                    let near = palette.nearest(to: RGB8(result))
+                    result = SIMD4(near.r, near.g, near.b, result.w)
+                }
+                if result != current { changes.append((g.m, t, g.x, g.y, result)) }
+            }
+        }
+        for c in changes {
+            let target = strokeTargets[c.m][c.t]
+            doc.undo.willModify(image: target.image, x: c.x, y: c.y)
+            target.image.set(c.x, c.y, c.pixel)
+            target.image.markDirty(c.x, c.y)
+            markChanged(c.m, target)
+        }
+    }
+
+    /// The texel and its neighbors on the same island.
+    private func around(_ g: Gathered) -> [(m: Int, x: Int, y: Int)] {
+        let pm = doc.positionMap(for: g.m), island = pm.islands[g.y * pm.width + g.x]
+        var out: [(m: Int, x: Int, y: Int)] = []
+        for y in max(0, g.y - 1)...min(pm.height - 1, g.y + 1) {
+            for x in max(0, g.x - 1)...min(pm.width - 1, g.x + 1) where pm.islands[y * pm.width + x] == island {
+                out.append((g.m, x, y))
+            }
+        }
+        return out
+    }
+
+    /// The texel the brush brings here from where it was a moment ago.
+    private func dragged(_ g: Gathered) -> [(m: Int, x: Int, y: Int)] {
+        let pm = doc.positionMap(for: g.m), i = g.y * pm.width + g.x
+        guard let place = g.place else {
+            let q = SIMD2(g.x, g.y) &- slid
+            guard slid != .zero, q.x >= 0, q.y >= 0, q.x < pm.width, q.y < pm.height,
+                  pm.islands[q.y * pm.width + q.x] == pm.islands[i] else { return [] }
+            return [(g.m, q.x, q.y)]
+        }
+        guard g.move != .zero,
+              let spot = nearestSpot(to: place - g.move, facing: pm.normals[i], slack: simd_length(g.move) * 0.5) else { return [] }
+        let w = doc.materials[spot.material].width
+        return [(spot.material, spot.index % w, spot.index / w)]
     }
 
     static func byte(_ v: Float) -> UInt8 {

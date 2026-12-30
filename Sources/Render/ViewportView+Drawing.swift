@@ -229,6 +229,7 @@ extension ViewportView: MTKViewDelegate {
             editor.uvEditor?.projectionAspect = Float(bounds.width/max(1,bounds.height))
             refreshGizmo(editor)
         } else if !isPreview { refreshProjection() }
+        refreshCloneMark()
         if !isPreview || editor != nil {
             positionDial()
             dial.refresh(basis)

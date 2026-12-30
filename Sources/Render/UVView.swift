@@ -102,7 +102,13 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
                 dragLine.show(line, in: self)
             }
         case .gradient(let a, let b): dragLine.show(DragLine.path(from: screen(a), to: screen(b)), in: self)
-        case .pixels, nil: dragLine.show(nil, in: self)
+        case .pixels: dragLine.show(nil, in: self)
+        case nil:
+            let source = doc.tool == .clone && !isPreview ? doc.painter.cloneNow ?? doc.cloneSource : nil
+            let mark = source.flatMap { s in
+                s.material == activeIndex ? DragLine.target(at: screen(SIMD2(Float(s.texel.x) + 0.5, Float(s.texel.y) + 0.5))) : nil
+            }
+            dragLine.show(mark, in: self)
         }
     }
 
@@ -354,7 +360,7 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
             guard g.zOffset > 0, !strokeActive else { clearHover(); return }
             doc.lastPencilPoint = overlayPoint(g.location(in: self))
             guard !doc.materials.isEmpty,
-                  doc.tool == .brush || doc.tool == .eraser || doc.tool == .shade else { clearHover(); return }
+                  doc.tool.hovers else { clearHover(); return }
             var roll: Float = 0
             if #available(iOS 17.5, *), doc.barrelRoll { roll = Float(g.rollAngle) }
             doc.painter.brushRotation = doc.brushShape == .square ? roll : 0
@@ -573,6 +579,10 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
             }
             let mi = activeIndex
             let t = texelInt(touch.location(in: self))
+            if doc.needsCloneSource {
+                doc.setCloneSource(material: mi, texel: t)
+                return
+            }
             switch doc.tool {
             case .fill, .islandFill:
                 doc.painter.beginStroke()
