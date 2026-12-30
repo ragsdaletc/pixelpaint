@@ -1,6 +1,6 @@
 # Shader graph: builds 118, 119 and 120
 
-Status: approved on 2026-12-30. Build 118 was sent for iPad testing on 2026-12-30. Builds 119 and 120 each wait for their own go-ahead.
+Status: approved on 2026-12-30. Build 118 works on the iPad and is in main. Build 119 is on branch `build119/post-process`. Build 120 waits for its own go-ahead.
 
 ## Intent
 
@@ -137,7 +137,10 @@ An empty pin on Material output uses Unreal's default for it. Height isn't on th
 - **Scene** has Color, Depth and Normal, and takes Coords. **Outline** makes a mask from depth and normal, with a width and a sensitivity. **Post output** takes Color.
 - Nodes that need neighbors work here: Blur, Grow and shrink, Edge detect, Pixelate, Transform and Warp. Each one reads what's wired into it at other places on screen. Two can be chained. A third says it's too heavy.
 - Blur uses a fixed number of reads, so a very wide blur looks coarser than it does in a layer.
-- Material nodes (Layers, Fresnel, Position offset) are dimmed.
+- Material nodes (Layers, Fresnel, Position offset) are dimmed. Dither works here too, because it only needs to know which pixel it's on.
+- The effect covers the background and the reference picture as well as the model. Where there's nothing, Depth is 100,000 meters and Normal is zero, in Unreal too.
+- It shows while 3D display is Material. Views that show one step of the work, such as the UV checker or a node preview, leave it out.
+- While it's on, the grid is drawn over see-through surfaces instead of behind them.
 - Order on screen: reference picture, model with post process, then the grid, handles, wireframe, selection and stencil, which the post process never touches. They still hide behind the model.
 - The eyedropper picks painted colors, not the color after the post process.
 - The Shader workspace preview shows the model without the post process.
@@ -184,6 +187,8 @@ The lighting is Unreal's own, so the result is close and not identical.
 ### What's known and what isn't
 
 Read in Unreal 5.4's source: how a Custom node's pins become names, how textures and samplers arrive, extra outputs, and that a paste brings nodes and not the wires to the material. Compiled on the PC: a Custom node with shared functions in a struct, a texture and extra outputs, and the two code samples in the mockup.
+
+Drawn in Unreal 5.4 for build 119: every post process node and example, as a post process material after tone mapping. Color, distance, direction, pixel blocks and typed code gave the numbers worked out for the same scene.
 
 Not tried yet: pasting generated text into Unreal, any of this in newer Unreal versions, and compiling a shader while the app runs on the iPad. The first two are the first job in 118 and the third is in its first run.
 

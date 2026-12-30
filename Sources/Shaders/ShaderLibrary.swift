@@ -842,7 +842,14 @@ enum ShaderLibrary {
         case ("SceneDepth", .unreal):
             return "float SceneDepth(float2 uv) { return min(\(look("PPI_SceneDepth", false)).r / 100.0, 100000.0); }"
         case ("SceneNormal", .unreal):
-            return "float3 SceneNormal(float2 uv) { return \(look("PPI_WorldNormal", false)).xyz * float3(1.0, -1.0, 1.0); }"
+            // Unreal's is three times too long where nothing was drawn. There it's zero, as in the app.
+            return """
+                float3 SceneNormal(float2 uv)
+                {
+                    float3 n = \(look("PPI_WorldNormal", false)).xyz;
+                    return dot(n, n) > 2.0 ? float3(0.0, 0.0, 0.0) : n * float3(1.0, -1.0, 1.0);
+                }
+                """
         case ("SceneColor", .app): return "float4 SceneColor(float2 uv) { return Scene.Color(uv); }"
         case ("SceneDepth", .app): return "float SceneDepth(float2 uv) { return Scene.Depth(uv); }"
         default: return "float3 SceneNormal(float2 uv) { return Scene.Normal(uv); }"

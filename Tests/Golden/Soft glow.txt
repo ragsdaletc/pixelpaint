@@ -1,0 +1,59 @@
+// Soft glow: a post process made in PixelPaint, for Unreal Engine
+//
+// 1. Make a material. Set its Material Domain to Post Process and its Blendable Location to Scene Color After Tonemapping.
+// 2. Add a Custom node to it and copy this whole file into its Code.
+// 3. Output Type: CMOT Float 3. Connect it to Emissive Color.
+// 4. Inputs, by name, and what to connect to them.
+//    ColorNode         Scene Texture, set to PostProcessInput0. The code reads it by itself, and only needs the node to be there
+//    BlurRadius        Scalar Parameter, 32.0
+//    LevelsInLow       Scalar Parameter, 0.55
+//    VectorMathAmount  Scalar Parameter, 0.8
+// 5. Add the material to a camera or a Post Process Volume, under Post Process Materials.
+
+struct PixelPaint
+{
+    float4 Levels(float4 c, float inLow, float inHigh, float gamma, float outLow, float outHigh)
+    {
+        float3 t = saturate((c.rgb - inLow) / max(inHigh - inLow, 0.00001));
+        float curve = 1.0 / max(gamma, 0.01);
+        return float4(outLow + pow(t, float3(curve, curve, curve)) * (outHigh - outLow), c.a);
+    }
+
+    float2 Stay(float2 uv, float2 size) { return clamp(uv, 0.5 / size, 1.0 - 0.5 / size); }
+
+    int BoxReads(int r, int most) { return min((2 * r + 1) * (2 * r + 1), most); }
+
+    float2 BoxPlace(int i, int r, int most) // every pixel of a square while there are few, else some all over it
+    {
+        int side = 2 * r + 1;
+        if (side * side <= most) { return float2(float(int(uint(i) % uint(side))), float(int(uint(i) / uint(side)))) - float(r); }
+        float2 at = float2((float(i) + 0.5) / float(most), frac((float(i) + 0.5) * 0.61803399));
+        return floor(at * float(side)) - float(r);
+    }
+
+    float4 Averaged(float4 sum, int reads) { return float4(sum.a > 0.000001 ? sum.rgb / sum.a : float3(0.0, 0.0, 0.0), sum.a / float(reads)); }
+
+    float4 SceneColor(float2 uv) { return float4(SceneTextureLookup(ClampSceneTextureUV(ViewportUVToSceneTextureUV(uv, PPI_PostProcessInput0), PPI_PostProcessInput0), PPI_PostProcessInput0, true).rgb, 1.0); }
+};
+PixelPaint Paint;
+
+float2 UV = GetViewportUV(Parameters);
+float2 TextureSize = GetSceneTextureViewSize(PPI_PostProcessInput0).xy;
+
+float4 Picture = Paint.SceneColor(UV);
+float3 VectorMathA = Picture.rgb;
+int BlurSize = int(floor(clamp(BlurRadius, 1.0, 64.0) + 0.5));
+int Reads = Paint.BoxReads(BlurSize, 55);
+float4 Blur = float4(0.0, 0.0, 0.0, 0.0);
+for (int i = 0; i < Reads; i++)
+{
+    float2 At = Paint.Stay(UV + Paint.BoxPlace(i, BlurSize, 55) / TextureSize, TextureSize);
+    float4 Picture2 = Paint.SceneColor(At);
+    float4 Levels = Paint.Levels(Picture2, LevelsInLow, 1.0, 1.0, 0.0, 1.0);
+    Blur += float4(Levels.rgb * Levels.a, Levels.a);
+}
+Blur = Paint.Averaged(Blur, Reads);
+float3 VectorMathA2 = Blur.rgb;
+float3 Vector = VectorMathA2 * VectorMathAmount;
+float3 Vector2 = VectorMathA + Vector;
+return Vector2;

@@ -1,0 +1,31 @@
+// Pixel screen: a post process made in PixelPaint, for Unreal Engine
+//
+// 1. Make a material. Set its Material Domain to Post Process and its Blendable Location to Scene Color After Tonemapping.
+// 2. Add a Custom node to it and copy this whole file into its Code.
+// 3. Output Type: CMOT Float 3. Connect it to Emissive Color.
+// 4. Inputs, by name, and what to connect to them.
+//    ColorNode          Scene Texture, set to PostProcessInput0. The code reads it by itself, and only needs the node to be there
+//    PixelateBlockSize  Scalar Parameter, 12
+// 5. Add the material to a camera or a Post Process Volume, under Post Process Materials.
+
+struct PixelPaint
+{
+    float2 BlockMiddle(float2 uv, float2 size, int block)
+    {
+        float side = float(block);
+        float2 at = floor(uv * size / side) * side + floor(side * 0.5);
+        return (min(at, size - 1.0) + 0.5) / size;
+    }
+
+    float4 SceneColor(float2 uv) { return float4(SceneTextureLookup(ClampSceneTextureUV(ViewportUVToSceneTextureUV(uv, PPI_PostProcessInput0), PPI_PostProcessInput0), PPI_PostProcessInput0, true).rgb, 1.0); }
+};
+PixelPaint Paint;
+
+float2 UV = GetViewportUV(Parameters);
+float2 TextureSize = GetSceneTextureViewSize(PPI_PostProcessInput0).xy;
+
+int Block = max(int(round(PixelateBlockSize)), 1);
+float2 At = Paint.BlockMiddle(UV, TextureSize, Block);
+float4 Picture = Paint.SceneColor(At);
+float4 Pixelate = Picture;
+return Pixelate.rgb;

@@ -117,46 +117,59 @@ extension ShaderTests {
     func testPostNodesGiveWhatTheyGiveInALayer() throws {
         try XCTSkipUnless(NodeGPU.isAvailable)
         let size = 64, all = cases
-        var made: [(graph: NodeGraph, id: UUID, code: ShaderCode)] = []
-        for c in all {
+        // A few at a time: compiling takes longest by far.
+        let groups = stride(from: 0, to: all.count, by: 6).map { Array(all[$0..<min($0 + 6, all.count)]) }
+        var made: [(graph: NodeGraph, ids: [UUID], code: ShaderCode)] = []
+        for group in groups {
             var b = Build()
             let first = b.add(.noise, ["scale": .float(5), "seed": .int(1)]), second = b.add(.noise, ["scale": .float(7), "seed": .int(2)])
             let round = b.add(.gradient, ["type": .option("radial")]), color = b.add(.combineColor), vector = b.add(.combineVector)
             let hard = b.add(.shape, ["shape": .option("star"), "tiling": .int(2), "width": .float(0.7)])
             for (source, pin) in zip([first, second, round, second], ["R", "G", "B", "A"]) { try b.wire(source, "Value", color, pin) }
             for (source, pin) in zip([second, first, round], ["X", "Y", "Z"]) { try b.wire(source, "Value", vector, pin) }
-            let node = b.add(c.kind, c.params), sockets = c.kind.spec.inputs.map(\.name)
-            if sockets.contains("Color") { try b.wire(color, "Color", node, "Color") }
-            if sockets.contains("Value") { try b.wire(c.hard ? hard : first, "Value", node, "Value") }
-            if c.wired.contains("Direction") { try b.wire(vector, "Vector", node, "Direction") }
-            made.append((b.graph, node, ShaderCode(b.graph, for: .post, every: true)))
+            var ids: [UUID] = []
+            for c in group {
+                let node = b.add(c.kind, c.params), sockets = c.kind.spec.inputs.map(\.name)
+                if sockets.contains("Color") { try b.wire(color, "Color", node, "Color") }
+                if sockets.contains("Value") { try b.wire(c.hard ? hard : first, "Value", node, "Value") }
+                if c.wired.contains("Direction") { try b.wire(vector, "Vector", node, "Direction") }
+                ids.append(node)
+            }
+            made.append((b.graph, ids, ShaderCode(b.graph, for: .post, every: true)))
         }
-        let builds = sideBySide(made.count) { self.compile(made[$0].code, all[$0].name, nodes: true, passes: [.postNumbers]) }
+        let builds = sideBySide(made.count) { self.compile(made[$0].code, groups[$0][0].name, nodes: true, passes: [.postNumbers]) }
         let picture = try scene(size)
         var report: [String] = []
-        for (i, c) in all.enumerated() {
+        for (i, (graph, ids, code)) in made.enumerated() {
             guard let build = builds[i] else { continue }
-            let (graph, id, code) = made[i], spot = try place(code, id)
-            let wanted = try XCTUnwrap(evaluate(graph, [id], inputs: NodeInputs(), size: size)[id])
-            let got = try XCTUnwrap(draw(ready(code, build), [spot], over: picture)[spot])
-            let isColor = c.kind.spec.outputs[0].type == .color
-            var wrong = 0, sum: Float = 0, worst: Float = 0, at = 0
-            for k in wanted.indices {
-                var d = abs(wanted[k] - got[k])
-                if !isColor { d = SIMD4(d.x, 0, 0, 0) }
-                let most = d.max()
-                sum += most
-                if !(most <= 0.008) { wrong += 1 }
-                if !(most <= worst) { worst = most; at = k }
-            }
-            let mean = sum / Float(wanted.count)
-            // Hard edges can fall on the other side of a pixel.
-            if c.rough ? !(mean < 0.03 && worst < 0.25) : wrong > wanted.count / 100 {
-                report.append("\(c.name): \(wrong) of \(wanted.count) differ, \(mean) on average, most at \(at % size), \(at / size): layer \(wanted[at]), post process \(got[at])")
+            let spots = try ids.map { try place(code, $0) }
+            let expected = try evaluate(graph, ids, inputs: NodeInputs(), size: size)
+            let drawn = try draw(ready(code, build), spots, over: picture)
+            for (c, (id, spot)) in zip(groups[i], zip(ids, spots)) {
+                let wanted = try XCTUnwrap(expected[id]), got = try XCTUnwrap(drawn[spot])
+                if let line = difference(c, wanted, got, size) { report.append(line) }
             }
         }
         print("POST " + (report.isEmpty ? "all the same" : report.joined(separator: "\nPOST ")))
         XCTAssertEqual(report, [])
+    }
+
+    /// What's too far off, if anything.
+    private func difference(_ c: Case, _ wanted: [SIMD4<Float>], _ got: [SIMD4<Float>], _ size: Int) -> String? {
+        let isColor = c.kind.spec.outputs[0].type == .color
+        var wrong = 0, sum: Float = 0, worst: Float = 0, at = 0
+        for k in wanted.indices {
+            var d = abs(wanted[k] - got[k])
+            if !isColor { d = SIMD4(d.x, 0, 0, 0) }
+            let most = d.max()
+            sum += most
+            if !(most <= 0.008) { wrong += 1 }
+            if !(most <= worst) { worst = most; at = k }
+        }
+        let mean = sum / Float(wanted.count)
+        // Hard edges can fall on the other side of a pixel.
+        guard c.rough ? !(mean < 0.03 && worst < 0.25) : wrong > wanted.count / 100 else { return nil }
+        return "\(c.name): \(wrong) of \(wanted.count) differ, \(mean) on average, most at \(at % size), \(at / size): layer \(wanted[at]), post process \(got[at])"
     }
 
     // MARK: The picture
@@ -181,7 +194,7 @@ extension ShaderTests {
         XCTAssertEqual(at(1, 12, 5).x, 100_000, accuracy: 1)
         XCTAssertLessThan(simd_distance(at(2, 2, 2), SIMD4(0, 0, 1, at(2, 2, 2).w)), 0.01)
         XCTAssertLessThan(simd_distance(at(2, 2, 12), SIMD4(-0.6, 0, 0.8, at(2, 2, 12).w)), 0.01)
-        XCTAssertEqual(at(2, 12, 2).x, 0, accuracy: 0.001)
+        XCTAssertLessThan(simd_length(at(2, 12, 2) * SIMD4(1, 1, 1, 0)), 0.001, "Nothing there")
     }
 
     func testOutlineMarksTheNearerSide() throws {
