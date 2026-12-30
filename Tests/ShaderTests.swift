@@ -305,7 +305,7 @@ final class ShaderTests: XCTestCase {
     // MARK: Compiling
 
     /// A small graph around every node a shader can have.
-    private func examples() throws -> [(name: String, graph: NodeGraph)] {
+    static func examples() throws -> [(name: String, graph: NodeGraph)] {
         var out: [(name: String, graph: NodeGraph)] = []
         let hidden: Set<NodeKind> = [.group, .groupInputs, .groupOutputs, .frame, .hlsl, .materialOutput]
         for kind in NodeKind.allCases where kind.unusable(in: .material) == nil && !hidden.contains(kind) {
@@ -434,7 +434,7 @@ final class ShaderTests: XCTestCase {
     func testEveryNodeAndExampleCompiles() throws {
         try XCTSkipUnless(NodeGPU.isAvailable)
         var records: [[String: Any]] = []
-        let all = try examples()
+        let all = try Self.examples()
         _ = sideBySide(all.count) { i -> Bool? in
             let (name, graph) = all[i], code = ShaderCode(graph)
             _ = self.compile(code, name, passes: code.offsets ? [.solid, .picking] : [.solid])

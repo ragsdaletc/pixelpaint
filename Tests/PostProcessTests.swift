@@ -286,7 +286,7 @@ extension ShaderTests {
 
     // MARK: Compiling
 
-    private func postExamples() throws -> [(name: String, graph: NodeGraph)] {
+    static func postExamples() throws -> [(name: String, graph: NodeGraph)] {
         var out: [(name: String, graph: NodeGraph)] = []
         let hidden: Set<NodeKind> = [.group, .groupInputs, .groupOutputs, .frame, .hlsl, .postOutput]
         for kind in NodeKind.allCases where kind.unusable(in: .post) == nil && !hidden.contains(kind) {
@@ -351,7 +351,7 @@ extension ShaderTests {
     /// Also puts the export of every example where the build can pick it up, to compile it as HLSL.
     func testEveryPostNodeAndExampleCompiles() throws {
         try XCTSkipUnless(NodeGPU.isAvailable)
-        let all = try postExamples()
+        let all = try Self.postExamples()
         _ = sideBySide(all.count) { i -> Bool? in
             let (name, graph) = all[i]
             _ = self.compile(ShaderCode(graph, for: .post), name, passes: [.post])

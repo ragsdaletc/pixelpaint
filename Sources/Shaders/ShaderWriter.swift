@@ -40,6 +40,8 @@ final class ShaderWriter {
     private(set) var problems: [ShaderCode.Problem] = []
     private var slots: [Slot: Int] = [:]
     private var pictureNames: Set<String>
+    /// Nodes that have no picture yet, by the node and what it calls it.
+    private var emptyPictures: [String: Int] = [:]
     private var starred: Set<String> = []
     /// Typed code by node. Stages can share it, so its names are settled once.
     private var methods: [UUID: ShaderCode.Typed] = [:]
@@ -55,6 +57,10 @@ final class ShaderWriter {
     private var gathering: [Set<Given>] = []
     private var names: Set<String> = []
     private var wanted: Set<OutputRef>?
+    /// Set while the nodes are written one by one: what stands for the result of another node, and the socket that asks.
+    var outside: ((OutputRef, String) -> Term?)?
+    /// Nodes that give the same everywhere, found while all of them were written.
+    private var still: Set<UUID> = []
     private var rows: [UUID: Int] = [:]
     /// More than this many lines is a graph that no graphics chip gets through in time.
     private static let lineLimit = 6000
@@ -102,6 +108,30 @@ final class ShaderWriter {
 
     func write(_ stage: ShaderCode.Stage, _ out: GraphNode, _ pins: [String]) -> ShaderCode.Piece {
         begin(stage)
+        reach(out, pins)
+        for pin in pins {
+            let kind = ShaderCode.kind(of: pin)
+            working = [out.id]
+            piece.results.append(ShaderCode.Result(pin: pin, text: read(out, pin, kind), kind: kind))
+        }
+        still.formUnion(needs.filter { !$0.value.contains(.uv) }.keys)
+        return piece
+    }
+
+    /// One node by itself, with a result for each of `sockets` in the kind it comes in. What it reads from other nodes
+    /// comes from `outside`, except at other places than its own. The results' names are new ones.
+    func write(alone n: GraphNode, _ stage: ShaderCode.Stage, _ sockets: [String]) -> ShaderCode.Piece {
+        begin(stage)
+        let pins = sockets.enumerated().map { $0.offset == 0 ? $0.element : newName($0.element) }
+        for (socket, pin) in zip(sockets, pins) {
+            let term = output(OutputRef(node: n.id, socket: socket))
+            piece.results.append(ShaderCode.Result(pin: pin, text: term.text, kind: term.kind))
+        }
+        return piece
+    }
+
+    /// Finds the outputs that these pins of the output node lead back to.
+    func reach(_ out: GraphNode, _ pins: [String]) {
         var reached: Set<OutputRef> = []
         var stack = pins.compactMap { links[Pin(node: out.id, socket: $0)] }
         var seen: Set<UUID> = []
@@ -110,12 +140,6 @@ final class ShaderWriter {
             if seen.insert(l.from).inserted { stack += graph.links.filter { $0.to == l.from } }
         }
         wanted = reached
-        for pin in pins {
-            let kind = ShaderCode.kind(of: pin)
-            working = [out.id]
-            piece.results.append(ShaderCode.Result(pin: pin, text: read(out, pin, kind), kind: kind))
-        }
-        return piece
     }
 
     /// Every output of every node, in the order of the graph.
@@ -153,9 +177,14 @@ final class ShaderWriter {
 
     func isWanted(_ n: GraphNode, _ socket: String) -> Bool { wanted?.contains(OutputRef(node: n.id, socket: socket)) ?? true }
 
-    func output(_ ref: OutputRef) -> Term {
+    func output(_ ref: OutputRef, into socket: String = "") -> Term {
         if let term = known(ref) {
             note(needs[ref.node] ?? [])
+            return term
+        }
+        if let outside, !working.isEmpty, scopes.count == 1 || still.contains(ref.node), let term = outside(ref, socket) {
+            scopes[0].made[ref] = term
+            needs[ref.node] = still.contains(ref.node) ? [] : [.uv]
             return term
         }
         let nothing = Term(text: "0.0", kind: .float, isName: false)
@@ -195,7 +224,7 @@ final class ShaderWriter {
 
     /// What reaches a socket, as the kind asked for: the wire, or the value typed in.
     func read(_ n: GraphNode, _ socket: String, _ kind: Kind) -> String {
-        if let l = link(n, socket) { return convert(output(OutputRef(node: l.from, socket: l.fromSocket)), to: kind) }
+        if let l = link(n, socket) { return convert(output(OutputRef(node: l.from, socket: l.fromSocket), into: socket), to: kind) }
         let type = n.spec.inputs.first { $0.name == socket }?.type ?? .value
         let typed = n.inputDefault(socket)
         let number = type == .color ? screenToGraph(typed) : typed
@@ -209,7 +238,7 @@ final class ShaderWriter {
     /// The same, as something that can be repeated or taken apart.
     func readName(_ n: GraphNode, _ socket: String, _ kind: Kind) -> String {
         if let l = link(n, socket) {
-            let term = output(OutputRef(node: l.from, socket: l.fromSocket))
+            let term = output(OutputRef(node: l.from, socket: l.fromSocket), into: socket)
             if term.kind == kind, term.isName { return term.text }
         }
         return bind(kind, Self.title(n) + " " + socket, read(n, socket, kind)).text
@@ -218,7 +247,7 @@ final class ShaderWriter {
     /// Where a pattern is read. The mesh's UV unless something is wired in.
     func coords(_ n: GraphNode) -> Term {
         guard let l = link(n, "Coords") else { return given(.uv) }
-        let term = output(OutputRef(node: l.from, socket: l.fromSocket))
+        let term = output(OutputRef(node: l.from, socket: l.fromSocket), into: "Coords")
         return term.kind == .float2 || term.kind == .float3 ? named(term) : named(Term(text: convert(term, to: .float3), kind: .float3, isName: false))
     }
 
@@ -258,7 +287,10 @@ final class ShaderWriter {
         return ShaderCode.mark(i)
     }
 
-    func isStarred(_ n: GraphNode, _ param: String) -> Bool { starNames[n.id]?[param] != nil }
+    func isStarred(_ n: GraphNode, _ param: String) -> Bool { starName(n, param) != nil }
+
+    /// What a starred setting is called in exported code.
+    func starName(_ n: GraphNode, _ param: String) -> String? { starNames[n.id]?[param] }
 
     static func number(_ v: NodeValue) -> Float {
         switch v {
@@ -343,11 +375,15 @@ final class ShaderWriter {
 
     /// Puts an expression in a variable named after the node.
     func bind(_ kind: Kind, _ label: String, _ text: String) -> Term {
-        var base = ShaderText.identifier(label)
-        if base.hasSuffix("Map") || base.hasSuffix("MapSampler") { base += "Value" }
-        let name = ShaderText.unique(base, in: &names)
+        let name = newName(label)
         add("\(kind.text) \(name) = \(text);")
         return Term(text: name, kind: kind)
+    }
+
+    func newName(_ label: String) -> String {
+        var base = ShaderText.identifier(label)
+        if base.hasSuffix("Map") || base.hasSuffix("MapSampler") { base += "Value" }
+        return ShaderText.unique(base, in: &names)
     }
 
     func add(_ line: String) { piece.lines.append(ShaderCode.Line(text: indent + line, node: working.last)) }
@@ -423,6 +459,12 @@ final class ShaderWriter {
             piece.pictures.insert(i)
             return pictures[i].name + ", " + pictures[i].name + "Sampler"
         }
+        let key = (working.last?.uuidString ?? "") + label
+        if source == .none, let i = emptyPictures[key] {
+            piece.pictures.insert(i)
+            return pictures[i].name + ", " + pictures[i].name + "Sampler"
+        }
+        if source == .none { emptyPictures[key] = pictures.count }
         let name = ShaderText.unique(ShaderText.identifier(label) + "Map", in: &pictureNames)
         pictures.append(ShaderCode.Picture(source: source, data: data, name: name))
         piece.pictures.insert(pictures.count - 1)

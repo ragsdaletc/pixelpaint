@@ -4,6 +4,7 @@ import simd
 /// A material's shader or the post process as text for Unreal: the code of a Custom node, with what to connect to it in front.
 /// The steps in the middle are the ones the view runs. What's added turns Unreal's axes and centimeters into the
 /// app's, and reads the textures the way the Unreal preset packs them.
+/// UnrealPaste.swift makes nodes to paste out of it, UnrealGraph.swift keeps the graph's nodes apart.
 struct ShaderExport {
     /// The code of one Custom node.
     struct Node: Equatable {
@@ -21,8 +22,44 @@ struct ShaderExport {
 
     struct Input: Equatable {
         var name: String
+        var from: Source
         /// What to connect to it.
-        var source: String
+        var source: String { from.text }
+    }
+
+    /// The nodes of Unreal's that an input can come from.
+    enum Source: Equatable {
+        case uv, time, cameraPosition, cameraVector, vertexNormal, pixelNormal, worldPosition, localPosition
+        /// The low or the far corner of the object.
+        case bounds(far: Bool)
+        case number(Float, whole: Bool)
+        case color(SIMD4<Float>)
+        /// The fourth number of the color with this name.
+        case alpha(of: String, SIMD4<Float>)
+        case texture(file: String, settings: String, normal: Bool)
+        /// One of Unreal's own pictures of the scene.
+        case scene(String)
+
+        var text: String {
+            let excluding = "Absolute World Position (Excluding Material Offsets)"
+            switch self {
+            case .uv: return "Texture Coordinate"
+            case .time: return "Time"
+            case .cameraPosition: return "Camera Position"
+            case .cameraVector: return "Camera Vector"
+            case .vertexNormal: return "VertexNormalWS"
+            case .pixelNormal: return "PixelNormalWS"
+            case .worldPosition: return excluding
+            case .localPosition: return excluding + ", through Transform Position, Absolute World Space to Local Space"
+            case .bounds(let far): return "Object Local Bounds, " + (far ? "Max" : "Min")
+            case .number(let x, let whole): return "Scalar Parameter, " + (whole ? ShaderExport.whole(x) : ShaderExport.literal(x))
+            case .color(let c):
+                return "Vector Parameter, its RGB: " + [c.x, c.y, c.z].map(ShaderExport.literal).joined(separator: ", ")
+            case .alpha(_, let c): return "The same Vector Parameter, its A: " + ShaderExport.literal(c.w)
+            case .texture(let file, let settings, _): return "Texture Object of \(file)" + settings
+            case .scene(let id): return "Scene Texture, set to \(id). The code reads it by itself, and only needs the node to be there"
+            }
+        }
     }
 
     struct Output: Equatable {
@@ -41,8 +78,12 @@ struct ShaderExport {
     }
 
     private(set) var nodes: [Node] = []
+    let code: ShaderCode
+    let setup: Setup
 
     init(_ code: ShaderCode, _ setup: Setup) {
+        self.code = code
+        self.setup = setup
         for stage in [ShaderCode.Stage.post, .surface, .normal, .offset] {
             if let piece = code.pieces[stage], !piece.results.isEmpty { nodes.append(Self.node(stage, piece, code, setup)) }
         }
@@ -51,9 +92,30 @@ struct ShaderExport {
     // MARK: One node
 
     private static func node(_ stage: ShaderCode.Stage, _ piece: ShaderCode.Piece, _ code: ShaderCode, _ setup: Setup) -> Node {
+        let body = Self.body(stage, piece, Tables(values: code.values, pictures: code.pictures), setup, pushes: stage == .offset)
+        let suffix = stage == .offset ? "Position offset" : stage == .normal && code.pieces[.surface] != nil ? "Normal" : ""
+        return Node(stage: stage, suffix: suffix, inputs: body.inputs, outputs: body.outputs, code: body.text,
+                    text: head(stage, body.inputs, body.outputs, code, setup) + "\n" + body.text)
+    }
+
+    /// The numbers and pictures that pieces of code share.
+    struct Tables {
+        var values: [ShaderCode.Value]
+        var pictures: [ShaderCode.Picture]
+    }
+
+    /// What goes into a Custom node.
+    struct Body {
+        var inputs: [Input]
+        var outputs: [Output]
+        var text: String
+    }
+
+    /// `pushes`: the result moves the model, so it's turned into Unreal's directions and centimeters.
+    static func body(_ stage: ShaderCode.Stage, _ piece: ShaderCode.Piece, _ code: Tables, _ setup: Setup, pushes: Bool) -> Body {
         var inputs: [Input] = []
-        func need(_ name: String, _ source: String) {
-            if !inputs.contains(where: { $0.name == name }) { inputs.append(Input(name: name, source: source)) }
+        func need(_ name: String, _ source: Source) {
+            if !inputs.contains(where: { $0.name == name }) { inputs.append(Input(name: name, from: source)) }
         }
         var lines: [String] = []
 
@@ -75,7 +137,7 @@ struct ShaderExport {
         }
 
         let start = lines.count
-        lines += stage == .post ? given(piece, functions.map(\.name), need) : given(piece, stage, setup, need)
+        lines += stage == .post ? given(piece, functions.map(\.name), need) : given(piece, stage, setup, pushes, need)
         for pin in NodeCatalog.layerPins where piece.layers.contains(pin) {
             let (map, part) = texture(pin)
             need(map, source(pin, setup))
@@ -99,14 +161,16 @@ struct ShaderExport {
         }
         for i in piece.pictures.sorted() where code.pictures.indices.contains(i) {
             let picture = code.pictures[i]
-            need(picture.name, "Texture Object of \(file(picture, setup)), sRGB " + (picture.data ? "off" : "on"))
+            // A post process works with colors as they look on screen, so nothing may make them linear.
+            need(picture.name, .texture(file: file(picture, setup), settings: ", sRGB " + (picture.data || stage == .post ? "off" : "on"),
+                                        normal: false))
         }
         for i in piece.values.sorted() where code.values.indices.contains(i) {
             guard let name = code.values[i].name else { continue }
             need(name, parameter(code.values[i]))
             // Unreal's Vector Parameter has no output with all four numbers.
             if code.values[i].form == .float4 {
-                need(alpha(name, code), "The same Vector Parameter, its A: \(literal(code.values[i].number.w))")
+                need(alpha(name, code), .alpha(of: name, code.values[i].number))
             }
         }
         if lines.count > start { lines.append("") }
@@ -115,19 +179,19 @@ struct ShaderExport {
             let name = whole ? ShaderWriter.mapName(pin) : texture(pin).map
             return name + ", " + name + "Sampler"
         }, part: { texture($0).part })
-        for line in piece.lines { lines.append(code.text(line.text, dialect)) }
+        for line in piece.lines { lines.append(ShaderCode.text(line.text, dialect, code.values)) }
 
         // Unreal has no way to leave the first one out, so it's what comes back from the code.
         let outputs = piece.results.map { Output(pin: $0.pin, name: ShaderText.identifier($0.pin), kind: $0.kind) }
         if piece.results.count > 1, !piece.lines.isEmpty { lines.append("") }
         for (result, output) in zip(piece.results, outputs).dropFirst() {
-            lines.append("\(output.name) = \(code.text(result.text, dialect));")
+            lines.append("\(output.name) = \(ShaderCode.text(result.text, dialect, code.values));")
         }
-        let first = code.text(piece.results[0].text, dialect)
-        if stage == .offset {
+        let first = ShaderCode.text(piece.results[0].text, dialect, code.values)
+        if pushes {
             // The app measures a push in the object's largest size, along its axes.
-            need("BoundsMin", bounds("Min"))
-            need("BoundsMax", bounds("Max"))
+            need("BoundsMin", .bounds(far: false))
+            need("BoundsMax", .bounds(far: true))
             lines.append("float3 PushSize = BoundsMax - BoundsMin;")
             lines.append("PushSize.x = length(TransformLocalVectorToWorld(Parameters, float3(PushSize.x, 0.0, 0.0)));")
             lines.append("PushSize.y = length(TransformLocalVectorToWorld(Parameters, float3(0.0, PushSize.y, 0.0)));")
@@ -137,29 +201,25 @@ struct ShaderExport {
             lines.append("return \(first);")
         }
 
-        let suffix = stage == .offset ? "Position offset" : stage == .normal && code.pieces[.surface] != nil ? "Normal" : ""
-        let text = lines.joined(separator: "\n") + "\n"
-        return Node(stage: stage, suffix: suffix, inputs: inputs, outputs: outputs, code: text,
-                    text: head(stage, inputs, outputs, code, setup) + "\n" + text)
+        return Body(inputs: inputs, outputs: outputs, text: lines.joined(separator: "\n") + "\n")
     }
 
     // MARK: What the code is told about the point
 
-    private static func given(_ piece: ShaderCode.Piece, _ stage: ShaderCode.Stage, _ setup: Setup,
-                              _ need: (String, String) -> Void) -> [String] {
+    private static func given(_ piece: ShaderCode.Piece, _ stage: ShaderCode.Stage, _ setup: Setup, _ pushes: Bool,
+                              _ need: (String, Source) -> Void) -> [String] {
         let has = piece.given
         var lines: [String] = []
-        let excluding = "Absolute World Position (Excluding Material Offsets)"
         let flip = " * float3(1.0, -1.0, 1.0)"
-        if has.contains(.uv) || !piece.layers.isEmpty { need("UV", "Texture Coordinate") }
-        if has.contains(.time) { need("Time", "Time") }
+        if has.contains(.uv) || !piece.layers.isEmpty { need("UV", .uv) }
+        if has.contains(.time) { need("Time", .time) }
         if has.contains(.textureSize) {
             lines.append("float2 TextureSize = float2(\(literal(setup.size.x)), \(literal(setup.size.y)));")
         }
         if has.contains(.position) || has.contains(.modelPoint) {
-            need("LocalPosition", excluding + ", through Transform Position, Absolute World Space to Local Space")
-            need("BoundsMin", bounds("Min"))
-            need("BoundsMax", bounds("Max"))
+            need("LocalPosition", .localPosition)
+            need("BoundsMin", .bounds(far: false))
+            need("BoundsMax", .bounds(far: true))
             lines.append("float3 BoundsSize = BoundsMax - BoundsMin;")
         }
         if has.contains(.position) {
@@ -172,17 +232,23 @@ struct ShaderExport {
                          + " / max(BoundsSize.x, max(BoundsSize.y, max(BoundsSize.z, 0.0001)));")
         }
         if has.contains(.cameraDistance) {
-            need("CameraPosition", "Camera Position")
-            need("WorldPosition", excluding)
+            need("CameraPosition", .cameraPosition)
+            need("WorldPosition", .worldPosition)
             lines.append("float CameraDistance = distance(CameraPosition, WorldPosition) / 100.0;")
         }
+        // Unreal has no Camera Vector while it moves the model's points.
+        if has.contains(.cameraDirection), stage == .offset {
+            need("CameraPosition", .cameraPosition)
+            need("WorldPosition", .worldPosition)
+            lines.append("float3 CameraDirection = normalize(CameraPosition - WorldPosition);")
+        }
         if has.contains(.worldPosition) {
-            need("WorldPosition", excluding)
+            need("WorldPosition", .worldPosition)
             lines.append("WorldPosition = WorldPosition\(flip) / 100.0;")
         }
         // A picture projected onto the model turns with it.
         let turnsNormal = has.contains(.worldNormal) && has.contains(.modelPoint)
-        if stage == .offset || turnsNormal || !has.isDisjoint(with: [.objectNormal, .surfaceDirection, .cameraDirection]) {
+        if pushes || turnsNormal || !has.isDisjoint(with: [.objectNormal, .surfaceDirection, .cameraDirection]) {
             // Unreal's own way from world to local divides by the object's scale, which bends directions.
             // Its normals are turned with the object and never scaled.
             lines.append("float3x3 ObjectTurn = float3x3(normalize(TransformLocalVectorToWorld(Parameters, float3(1.0, 0.0, 0.0))),")
@@ -190,47 +256,44 @@ struct ShaderExport {
             lines.append("                               normalize(TransformLocalVectorToWorld(Parameters, float3(0.0, 0.0, 1.0))));")
         }
         if has.contains(.worldNormal) {
-            need("WorldNormal", "VertexNormalWS")
+            need("WorldNormal", .vertexNormal)
             lines.append("WorldNormal = " + (turnsNormal ? "mul(ObjectTurn, WorldNormal)" : "WorldNormal") + "\(flip);")
         }
         if has.contains(.objectNormal) {
-            need("ObjectNormal", "VertexNormalWS")
+            need("ObjectNormal", .vertexNormal)
             lines.append("ObjectNormal = mul(ObjectTurn, ObjectNormal)\(flip);")
         }
         if has.contains(.surfaceDirection) {
             // Unreal knows the painted normal only after the Normal pin is done.
-            need("SurfaceDirection", stage == .surface ? "PixelNormalWS" : "VertexNormalWS")
+            need("SurfaceDirection", stage == .surface ? .pixelNormal : .vertexNormal)
             lines.append("SurfaceDirection = mul(ObjectTurn, SurfaceDirection)\(flip);")
         }
         if has.contains(.cameraDirection) {
-            need("CameraDirection", "Camera Vector")
+            if stage != .offset { need("CameraDirection", .cameraVector) }
             lines.append("CameraDirection = mul(ObjectTurn, CameraDirection)\(flip);")
         }
         return lines
     }
 
     /// The same for a post process.
-    private static func given(_ piece: ShaderCode.Piece, _ functions: [String], _ need: (String, String) -> Void) -> [String] {
+    private static func given(_ piece: ShaderCode.Piece, _ functions: [String], _ need: (String, Source) -> Void) -> [String] {
         var lines: [String] = []
         // Unreal only lets code read the picture when one of its own nodes for that is part of the material.
-        let own = "Scene Texture, set to ", why = ". The code reads it by itself, and only needs the node to be there"
-        if functions.contains("SceneColor") { need("ColorNode", own + "PostProcessInput0" + why) }
-        if functions.contains("SceneDepth") { need("DepthNode", own + "SceneDepth" + why) }
-        if functions.contains("SceneNormal") { need("NormalNode", own + "WorldNormal" + why) }
+        if functions.contains("SceneColor") { need("ColorNode", .scene("PostProcessInput0")) }
+        if functions.contains("SceneDepth") { need("DepthNode", .scene("SceneDepth")) }
+        if functions.contains("SceneNormal") { need("NormalNode", .scene("WorldNormal")) }
         if piece.given.contains(.uv) { lines.append("float2 UV = GetViewportUV(Parameters);") }
-        if piece.given.contains(.time) { need("Time", "Time") }
+        if piece.given.contains(.time) { need("Time", .time) }
         if piece.given.contains(.textureSize) {
             lines.append("float2 TextureSize = GetSceneTextureViewSize(PPI_PostProcessInput0).xy;")
         }
         return lines
     }
 
-    private static func bounds(_ part: String) -> String { "Object Local Bounds, \(part)" }
-
     // MARK: Textures
 
     /// Where a layer's map is in the Unreal preset's files: the input it comes in by, and the part of it.
-    private static func texture(_ pin: String) -> (map: String, part: String) {
+    static func texture(_ pin: String) -> (map: String, part: String) {
         switch pin {
         case "AO": return ("ORMMap", ".r")
         case "Roughness": return ("ORMMap", ".g")
@@ -240,24 +303,37 @@ struct ShaderExport {
         }
     }
 
-    private static func source(_ pin: String, _ setup: Setup) -> String {
-        let start = "Texture Object of \(setup.prefix)_"
+    static func source(_ pin: String, _ setup: Setup) -> Source {
+        func map(_ suffix: String, _ settings: String = "", normal: Bool = false) -> Source {
+            .texture(file: "\(setup.prefix)_\(suffix).png", settings: settings, normal: normal)
+        }
         switch pin {
-        case "AO", "Roughness", "Metallic": return start + "ORM.png, sRGB off"
-        case "Base color": return start + "BaseColor.png"
-        case "Emissive": return start + "Emissive.png"
-        case "Normal": return start + "Normal.png, Compression Normalmap"
-        case "Height": return wholeSource(pin, setup)
-        default: return start + "\(pin).png, sRGB off"
+        case "AO", "Roughness", "Metallic": return map("ORM", ", sRGB off")
+        case "Base color": return map("BaseColor")
+        case "Emissive": return map("Emissive")
+        case "Normal": return map("Normal", ", Compression Normalmap", normal: true)
+        default: return map(pin, ", sRGB off")
         }
     }
 
     /// Typed code reads a whole texture, so it needs one with nothing else packed into it.
-    private static func wholeSource(_ pin: String, _ setup: Setup) -> String {
+    private static func wholeSource(_ pin: String, _ setup: Setup) -> Source {
         switch pin {
-        case "Base color", "Emissive", "Opacity": return source(pin, setup)
-        case "Normal": return "Texture Object of \(setup.prefix)_Normal.png, Compression VectorDisplacementmap, which keeps its blue"
-        default: return "Texture Object of \(setup.prefix)_\(pin).png from the export preset One PNG per channel, sRGB off"
+        case "Base color", "Emissive", "Opacity", "Height": return source(pin, setup)
+        case "Normal":
+            return .texture(file: "\(setup.prefix)_Normal.png", settings: ", Compression VectorDisplacementmap, which keeps its blue", normal: false)
+        default: return .texture(file: "\(setup.prefix)_\(pin).png", settings: ", sRGB off", normal: false)
+        }
+    }
+
+    /// The maps that the Unreal preset packs or leaves out, and the code reads by themselves. The export adds them.
+    static func ownMaps(_ code: ShaderCode) -> [String] {
+        NodeCatalog.layerPins.filter { pin in
+            code.pieces.contains { stage, piece in
+                guard stage != .nodes else { return false }
+                if pin == "Height" { return piece.layers.contains(pin) || piece.maps.contains(pin) || piece.wholeMaps.contains(pin) }
+                return ["AO", "Roughness", "Metallic"].contains(pin) && piece.wholeMaps.contains(pin)
+            }
         }
     }
 
@@ -265,23 +341,22 @@ struct ShaderExport {
 
     // MARK: Numbers
 
-    private static func parameter(_ v: ShaderCode.Value) -> String {
-        let n = v.number
+    private static func parameter(_ v: ShaderCode.Value) -> Source {
         switch v.form {
-        case .float: return "Scalar Parameter, \(literal(n.x))"
-        case .int, .uint: return "Scalar Parameter, \(whole(n.x))"
-        case .float2, .float3, .float4: return "Vector Parameter, its RGB: \(literal(n.x)), \(literal(n.y)), \(literal(n.z))"
+        case .float: return .number(v.number.x, whole: false)
+        case .int, .uint: return .number(v.number.x, whole: true)
+        case .float2, .float3, .float4: return .color(v.number)
         }
     }
 
     /// The input for the fourth number of a starred color.
-    private static func alpha(_ name: String, _ code: ShaderCode) -> String {
+    private static func alpha(_ name: String, _ code: Tables) -> String {
         var out = name + "Alpha"
         while code.values.contains(where: { $0.name == out }) || code.pictures.contains(where: { $0.name == out }) { out += "_" }
         return out
     }
 
-    private static func number(_ v: ShaderCode.Value, _ code: ShaderCode) -> String {
+    private static func number(_ v: ShaderCode.Value, _ code: Tables) -> String {
         let n = v.number
         if let name = v.name {
             switch v.form {
@@ -301,7 +376,7 @@ struct ShaderExport {
         }
     }
 
-    private static func whole(_ x: Float) -> String { x.isFinite ? String(Int(max(-1e9, min(1e9, x)).rounded())) : "0" }
+    fileprivate static func whole(_ x: Float) -> String { x.isFinite ? String(Int(max(-1e9, min(1e9, x)).rounded())) : "0" }
 
     /// Six digits, and always a point, so nothing is taken for a whole number.
     static func literal(_ x: Float) -> String {
@@ -354,19 +429,21 @@ struct ShaderExport {
         if stage == .post {
             add("Add the material to a camera or a Post Process Volume, under Post Process Materials.")
             if inputs.contains(where: { $0.name == "DepthNode" || $0.name == "NormalNode" }) {
-                out += ["", "If lines flicker, that's from Unreal's anti-aliasing, which moves the scene a little in every frame. FXAA doesn't."]
+                out += ["", flicker]
             }
         }
         return out.map { $0.isEmpty ? "//" : "// " + $0 }.joined(separator: "\n") + "\n"
     }
 
-    private static func columns(_ rows: [(String, String)]) -> [String] {
+    static let flicker = "If lines flicker, that's from Unreal's anti-aliasing, which moves the scene a little in every frame. FXAA doesn't."
+
+    static func columns(_ rows: [(String, String)]) -> [String] {
         let width = (rows.map { $0.0.count }.max() ?? 0) + 2
         return rows.map { "   " + $0.0.padding(toLength: width, withPad: " ", startingAt: 0) + $0.1 }
     }
 
     /// The pin's name in Unreal's material.
-    private static func unreal(_ pin: String) -> String {
+    static func unreal(_ pin: String) -> String {
         switch pin {
         case "Base color": return "Base Color"
         case "Emissive", "Color": return "Emissive Color"
@@ -375,64 +452,5 @@ struct ShaderExport {
         case "Position offset": return "World Position Offset"
         default: return pin
         }
-    }
-}
-
-extension PaintDocument {
-    /// The name exported files start with, as in the Export sheet.
-    func exportPrefix(_ m: PaintMaterial) -> String {
-        if materials.count == 1 { return Exporter.safeName(modelName.isEmpty ? "Model" : modelName) }
-        return Exporter.safeName(m.name)
-    }
-
-    /// A material's shader as files to share: the code, and the pictures it reads beside the layers' textures.
-    func shaderFiles(_ m: PaintMaterial) throws -> [URL] {
-        guard let shader = m.shader, !shader.isPlain else {
-            throw Exporter.Failure(message: "This shader passes the layers straight through, so there’s no code to share yet. Change its graph first.")
-        }
-        let code = ShaderCode(shader.graph, palette: activePalette?.colors.map(MaterialShaders.color) ?? [])
-        if let problem = code.problems.first ?? shaders.problems[m.id]?.first {
-            throw Exporter.Failure(message: "Fix the shader before sharing it. " + problem.message)
-        }
-        let setup = ShaderExport.Setup(name: m.name, prefix: exportPrefix(m), size: SIMD2(Float(m.width), Float(m.height)),
-                                       emissiveStrength: m.emissiveStrength)
-        return try files(code, shader.graph, setup, name: m.name,
-                         empty: "Nothing in this graph reaches Material output, apart from the layers. Connect a node to it first.")
-    }
-
-    /// The post process as files to share: the code, and the pictures it reads.
-    func postFiles() throws -> [URL] {
-        guard let post = postProcess, !post.isPlain else {
-            throw Exporter.Failure(message: "This post process shows the picture as it is, so there’s no code to share yet. Change its graph first.")
-        }
-        let code = ShaderCode(post.graph, for: .post, palette: activePalette?.colors.map(MaterialShaders.color) ?? [])
-        if let problem = code.problems.first ?? shaders.post.problems.first {
-            throw Exporter.Failure(message: "Fix the post process before sharing it. " + problem.message)
-        }
-        let name = (modelName.isEmpty ? "Model" : modelName) + " post process"
-        return try files(code, post.graph, ShaderExport.Setup(name: name, prefix: Exporter.safeName(name)), name: name,
-                         empty: "Nothing in this graph reaches Post output. Connect a node to it first.")
-    }
-
-    private func files(_ code: ShaderCode, _ graph: NodeGraph, _ setup: ShaderExport.Setup, name: String, empty: String) throws -> [URL] {
-        let export = ShaderExport(code, setup)
-        guard !export.nodes.isEmpty else { throw Exporter.Failure(message: empty) }
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Shared HLSL", isDirectory: true)
-        try? FileManager.default.removeItem(at: folder)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        var urls: [URL] = []
-        for node in export.nodes {
-            let title = Exporter.safeName(name) + (node.suffix.isEmpty ? "" : " " + node.suffix.lowercased())
-            let url = folder.appendingPathComponent(title + ".hlsl")
-            try node.text.write(to: url, atomically: true, encoding: .utf8)
-            urls.append(url)
-        }
-        for picture in code.pictures {
-            guard case .image(let id) = picture.source, let data = graph.images[id] else { continue }
-            let url = folder.appendingPathComponent(ShaderExport.file(picture, setup))
-            try data.write(to: url)
-            urls.append(url)
-        }
-        return urls
     }
 }

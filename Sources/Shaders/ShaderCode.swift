@@ -249,7 +249,9 @@ struct ShaderCode {
         var part: (String) -> String
     }
 
-    func text(_ line: String, _ d: Dialect) -> String {
+    func text(_ line: String, _ d: Dialect) -> String { Self.text(line, d, values) }
+
+    static func text(_ line: String, _ d: Dialect, _ values: [Value]) -> String {
         guard line.unicodeScalars.contains(where: { (0xE000...0xE005).contains($0.value) }) else { return line }
         var out = "", held = ""
         var open = false
