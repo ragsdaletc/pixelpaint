@@ -41,14 +41,11 @@ final class ZTempPictures: XCTestCase {
         doc.selectPixels(PixelArea.box(SIMD2(4, 4), SIMD2(30, 30), width: 64, height: 64), on: 0)
         try await shot("barselect", CGSize(width: 1376, height: 90), bar(.paint))
         try await shot("barselecttall", CGSize(width: 1032, height: 90), bar(.paint))
-        try await shot("selectbar", CGSize(width: 640, height: 90), PixelSelectionBar(doc: doc))
-        doc.tool = .brush
-        try await shot("selectchip", CGSize(width: 640, height: 90), PixelSelectionBar(doc: doc))
-        doc.openRadial(at: CGPoint(x: 200, y: 200))
-        try await shot("wheel", CGSize(width: 400, height: 400), RadialMenuOverlay(doc: doc))
-        try await shot("sidepanel", CGSize(width: 600, height: 300), HStack(spacing: 0) {
-            Theme.canvas
-            SidePanel(open: true) { Text("Panel").frame(width: 300, height: 300).background(Theme.panel) }
-        })
+        doc.tool = .gradient
+        try await shot("bargradienttall", CGSize(width: 1032, height: 90), bar(.paint))
+        doc.tool = .fill
+        try await shot("barfilltall", CGSize(width: 1032, height: 90), bar(.paint))
+        doc.tool = .ellipse
+        try await shot("barshapetall", CGSize(width: 1032, height: 90), bar(.paint))
     }
 }

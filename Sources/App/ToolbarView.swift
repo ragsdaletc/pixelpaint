@@ -3,7 +3,7 @@ import SwiftUI
 enum WorkspaceMode { case model, uv, paint }
 
 /// How much of Paint's controls the bar has room for. What doesn't fit moves into a More button.
-enum PaintBarFit { case full, compact, small, minimal }
+enum PaintBarFit { case full, compact, small, tool, minimal }
 
 /// A row of choices, or a menu where there's no room for one.
 struct BarChoice<Value: Hashable>: View {
@@ -103,6 +103,7 @@ struct ToolbarView: View {
                     paintControls(.full)
                     paintControls(.compact)
                     paintControls(.small)
+                    paintControls(.tool)
                     paintControls(.minimal)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 PanelsButton(on: $doc.showLayers).disabled(doc.editingNodeLayer != nil)
@@ -136,31 +137,34 @@ struct ToolbarView: View {
         .disabled((model != .model && doc.mesh.indices.isEmpty) || (model != .paint && (doc.strokeInProgress || doc.editingNodeLayer != nil)))
     }
 
+    /// Whether the brush's size, shape and pressure matter to the current tool.
+    private var usesBrush: Bool { doc.tool != .select && doc.tool != .gradient }
+
     private func paintControls(_ fit: PaintBarFit) -> some View {
-        HStack(spacing: 5) {
-            if fit != .minimal {
-                toolOptions(compact: fit != .full)
-                brushColor
-                brushSize(slider: fit == .full ? 96 : 70)
-            }
-            if fit == .full || fit == .compact {
+        let roomy = fit == .full || fit == .compact
+        let tight = fit == .tool || fit == .minimal
+        return HStack(spacing: 5) {
+            if fit != .minimal { toolOptions(compact: fit != .full) }
+            if !tight || (fit == .tool && doc.tool != .select) { brushColor }
+            if !tight && usesBrush { brushSize(slider: fit == .full ? 96 : 70) }
+            if roomy && usesBrush {
                 brushShape
                 pressure
                 barrelRoll
             }
-            if fit != .minimal {
-                shade
+            if fit != .minimal { shade }
+            if !tight {
                 BarDivider()
                 palette(named: fit == .full)
             }
-            if fit == .full || fit == .compact { dither }
+            if roomy { dither }
             if fit == .full {
                 mirrorAxes
-            } else if fit != .minimal {
+            } else if !tight {
                 ToggleIcon(on: !doc.mirrorAxes.isEmpty, systemImage: "flipu", label: "Mirror") { showMirror = true }
                     .popover(isPresented: $showMirror) { MirrorPanel(doc: doc) }
             }
-            if fit == .small || fit == .minimal {
+            if !roomy {
                 ToggleIcon(on: false, systemImage: "more", label: "More") { showMore = true }
                     .popover(isPresented: $showMore) { more(fit) }
             }
@@ -169,17 +173,22 @@ struct ToolbarView: View {
 
     /// What the bar has no room for.
     private func more(_ fit: PaintBarFit) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if fit == .minimal {
-                HStack(spacing: 5) { toolOptions(compact: true) }
-                HStack(spacing: 5) { brushColor; brushSize(slider: 170) }
+        let tight = fit == .tool || fit == .minimal
+        return VStack(alignment: .leading, spacing: 12) {
+            if fit == .minimal { HStack(spacing: 5) { toolOptions(compact: true) } }
+            if tight {
+                HStack(spacing: 5) {
+                    if fit == .minimal || doc.tool == .select { brushColor }
+                    if usesBrush { brushSize(slider: 170) }
+                }
             }
-            HStack(spacing: 5) { brushShape; pressure; barrelRoll }
+            if usesBrush { HStack(spacing: 5) { brushShape; pressure; barrelRoll } }
             HStack(spacing: 5) {
                 dither
-                if fit == .minimal { shade; palette(named: false) }
+                if fit == .minimal { shade }
+                if tight { palette(named: false) }
             }
-            if fit == .minimal { mirrorAxes }
+            if tight { mirrorAxes }
         }.padding().frame(minWidth: 280, alignment: .leading).foregroundStyle(Theme.ink).popoverStyle()
     }
 

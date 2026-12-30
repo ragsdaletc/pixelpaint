@@ -35,7 +35,8 @@ final class Build114Tests: XCTestCase {
             $0.add(.plane, size: 1, segments: 1)
         }
         let chart = UVChart(doc.mesh, material: Submesh.unassigned, topo: EditTopology(doc.mesh))
-        let first = doc.mesh.objects[0].indices
+        // A new document starts with a cube of its own.
+        let first = doc.mesh.objects[1].indices
         // The first object's texture has twice the pixels each way.
         let values = try XCTUnwrap(chart.matchingSize(chart.coordinates, islands: Set(chart.groups.keys), shown: Set(chart.groups.keys)) {
             first.contains(3 * $0) ? 4 : 1
@@ -43,7 +44,7 @@ final class Build114Tests: XCTestCase {
         func area(_ range: Range<Int>) -> Float {
             range.filter { $0 % 3 == 0 }.reduce(Float(0)) { $0 + chart.areas($1 / 3, values).y }
         }
-        XCTAssertEqual(area(doc.mesh.objects[1].indices) / area(first), 4, accuracy: 0.001)
+        XCTAssertEqual(area(doc.mesh.objects[2].indices) / area(first), 4, accuracy: 0.001)
     }
 
     // MARK: Big brushes
@@ -87,16 +88,17 @@ final class Build114Tests: XCTestCase {
                 let p = from + (to - from) * (Float(k) / 300)
                 if !spaced || doc.painter.spaced(SIMD3(p.x, p.y, 0), pressure: 1, unit: 1) {
                     doc.painter.stampUV(material: 0, at: p, pressure: 1)
+                } else {
+                    doc.painter.passOver(p)
                 }
             }
             if spaced, doc.painter.takeOwedStamp() { doc.painter.stampUV(material: 0, at: to, pressure: 1) }
             doc.painter.endStroke()
             return painted(picture(doc))
         }
-        XCTAssertEqual(line(SIMD2(100, 24), spaced: true), line(SIMD2(100, 24), spaced: false))
-        let every = line(SIMD2(100, 80), spaced: false), some = line(SIMD2(100, 80), spaced: true)
-        XCTAssertTrue(some.isSubset(of: every))
-        XCTAssertGreaterThan(Double(some.count), Double(every.count) * 0.99)
+        for end in [SIMD2<Float>(100, 24), SIMD2(100, 80), SIMD2(40, 100), SIMD2(90, 90)] {
+            XCTAssertEqual(line(end, spaced: true), line(end, spaced: false), "\(end)")
+        }
     }
 
     // MARK: Refreshing and gliding

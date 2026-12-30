@@ -749,6 +749,8 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
                 last = (q, pressure)
                 if doc.painter.spaced(SIMD3(q.x, q.y, 0), pressure: pressure, unit: 1) {
                     doc.painter.stampUV(material: mi, at: q, pressure: pressure)
+                } else {
+                    doc.painter.passOver(q)
                 }
             }
             lastTexel = t

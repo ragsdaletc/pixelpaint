@@ -197,8 +197,16 @@ final class Painter {
         return owesStamp
     }
 
+    /// Places on the texture the brush passed since its last stamp. Stamps land on whole texels, so
+    /// the next one also fills what only these would have reached.
+    private var passed: [SIMD2<Float>] = []
+    func passOver(_ texel: SIMD2<Float>) {
+        if owesStamp { passed.append(texel) }
+    }
+
     func beginStroke() {
         sampler = StrokeSampler()
+        passed.removeAll()
         sequence = DabSequence(seed: UInt64.random(in: .min ... .max))
         doc.strokeBegan()
         doc.undo.begin()
@@ -265,6 +273,7 @@ final class Painter {
         brushRotation += mark.angle
         let center = texel + mark.offset
         stampSquare(material: m, at: center, size: mark.size, opacity: mark.opacity)
+        fillPassed(material: m, upTo: center, size: mark.size, opacity: mark.opacity)
         guard tip == nil, !mirrorSets.isEmpty, m < doc.materials.count else { return }
         mirrorUV(m, at: center, size: mark.size, opacity: mark.opacity)
     }
@@ -283,6 +292,39 @@ final class Painter {
             stampSphere(center: frame.point(p, axes), radius: radius,
                         round: true, camera: nil, normal: frame.direction(n, axes),
                         opacity: opacity, nearestOnly: size <= 1, mirror: (axes, frame))
+        }
+    }
+
+    /// Paints what a round stamp at each passed place covers and the one at `texel` doesn't.
+    private func fillPassed(material m: Int, upTo texel: SIMD2<Float>, size: Int, opacity: Float) {
+        guard !passed.isEmpty else { return }
+        defer { passed.removeAll(keepingCapacity: true) }
+        let half = Float(size) / 2
+        func corner(_ p: SIMD2<Float>) -> SIMD2<Int> {
+            SIMD2(Int((p.x - half + 0.5).rounded(.down)), Int((p.y - half + 0.5).rounded(.down)))
+        }
+        var rows = [Range<Int>](repeating: 0..<0, count: max(1, size))
+        for o in Footprint.square(size: size, rotation: 0, round: true) {
+            rows[o.y] = rows[o.y].isEmpty ? o.x..<(o.x + 1) : rows[o.y].lowerBound..<(o.x + 1)
+        }
+        let end = corner(texel)
+        var last = end
+        for p in passed {
+            let at = corner(p)
+            if at == last { continue }
+            last = at
+            let shift = at &- end
+            for (j, row) in rows.enumerated() {
+                // The part of this row the stamp itself has just painted.
+                var from = row.upperBound, to = row.upperBound
+                if rows.indices.contains(j + shift.y), !rows[j + shift.y].isEmpty {
+                    let done = rows[j + shift.y]
+                    from = min(row.upperBound, max(row.lowerBound, done.lowerBound - shift.x))
+                    to = min(row.upperBound, max(row.lowerBound, done.upperBound - shift.x))
+                }
+                for i in row.lowerBound..<from { applyTexel(m, at.x + i, at.y + j, opacity: opacity, stencilPos: nil) }
+                for i in to..<row.upperBound { applyTexel(m, at.x + i, at.y + j, opacity: opacity, stencilPos: nil) }
+            }
         }
     }
 
