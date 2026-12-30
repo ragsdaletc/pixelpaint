@@ -226,10 +226,11 @@ final class ViewportView: MTKView, UIGestureRecognizerDelegate {
     var pickVisibility = 0
     var pickIsolation: Set<UUID>?
     var pickValid = false
+    var pickMovement: Movement?
 
     var seenMeshRevision = -1
     var seenFrameRequest = -1
-    var strokeActive = false
+    var strokeActive = false { didSet { doc.shaders.clock.held = strokeActive } }
     /// The shape being drawn on the model.
     var shape: ShapeKind?
     var lineHeading: Int?
@@ -254,6 +255,13 @@ final class ViewportView: MTKView, UIGestureRecognizerDelegate {
     var surfaceFrames = [UUID:SurfaceFrame]()
     weak var surfaceBuffer:MTLBuffer?
     let noSurface = SurfaceProgram()
+    let shaderPlaces = ShaderPlaces()
+    /// The node the workspace's preview shows of a material's shader.
+    var shownNode: ShaderNodePictures.Shown?
+    /// What was drawn last changes by itself.
+    var showsMovement = false
+    /// The materials that were drawn with a shader of their own.
+    var drewShaders = Set<UUID>()
     let draftAnalysis = AnalysisCache()
     /// Middle of each submesh (by first index), for drawing see-through surfaces back to front.
     var submeshCenters = [Int:SIMD3<Float>]()
@@ -390,7 +398,7 @@ final class ViewportView: MTKView, UIGestureRecognizerDelegate {
     }
 
     @objc func selectPaintTarget(_ gesture:UITapGestureRecognizer) {
-        guard editor == nil,!isPreview,movingStencil == nil,!doc.strokeInProgress,doc.editingNodeLayer == nil else { return }
+        guard editor == nil,!isPreview,movingStencil == nil,!doc.strokeInProgress,doc.editingNodes == nil else { return }
         if dial.frame.contains(gesture.location(in:self)) { snapToAxis(at:gesture.location(in:self)); return }
         guard let hit = pick(at:gesture.location(in:self)) else { return }
         let mesh = result(picking:true)?.mesh ?? doc.mesh
@@ -455,7 +463,7 @@ final class ViewportView: MTKView, UIGestureRecognizerDelegate {
     }
 
     @objc func handleHold(_ g: UILongPressGestureRecognizer) {
-        guard !strokeActive, doc.editingNodeLayer == nil, editor?.busy != true, editor?.drawing == nil, editor?.uvEditor?.processing != true else { return }
+        guard !strokeActive, doc.editingNodes == nil, editor?.busy != true, editor?.drawing == nil, editor?.uvEditor?.processing != true else { return }
         let point = overlayPoint(g.location(in:self))
         doc.ringInput.hold(g.state) {
             doc.openRadial(at:RadialLayout.holdPoint(touchDown:fingerDown,recognized:point,slop:g.allowableMovement+2))

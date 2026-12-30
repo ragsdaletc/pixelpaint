@@ -207,7 +207,7 @@ struct ModelWorkspace: View {
                 if let mode = MeshMode(rawValue:page.title) { changeMode(mode) }
             },enabled:ringEnabled,active:ringActive,perform:ringPerform,switchMode:switchMode,canSwitch:canSwitch)
         }
-        .background { if edit.drawing == nil, doc.editingNodeLayer == nil { ToolKeys(keys: keys) } }
+        .background { if edit.drawing == nil, doc.editingNodes == nil { ToolKeys(keys: keys) } }
         .onChange(of: doc.faceVisibility.showHidden) { _, showing in
             if !showing { edit.retainVisibleSelection() }
         }

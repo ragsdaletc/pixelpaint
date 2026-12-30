@@ -58,7 +58,7 @@ extension WheelItem {
     }
     var searchTerms: String {
         switch self {
-        case .kind(let k): return ([title, k == .blend ? "Mix Lerp" : k == .partMask ? "Object Material Vertex group" : k == .switcher ? "Switch Choose" : k == .frame ? "Comment Label" : "", k.rawValue, k.spec.category.rawValue] + k.spec.params.map { $0.label }).joined(separator: " ")
+        case .kind(let k): return ([title, k == .blend ? "Mix Lerp" : k == .partMask ? "Object Material Vertex group" : k == .switcher ? "Switch Choose" : k == .frame ? "Comment Label" : k.shaderWords, k.rawValue, k.spec.category.rawValue] + k.spec.params.map { $0.label }).joined(separator: " ")
         case .custom: return title + " My nodes"
         }
     }
@@ -74,10 +74,12 @@ enum NodeLibrary {
         store.set(recording(item.browserKey, in: store.stringArray(forKey: recentKey) ?? []), forKey: recentKey)
     }
 
-    static func items(hasOutput: Bool, blocked: Set<NodeKind>, custom: [CustomNode], wire: WireDrop?) -> [WheelItem] {
-        WheelSlice.allCases.flatMap {
-            NodeWheel.items($0, hasOutput: hasOutput, blocked: blocked, custom: custom, wire: wire)
+    static func items(hasOutput: Bool, blocked: Set<NodeKind>, custom: [CustomNode], wire: WireDrop?,
+                      use: GraphUse = .layer) -> [WheelItem] {
+        WheelSlice.slices(for: use).flatMap {
+            NodeWheel.items($0, hasOutput: hasOutput, blocked: blocked, custom: custom, wire: wire, use: use)
         }.filter { item in
+            guard item.unusable(in: use) == nil else { return false }
             switch item {
             case .kind(let k): return !blocked.contains(k)
             case .custom(let c): return !(c.node.subgraph?.flattenedNodes().contains { blocked.contains($0.kind) } ?? false)
@@ -103,7 +105,7 @@ struct NodeBrowser: View {
         self.model = model
         self.size = size
         items = mode == .add ? NodeLibrary.items(hasOutput: model.graph.outputNode != nil || !model.path.isEmpty,
-            blocked: model.blockedKinds, custom: custom, wire: model.wheel?.wire) : []
+            blocked: model.blockedKinds, custom: custom, wire: model.wheel?.wire, use: model.use) : []
         locations = mode == .find ? model.locations : []
     }
 

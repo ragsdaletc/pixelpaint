@@ -81,6 +81,8 @@ enum ProjectFile {
         var editingMask: Bool
         var layerCounter: Int
         var groupCounter: Int
+        /// Only for a material with a shader of its own.
+        var shader: ShaderGraph? = nil
     }
 
     struct SubmeshRec: Codable {
@@ -196,7 +198,8 @@ enum ProjectFile {
                         fill: Dictionary(uniqueKeysWithValues: m.fill.map { ($0.key.rawValue, [$0.value.x, $0.value.y, $0.value.z, $0.value.w]) }),
                         normalStrength: m.normalStrength, emissiveStrength: m.emissiveStrength,
                         layers: preset.map { [rec($0)] } ?? m.layers.map(rec), activeLayerID: preset?.id ?? m.activeLayerID, editingMask: m.editingMask,
-                        layerCounter: m.layerCounter, groupCounter: m.groupCounter)
+                        layerCounter: m.layerCounter, groupCounter: m.groupCounter,
+                        shader: preset == nil ? m.shader : nil)
         }
         let settings = Settings(brush: preset == nil ? doc.brush : BrushMaterial(name: "Custom"), brushSize: doc.paintSize, eraserSize: doc.eraserSize, roundBrush: doc.brushShape == .round,
                                 pressureMode: doc.pressureMode.rawValue, activeMaterial: preset == nil ? doc.activeMaterial : 0,
@@ -405,6 +408,7 @@ enum ProjectFile {
             m.groupCounter = mr.groupCounter
             m.normalStrength = mr.normalStrength
             m.emissiveStrength = mr.emissiveStrength
+            m.shader = mr.shader
             for (k, v) in mr.fill where v.count == 4 {
                 if let ch = Channel(rawValue: k) { m.fill[ch] = SIMD4(v[0], v[1], v[2], v[3]) }
             }

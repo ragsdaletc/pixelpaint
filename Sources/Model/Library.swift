@@ -1,7 +1,7 @@
 import Foundation
 
 enum LibraryTab: String, CaseIterable, Identifiable {
-    case brushes, palettes, materials, graphs, nodes
+    case brushes, palettes, materials, graphs, nodes, shaders
     var id: Self { self }
     var title: String {
         switch self {
@@ -10,6 +10,7 @@ enum LibraryTab: String, CaseIterable, Identifiable {
         case .materials: return "Materials"
         case .graphs: return "Graphs"
         case .nodes: return "My nodes"
+        case .shaders: return "Shaders"
         }
     }
 }
@@ -17,6 +18,8 @@ enum LibraryTab: String, CaseIterable, Identifiable {
 /// Anything the Library keeps.
 enum LibraryItem: Identifiable {
     case brush(BrushMaterial), palette(Palette), material(SmartMaterial), graph(NodePreset), node(CustomNode)
+    /// A material's shader.
+    case shader(NodePreset)
 
     var name: String {
         switch self {
@@ -25,6 +28,7 @@ enum LibraryItem: Identifiable {
         case .material(let m): return m.name
         case .graph(let g): return g.name
         case .node(let n): return n.name
+        case .shader(let s): return s.name
         }
     }
 
@@ -34,7 +38,7 @@ enum LibraryItem: Identifiable {
         case .brush(let b): return BrushMaterial.builtIn.contains { $0.id == b.id }
         case .palette(let p): return p.builtIn
         case .material(let m): return m.builtIn
-        case .graph(let g): return g.builtIn
+        case .graph(let g), .shader(let g): return g.builtIn
         case .node: return false
         }
     }
@@ -48,6 +52,7 @@ enum LibraryItem: Identifiable {
         case .material(let m): return "material." + m.key
         case .graph(let g): return "graph." + g.id.uuidString
         case .node(let n): return "custom." + n.id.uuidString
+        case .shader(let s): return "shader." + s.id.uuidString
         }
     }
 
@@ -58,6 +63,7 @@ enum LibraryItem: Identifiable {
         case .material: return .materials
         case .graph: return .graphs
         case .node: return .nodes
+        case .shader: return .shaders
         }
     }
 
@@ -65,12 +71,12 @@ enum LibraryItem: Identifiable {
     var kinds: [NodeKind] {
         let nodes: [GraphNode]
         switch self {
-        case .graph(let g): nodes = g.graph.flattenedNodes()
+        case .graph(let g), .shader(let g): nodes = g.graph.flattenedNodes()
         case .node(let n): nodes = n.node.subgraph?.flattenedNodes() ?? []
         default: return []
         }
         var out = [NodeKind]()
-        for kind in nodes.map(\.kind) where !out.contains(kind) && kind != .output && kind != .frame { out.append(kind) }
+        for kind in nodes.map(\.kind) where !out.contains(kind) && !kind.isOutput && kind != .frame { out.append(kind) }
         return out
     }
 }
@@ -125,13 +131,16 @@ extension PaintDocument {
         case .brushes: all = (savedPresets + BrushMaterial.builtIn).map { .brush($0) }
         case .palettes: all = (userPalettes + Palette.builtIns).map { .palette($0) }
         case .materials: all = (try SmartMaterial.list() + SmartMaterial.starters(self)).map { .material($0) }
-        case .graphs:
-            let presets = NodePresetStore.load()
-            all = (presets.filter { !$0.builtIn } + presets.filter { $0.builtIn }).map { .graph($0) }
+        case .graphs: all = Self.ownFirst(NodePresetStore.load()).map { .graph($0) }
+        case .shaders: all = Self.ownFirst(NodePresetStore.load(.shader)).map { .shader($0) }
         case .nodes: all = customNodes.map { .node($0) }
         }
         let starred = all.map { LibraryFavorites.contains($0) }
         return zip(all, starred).filter { $0.1 }.map { $0.0 } + zip(all, starred).filter { !$0.1 }.map { $0.0 }
+    }
+
+    private static func ownFirst(_ presets: [NodePreset]) -> [NodePreset] {
+        presets.filter { !$0.builtIn } + presets.filter { $0.builtIn }
     }
 
     func setFavorite(_ item: LibraryItem, _ on: Bool) {
@@ -153,10 +162,12 @@ extension PaintDocument {
             userPalettes[i].name = title
             PaletteStore.save(userPalettes)
         case .material(let m): try m.rename(to: title)
-        case .graph(let g):
-            var copy = g
-            copy.name = title
-            try NodePresetStore.save(copy)
+        case .graph(var g):
+            g.name = title
+            try NodePresetStore.save(g)
+        case .shader(var s):
+            s.name = title
+            try NodePresetStore.save(s, .shader)
         case .node(let n): renameCustomNode(n.id, to: title)
         }
     }
@@ -172,6 +183,7 @@ extension PaintDocument {
             PaletteStore.save(userPalettes)
         case .material(let m): try FileManager.default.removeItem(at: m.id)
         case .graph(let g): NodePresetStore.delete(g.id)
+        case .shader(let s): NodePresetStore.delete(s.id, .shader)
         case .node(let n): deleteCustomNode(n.id)
         }
     }
@@ -180,7 +192,8 @@ extension PaintDocument {
     func libraryBlock(_ item: LibraryItem, placing: Bool) -> String? {
         switch item {
         case .brush, .palette: return nil
-        case .material, .graph: return editingNodeLayer == nil ? nil : "Close the node graph to add this as a layer."
+        case .material, .graph: return editingNodes == nil ? nil : "Close the node graph to add this as a layer."
+        case .shader: return editingNodes == nil ? nil : "Close the node graph to give this shader to a material."
         case .node: return placing ? nil : "Open a node layer's graph to place your nodes."
         }
     }
@@ -199,6 +212,10 @@ extension PaintDocument {
             try applySmartMaterial(m)
             flash("Added \(m.name).")
         case .graph(let g): addNodeLayer(from: g)
+        case .shader(let s):
+            let m = activeMaterialObject
+            setShader(ShaderGraph(graph: s.graph.withFreshIDs()), for: m)
+            flash("\(m.name) has the shader \(s.name).")
         case .node: break
         }
     }

@@ -3,34 +3,12 @@ using namespace metal;
 #include "../Nodes/Projection.h"
 #include "BlendCommon.h"
 
-// Must match the Swift structs (MeshData.swift, ViewportView.swift, UVView.swift).
-struct Vertex { float3 position; float3 normal; float2 uv; float4 tangent; };
-struct FrameUniforms { float4x4 viewProj; float4 cameraPos; float4 lightDir; float4 params; };
-struct MaterialUniforms {
-    float4 baseFill;
-    float4 emissiveFill;
-    float4 scalars;   // roughness, metallic, opacity, ao fills
-    float4 params;    // height fill, normal strength, emissive strength, material index
-    float4 view;      // view mode, solid from this opacity up, object, 1 = see-through pass
-};
-struct LightingUniforms {
-    float4 light;       // main light radiance, exposure multiplier
-    float4 environment; // which, strength, sine and cosine of the rotation
-};
+#include "MaterialShading.h"
+
+// Must match UVView.swift.
 struct UVUniforms { float4 originSize; float4 viewSize; float4 fill; }; // viewSize.z: 1 = show texture raw
 
-// Hard pixels everywhere: nearest filtering, no mipmaps.
-constexpr sampler pixelSampler(filter::nearest, address::clamp_to_edge);
-
 // MARK: - 3D mesh
-
-struct MeshOut {
-    float4 position [[position]];
-    float3 worldPos;
-    float3 normal;
-    float4 tangent;
-    float2 uv;
-};
 
 vertex MeshOut mesh_vertex(uint vid [[vertex_id]],
                            const device Vertex* verts [[buffer(0)]],
@@ -43,66 +21,6 @@ vertex MeshOut mesh_vertex(uint vid [[vertex_id]],
     o.tangent = v.tangent;
     o.uv = v.uv;
     return o;
-}
-
-// Layer composites are premultiplied; show the material's fill where unpainted.
-static float4 channelValue(texture2d<float> tex, float2 uv, float4 fill) {
-    float4 t = tex.sample(pixelSampler, uv);
-    return float4(fill.rgb * (1.0 - t.a) + t.rgb, 1.0);
-}
-
-#include "SurfaceShader.h"
-
-// MARK: - Surroundings
-
-// A step and a rectangular lamp, both softened over `blur`.
-static float softStep(float x, float blur) { return 0.5 + 0.5 * tanh(clamp(x / blur, -4.0, 4.0)); }
-static float lamp(float3 dir, float3 toward, float2 halfSize, float blur) {
-    float3 u = normalize(cross(float3(0, 1, 0), toward));
-    float3 v = cross(toward, u);
-    float x = dot(dir, u), y = dot(dir, v);
-    return (softStep(x + halfSize.x, blur) - softStep(x - halfSize.x, blur))
-         * (softStep(y + halfSize.y, blur) - softStep(y - halfSize.y, blur))
-         * softStep(dot(dir, toward), max(blur, 0.05));
-}
-
-/// Light arriving around `dir`, blurred the way a surface this rough would reflect it.
-/// At roughness 1 it's also what a matte surface facing `dir` receives.
-static float3 surroundings(float3 dir, float rough, constant LightingUniforms& light) {
-    float s = light.environment.z, c = light.environment.w;
-    dir = float3(c * dir.x - s * dir.z, dir.y, s * dir.x + c * dir.z);
-    float blur = 0.012 + rough * rough;
-    float up = softStep(dir.y, blur);
-    float high = softStep(dir.y - 0.35, 0.3 + blur);
-    int kind = int(light.environment.x + 0.5);
-    if (kind == 1) { // Outdoor: blue sky, bright toward one side of the horizon
-        float3 sky = mix(float3(0.62, 0.72, 0.85), float3(0.16, 0.32, 0.72), high);
-        float3 glow = float3(1.5, 1.15, 0.8) * lamp(dir, normalize(float3(0.8, 0.22, 0.55)), float2(0.7, 0.2), max(blur, 0.2));
-        return mix(float3(0.13, 0.11, 0.085), sky, up) + glow;
-    }
-    if (kind == 2) { // Overcast: soft and even, brightest overhead
-        return mix(float3(0.16, 0.155, 0.15), mix(float3(0.42, 0.44, 0.47), float3(0.72, 0.74, 0.77), high), up);
-    }
-    // Studio: a dim room with a large soft lamp, a tall strip and a cool one behind
-    float3 room = mix(float3(0.06), mix(float3(0.15), float3(0.10), high), up);
-    room += float3(3.2, 3.1, 3.0) * lamp(dir, normalize(float3(0.45, 0.85, 0.55)), float2(0.42, 0.28), blur);
-    room += float3(2.4, 2.35, 2.3) * lamp(dir, normalize(float3(-0.9, 0.15, 0.45)), float2(0.13, 0.6), blur);
-    room += float3(1.3, 1.5, 1.8) * lamp(dir, normalize(float3(0.35, 0.25, -0.9)), float2(0.5, 0.2), blur);
-    return room;
-}
-
-/// How much of the surroundings a surface reflects (Karis' fit, used by Unreal on mobile).
-static float3 environmentReflectance(float3 F0, float rough, float NdotV) {
-    float4 r = rough * float4(-1.0, -0.0275, -0.572, 0.022) + float4(1.0, 0.0425, 1.04, -0.04);
-    float k = min(r.x * r.x, exp2(-9.28 * NdotV)) * r.x + r.y;
-    float2 ab = float2(-1.04, 1.04) * k + r.zw;
-    return max(F0 * ab.x + ab.y, 0.0);
-}
-
-/// A filmic curve fitted to Unreal's default tone mapper: middle gray stays, highlights roll off.
-static float3 filmic(float3 c) {
-    c *= 0.723;
-    return clamp(c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
 }
 
 fragment float4 mesh_fragment(MeshOut in [[stage_in]],
@@ -134,102 +52,25 @@ fragment float4 mesh_fragment(MeshOut in [[stage_in]],
         return float4(clay, frame.params.y > 1.5 ? frame.params.z : 1.0);
     }
     int mode = int(mat.view.x + 0.5);
-    float3 baseS = channelValue(baseTex, in.uv, mat.baseFill).rgb;
-    float rough = channelValue(roughTex, in.uv, float4(mat.scalars.x)).r;
-    float metal = channelValue(metalTex, in.uv, float4(mat.scalars.y)).r;
-    float opacity = channelValue(opacityTex, in.uv, float4(mat.scalars.z)).r;
-    float ao = channelValue(aoTex, in.uv, float4(mat.scalars.w)).r;
-    float height = channelValue(heightTex, in.uv, float4(mat.params.x)).r;
-    float3 emissiveS = channelValue(emissiveTex, in.uv, mat.emissiveFill).rgb;
-    if (surfaceFrame[0].x > 0) {
-        float4 channel[7];
-        for (int k=0;k<7;++k) channel[k] = float4(-1);
-        evalSurface(in,surfaceFrame,surfaceCode,surfaceImages,surfaceScene,channel);
-        if (channel[0].a >= 0) baseS = channel[0].rgb+mat.baseFill.rgb*(1-channel[0].a);
-        if (channel[1].a >= 0) rough = channel[1].r+mat.scalars.x*(1-channel[1].a);
-        if (channel[2].a >= 0) metal = channel[2].r+mat.scalars.y*(1-channel[2].a);
-        if (channel[3].a >= 0) opacity = channel[3].r+mat.scalars.z*(1-channel[3].a);
-        if (channel[5].a >= 0) emissiveS = channel[5].rgb+mat.emissiveFill.rgb*(1-channel[5].a);
-        if (channel[6].a >= 0) ao = channel[6].r+mat.scalars.w*(1-channel[6].a);
-    }
-    float3 nTex = normalTex.sample(pixelSampler, in.uv).xyz;
-
-    // Solid texels draw first and write depth. Partly see-through ones blend over them in a
-    // second pass, so hard cutouts stay crisp and need no sorting.
-    bool blended = mat.view.w > 0.5;
-    if (mode == 0 || mode == 1) {
-        if (blended ? (opacity <= 0.002 || opacity >= mat.view.y) : opacity < mat.view.y) { discard_fragment(); }
-    }
-    float alpha = blended ? opacity : 1.0;
+    PaintedLayers p = paintedLayers(in.uv, baseTex, roughTex, metalTex, opacityTex, normalTex, emissiveTex, aoTex, heightTex, mat);
+    addLiveLayers(in, surfaceFrame, surfaceCode, surfaceImages, surfaceScene, mat, p);
+    if ((mode == 0 || mode == 1) && skipsPass(p.opacity, mat)) { discard_fragment(); }
+    float alpha = mat.view.w > 0.5 ? p.opacity : 1.0;
 
     switch (mode) {
-        case 1: return float4(baseS, alpha);
-        case 2: return float4(float3(rough), 1.0);
-        case 3: return float4(float3(metal), 1.0);
-        case 4: return float4(float3(opacity), 1.0);
-        case 5: return float4(float3(height), 1.0);
-        case 6: return float4(nTex, 1.0);
-        case 7: return float4(emissiveS, 1.0);
-        case 8: return float4(float3(ao), 1.0);
+        case 1: return float4(p.base, alpha);
+        case 2: return float4(float3(p.rough), 1.0);
+        case 3: return float4(float3(p.metal), 1.0);
+        case 4: return float4(float3(p.opacity), 1.0);
+        case 5: return float4(float3(p.height), 1.0);
+        case 6: return float4(p.normal, 1.0);
+        case 7: return float4(p.emissive, 1.0);
+        case 8: return float4(float3(p.ao), 1.0);
         default: break;
     }
 
-    float3 base = pow(baseS, float3(2.2));
-    rough = clamp(rough, 0.04, 1.0);
-    metal = clamp(metal, 0.0, 1.0);
-
-    // Normal mapping. Tangent-space normal: x along +u, y along +v (down the texture).
-    float3 N = normalize(in.normal);
-    if (!front) { N = -N; }
-    float3 T = in.tangent.xyz - N * dot(N, in.tangent.xyz);
-    if (dot(T, T) > 1e-8) {
-        T = normalize(T);
-        float3 B = cross(N, T) * (in.tangent.w < 0.0 ? -1.0 : 1.0);
-        float3 nt = nTex * 2.0 - 1.0;
-        N = normalize(T * nt.x + B * nt.y + N * nt.z);
-    }
-
-    float3 V = normalize(frame.cameraPos.xyz - in.worldPos);
-    float3 L = normalize(frame.lightDir.xyz);
-    float3 H = normalize(V + L);
-    float NdotL = max(dot(N, L), 0.0);
-    float NdotV = max(dot(N, V), 1e-4);
-    float NdotH = max(dot(N, H), 0.0);
-    float VdotH = max(dot(V, H), 0.0);
-
-    // Cook-Torrance GGX
-    float a = rough * rough;
-    float a2 = a * a;
-    float d = NdotH * NdotH * (a2 - 1.0) + 1.0;
-    float D = a2 / (M_PI_F * d * d);
-    float k = (rough + 1.0) * (rough + 1.0) / 8.0;
-    float G = (NdotV / (NdotV * (1.0 - k) + k)) * (NdotL / (NdotL * (1.0 - k) + k));
-    float3 F0 = mix(float3(0.04), base, metal);
-    float3 F = F0 + (1.0 - F0) * pow(1.0 - VdotH, 5.0);
-    float3 spec = D * G * F / (4.0 * NdotV * max(NdotL, 1e-4));
-    float3 kd = (1.0 - F) * (1.0 - metal);
-    float3 direct = (kd * base / M_PI_F + spec) * lighting.light.rgb * NdotL;
-
-    // Ambient light and reflections from the surroundings, darkened by AO.
-    float3 R = reflect(-V, N);
-    float3 ambDiffuse, env, Fr;
-    if (lighting.environment.x > 2.5) { // Simple: plain sky and ground
-        float3 sky = float3(0.45, 0.50, 0.60);
-        float3 ground = float3(0.18, 0.16, 0.14);
-        ambDiffuse = mix(ground, sky, N.y * 0.5 + 0.5);
-        env = mix(mix(ground, sky, R.y * 0.5 + 0.5), ambDiffuse, rough);
-        Fr = F0 + (max(float3(1.0 - rough), F0) - F0) * pow(1.0 - NdotV, 5.0);
-    } else {
-        ambDiffuse = surroundings(N, 1.0, lighting);
-        env = surroundings(R, rough, lighting);
-        Fr = environmentReflectance(F0, rough, NdotV);
-    }
-    float3 ambient = (ambDiffuse * base * (1.0 - metal) + env * Fr) * ao * lighting.environment.y;
-
-    float3 emissive = pow(emissiveS, float3(2.2)) * mat.params.z;
-    float3 c = (direct + ambient + emissive) * lighting.light.w;
-    c = filmic(c);
-    return float4(pow(c, float3(1.0 / 2.2)), alpha);
+    LitSurface s = litLayers(p, mat);
+    return float4(shadeSurface(in, s, bentNormal(in, front, s.normal), frame, lighting), alpha);
 }
 
 // Inspect a step: a node's result shown unlit, nearest. type: 0 value (broadcast to gray),

@@ -212,7 +212,7 @@ extension ModelEdit {
 
 extension PaintDocument {
     func history(redo: Bool, in workspace: WorkspaceMode) {
-        guard !isLoading, !strokeInProgress, editingNodeLayer == nil else { return }
+        guard !isLoading, !strokeInProgress, editingNodes == nil else { return }
         if workspace != .paint, let editor = currentEditor { editor.history(redo: redo) }
         else if redo { performRedo() } else { performUndo() }
     }

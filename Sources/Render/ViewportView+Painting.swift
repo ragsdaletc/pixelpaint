@@ -383,7 +383,7 @@ extension ViewportView: UIPencilInteractionDelegate {
     }
 
     func handleTap() {
-        guard editor == nil, doc.editingNodeLayer == nil else { return }
+        guard editor == nil, doc.editingNodes == nil else { return }
         switch PencilActions.resolveTap(tapPreference(), current: doc.tool, previous: doc.previousTool) {
         case .setTool(let t): doc.tool = t
         case .openColor: doc.openPanel(.color, at: RadialLayout.pencilPoint(seen: doc.lastPencilPoint))
@@ -403,7 +403,7 @@ extension ViewportView: UIPencilInteractionDelegate {
 
     @available(iOS 17.5, *)
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
-        guard doc.editingNodeLayer == nil, !strokeActive, editor?.busy != true,
+        guard doc.editingNodes == nil, !strokeActive, editor?.busy != true,
               editor?.drawing == nil, editor?.uvEditor?.processing != true else { return }
         // This interaction lives on the 3D view, wherever the Pencil is. The squeeze's own pose can be
         // missing or left over from a slider, so it only counts if the Pencil was never seen.

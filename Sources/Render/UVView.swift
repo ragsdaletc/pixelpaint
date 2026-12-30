@@ -35,6 +35,9 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     private var fitKey: FitKey?
 
     private var strokeActive = false
+    /// What was drawn last changes by itself.
+    private(set) var showsMovement = false
+    private let shaderPlaces = ShaderPlaces()
     private var triangleMaterial: Int?
     private var previousTriangle: Int?
     private var filled = Set<Int>()
@@ -399,7 +402,7 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     }
 
     @objc private func handleHold(_ g: UILongPressGestureRecognizer) {
-        guard !strokeActive, doc.editingNodeLayer == nil else { return }
+        guard !strokeActive, doc.editingNodes == nil else { return }
         let point = overlayPoint(g.location(in:self))
         doc.ringInput.hold(g.state) {
             doc.openRadial(at:RadialLayout.holdPoint(touchDown:fingerDown,recognized:point,slop:g.allowableMovement+2))
@@ -505,20 +508,28 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
             viewSize: SIMD4(Float(bounds.width), Float(bounds.height), showRaw ? 1 : 0, 0),
             fill: fill)
 
-        if let inspect = inspectedTexture(material: mi) {
+        showsMovement = false
+        if isPreview, let node = doc.nodeInspect.flatMap({ doc.shaders.nodes.shown($0) }), node.material === m {
+            encodeNode(enc, node)
+            commands.addCompletedHandler { [weak doc] done in
+                guard done.gaveUp else { return }
+                DispatchQueue.main.async { doc?.shaders.nodes.stop() }
+            }
+        } else if let inspect = inspectedTexture(material: mi) {
             var o = u
             o.fill = SIMD4<Float>(Float(inspect.type), 0, 0, 0)
             enc.setRenderPipelineState(overridePipeline)
             enc.setVertexBytes(&o, length: MemoryLayout<UVUniforms>.stride, index: 0)
             enc.setFragmentBytes(&o, length: MemoryLayout<UVUniforms>.stride, index: 0)
             enc.setFragmentTexture(inspect.texture, index: 0)
+            enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         } else {
             enc.setRenderPipelineState(quadPipeline)
             enc.setVertexBytes(&u, length: MemoryLayout<UVUniforms>.stride, index: 0)
             enc.setFragmentBytes(&u, length: MemoryLayout<UVUniforms>.stride, index: 0)
             enc.setFragmentTexture(texture, index: 0)
+            enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         }
-        enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
 
         if !isPreview, let preview = doc.hoverPreview.texture(for: mi) {
             enc.setRenderPipelineState(hoverPipeline)
@@ -547,6 +558,46 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         enc.endEncoding()
         commands.present(drawable)
         commands.commit()
+    }
+
+    /// One node of a material's shader, over the whole texture. What needs the model is drawn where its UVs are.
+    private func encodeNode(_ enc: MTLRenderCommandEncoder, _ node: ShaderNodePictures.Shown) {
+        guard let pipeline = node.shader.build[.nodeFlat] else { return }
+        let m = node.material, w = Float(bounds.width), h = Float(bounds.height), k = Float(scale)
+        let place = SIMD4(Float(origin.x) / w * 2 - 1, 1 - Float(origin.y) / h * 2,
+                          Float(m.width) * k / w * 2, -Float(m.height) * k / h * 2)
+        let time = doc.shaders.clock.time
+        if node.shader.code.usesTime {
+            showsMovement = true
+            doc.shaders.clock.keepGoing()
+        }
+        enc.setRenderPipelineState(pipeline)
+        if node.isFlat {
+            ShaderStage.square?.draw(enc, node.shader, m, pick: node.pick, time: time, place: place)
+            return
+        }
+        let mesh = doc.generated?.mesh ?? doc.mesh
+        guard let vb = doc.generated?.vertices ?? doc.vertexBuffer, let ib = doc.generated?.indices ?? doc.indexBuffer else { return }
+        var pick = node.pick
+        var frame = FrameUniforms(viewProj: matrix_identity_float4x4, cameraPos: SIMD4(doc.cameraBasis.eye, 1), lightDir: .zero, params: .zero)
+        enc.setCullMode(.none)
+        enc.setFrontFacing(.counterClockwise)
+        enc.setVertexBuffer(vb, offset: 0, index: 0)
+        enc.setFragmentBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+        enc.setFragmentBytes(&pick, length: 16, index: 9)
+        for (i, map) in m.maps.enumerated() { enc.setFragmentTexture(map, index: i) }
+        for sub in mesh.submeshes where sub.indexCount > 0 && doc.materials[safe: sub.materialIndex] === m {
+            guard let item = mesh.owner(sub).flatMap({ mesh.objects[safe: $0] }) else { continue }
+            var u = shaderPlaces.uniforms(mesh, item, vb)
+            u.info = SIMD4(time, -1, Float(m.width), Float(m.height))
+            u.place = place
+            var mu = MaterialUniforms(material: m, index: sub.materialIndex, viewMode: .lit)
+            enc.setFragmentBytes(&mu, length: MemoryLayout<MaterialUniforms>.stride, index: 2)
+            enc.setVertexBytes(&u, length: MemoryLayout<ShaderUniforms>.stride, index: 8)
+            node.shader.bind(enc, u)
+            enc.drawIndexedPrimitives(type: .triangle, indexCount: sub.indexCount, indexType: .uint32,
+                                      indexBuffer: ib, indexBufferOffset: sub.indexStart * 4)
+        }
     }
 
     /// The preview shows the inspected node when it belongs to the material on screen.

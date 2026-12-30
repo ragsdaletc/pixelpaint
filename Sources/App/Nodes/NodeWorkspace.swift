@@ -44,7 +44,11 @@ struct PinMenu: Identifiable {
 /// result stays live; the painter gets one undo step when the workspace closes.
 /// One level is shown at a time: the root graph, or the inner graph of the group at `path`.
 final class NodeWorkspaceModel: ObservableObject {
-    let layerID: UUID
+    let target: NodeTarget
+    /// The layer's id, or the material's when this is its shader.
+    var layerID: UUID { target.id }
+    /// What the graph is for, which decides the nodes that work in it.
+    let use: GraphUse
     let canvas = CanvasState()
     private weak var doc: PaintDocument?
 
@@ -57,7 +61,9 @@ final class NodeWorkspaceModel: ObservableObject {
     @Published private(set) var graph: NodeGraph
     /// Snapshots of `root`.
     @Published private(set) var history = GraphHistory()
-    @Published var selection: UUID?
+    @Published var selection: UUID? { didSet { if codeNode != nil, codeNode != selection { codeNode = nil } } }
+    /// The HLSL node whose code is open.
+    @Published var codeNode: UUID?
     /// Nodes picked with a Pencil box (the selection bar acts on them; the node card hides).
     @Published var boxSelection: Set<UUID> = []
     /// The node whose Duplicate / Delete menu is showing, and where (screen points).
@@ -88,12 +94,21 @@ final class NodeWorkspaceModel: ObservableObject {
     /// The canvas size last fitted to (opening a group fits its level).
     private var canvasSize: CGSize = .zero
 
-    init(doc: PaintDocument, layerID: UUID) {
+    convenience init(doc: PaintDocument, layerID: UUID) { self.init(doc: doc, target: .layer(layerID)) }
+
+    init(doc: PaintDocument, target: NodeTarget) {
         self.doc = doc
-        self.layerID = layerID
+        self.target = target
         var g = NodeGraph.empty()
-        for m in doc.materials {
-            if let found = m.layers.find(layerID)?.nodeGraph { g = found }
+        switch target {
+        case .layer(let id):
+            use = .layer
+            for m in doc.materials {
+                if let found = m.layers.find(id)?.nodeGraph { g = found }
+            }
+        case .shader(let id):
+            use = .material
+            g = doc.materials.first { $0.id == id }?.shader?.graph ?? g
         }
         root = g
         graph = g
@@ -108,10 +123,21 @@ final class NodeWorkspaceModel: ObservableObject {
     // MARK: Layer info
 
     private var material: PaintMaterial? {
-        doc?.materials.first { $0.layers.find(layerID) != nil }
+        if use == .material { return doc?.materials.first { $0.id == layerID } }
+        return doc?.materials.first { $0.layers.find(layerID) != nil }
+    }
+
+    /// The layers a layer's graph can read. A shader gets them all through its Layers node.
+    private var layers: [LayerNode] { use == .layer ? material?.layers ?? [] : [] }
+
+    /// Puts the graph where it belongs.
+    private func store(_ graph: NodeGraph, changed: Set<UUID>) {
+        if use == .layer { doc?.setNodeGraph(graph, layer: layerID, changed: changed, undoable: false) }
+        else if let material { doc?.setShaderGraph(graph, for: material) }
     }
 
     var layerName: String {
+        if use == .material { return (material?.name ?? "Material") + " \u{203A} Shader" }
         guard let layer = material?.layers.find(layerID) else { return "Node layer" }
         return layer.procedural == nil || layer.hasPaintSource ? layer.name : layer.name + " • Mask"
     }
@@ -123,22 +149,33 @@ final class NodeWorkspaceModel: ObservableObject {
         // Images live in the root graph, whatever level is shown.
         var level = graph
         level.images = root.images
-        var ids = Set(NodeDependencies.unresolvedInputs(level, in: m.layers, layer: layerID))
+        var ids = Set(NodeDependencies.unresolvedInputs(level, in: use == .layer ? m.layers : [], layer: layerID))
+        let wrong = Set(problems.compactMap(\.node))
+        if !wrong.isEmpty { ids.formUnion(level.nodes.filter { holds(wrong, $0, path) }.map(\.id)) }
         for n in level.nodes where n.routeRole == .reference && level.link(into: n.id, socket: "In") == nil {
             ids.insert(n.id)
         }
         return ids
     }
 
+    /// What's wrong with the shader's code.
+    var problems: [ShaderCode.Problem] { use == .layer ? [] : doc?.shaders.problems[layerID] ?? [] }
+
+    /// Whether one of these nodes of the flattened graph is this one, or inside it.
+    private func holds(_ flat: Set<UUID>, _ node: GraphNode, _ path: [UUID]) -> Bool {
+        if flat.contains(NodeGraph.flatID(node.id, path: path)) { return true }
+        return node.subgraph?.nodes.contains { holds(flat, $0, path + [node.id]) } ?? false
+    }
+
     /// Node kinds that can't be added: Everything below when a layer below reads this one.
     var blockedKinds: Set<NodeKind> {
-        guard let m = material, NodeDependencies.everythingBelowMakesLoop(for: layerID, in: m.layers) else { return [] }
+        guard use == .layer, let m = material, NodeDependencies.everythingBelowMakesLoop(for: layerID, in: m.layers) else { return [] }
         return [.everythingBelow]
     }
 
     /// Layers a Layer input may read (the rest are greyed out), and every layer to list.
     var layerChoices: (rows: [LayerRowItem], readable: Set<UUID>) {
-        guard let m = material else { return ([], []) }
+        guard use == .layer, let m = material else { return ([], []) }
         return (Self.allRows(m.layers, depth: 0), NodeDependencies.readable(for: layerID, in: m.layers))
     }
 
@@ -183,7 +220,7 @@ final class NodeWorkspaceModel: ObservableObject {
         root = newRoot
         graph = synced
         let flat = Set(changed.map { NodeGraph.flatID($0, path: path) })
-        doc?.setNodeGraph(newRoot, layer: layerID, changed: flat, undoable: false)
+        store(newRoot, changed: flat)
         if record { commit() }
     }
 
@@ -219,6 +256,20 @@ final class NodeWorkspaceModel: ObservableObject {
         applyRoot(GraphEditing.pruneImages(r), changed: [node])
     }
 
+    /// Typed code. Everything typed without a longer pause is one undo step.
+    func setCode(_ node: UUID, _ code: String) {
+        guard let n = graph.node(node), n.kind == .hlsl, n.code != code else { return }
+        setParam(node, "code", .option(code), record: false)
+        commitSoon()
+    }
+
+    func removeCodeInput(_ node: UUID, _ name: String) {
+        // Its picture lives in the root.
+        applyRoot(GraphEditing.pruneImages(root.updatingSubgraph(at: path) {
+            $0 = GraphEditing.removeCodeInput(graph, node: node, name: name)
+        }), changed: [node])
+    }
+
     func toggleExposed(_ node: UUID, _ name: String) {
         apply(GraphEditing.toggleExposed(graph, node: node, param: name), changed: [])
     }
@@ -235,6 +286,7 @@ final class NodeWorkspaceModel: ObservableObject {
             flash(GraphEditing.loopMessage)
             return
         }
+        if let reason = item.unusable(in: use) { flash(reason); return }
         var g = graph
         let at = SIMD2<Float>(Float(point.x), Float(point.y))
         let id: UUID
@@ -242,6 +294,7 @@ final class NodeWorkspaceModel: ObservableObject {
         switch item {
         case .kind(let kind):
             id = g.add(kind, at: at)
+            g = g.adapted(to: use)
             if kind == .colorLerp, let type = wire?.type, let i = g.nodes.firstIndex(where: { $0.id == id }) {
                 g.nodes[i].params["mixType"] = .option(type.rawValue)
             }
@@ -250,7 +303,7 @@ final class NodeWorkspaceModel: ObservableObject {
             var lvl = g
             lvl.images = [:]
             let r = lvl.inserting(c, at: at)
-            g = r.graph
+            g = r.graph.adapted(to: use)
             g.images = graph.images
             id = r.id
             customImages = c.images
@@ -275,6 +328,7 @@ final class NodeWorkspaceModel: ObservableObject {
         applyRoot(newRoot, changed: [id])
         NodeLibrary.record(item)
         selection = id
+        if graph.node(id)?.kind == .hlsl { codeNode = id }
     }
 
     /// Opens the add-node wheel (`screen` in canvas points, `graph` where the node goes).
@@ -346,7 +400,8 @@ final class NodeWorkspaceModel: ObservableObject {
     }
 
     func paste(at point: CGPoint) {
-        guard let clip = doc?.nodeClipboard else { return }
+        guard let clip = doc?.nodeClipboard?.adapted(to: use) else { return }
+        if let reason = clip.unusable(in: use) { flash(reason); return }
         let copy = GraphEditing.duplicateSelection(Set(clip.nodes.map(\.id)), in: clip)
         let nodes = copy.graph.nodes.filter { copy.ids.contains($0.id) }
         guard !nodes.isEmpty else { return }
@@ -370,7 +425,7 @@ final class NodeWorkspaceModel: ObservableObject {
         }
         var result = root.updatingSubgraph(at: path) { $0 = level }
         for (key, data) in clip.images where result.images[key] == nil { result.images[key] = data }
-        if let material {
+        if use == .layer, let material {
             var layers = material.layers
             layers.update(layerID) { $0.nodeGraph = result }
             if NodeDependencies.introducesCycle(from: material.layers, to: layers) {
@@ -461,7 +516,7 @@ final class NodeWorkspaceModel: ObservableObject {
     }
 
     var locations: [NodeLocation] {
-        NodeLocation.index(root, layers: material?.layers ?? [], reader: layerID)
+        NodeLocation.index(root, layers: layers, reader: layerID)
     }
 
     func reveal(_ target: NodeLocation, in size: CGSize) {
@@ -572,7 +627,7 @@ final class NodeWorkspaceModel: ObservableObject {
         let levelChanged = kept != path
         path = kept
         graph = g.subgraph(at: kept) ?? g
-        if graphChanged { doc?.setNodeGraph(g, layer: layerID, changed: [], undoable: false) }
+        if graphChanged { store(g, changed: []) }
         if levelChanged {
             menu = nil
             pinMenu = nil
@@ -629,6 +684,7 @@ final class NodeWorkspaceModel: ObservableObject {
     /// the id at this level. A group shows the thumbnail of the node feeding its first output.
     func refreshThumbnails() {
         guard let doc else { return }
+        let pictures = use == .layer ? doc.nodes.thumbnail(node:) : doc.shaders.nodes.thumbnail(node:)
         var out: [UUID: CGImage] = [:]
         var expanded: EvaluationGraph?
         for n in graph.nodes where NodeGeometry.hasThumbnail(n.kind) {
@@ -637,7 +693,7 @@ final class NodeWorkspaceModel: ObservableObject {
                 if expanded == nil { expanded = root.expandedForEvaluation() }
                 source = Self.groupSource(n, flat: flatID(n.id), in: expanded!)
             }
-            if let source, let img = doc.nodes.thumbnail(node: source) { out[n.id] = img }
+            if let source, let img = pictures(source) { out[n.id] = img }
         }
         canvas.thumbnails = out
     }
@@ -694,6 +750,7 @@ final class NodeWorkspaceModel: ObservableObject {
         selection = NodeGeometry.node(at: gp, in: graph)
         // Empty canvas, or a node outside the box selection, ends the box selection.
         if !(selection.map { boxSelection.contains($0) } ?? false) { boxSelection = [] }
+        if let id = selection, graph.node(id)?.kind == .hlsl, NodeGeometry.thumbnail(at: gp, in: graph) == nil { codeNode = id }
         // A thumbnail also toggles showing that node's result in the preview (a group's:
         // its first output, which the evaluator resolves to the inner source).
         if let id = NodeGeometry.thumbnail(at: gp, in: graph) {
@@ -915,7 +972,7 @@ final class NodeWorkspaceModel: ObservableObject {
 /// A Transform node's handles in the preview window.
 extension NodeWorkspaceModel: TransformHandles {
     var transformFrame: TransformFrame? {
-        guard boxSelection.isEmpty, let id = selection, let node = graph.node(id), node.kind == .transform,
+        guard use == .layer, boxSelection.isEmpty, let id = selection, let node = graph.node(id), node.kind == .transform,
               let doc, let m = material, doc.materials[safe: doc.activeMaterial] === m else { return nil }
         let offset = NodeCard.vector(node.value("offset"))
         func number(_ name: String) -> Float { NodeCard.float(node.value(name)) }
@@ -949,13 +1006,16 @@ struct NodeWorkspace: View {
     @AppStorage("nodes.previewVisible") private var previewVisible = true
     @State private var browser: BrowserMode?
     @State private var savingPreset = false
+    @State private var sharing: SharedFile?
     @State private var presetName = ""
     @State private var canvasSize: CGSize = .zero
 
-    init(doc: PaintDocument, layerID: UUID) {
+    init(doc: PaintDocument, target: NodeTarget) {
         self.doc = doc
-        _model = StateObject(wrappedValue: NodeWorkspaceModel(doc: doc, layerID: layerID))
+        _model = StateObject(wrappedValue: NodeWorkspaceModel(doc: doc, target: target))
     }
+
+    private var isShader: Bool { model.use == .material }
 
     var body: some View {
         let _ = doc.changes
@@ -967,6 +1027,7 @@ struct NodeWorkspace: View {
                     GraphCanvas(model: model, onAddNode: { point in
                         model.openWheel(screen: model.transform.toScreen(point), graph: point)
                     })
+                    codeEditor(in: geo.size)
                     if previewVisible { previewWindow(in: geo.size) }
                     if model.boxSelection.isEmpty, let id = model.selection, model.graph.node(id) != nil,
                        model.menu == nil, model.pinMenu == nil {
@@ -984,7 +1045,7 @@ struct NodeWorkspace: View {
                     ZStack {
                         if let w = model.wheel {
                             NodeWheelView(
-                                input:model.ringInput,state: w, size: geo.size,
+                                use: model.use, input:model.ringInput,state: w, size: geo.size,
                                 // Inside a group there is no Output to add (the group's outputs take its place).
                                 hasOutput: model.graph.outputNode != nil || !model.path.isEmpty,
                                 blocked: model.blockedKinds, custom: doc.customNodes,
@@ -993,6 +1054,8 @@ struct NodeWorkspace: View {
                                     model.addRoute(role, at: w.graph, source: source)
                                 },
                                 onPick: { item in
+                                    // The wheel stays open, so there's something else to pick.
+                                    if let reason = item.unusable(in: model.use) { model.flash(reason); return }
                                     model.wheel = nil
                                     model.add(item, at: w.graph, wire: w.wire)
                                 },
@@ -1038,12 +1101,14 @@ struct NodeWorkspace: View {
                 model.syncInspect()
             }
         }
-        .alert("Save as node preset", isPresented: $savingPreset) {
+        .sheet(item: $sharing) { ShareSheet(items: $0.urls) }
+        .alert(isShader ? "Save to the Library" : "Save as node preset", isPresented: $savingPreset) {
             TextField("Name", text: $presetName)
             Button("Save") { savePreset() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Presets are kept on this iPad and can be added to any project.")
+            Text(isShader ? "It's kept on this iPad, under Shaders, and can be used for any material in any project."
+                 : "Presets are kept on this iPad and can be added to any project.")
         }
     }
 
@@ -1066,10 +1131,10 @@ struct NodeWorkspace: View {
                                 graph: model.centerPoint(in: canvasSize))
             }
             Button {
-                presetName = model.layerName
+                presetName = isShader ? doc.activeMaterialObject.name : model.layerName
                 savingPreset = true
             } label: {
-                Text("Save preset").frame(minHeight: 44)
+                Text(isShader ? "Save to Library" : "Save preset").frame(minHeight: 44)
             }
             ToggleIcon(on: previewVisible, systemImage: "cube", label: "Preview window") { previewVisible.toggle() }
             Menu {
@@ -1093,7 +1158,11 @@ struct NodeWorkspace: View {
                         model.add(.custom(node), at: model.centerPoint(in: canvasSize), wire: nil)
                     }
                 }
-                Button("Re-bake model maps", icon: "rotate") { rebake() }
+                if isShader {
+                    Button("Share HLSL", icon: "export") { shareCode() }
+                } else {
+                    Button("Re-bake model maps", icon: "rotate") { rebake() }
+                }
                 Button("Arrange nodes", icon: "arrange") {
                     let arranged = GraphEditing.arranged(model.graph)
                     if arranged != model.graph { model.apply(arranged, changed: []) }
@@ -1133,6 +1202,22 @@ struct NodeWorkspace: View {
         }
     }
 
+    /// The code of the HLSL node that was tapped, beside its settings.
+    @ViewBuilder
+    private func codeEditor(in size: CGSize) -> some View {
+        if let id = model.codeNode, model.boxSelection.isEmpty, let node = model.graph.node(id) {
+            CodeEditor(model: model, node: node, problems: model.problems, isWorking: doc.shaders.nodes.isWorking)
+                .frame(width: max(320, size.width - 356), height: max(200, size.height - 24))
+                .padding(12)
+        }
+    }
+
+    private func shareCode() {
+        do { sharing = SharedFile(urls: try doc.shaderFiles(doc.activeMaterialObject)) } catch {
+            doc.errorMessage = error.localizedDescription
+        }
+    }
+
     /// The floating live preview of the model (or UV layout).
     private func previewWindow(in size: CGSize) -> some View {
         NodePreviewWindow(doc: doc, container: size, handles: model, frame: model.transformFrame)
@@ -1156,6 +1241,6 @@ struct NodeWorkspace: View {
     }
 
     private func savePreset() {
-        doc.saveNodePreset(named: presetName, graph: model.root)
+        doc.saveNodePreset(named: presetName, graph: model.root, isShader ? .shader : .layer)
     }
 }

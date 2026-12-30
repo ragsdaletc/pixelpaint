@@ -170,7 +170,7 @@ struct UVWorkspace: View {
                 action.rawValue == edit.transformTool.rawValue
             },perform:ringPerform)
         }
-        .background { if edit.projection == nil, doc.editingNodeLayer == nil { ToolKeys(keys:keys) } }
+        .background { if edit.projection == nil, doc.editingNodes == nil { ToolKeys(keys:keys) } }
         .alert("Seams are marked on edges.",isPresented:$seamHint) {
             Button("Cancel",role:.cancel) {}
             Button("Switch to Edge mode") {

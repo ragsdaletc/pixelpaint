@@ -32,21 +32,24 @@ extension NodeGraph {
 
 /// App-wide presets, one JSON file per preset. Built-ins are never written or deleted.
 enum NodePresetStore {
+    /// Graphs for layers, and materials' shaders, each in a folder of their own.
+    enum Kind {
+        case layer, shader
+        var folder: String { self == .layer ? "NodePresets" : "ShaderPresets" }
+        var starters: [NodePreset] { self == .layer ? NodeStarters.all : ShaderStarters.all }
+    }
+
     /// Tests point this at a temporary folder.
     static var directoryOverride: URL?
 
-    static var directory: URL {
-        if let d = directoryOverride { return d }
+    static func directory(_ kind: Kind = .layer) -> URL {
+        if let d = directoryOverride { return kind == .layer ? d : d.appendingPathComponent(kind.folder) }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent("NodePresets")
+        return base.appendingPathComponent(kind.folder)
     }
 
-    private static func ensureDirectory() throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    }
-
-    private static func fileURL(_ id: UUID) -> URL {
-        directory.appendingPathComponent(id.uuidString + ".json")
+    private static func fileURL(_ id: UUID, _ kind: Kind) -> URL {
+        directory(kind).appendingPathComponent(id.uuidString + ".json")
     }
 
     private static var loggedOldFormat = false
@@ -62,9 +65,9 @@ enum NodePresetStore {
     }
 
     /// Built-in starters first, then the user's presets sorted by name.
-    static func load() -> [NodePreset] {
+    static func load(_ kind: Kind = .layer) -> [NodePreset] {
         var mine: [NodePreset] = []
-        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory(kind), includingPropertiesForKeys: nil)) ?? []
         for url in files where url.pathExtension == "json" {
             guard let data = try? Data(contentsOf: url) else { continue }
             guard hasCurrentFormat(data) else {
@@ -79,7 +82,7 @@ enum NodePresetStore {
             mine.append(p)
         }
         mine.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        return NodeStarters.all + mine
+        return kind.starters + mine
     }
 
     /// What "save as `name`" writes: a user preset with that name (any case) is replaced
@@ -97,15 +100,15 @@ enum NodePresetStore {
         return NodePreset(id: id, name: chosen, graph: graph, builtIn: false)
     }
 
-    static func save(_ p: NodePreset) throws {
+    static func save(_ p: NodePreset, _ kind: Kind = .layer) throws {
         if p.builtIn { return }
-        try ensureDirectory()
+        try FileManager.default.createDirectory(at: directory(kind), withIntermediateDirectories: true)
         let data = try JSONEncoder().encode(p)
-        try data.write(to: fileURL(p.id), options: .atomic)
+        try data.write(to: fileURL(p.id, kind), options: .atomic)
     }
 
-    static func delete(_ id: UUID) {
-        if NodeStarters.all.contains(where: { $0.id == id }) { return }
-        try? FileManager.default.removeItem(at: fileURL(id))
+    static func delete(_ id: UUID, _ kind: Kind = .layer) {
+        if kind.starters.contains(where: { $0.id == id }) { return }
+        try? FileManager.default.removeItem(at: fileURL(id, kind))
     }
 }

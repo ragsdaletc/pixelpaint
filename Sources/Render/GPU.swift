@@ -26,17 +26,7 @@ final class GPU {
         desc.vertexFunction = library.makeFunction(name: vertex)
         desc.fragmentFunction = library.makeFunction(name: fragment)
         for (i, format) in colorFormats.enumerated() {
-            let attachment: MTLRenderPipelineColorAttachmentDescriptor = desc.colorAttachments[i]
-            attachment.pixelFormat = format
-            if blending {
-                attachment.isBlendingEnabled = true
-                attachment.rgbBlendOperation = .add
-                attachment.alphaBlendOperation = .add
-                attachment.sourceRGBBlendFactor = .sourceAlpha
-                attachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
-                attachment.sourceAlphaBlendFactor = .one
-                attachment.destinationAlphaBlendFactor = .oneMinusSourceAlpha
-            }
+            Self.set(desc.colorAttachments[i], format, blending: blending)
         }
         desc.depthAttachmentPixelFormat = depth
         do {
@@ -44,6 +34,34 @@ final class GPU {
         } catch {
             fatalError("Pipeline \(vertex)/\(fragment) failed: \(error)")
         }
+    }
+}
+
+extension GPU {
+    /// What an unused channel reads, and a surface without bumps.
+    static let transparent = solid([0, 0, 0, 0])
+    static let flatNormal = solid([128, 128, 255, 255])
+
+    /// A texture of one pixel.
+    static func solid(_ bytes: [UInt8]) -> MTLTexture {
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
+        desc.usage = [.shaderRead]
+        desc.storageMode = .shared
+        guard let tex = GPU.shared.device.makeTexture(descriptor: desc) else { fatalError("Texture creation failed") }
+        tex.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: bytes, bytesPerRow: 4)
+        return tex
+    }
+
+    static func set(_ attachment: MTLRenderPipelineColorAttachmentDescriptor, _ format: MTLPixelFormat, blending: Bool) {
+        attachment.pixelFormat = format
+        guard blending else { return }
+        attachment.isBlendingEnabled = true
+        attachment.rgbBlendOperation = .add
+        attachment.alphaBlendOperation = .add
+        attachment.sourceRGBBlendFactor = .sourceAlpha
+        attachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
+        attachment.sourceAlphaBlendFactor = .one
+        attachment.destinationAlphaBlendFactor = .oneMinusSourceAlpha
     }
 }
 

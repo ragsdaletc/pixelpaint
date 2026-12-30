@@ -9,6 +9,29 @@ targets:
     platform: iOS
     sources:
       - path: Sources
+        # Shaders that people make are compiled on the iPad, so the app brings these files along as text.
+        excludes:
+          - Nodes/GeometryFields.h
+          - Nodes/SurfaceGradient.h
+          - Nodes/SurfaceMath.h
+          - Render/BlendCommon.h
+          - Render/MaterialShading.h
+          - Render/ShaderMaterial.h
+          - Render/SurfaceShader.h
+      - path: Sources/Nodes/GeometryFields.h
+        buildPhase: resources
+      - path: Sources/Nodes/SurfaceGradient.h
+        buildPhase: resources
+      - path: Sources/Nodes/SurfaceMath.h
+        buildPhase: resources
+      - path: Sources/Render/BlendCommon.h
+        buildPhase: resources
+      - path: Sources/Render/MaterialShading.h
+        buildPhase: resources
+      - path: Sources/Render/ShaderMaterial.h
+        buildPhase: resources
+      - path: Sources/Render/SurfaceShader.h
+        buildPhase: resources
       - path: Resources
       - path: Vendor/ufbx/ufbx.c
       - path: Vendor/manifold/src
@@ -22,7 +45,7 @@ targets:
         TARGETED_DEVICE_FAMILY: "2" # iPad only
         SWIFT_VERSION: "5.0"
         MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "117"
+        CURRENT_PROJECT_VERSION: "118"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         SWIFT_OBJC_BRIDGING_HEADER: Sources/FBX/Bridging-Header.h

@@ -184,7 +184,7 @@ extension NodeGraph {
         var nodeSpecs: [UUID: NodeSpec] = [:]
         for n in g.nodes where nodeSpecs[n.id] == nil {
             switch n.kind {
-            case .group, .groupInputs, .groupOutputs:
+            case .group, .groupInputs, .groupOutputs, .hlsl:
                 nodeSpecs[n.id] = n.spec
             default:
                 if let s = specs[n.kind] {

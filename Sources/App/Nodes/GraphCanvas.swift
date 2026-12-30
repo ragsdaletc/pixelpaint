@@ -187,6 +187,7 @@ enum SocketStyle {
         case .generators: return Theme.color(0x2f7d5b)
         case .math: return Theme.color(0x7447a8)
         case .adjust: return Theme.color(0xa8487a)
+        case .shader: return Theme.color(0x1f6f8f)
         case .output: return Theme.color(0x655a76)
         case .group: return Theme.color(0x2f7484)
         }
@@ -366,7 +367,7 @@ struct NodeMenu: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if node.kind != .output && !node.kind.isPaintSource {
+            if !node.kind.isOutput && !node.kind.isPaintSource {
                 Button {
                     model.menu = nil
                     model.copyNodes([node.id])

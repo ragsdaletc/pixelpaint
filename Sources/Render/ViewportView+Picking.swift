@@ -88,6 +88,11 @@ extension ViewportView {
             geometryRevision = doc.geometryRevision
             pickValid = false
         }
+        // Time stands still during a stroke, and what's painted may only move the model when it ends.
+        if !(strokeActive && pickValid) {
+            let now = movement
+            if now != pickMovement { pickMovement = now; pickValid = false }
+        }
         return !pickValid
     }
 

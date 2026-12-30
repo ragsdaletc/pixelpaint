@@ -170,11 +170,11 @@ struct ContentView: View {
         .overlay { FloatingPanelOverlay(doc: doc) }
         .overlay { if modeling == .paint { RadialMenuOverlay(doc: doc) } }
         .onChange(of:modeling) { _,_ in doc.paintObject = nil; doc.closeRadial() }
-        .onChange(of:doc.editingNodeLayer) { _,_ in doc.closeRadial() }
+        .onChange(of:doc.editingNodes) { _,_ in doc.closeRadial() }
         .overlay {
-            if let id = doc.editingNodeLayer {
-                NodeWorkspace(doc: doc, layerID: id)
-                    .id(id)
+            if let target = doc.editingNodes {
+                NodeWorkspace(doc: doc, target: target)
+                    .id(target.id)
                     .transition(.opacity)
             }
         }
@@ -320,7 +320,7 @@ private struct KeyboardShortcuts: View {
 
     var body: some View {
         // Off while the node workspace is open: it has its own shortcuts and history.
-        if doc.editingNodeLayer == nil { shortcuts }
+        if doc.editingNodes == nil { shortcuts }
     }
 
     private var shortcuts: some View {

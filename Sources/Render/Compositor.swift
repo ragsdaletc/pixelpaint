@@ -24,20 +24,9 @@ final class Compositor {
                                                  colorFormats: [.rgba16Float])
         normalPipeline = GPU.shared.makePipeline(vertex: "fullscreen_vertex", fragment: "height_to_normal_fragment",
                                                  colorFormats: [.rgba8Unorm])
-        white = Self.solid([255, 255, 255, 255])
-        transparent = Self.solid([0, 0, 0, 0])
-        flatNormal = Self.solid([128, 128, 255, 255])
-    }
-
-    private static func solid(_ bytes: [UInt8]) -> MTLTexture {
-        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
-        desc.usage = [.shaderRead]
-        desc.storageMode = .shared
-        guard let tex = GPU.shared.device.makeTexture(descriptor: desc) else { fatalError("Texture creation failed") }
-        bytes.withUnsafeBytes { raw in
-            tex.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: raw.baseAddress!, bytesPerRow: 4)
-        }
-        return tex
+        white = GPU.solid([255, 255, 255, 255])
+        transparent = GPU.transparent
+        flatNormal = GPU.flatNormal
     }
 
     static func makeTarget(width: Int, height: Int, format: MTLPixelFormat = .rgba16Float) -> MTLTexture {

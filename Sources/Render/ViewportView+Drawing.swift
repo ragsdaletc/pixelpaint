@@ -21,13 +21,19 @@ extension ViewportView: MTKViewDelegate {
         guard let vb = evaluated?.vertices ?? editor?.buffer ?? doc.vertexBuffer, let ib = evaluated?.indices ?? doc.indexBuffer else { return }
         var frame = FrameUniforms(viewProj: viewProjection(), cameraPos: SIMD4(eye, 1),
                                   lightDir: .zero, params: .zero)
-        enc.setRenderPipelineState(pipeline)
         enc.setDepthStencilState(wireDepth)
         enc.setVertexBuffer(vb, offset: 0, index: 0)
         enc.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
         let mesh = evaluated?.mesh ?? doc.mesh
         for sub in mesh.submeshes where sub.indexCount > 0 {
-            guard let tex = texture(sub.materialIndex), shown(mesh.owner(sub) ?? 0) else { continue }
+            let owner = mesh.owner(sub) ?? 0
+            guard let tex = texture(sub.materialIndex), shown(owner) else { continue }
+            enc.setRenderPipelineState(pipeline)
+            if let own = moving(sub.materialIndex), let moved = own.build[pipeline === hoverPipeline ? .hover : .selection],
+               let item = mesh.objects[safe: owner], let m = doc.materials[safe: sub.materialIndex] {
+                enc.setRenderPipelineState(moved)
+                own.bindMovement(enc, shaderUniforms(mesh, item, m, vb), MaterialUniforms(material: m, index: sub.materialIndex, viewMode: .lit), m.maps)
+            }
             enc.setFragmentTexture(tex, index: 0)
             for range in doc.faceVisibility.visibleRanges(sub, in: mesh) {
                 enc.drawIndexedPrimitives(type: .triangle, indexCount: range.count, indexType: .uint32,
@@ -51,6 +57,48 @@ extension ViewportView: MTKViewDelegate {
         }
         return mesh.submeshes.filter { $0.indexCount > 0 }.map { ($0, depth($0)) }
             .sorted { $0.1 > $1.1 }.map { $0.0 }
+    }
+
+    // MARK: Material shaders
+
+    /// The material's own shader, where this view shows it. `live`: some of its layers read the model.
+    private func ownShader(_ slot: Int, live: Bool) -> ReadyShader? {
+        showsShader(slot) ? doc.shaders.update(doc.materials[slot], live: live) : nil
+    }
+
+    /// The same, when it also moves the model. Model and UV keep it in its place, so handles sit on it.
+    func moving(_ slot: Int) -> ReadyShader? {
+        guard editor == nil, showsShader(slot), let own = doc.shaders.ready(doc.materials[slot]), own.code.offsets else { return nil }
+        return own
+    }
+
+    private func showsShader(_ slot: Int) -> Bool {
+        (doc.shaders.shown || isPreview && doc.editingShader != nil) && doc.display3D == .material && doc.viewMode == .lit && doc.materials.indices.contains(slot)
+            && !(editor == nil && overrideTexture != nil && slot == overrideMaterial)
+    }
+
+    private func shaderUniforms(_ mesh: MeshData, _ item: SceneItem, _ m: PaintMaterial, _ vertices: MTLBuffer) -> ShaderUniforms {
+        var u = shaderPlaces.uniforms(mesh, item, vertices)
+        u.info = SIMD4(doc.shaders.clock.time, editor == nil ? 1 : 0, Float(m.width), Float(m.height))
+        return u
+    }
+
+    /// Where shaders have moved the model to. Another movement needs new picks.
+    struct Movement: Equatable {
+        var shaders = 0, layers = 0
+        var time: Float = 0
+    }
+
+    var movement: Movement? {
+        var out: Movement?
+        for i in doc.materials.indices {
+            guard let own = moving(i), let offset = own.code.pieces[.offset] else { continue }
+            var next = out ?? Movement(shaders: doc.shaders.revision)
+            if offset.given.contains(.time) { next.time = doc.shaders.clock.time }
+            if own.code.offsetReadsLayers { next.layers = doc.mixes }
+            out = next
+        }
+        return out
     }
 
     /// `blended` draws only the partly see-through texels, over what's already there.
@@ -123,6 +171,25 @@ extension ViewportView: MTKViewDelegate {
                     program.bind(enc,frame:basis,empty:Compositor.shared.transparent,scene:scene,owner:owner)
                 } else { noSurface.bind(enc,frame:nil,empty:Compositor.shared.transparent) }
             }
+            if let shownNode, let m = doc.materials[safe: sub.materialIndex], m === shownNode.material, let item = mesh.objects[safe: owner],
+               let nodePipeline = shownNode.shader.build[.node] {
+                if blended { continue }
+                enc.setRenderPipelineState(nodePipeline)
+                var mu = MaterialUniforms(material: m, index: sub.materialIndex, viewMode: .lit)
+                var pick = shownNode.pick
+                enc.setFragmentBytes(&mu, length: MemoryLayout<MaterialUniforms>.stride, index: 2)
+                enc.setFragmentBytes(&pick, length: 16, index: 9)
+                for (i, map) in m.maps.enumerated() { enc.setFragmentTexture(map, index: i) }
+                shownNode.shader.bind(enc, shaderUniforms(mesh, item, m, vb))
+                for range in ranges {
+                    enc.drawIndexedPrimitives(type: .triangle, indexCount: range.count, indexType: .uint32,
+                                              indexBuffer: ib, indexBufferOffset: range.lowerBound * 4)
+                }
+                drewShaders.insert(m.id)
+                if shownNode.shader.code.usesTime { showsMovement = true }
+                enc.setRenderPipelineState(pipeline)
+                continue
+            }
             if let override, sub.materialIndex == overrideMaterial {
                 enc.setRenderPipelineState(overridePipeline)
                 enc.setFragmentTexture(override, index: 0)
@@ -134,22 +201,33 @@ extension ViewportView: MTKViewDelegate {
                 continue
             }
             guard let m = bare ? doc.materials.first : (doc.materials.indices.contains(sub.materialIndex) ? doc.materials[sub.materialIndex] : nil) else { continue }
-            if blended, m.fillValue(.opacity).x >= MaterialUniforms.solidOpacity, m.existingComposite(.opacity) == nil,
-               programs[sub.materialIndex].map({ $0 === noSurface }) ?? true { continue }
+            let isLive = programs[sub.materialIndex].map { $0 !== noSurface } ?? false
+            let item = mesh.objects[safe: owner]
+            var own: ReadyShader?
+            if pipeline === pickPipeline { own = moving(sub.materialIndex) }
+            else if !bare, item != nil, surface.params.y == 0 { own = ownShader(sub.materialIndex, live: isLive) }
+            if blended {
+                switch own?.code.pins["Opacity"] ?? .layer {
+                case .layer:
+                    if m.fillValue(.opacity).x >= MaterialUniforms.solidOpacity, m.existingComposite(.opacity) == nil, !isLive { continue }
+                case .empty: continue
+                case .changed: break
+                }
+            }
             var mu = MaterialUniforms(material: m, index: sub.materialIndex, viewMode: doc.viewMode, blended: blended)
             mu.view.z = Float(owner)
             enc.setFragmentBytes(&mu, length: MemoryLayout<MaterialUniforms>.stride, index: 2)
             if pipeline !== pickPipeline { // picking needs no textures
-                let comp = Compositor.shared
-                let order: [Channel] = [.baseColor, .roughness, .metallic, .opacity]
-                for (i, ch) in order.enumerated() {
-                    enc.setFragmentTexture(m.existingComposite(ch) ?? comp.transparent, index: i)
-                }
-                enc.setFragmentTexture(m.normalTexture ?? comp.flatNormal, index: 4)
-                enc.setFragmentTexture(m.existingComposite(.emissive) ?? comp.transparent, index: 5)
-                enc.setFragmentTexture(m.existingComposite(.ao) ?? comp.transparent, index: 6)
-                enc.setFragmentTexture(m.existingComposite(.height) ?? comp.transparent, index: 7)
+                for (i, map) in m.maps.enumerated() { enc.setFragmentTexture(map, index: i) }
             }
+            if let own, let item, let ownPipeline = own.build[pipeline === pickPipeline ? .picking : blended ? .blended : .solid] {
+                let u = shaderUniforms(mesh, item, m, vb)
+                enc.setRenderPipelineState(ownPipeline)
+                if pipeline !== pickPipeline { own.bind(enc, u) }
+                own.bindMovement(enc, u, mu, m.maps)
+                drewShaders.insert(m.id)
+                if own.code.usesTime { showsMovement = true }
+            } else { enc.setRenderPipelineState(pipeline) }
             // The far side of a see-through object goes under its near side.
             let sides: [MTLCullMode] = blended ? [.front, .back] : [.none]
             for side in sides {
@@ -249,6 +327,8 @@ extension ViewportView: MTKViewDelegate {
         if !isPreview || editor != nil { encodeBackdrop(enc) }
         updateOverride()
         let override = editor == nil && doc.display3D == .material ? overrideTexture : nil
+        showsMovement = false
+        drewShaders = []
         if doc.display3D != .wire || doc.xrayOpacity > 0 {
             encodeMesh(enc, pipeline: (doc.display3D == .xray || doc.display3D == .wire) ? xrayPipeline : mainPipeline,
                        override: override)
@@ -275,6 +355,14 @@ extension ViewportView: MTKViewDelegate {
         }
         if !isPreview, doc.stencilVisible, let s = doc.stencil, let tex = s.texture { encodeStencil(enc, s, tex) }
         enc.endEncoding()
+        if showsMovement { doc.shaders.clock.keepGoing() }
+        if !drewShaders.isEmpty {
+            let drawn = drewShaders
+            commands.addCompletedHandler { [weak doc] done in
+                guard done.gaveUp else { return }
+                DispatchQueue.main.async { doc?.shaders.tookTooLong(drawn) }
+            }
+        }
         #if !targetEnvironment(simulator)
         if strokeActive, let sample = pencilSample, presentedPreview != doc.nodes.previewSerial {
             presentedPreview = doc.nodes.previewSerial
@@ -292,6 +380,7 @@ extension ViewportView: MTKViewDelegate {
 
     /// The preview follows the inspected node (only if it lives on this view's GPU).
     func updateOverride() {
+        shownNode = isPreview && doc.display3D == .material ? doc.nodeInspect.flatMap { doc.shaders.nodes.shown($0) } : nil
         if !isPreview {
             overrideMaterial = doc.activeMaterial
             overrideTexture = doc.maskViewTexture(material: overrideMaterial)
