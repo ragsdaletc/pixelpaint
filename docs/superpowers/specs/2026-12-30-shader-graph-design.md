@@ -1,6 +1,6 @@
 # Shader graph: builds 118, 119 and 120
 
-Status: waiting for approval. Nothing is built yet.
+Status: approved on 2026-12-30. Build 118 is in progress. Builds 119 and 120 each wait for their own go-ahead.
 
 ## Intent
 

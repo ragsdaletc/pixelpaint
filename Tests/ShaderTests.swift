@@ -563,6 +563,18 @@ final class ShaderTests: XCTestCase {
         print("EXPORT\n" + node.text)
     }
 
+    /// The exported text of the examples, which was compiled in Unreal and by Microsoft's HLSL compiler.
+    /// A change on purpose needs that again, and new files in Tests/Golden.
+    func testExportsStayTheSame() throws {
+        for s in ShaderStarters.all {
+            let export = ShaderExport(ShaderCode(s.graph), ShaderExport.Setup(name: s.name, prefix: "Test"))
+            let text = export.nodes.map(\.text).joined(separator: "\n")
+            let url = try XCTUnwrap(Bundle(for: ShaderTests.self).url(forResource: s.name, withExtension: "txt"), s.name)
+            let checked = try String(contentsOf: url, encoding: .utf8).replacingOccurrences(of: "\r\n", with: "\n")
+            XCTAssertEqual(text, checked, s.name)
+        }
+    }
+
     // MARK: Typed code's inputs
 
     func testCodeInputsFollowTheirNames() throws {

@@ -41,14 +41,18 @@ enum ShaderLibrary {
         return String(head.split(whereSeparator: { $0 == " " || $0 == "\n" }).last ?? "")
     }
 
-    private static let sources: [String] = basics + noise + shapes + patterns + splatters + colors + pictures
+    private static let sources: [String] = {
+        let blends: [String] = modes.flatMap { blend($0.name, $0.channel) }
+        let parts: [[String]] = [basics, noise, shapes, patterns, splatters, hueAndValue, blends, mixing, pictures]
+        return Array(parts.joined())
+    }()
 
     /// The shape function for each of NodeCatalog.shapes. They share one list of arguments.
     static func shape(_ name: String) -> String { name.prefix(1).uppercased() + name.dropFirst() + "Shape" }
 
     // MARK: Numbers and directions
 
-    private static let basics = [
+    private static let basics: [String] = [
         """
         float Divide(float a, float b) { return b == 0.0 ? 0.0 : a / b; }
         """,
@@ -109,7 +113,7 @@ enum ShaderLibrary {
 
     // MARK: Noise
 
-    private static let noise = [
+    private static let noise: [String] = [
         """
         uint3 Scramble(uint3 v)
         {
@@ -255,7 +259,7 @@ enum ShaderLibrary {
             + body.split(separator: "\n").map { "    " + $0 }.joined(separator: "\n") + "\n}"
     }
 
-    private static let shapes = [
+    private static let shapes: [String] = [
         """
         float ShapeEdge(float d, float fade, float outline)
         {
@@ -353,7 +357,7 @@ enum ShaderLibrary {
 
     // MARK: Patterns
 
-    private static let patterns = [
+    private static let patterns: [String] = [
         """
         float Repeats(float t, int count, bool mirrored)
         {
@@ -508,7 +512,7 @@ enum ShaderLibrary {
         return "Blend" + name.prefix(1).uppercased() + name.dropFirst()
     }
 
-    private static let colors: [String] = [
+    private static let hueAndValue: [String] = [
         """
         float3 ToHSV(float3 c)
         {
@@ -545,30 +549,35 @@ enum ShaderLibrary {
         }
         """
     ]
-        + blend("BlendMultiply", "return b * s;")
-        + blend("BlendDarken", "return min(b, s);")
-        + blend("BlendLinearBurn", "return b + s - 1.0;")
-        + blend("BlendColorBurn", "return b >= 1.0 ? 1.0 : (s <= 0.0 ? 0.0 : 1.0 - min(1.0, (1.0 - b) / max(s, 0.000001)));")
-        + blend("BlendSubtract", "return b - s;")
-        + blend("BlendDivide", "return s <= 0.0 ? 1.0 : min(1.0, b / max(s, 0.000001));")
-        + blend("BlendScreen", "return b + s - b * s;")
-        + blend("BlendLighten", "return max(b, s);")
-        + blend("BlendAdd", "return b + s;")
-        + blend("BlendColorDodge", "return b <= 0.0 ? 0.0 : (s >= 1.0 ? 1.0 : min(1.0, b / max(1.0 - s, 0.000001)));")
-        + blend("BlendHardLight", "return s <= 0.5 ? 2.0 * s * b : b + (2.0 * s - 1.0) - b * (2.0 * s - 1.0);")
-        + blend("BlendOverlay", "return BlendHardLightOne(s, b);")
-        + blend("BlendSoftLight", """
+
+    /// What each blend mode does with one channel: b below, s on top.
+    private static let modes: [(name: String, channel: String)] = [
+        ("BlendMultiply", "return b * s;"),
+        ("BlendDarken", "return min(b, s);"),
+        ("BlendLinearBurn", "return b + s - 1.0;"),
+        ("BlendColorBurn", "return b >= 1.0 ? 1.0 : (s <= 0.0 ? 0.0 : 1.0 - min(1.0, (1.0 - b) / max(s, 0.000001)));"),
+        ("BlendSubtract", "return b - s;"),
+        ("BlendDivide", "return s <= 0.0 ? 1.0 : min(1.0, b / max(s, 0.000001));"),
+        ("BlendScreen", "return b + s - b * s;"),
+        ("BlendLighten", "return max(b, s);"),
+        ("BlendAdd", "return b + s;"),
+        ("BlendColorDodge", "return b <= 0.0 ? 0.0 : (s >= 1.0 ? 1.0 : min(1.0, b / max(1.0 - s, 0.000001)));"),
+        ("BlendHardLight", "return s <= 0.5 ? 2.0 * s * b : b + (2.0 * s - 1.0) - b * (2.0 * s - 1.0);"),
+        ("BlendOverlay", "return BlendHardLightOne(s, b);"),
+        ("BlendSoftLight", """
         if (s <= 0.5) { return b - (1.0 - 2.0 * s) * b * (1.0 - b); }
             float d = b <= 0.25 ? ((16.0 * b - 12.0) * b + 4.0) * b : sqrt(max(b, 0.0));
             return b + (2.0 * s - 1.0) * (d - b);
-        """)
-        + blend("BlendLinearLight", "return b + 2.0 * s - 1.0;")
-        + blend("BlendVividLight", "return s <= 0.5 ? BlendColorBurnOne(b, 2.0 * s) : BlendColorDodgeOne(b, 2.0 * (s - 0.5));")
-        + blend("BlendPinLight", "return s <= 0.5 ? min(b, 2.0 * s) : max(b, 2.0 * s - 1.0);")
-        + blend("BlendDifference", "return abs(b - s);")
-        + blend("BlendExclusion", "return b + s - 2.0 * b * s;")
-        + blend("BlendSignedAdd", "return b + (s - 0.5) * 2.0;")
-        + [
+        """),
+        ("BlendLinearLight", "return b + 2.0 * s - 1.0;"),
+        ("BlendVividLight", "return s <= 0.5 ? BlendColorBurnOne(b, 2.0 * s) : BlendColorDodgeOne(b, 2.0 * (s - 0.5));"),
+        ("BlendPinLight", "return s <= 0.5 ? min(b, 2.0 * s) : max(b, 2.0 * s - 1.0);"),
+        ("BlendDifference", "return abs(b - s);"),
+        ("BlendExclusion", "return b + s - 2.0 * b * s;"),
+        ("BlendSignedAdd", "return b + (s - 0.5) * 2.0;")
+    ]
+
+    private static let mixing: [String] = [
         "float3 BlendHue(float3 b, float3 s)\n{\n    return saturate(FromHSV(float3(ToHSV(s).x, ToHSV(b).yz)));\n}",
         "float3 BlendSaturation(float3 b, float3 s)\n{\n    float3 h = ToHSV(b);\n    return saturate(FromHSV(float3(h.x, ToHSV(s).y, h.z)));\n}",
         "float3 BlendColor(float3 b, float3 s)\n{\n    return saturate(FromHSV(float3(ToHSV(s).xy, ToHSV(b).z)));\n}",
@@ -625,7 +634,7 @@ enum ShaderLibrary {
 
     // MARK: Pictures
 
-    private static let pictures = [
+    private static let pictures: [String] = [
         """
         float3 UnpackNormal(float4 t)
         {

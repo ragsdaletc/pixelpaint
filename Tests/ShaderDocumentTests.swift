@@ -59,7 +59,7 @@ extension ShaderTests {
         doc.openShaderWorkspace(m)
         let model = NodeWorkspaceModel(doc: doc, target: .shader(m.id))
         XCTAssertEqual(model.layerName, m.name + " \u{203A} Shader")
-        model.add(.kind(.fresnel), at: .zero)
+        model.add(.fresnel, at: .zero)
         let rim = try XCTUnwrap(model.selection), out = try XCTUnwrap(model.graph.outputNode?.id)
         var g = model.graph
         try g.connect(NodeLink(from: rim, fromSocket: "Value", to: out, toSocket: "Emissive"))
@@ -80,9 +80,9 @@ extension ShaderTests {
         doc.openShaderWorkspace(m)
         let model = NodeWorkspaceModel(doc: doc, target: .shader(m.id))
         let count = model.graph.nodes.count
-        model.add(.kind(.blur), at: .zero)
+        model.add(.blur, at: .zero)
         XCTAssertEqual(model.graph.nodes.count, count)
-        model.add(.kind(.noise), at: .zero)
+        model.add(.noise, at: .zero)
         XCTAssertEqual(model.graph.nodes.count, count + 1)
         // The same for a group or a copy that holds one.
         var inner = NodeGraph(nodes: [], links: [], images: [:])
@@ -97,7 +97,7 @@ extension ShaderTests {
         let layer = try XCTUnwrap(m.activeLayerID)
         let layers = NodeWorkspaceModel(doc: doc, layerID: layer)
         let before = layers.graph.nodes.count
-        layers.add(.kind(.fresnel), at: .zero)
+        layers.add(.fresnel, at: .zero)
         XCTAssertEqual(layers.graph.nodes.count, before)
     }
 
