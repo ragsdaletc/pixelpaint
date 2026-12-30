@@ -194,7 +194,22 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     // MARK: Projection handles
 
     private let frameLine = CAShapeLayer(), frameDots = CAShapeLayer()
-    private var frameDrag: (frame: ProjectionFrame, handle: ProjectionFrame.Handle, start: SIMD2<Float>)?
+    private enum HeldFrame { case projection(ProjectionFrame), transform(TransformFrame) }
+    private var frameDrag: (frame: HeldFrame, handle: ProjectionFrame.Handle, start: SIMD2<Float>)?
+    /// The node preview shows the selected Transform node's handles.
+    weak var nodeHandles: TransformHandles?
+
+    private var heldFrame: HeldFrame? {
+        if isPreview { return nodeHandles?.transformFrame.map { HeldFrame.transform($0) } }
+        return projectionFrame.map { HeldFrame.projection($0) }
+    }
+
+    private func outline(_ held: HeldFrame) -> any SheetFrame {
+        switch held {
+        case .projection(let frame): return frame
+        case .transform(let frame): return frame
+        }
+    }
 
     private var projectionFrame: ProjectionFrame? {
         guard !isPreview, let mapping = doc.projectionMapping, mapping.projection == .uv else { return nil }
@@ -211,15 +226,17 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         return CGPoint(x: origin.x + CGFloat(uv.x) * CGFloat(m.width) * scale, y: origin.y + CGFloat(uv.y) * CGFloat(m.height) * scale)
     }
 
-    /// The rotation handle stands off the middle of the top edge.
-    private func rotateDot(_ frame: ProjectionFrame) -> (edge: CGPoint, dot: CGPoint) {
+    /// The rotation handle stands off the middle of the top edge. In the small preview it's on the inside,
+    /// where there's room for it.
+    private func rotateDot(_ frame: any SheetFrame) -> (edge: CGPoint, dot: CGPoint) {
         let edge = onScreen(frame.point(SIMD2(0, -0.5))), middle = onScreen(frame.center)
         let dx = edge.x - middle.x, dy = edge.y - middle.y, length = max(0.001, hypot(dx, dy))
-        return (edge, CGPoint(x: edge.x + dx / length * 30, y: edge.y + dy / length * 30))
+        let out: CGFloat = isPreview && length > 60 ? -30 : 30
+        return (edge, CGPoint(x: edge.x + dx / length * out, y: edge.y + dy / length * out))
     }
 
     private func refreshFrame() {
-        guard let frame = projectionFrame else {
+        guard let frame = heldFrame.map(outline) else {
             if frameLine.path != nil { frameLine.path = nil; frameDots.path = nil }
             return
         }
@@ -239,7 +256,8 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
 
     /// The rotation dot, a corner, the middle or an edge. Elsewhere the Pencil works as usual.
     private func grabFrame(_ p: CGPoint) -> Bool {
-        guard let frame = projectionFrame else { return false }
+        guard let held = heldFrame else { return false }
+        let frame = outline(held)
         func near(_ q: CGPoint, _ reach: CGFloat) -> Bool { hypot(q.x - p.x, q.y - p.y) <= reach }
         let corners = frame.corners.map(onScreen)
         var handle: ProjectionFrame.Handle?
@@ -255,7 +273,7 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
             }
         }
         guard let handle else { return false }
-        frameDrag = (frame, handle, uv(p))
+        frameDrag = (held, handle, uv(p))
         return true
     }
 
@@ -565,7 +583,10 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         glide.stop()
-        if isPreview { return }
+        if isPreview {
+            if let pencil = touches.first(where: { $0.type == .pencil }) { _ = grabFrame(pencil.location(in: self)) }
+            return
+        }
         if EndEditingOnTap.dismissIfEditing(in: window) { return }
         noteFingerDown(touches, event)
         for touch in touches where touch.type == .pencil {
@@ -630,7 +651,11 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         if let drag = frameDrag {
             if let pencil = touches.first(where: { $0.type == .pencil }) {
-                doc.previewProjection(drag.frame.dragged(drag.handle, from: drag.start, to: uv(pencil.location(in: self))))
+                let to = uv(pencil.location(in: self))
+                switch drag.frame {
+                case .projection(let frame): doc.previewProjection(frame.dragged(drag.handle, from: drag.start, to: to))
+                case .transform(let frame): nodeHandles?.moveTransform(to: frame.dragged(drag.handle, from: drag.start, to: to))
+                }
             }
             return
         }
@@ -669,12 +694,17 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         fingerDown = down == 1 ? finger.overlayLocation(from: self) : nil
     }
 
-    /// True when the Pencil was on a projection handle.
+    /// True when the Pencil was on a handle of the frame.
     private func releaseFrame(_ touches: Set<UITouch>, commit: Bool) -> Bool {
-        guard frameDrag != nil else { return false }
+        guard let drag = frameDrag else { return false }
         if touches.contains(where: { $0.type == .pencil }) {
             frameDrag = nil
-            doc.endProjection(commit: commit)
+            switch drag.frame {
+            case .projection: doc.endProjection(commit: commit)
+            case .transform(let frame):
+                if !commit { nodeHandles?.moveTransform(to: frame) }
+                nodeHandles?.endTransform()
+            }
         }
         return true
     }

@@ -447,6 +447,16 @@ fragment float4 stencil_fragment(UVOut in [[stage_in]],
     return float4(t.rgb, t.a * u.viewSize.z);
 }
 
+// The reference picture behind the model. Unlike textures it's smoothed, except when magnified a lot (fill.x = 1).
+constexpr sampler pictureSampler(filter::linear, mip_filter::linear, address::clamp_to_edge);
+
+fragment float4 backdrop_fragment(UVOut in [[stage_in]],
+                                  texture2d<float> tex [[texture(0)]],
+                                  constant UVUniforms& u [[buffer(0)]]) {
+    float4 t = u.fill.x > 0.5 ? tex.sample(pixelSampler, in.uv) : tex.sample(pictureSampler, in.uv);
+    return float4(t.rgb, t.a * u.viewSize.z);
+}
+
 // MARK: - Adjustment layers
 
 struct AdjustParams {

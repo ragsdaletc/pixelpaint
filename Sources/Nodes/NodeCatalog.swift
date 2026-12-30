@@ -427,7 +427,7 @@ enum NodeCatalog {
         case .threshold:
             return s("Threshold", .adjust, [v("Value")], [v("Value")], [f("threshold", "Threshold", 0.5, 0...1)])
         case .transform:
-            return s("Transform", .adjust, [col("Color")], [col("Color")],
+            return s("Transform", .adjust, [col("Color"), coords], [col("Color")],
                      [p("offset", "Offset", .vector(SIMD3<Float>(0, 0, 0)), range: -64...64), f("rotation", "Rotation", 0, 0...360).open(),
                       f("scaleX", "Scale X", 1, 0.1...8).upTo(0.001...4096), f("scaleY", "Scale Y", 1, 0.1...8).upTo(0.001...4096),
                       p("tile", "Tile", .bool(true)),

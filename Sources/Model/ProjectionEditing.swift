@@ -148,8 +148,20 @@ extension PaintDocument {
     }
 }
 
-/// The picture's outline in the UV view, in UV units (0...1), and what dragging it does.
-struct ProjectionFrame {
+/// A picture's outline on the texture, in UV units (0...1), with handles to move, turn and scale it.
+protocol SheetFrame {
+    var center: SIMD2<Float> { get }
+    /// A place on the picture, where it spans -0.5...0.5.
+    func point(_ local: SIMD2<Float>) -> SIMD2<Float>
+}
+
+extension SheetFrame {
+    /// Clockwise from the top left.
+    var corners: [SIMD2<Float>] { [SIMD2(-0.5, -0.5), SIMD2(0.5, -0.5), SIMD2(0.5, 0.5), SIMD2(-0.5, 0.5)].map(point) }
+}
+
+/// The outline of a projected picture in the UV view, and what dragging it does.
+struct ProjectionFrame: SheetFrame {
     enum Handle: Equatable { case move, rotate, corner(Int) }
     var mapping: TextureMapping
 
@@ -160,13 +172,9 @@ struct ProjectionFrame {
         return SIMD2(cos(r) * v.x - sin(r) * v.y, sin(r) * v.x + cos(r) * v.y)
     }
 
-    /// A place on the picture, where it spans -0.5...0.5.
     func point(_ local: SIMD2<Float>) -> SIMD2<Float> {
         center + turned(local / SIMD2(max(mapping.tileU, 0.0001), max(mapping.tileV, 0.0001)))
     }
-
-    /// Clockwise from the top left.
-    var corners: [SIMD2<Float>] { [SIMD2(-0.5, -0.5), SIMD2(0.5, -0.5), SIMD2(0.5, 0.5), SIMD2(-0.5, 0.5)].map(point) }
 
     func dragged(_ handle: Handle, from a: SIMD2<Float>, to b: SIMD2<Float>) -> TextureMapping {
         var out = mapping

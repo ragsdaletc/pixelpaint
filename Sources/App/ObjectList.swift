@@ -5,7 +5,6 @@ import SwiftUI
 struct ObjectList<Row: View>: View {
     @ObservedObject var edit: ModelEdit
     @Bindable var doc: PaintDocument
-    let collapsed: Set<UUID>
     let duplicate: (Int) -> Void
     let delete: (UUID) -> Void
     @ViewBuilder let row: (Int) -> Row
@@ -28,7 +27,7 @@ struct ObjectList<Row: View>: View {
         let grab: CGFloat
         var y: CGFloat
         var inside: Bool
-        /// The object whose middle third is under the finger, and since when.
+        /// The object whose middle is under the finger, and since when.
         var over: UUID?
         var since: CFTimeInterval
         var slot: Slot?
@@ -36,7 +35,7 @@ struct ObjectList<Row: View>: View {
 
     private var height: CGFloat { 46 }
     private var items: [SceneItem] { doc.mesh.objects }
-    private var order: [Int] { doc.mesh.hierarchyOrder(collapsed: collapsed) }
+    private var order: [Int] { doc.mesh.hierarchyOrder(collapsed: doc.collapsedObjects) }
 
     private func indices(_ ids: Set<UUID>) -> Set<Int> { Set(items.indices.filter { ids.contains(items[$0].id) }) }
 
@@ -97,12 +96,21 @@ struct ObjectList<Row: View>: View {
     private func liftable(_ p: LayerLiftPoint) -> (row: Int, index: Int)? {
         let shown = order
         let k = Int((p.contentY / height).rounded(.down))
-        guard edit.mode == .object, !edit.busy, shown.indices.contains(k) else { return nil }
-        if items[shown[k]].selectionLocked == true {
-            doc.flash("This object is locked. Unlock it to move it.")
+        guard shown.indices.contains(k) else { return nil }
+        if let reason = Self.refusal(edit, items[shown[k]]) {
+            doc.flash(reason)
             return nil
         }
         return (k, shown[k])
+    }
+
+    /// Why a row can't be picked up now, or nil when it can.
+    static func refusal(_ edit: ModelEdit, _ item: SceneItem) -> String? {
+        if edit.drawing != nil { return "Finish the curve before moving objects in the list." }
+        if edit.busy { return "Finish or cancel the current change before moving objects in the list." }
+        if edit.mode != .object { return "Switch to Object mode to move objects in the list." }
+        if item.selectionLocked == true { return "This object is locked. Unlock it to move it." }
+        return nil
     }
 
     private func begin(_ p: LayerLiftPoint) -> Bool {
@@ -123,7 +131,7 @@ struct ObjectList<Row: View>: View {
         var next = old
         let targets = rows(without: old.ids)
         let now = CACurrentMediaTime()
-        let over = LayerDrop.hoveredGroup(rows: targets, y: p.contentY, dragged: old.id)
+        let over = LayerDrop.hoveredGroup(rows: targets, y: p.contentY, dragged: old.id, into: .objects)
         if over != next.over {
             next.over = over
             next.since = now
@@ -132,7 +140,7 @@ struct ObjectList<Row: View>: View {
         next.inside = p.insidePanel
         next.slot = nil
         if p.insidePanel, let r = LayerDrop.resolve(rows: targets, y: p.contentY, dragged: old.id,
-                                                    hoverOnGroup: over == nil ? 0 : now - next.since) {
+                                                    hoverOnGroup: over == nil ? 0 : now - next.since, into: .objects) {
             next.slot = Slot(target: r.target, pos: r.pos)
         }
         if next != old { lift = next }

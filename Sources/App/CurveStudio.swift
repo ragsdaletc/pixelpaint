@@ -161,7 +161,7 @@ struct CurveTools: View {
         return HStack {
             Text(name).foregroundStyle(color)
             Spacer()
-            NumberField(value:value,range:low...10000,clamp:true,onEnd:{ moving = false }).frame(width:128)
+            NumberField(length:value,in:edit.doc.unit,range:low...10000,onEnd:{ moving = false }).frame(width:128)
         }
     }
 
@@ -230,7 +230,7 @@ struct CurveTools: View {
                     if !recipe.pathOnly {
                     HStack {
                         Text("Radius")
-                        NumberField(value:field(\.radius),range:0.001...2,clamp:true,integer:false)
+                        NumberField(length:field(\.radius),in:edit.doc.unit,range:0.001...2)
                     }
                     Button(recipe.profile == nil ? "Draw profile" : "Edit profile") { profile = true }
                         .frame(minHeight:40)

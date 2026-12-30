@@ -12,11 +12,11 @@ struct OriginPanel: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            Text("In meters, from the center of the world").font(.note).foregroundStyle(Theme.dim)
+            Text("Measured from the center of the world").font(.note).foregroundStyle(Theme.dim)
             ForEach(0..<3, id: \.self) { i in
                 HStack {
-                    NumberField(value: Binding(get: { point[i] }, set: { point[i] = $0 }),
-                                range: -1000000...1000000, clamp: true, width: 130, label: ["X","Y","Z"][i])
+                    NumberField(length: Binding(get: { point[i] }, set: { point[i] = $0 }), in: edit.doc.unit,
+                                range: -1000000...1000000, width: 130, label: ["X","Y","Z"][i])
                     Button("Min") { point[i] = low[i] }
                     Button("Center") { point[i] = (low[i]+high[i])/2 }
                     Button("Max") { point[i] = high[i] }

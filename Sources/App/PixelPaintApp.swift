@@ -297,7 +297,12 @@ struct CanvasArea: View {
             }
         }
         .background(Theme.canvas)
-        .overlay(alignment: .topLeading) { ChannelChip(doc: doc).padding(12) }
+        .overlay(alignment: .topLeading) {
+            HStack(spacing: 8) {
+                ChannelChip(doc: doc)
+                ReferenceChip(doc: doc)
+            }.padding(12)
+        }
         .overlay(alignment: .bottom) { PixelSelectionBar(doc: doc).padding(16) }
         .overlay(alignment: .bottomTrailing) {
             let tool = RadialAction(rawValue: doc.tool.rawValue) ?? .brush
@@ -368,6 +373,13 @@ struct ViewportRepresentable: UIViewRepresentable {
 struct UVRepresentable: UIViewRepresentable {
     let doc: PaintDocument
     var preview = false
+    /// The node workspace, for a Transform node's handles in the preview.
+    var handles: TransformHandles?
+    /// Only here so a change of it draws the preview again.
+    var frame: TransformFrame?
     func makeUIView(context: Context) -> UVView { UVView(doc: doc, preview: preview) }
-    func updateUIView(_ uiView: UVView, context: Context) { uiView.setNeedsDisplay() }
+    func updateUIView(_ uiView: UVView, context: Context) {
+        uiView.nodeHandles = handles
+        uiView.setNeedsDisplay()
+    }
 }

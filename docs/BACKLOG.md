@@ -124,6 +124,16 @@ From the audit of 2026-12-29. Builds 113, 114 and 115 hold the whole plan, combi
 - [x] The eraser has its own size. Both sizes are saved with the project.
 - [ ] Decide whether tapping blank space in the UV view should also deselect in the hierarchy.
 
+## Build 117
+
+- [x] Holding a row in the Model hierarchy picks up any unlocked object. When it can't, a message says why. Dropping one object inside another has a bigger target and a shorter wait.
+- [x] The row's menu has Rename, Isolate and Parent. Duplicate and Delete are behind a swipe.
+- [x] Collapsed folders stay collapsed in Model and UV, and with the project.
+- [x] One unit for the scene (m, cm, mm, in, ft) on the Display page of the View menu. It changes what's shown and typed, not the sizes.
+- [x] Reference picture: two fingers pan and zoom inside its window, past its edges too. Double-tapping the top bar puts the view behind the model; the Reference button brings the window back. The color picker is in its settings.
+- [x] Transform node: a Coords input, and handles in the preview's UV view to move, turn and scale.
+- [ ] Node ideas for later: Direction mask, Bevel, dithering in Snap to palette, Bypass, Color mask, Random per part, Outline, replacing a node, dropping a node on a wire, keeping the connection when deleting.
+
 ## Deferred — map baking and graph access
 
 - [ ] Add a per-material Bake Maps panel with selectable outputs. Group related methods under one map entry. Support the current mesh and high-poly sources projected onto a UV-mapped target.

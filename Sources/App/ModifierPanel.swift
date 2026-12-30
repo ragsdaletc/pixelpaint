@@ -96,7 +96,7 @@ struct ModifierPanel: View {
                     Text("Needs a bevel. Turn on Bevel in the curve’s settings to use this.").font(.note).foregroundStyle(Theme.dim)
                 }
                 if expanded == item.id {
-                    ModifierSettings(item: item, preview: { edit.previewModifier(index, $0) }, editPath:{ edit.beginArrayPath(index,item) }, groups:subject.vertexGroups ?? [], sources:doc.mesh.objects.filter { !$0.group && $0.id != subject.id }) { changed in
+                    ModifierSettings(item: item, unit: doc.unit, preview: { edit.previewModifier(index, $0) }, editPath:{ edit.beginArrayPath(index,item) }, groups:subject.vertexGroups ?? [], sources:doc.mesh.objects.filter { !$0.group && $0.id != subject.id }) { changed in
                         edit.changeModifiers(index) { list in
                             if let k = list.firstIndex(where: { $0.id == changed.id }) { list[k] = changed }
                         }
@@ -109,6 +109,7 @@ struct ModifierPanel: View {
 
 private struct ModifierSettings: View {
     let item: MeshModifier
+    let unit: SceneUnit
     let preview: (MeshModifier?) -> Void
     let editPath: () -> Void
     let groups:[PointGroup]
@@ -125,7 +126,7 @@ private struct ModifierSettings: View {
                 }
             }
             Toggle("Stretch to Fit",isOn:Binding(get:{ item.fitPath != false },set:{ field(\.fitPath).wrappedValue = $0 }))
-            number("Offset",\.distance,-1000...1000)
+            number("Offset",\.distance,-1000...1000,length:true)
         } else {
             Picker("Mode",selection:Binding(get:{ item.style ?? .bend },set:{ field(\.style).wrappedValue = $0 })) {
                 ForEach(DeformStyle.allCases,id:\.self) { Text($0.rawValue).tag($0) }
@@ -156,7 +157,9 @@ private struct ModifierSettings: View {
     }
 
     private func number(_ title: String, _ key: WritableKeyPath<MeshModifier, Float>?,
-                        _ range: ClosedRange<Float>) -> some View {
+                        _ range: ClosedRange<Float>, length: Bool = false) -> some View {
+        // Lengths are shown in the scene's unit.
+        let unit: SceneUnit = length ? self.unit : .m
         let value: Float
         if let key { value = item[keyPath: key] }
         else { value = item.remainingPercent ?? 50 }
@@ -166,9 +169,10 @@ private struct ModifierSettings: View {
             else { updated.remainingPercent = n }
             return updated
         }
-        return ModifierNumber(title: title, value: value, range: range,
-                              preview: { preview($0.map(changed)) },
-                              commit: { commit(changed($0)) })
+        return ModifierNumber(title: title, value: unit.shown(value), range: unit.range(range),
+                              unit: length ? unit.suffix : "", least: 0.01 * unit.perMeter,
+                              preview: { preview($0.map { changed(unit.meters($0)) }) },
+                              commit: { commit(changed(unit.meters($0))) })
     }
 
     /// A whole number. Slow modifiers wait until the drag ends.
@@ -224,20 +228,20 @@ private struct ModifierSettings: View {
                 whole("Viewport",item.segments,0...4,live:false) { $0.segments = $1 }
                 whole("GLB export",item.exportLevel,0...4,live:false) { $0.exportLevel = $1 }
             case .solidify:
-                number("Thickness", \.distance, 0.00001...1000)
+                number("Thickness", \.distance, 0.00001...1000, length: true)
                 number("Offset (−1 to 1)", \.profile, -1...1)
                 Toggle("Fill rim",isOn:field(\.caps))
             case .bevel:
-                number("Width", \.distance, 0.00001...1000)
+                number("Width", \.distance, 0.00001...1000, length: true)
                 number("Angle limit (°)", \.angle, 0...180)
                 whole("Segments",item.segments,1...12) { $0.segments = $1 }
                 if item.segments > 1 { number("Profile", \.profile, 0.05...0.8) }
             case .mirror:
-                number("Plane offset", \.distance, -1000...1000)
+                number("Plane offset", \.distance, -1000...1000, length: true)
                 Toggle("Clip at plane",isOn:field(\.clip))
                 if item.clip { Toggle("Keep negative side",isOn:field(\.flipSide)) }
                 Toggle("Weld center",isOn:field(\.weld))
-                if item.weld { number("Tolerance", \.threshold, 0...1) }
+                if item.weld { number("Tolerance", \.threshold, 0...1, length: true) }
             case .array:
                 Segments("Pattern",selection:pattern,[(0,"Linear"),(1,"Radial"),(2,"Path")])
                 whole("Count",item.count,2...128) { $0.count = $1 }
@@ -272,7 +276,7 @@ private struct ModifierSettings: View {
                     Toggle("Align axis to path",isOn:Binding(get:{ item.alignPath == true },set:{ field(\.alignPath).wrappedValue = $0 }))
                     if !sources.contains(where: { $0.id == item.pathObjectID && $0.liveCurve == true }) { number("Path scale", \.distance, 0.001...1000) }
                 } else {
-                number(item.radial ? "Radius" : "Spacing", \.distance, -1000...1000)
+                number(item.radial ? "Radius" : "Spacing", \.distance, -1000...1000, length: true)
                 if item.radial { number("Arc (°)", \.angle, -360...360) }
                 }
             }
@@ -286,6 +290,8 @@ private struct ModifierNumber: View {
     let range: ClosedRange<Float>
     /// Whole steps only, when set.
     var step: Float?
+    var unit = ""
+    var least: Float = 0.01
     let preview: (Float?) -> Void
     let commit: (Float) -> Void
     @State private var draft: Float?
@@ -296,7 +302,7 @@ private struct ModifierNumber: View {
                 guard n != draft ?? value else { return }
                 draft = n
                 preview(n)
-            }), range, integer: step != nil, onEnd: {
+            }), range, integer: step != nil, unit: unit, least: least, onEnd: {
                 preview(nil)
                 if let draft, draft != value { commit(draft) }
                 draft = nil

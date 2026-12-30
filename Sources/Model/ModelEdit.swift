@@ -744,7 +744,6 @@ final class ModelEdit: ObservableObject {
     }
     @Published var value: Float = 0
     @Published var step: Float = 0
-    @Published var units: Float = 1
     // Numeric modifier drafts never enter the document or its undo stack.
     @Published private(set) var modifierDraft: GeneratedMesh?
     private var pendingModifier: (index: Int, item: MeshModifier)?
@@ -853,7 +852,12 @@ final class ModelEdit: ObservableObject {
         return MoveSnap(points: [], edges: edges.map { (mesh.vertices[$0.x].position, mesh.vertices[$0.y].position) }, screen: screen)
     }
     var neutral: Float { action == .scale ? 1 : 0 }
-    var factor: Float { (surfaceTool == .cut || surfaceTool == .slide) ? 100 : action == .move ? units : 1 }
+    var factor: Float { (surfaceTool == .cut || surfaceTool == .slide) ? 100 : action == .move ? doc.unit.perMeter : 1 }
+    /// `value` as the panel shows it.
+    var shownValue: Float { shown(value) }
+    func shown(_ x: Float) -> Float {
+        action == .move && surfaceTool != .cut && surfaceTool != .slide ? doc.unit.shown(x) : x * factor
+    }
     var span: Float = 1
     var range: ClosedRange<Float> {
         if surfaceTool == .bevel { return 0...span/2 }

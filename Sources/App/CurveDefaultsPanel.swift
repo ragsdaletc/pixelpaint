@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct CurveDefaultsPanel: View {
+    let unit: SceneUnit
     @Environment(\.dismiss) private var dismiss
     @State private var settings = CurveDefaults.load()
 
@@ -10,18 +11,18 @@ struct CurveDefaultsPanel: View {
                 Group {
                 Section("Preset paths") {
                     HStack {
-                        Text("Size (m)")
+                        Text("Size")
                         Spacer()
-                        NumberField(value: $settings.size, range: 0.01...10000, clamp: true, integer: false)
+                        NumberField(length: $settings.size, in: unit, range: 0.01...10000)
                             .frame(width: 140)
                     }
                     Segments("Plane", selection: $settings.plane, [(0, "XZ"), (1, "XY"), (2, "YZ")])
                 }
                 Section("New curves and freehand paths") {
                     HStack {
-                        Text("Bevel radius (m)")
+                        Text("Bevel radius")
                         Spacer()
-                        NumberField(value: $settings.radius, range: 0.001...2, clamp: true, integer: false)
+                        NumberField(length: $settings.radius, in: unit, range: 0.001...2)
                             .frame(width: 140)
                     }
                     Bar("Sides", $settings.sides, 3...96)

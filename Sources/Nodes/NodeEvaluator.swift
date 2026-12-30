@@ -411,7 +411,7 @@ final class NodeEvaluator {
 
     /// True when the node has a Coords input that carries texel units: its link traces upstream
     /// to a Position or Texel node, directly or through coordinate-preserving nodes.
-    /// - Transform and Warp pass the flag through their first input.
+    /// - Transform and Warp pass the flag through their first input (Color).
     /// - Vector math passes it only for component-wise ops (add, subtract, multiply, divide, min,
     ///   max; either input) and only through its Vector output; normalize, dot, length, cross etc.
     ///   and the Value output read as UV.
@@ -424,8 +424,8 @@ final class NodeEvaluator {
     }
 
     static func coordsAreTexels(_ node: GraphNode, graph: NodeGraph, texelNodes: Set<UUID>) -> Bool {
-        guard let first = node.spec.inputs.first, first.name == "Coords",
-              let link = graph.link(into: node.id, socket: first.name) else { return false }
+        guard node.spec.inputs.contains(where: { $0.name == "Coords" }),
+              let link = graph.link(into: node.id, socket: "Coords") else { return false }
         return carriesTexels(link, graph: graph, texelNodes: texelNodes)
     }
 

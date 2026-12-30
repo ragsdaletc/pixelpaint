@@ -15,7 +15,7 @@ struct MirrorPanel: View {
             Text("Repeat around an axis").font(.section)
             Segments("Repeat around",selection:$doc.radialAxis,[(Int?.none,"Off"),(0,"X"),(1,"Y"),(2,"Z")])
             if doc.radialAxis != nil { Bar("Times in a full turn",$doc.radialCount,2...24) }
-            Text("Offsets are in meters, along the object's own axes.").font(.note).foregroundStyle(Theme.dim)
+            Text("Offsets are along the object's own axes.").font(.note).foregroundStyle(Theme.dim)
             Button("Reset offsets") { doc.mirrorOffset = .zero }.disabled(doc.mirrorOffset == .zero).buttonStyle(.panel)
         }.padding().frame(width:300).popoverStyle()
     }
@@ -25,7 +25,7 @@ struct MirrorPanel: View {
             ToggleText(on:on.wrappedValue,text:axis,label:"Mirror " + axis) { on.wrappedValue.toggle() }
             Text("Offset")
             Spacer()
-            NumberField(value:offset,range:nil,clamp:false).frame(width:120)
+            NumberField(length:offset,in:doc.unit,range:nil,clamp:false).frame(width:120)
         }
     }
 }

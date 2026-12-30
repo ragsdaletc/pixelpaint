@@ -18,8 +18,15 @@ struct LayerDropRow: Equatable {
 enum LayerDrop {
     /// Hold this long (finger or Pencil, moving at most `liftSlop`) to lift a row.
     static let liftDelay: TimeInterval = 0.35
-    /// Hover this long over a group's middle third to drop inside it.
-    static let groupHoverDelay: TimeInterval = 0.5
+    /// Dropping one row inside another: how much of the row counts, and how long to hover there.
+    struct Into {
+        let middle: ClosedRange<CGFloat>
+        let delay: TimeInterval
+
+        static let layers = Into(middle: 1.0 / 3.0...2.0 / 3.0, delay: 0.5)
+        /// Any object can hold others, and that's what most moves there are for.
+        static let objects = Into(middle: 0.2...0.8, delay: 0.2)
+    }
     /// Within this distance of the list's top/bottom edge the list auto-scrolls.
     static let edgeScrollBand: CGFloat = 44
     /// Movement allowed during the hold before it stops counting as a hold.
@@ -30,11 +37,11 @@ enum LayerDrop {
     /// Where a row dragged to `y` lands. Rows exclude the dragged row and its descendants.
     /// Above all rows → above the first; below all → below the last top-level row (so not
     /// into an expanded group that ends the list). Over a group's middle
-    /// third after `groupHoverDelay` of hovering → inside it (collapsed or not); otherwise
+    /// after hovering there (`into`) → inside it (collapsed or not); otherwise
     /// the row splits at its half. Just under an expanded group's header is the top of its
     /// contents. Nil over the dragged row's own place (no move) or with nothing to drop on.
     static func resolve(rows: [LayerDropRow], y: CGFloat, dragged: UUID,
-                        hoverOnGroup: TimeInterval) -> (target: UUID, pos: DropPosition)? {
+                        hoverOnGroup: TimeInterval, into: Into = .layers) -> (target: UUID, pos: DropPosition)? {
         let kept = keptIndices(rows: rows, dragged: dragged)
         guard let firstI = kept.first, let lastI = kept.last else { return nil }
         if y < rows[firstI].minY { return (rows[firstI].id, .above) }
@@ -45,7 +52,7 @@ enum LayerDrop {
         guard let i = rowIndex(at: y, rows: rows, kept: kept) else { return nil }
         let row = rows[i]
         let f = fraction(y, in: row)
-        if row.isGroup && hoverOnGroup >= groupHoverDelay && isMiddleThird(f) {
+        if row.isGroup && hoverOnGroup >= into.delay && into.middle.contains(f) {
             return (row.id, .inside)
         }
         if f < 0.5 { return (row.id, .above) }
@@ -55,11 +62,11 @@ enum LayerDrop {
         return (row.id, .below)
     }
 
-    /// The group whose middle third is under `y` (the hover that can drop inside), if any.
-    static func hoveredGroup(rows: [LayerDropRow], y: CGFloat, dragged: UUID) -> UUID? {
+    /// The group whose middle is under `y` (the hover that can drop inside), if any.
+    static func hoveredGroup(rows: [LayerDropRow], y: CGFloat, dragged: UUID, into: Into = .layers) -> UUID? {
         let kept = keptIndices(rows: rows, dragged: dragged)
         guard let i = rowIndex(at: y, rows: rows, kept: kept), rows[i].isGroup,
-              isMiddleThird(fraction(y, in: rows[i])) else { return nil }
+              into.middle.contains(fraction(y, in: rows[i])) else { return nil }
         return rows[i].id
     }
 
@@ -122,9 +129,5 @@ enum LayerDrop {
 
     private static func fraction(_ y: CGFloat, in row: LayerDropRow) -> CGFloat {
         row.height > 0 ? (y - row.minY) / row.height : 0
-    }
-
-    private static func isMiddleThird(_ f: CGFloat) -> Bool {
-        f >= 1.0 / 3.0 && f <= 2.0 / 3.0
     }
 }

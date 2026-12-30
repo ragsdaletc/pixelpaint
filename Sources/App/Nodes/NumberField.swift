@@ -16,6 +16,8 @@ struct NumberField: View {
     /// Shown inside the box, on the left.
     let label: String?
     let unit: String
+    /// The smallest change for each point of a drag without a useful range (0.01, or as much in another unit).
+    let least: Float
     /// Called before the first change of a drag, or before a keypad value.
     let onStart: () -> Void
     /// Called when a drag ends or a keypad value is committed (one undo step).
@@ -28,7 +30,7 @@ struct NumberField: View {
 
     init(value: Binding<Float>, range: ClosedRange<Float>?, clamp: Bool,
          limits: ClosedRange<Float>? = nil, integer: Bool = false, width: CGFloat? = 120,
-         label: String? = nil, unit: String = "", onStart: @escaping () -> Void = {},
+         label: String? = nil, unit: String = "", least: Float = 0.01, onStart: @escaping () -> Void = {},
          onEnd: @escaping () -> Void = {}) {
         self._value = value
         self.range = range
@@ -38,6 +40,7 @@ struct NumberField: View {
         self.width = width
         self.label = label
         self.unit = unit
+        self.least = least
         self.onStart = onStart
         self.onEnd = onEnd
     }
@@ -59,7 +62,7 @@ struct NumberField: View {
     }
 
     /// A range so wide that its span says nothing about a sensible speed (sizes in meters).
-    static func isWide(_ r: ClosedRange<Float>) -> Bool { r.upperBound - r.lowerBound > 1500 }
+    static func isWide(_ r: ClosedRange<Float>, least: Float = 0.01) -> Bool { r.upperBound - r.lowerBound > 150_000 * least }
 
     /// Positive ranges covering very different sizes move by a percentage instead of a step.
     static func isProportional(_ r: ClosedRange<Float>) -> Bool {
@@ -67,11 +70,11 @@ struct NumberField: View {
     }
 
     /// The value after dragging `travel` points from `start`.
-    static func scrubbed(_ start: Float, travel: Float, range: ClosedRange<Float>?, integer: Bool) -> Float {
+    static func scrubbed(_ start: Float, travel: Float, range: ClosedRange<Float>?, integer: Bool, least: Float = 0.01) -> Float {
         if let r = range, !integer, isProportional(r) {
             return max(start, r.lowerBound) * exp(min(max(travel * 0.01, -40), 40))
         }
-        return start + travel * scrubStep(range: range, integer: integer, start: start)
+        return start + travel * scrubStep(range: range, integer: integer, start: start, least: least)
     }
 
     /// A drag in progress. Points covered slowly count for less.
@@ -99,12 +102,12 @@ struct NumberField: View {
     /// Value change per point of horizontal drag. A range moves 1/400 of its span per point, at most 0.5;
     /// an unbounded or very wide one moves in proportion to the value (0.5% of the value at drag
     /// start, at least 0.01), so large numbers don't take forever to drag.
-    static func scrubStep(range: ClosedRange<Float>?, integer: Bool, start: Float) -> Float {
+    static func scrubStep(range: ClosedRange<Float>?, integer: Bool, start: Float, least: Float = 0.01) -> Float {
         var step: Float
-        if let r = range, !isWide(r) {
-            step = min((r.upperBound - r.lowerBound) / 400, 0.5)
+        if let r = range, !isWide(r, least: least) {
+            step = min((r.upperBound - r.lowerBound) / 400, 50 * least)
         } else {
-            step = max(0.01, abs(start) * 0.005)
+            step = max(least, abs(start) * 0.005)
         }
         if integer { step = max(step, 0.1) }
         return step
@@ -112,8 +115,8 @@ struct NumberField: View {
 
     /// How much of the box the fill bar covers: the value's place in its range, 0...1, or nil
     /// when there is no (non-empty) range. Values outside the range show empty or full.
-    static func fillFraction(_ v: Float, range: ClosedRange<Float>?) -> Float? {
-        guard let r = range, r.upperBound > r.lowerBound, !isWide(r), !isProportional(r) else { return nil }
+    static func fillFraction(_ v: Float, range: ClosedRange<Float>?, least: Float = 0.01) -> Float? {
+        guard let r = range, r.upperBound > r.lowerBound, !isWide(r, least: least), !isProportional(r) else { return nil }
         return min(max((v - r.lowerBound) / (r.upperBound - r.lowerBound), 0), 1)
     }
 
@@ -158,18 +161,18 @@ struct NumberField: View {
             .accessibilityLabel(label ?? "")
             .accessibilityAddTraits(.isButton)
             .accessibilityAdjustableAction { direction in
-                let step = max(Self.scrubStep(range: range, integer: integer, start: value) * 4, integer ? 1 : 0)
+                let step = max(Self.scrubStep(range: range, integer: integer, start: value, least: least) * 4, integer ? 1 : 0)
                 let raw = value + (direction == .increment ? step : -step)
                 onStart()
                 value = Self.limit(raw, range: limits ?? range, clamp: clamp || limits != nil, integer: integer)
                 onEnd()
             }
-            .accessibilityValue(Self.display(value, integer: integer))
+            .accessibilityValue(Self.display(value, integer: integer) + unit)
     }
 
     /// Box background, with a bar from the left showing the value's place in its range.
     private var fillBar: some View {
-        let fraction = CGFloat(Self.fillFraction(value, range: range) ?? 0)
+        let fraction = CGFloat(Self.fillFraction(value, range: range, least: least) ?? 0)
         return GeometryReader { geo in
             ZStack(alignment: .leading) {
                 Theme.well
@@ -189,7 +192,7 @@ struct NumberField: View {
                 }
                 move.move(to: g.translation.width, at: g.time)
                 drag = move
-                let raw = Self.scrubbed(move.start, travel: move.travel, range: range, integer: integer)
+                let raw = Self.scrubbed(move.start, travel: move.travel, range: range, integer: integer, least: least)
                 value = Self.limit(raw, range: limits ?? range, clamp: clamp || limits != nil, integer: integer)
             }
             .onEnded { _ in
