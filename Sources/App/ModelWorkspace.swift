@@ -461,15 +461,17 @@ struct ModelWorkspace: View {
                 if !active { edit.endAdjustment() }
             })
             HStack {
-                Text("Snap")
+                Text("Steps")
                 Spacer()
-                Picker("Snap", selection: $edit.step) {
+                Picker("Steps", selection: $edit.step) {
                     Text("Off").tag(Float(0))
                     ForEach(increments(op), id: \.self) { n in
                         Text(n * edit.factor, format: .number.precision(.fractionLength(0...4))).tag(n)
                     }
                 }.labelsHidden()
             }
+            if edit.surfaceTool == nil && op == .move { landing }
+            if edit.surfaceTool == nil && edit.mode != .object { softness }
             }
             if let tool = edit.surfaceTool {
                 if tool.immediate {
@@ -484,6 +486,26 @@ struct ModelWorkspace: View {
                 }
             }
         }.padding().frame(width: 266).foregroundStyle(Theme.ink).panelStyle()
+    }
+
+    private var landing: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Snap to")
+            Segments("Snap to", selection: Binding(get: { edit.doc.snapTarget }, set: { edit.doc.snapTarget = $0 }),
+                     SnapTarget.allCases.map { ($0, $0.rawValue) })
+        }
+    }
+
+    @ViewBuilder
+    private var softness: some View {
+        Toggle("Soft selection", isOn: Binding(get: { edit.softSelection.on }, set: { edit.softSelection.on = $0 }))
+        if edit.softSelection.on {
+            Bar("Radius", Binding(get: { (edit.softSelection.radius ?? edit.span) * edit.units },
+                                  set: { edit.softSelection.radius = $0 / edit.units }),
+                0...(edit.span * edit.units), limits: 0...(edit.span * edit.units * 20))
+            Segments("Falloff", selection: Binding(get: { edit.softSelection.shape }, set: { edit.softSelection.shape = $0 }),
+                     SoftSelection.Shape.allCases.map { ($0, $0.rawValue) })
+        }
     }
 
     private func increments(_ op: MeshAction) -> [Float] {

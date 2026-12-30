@@ -106,7 +106,8 @@ struct EditTopology {
 
     func transform(_ source: MeshData, targets: Set<Int>, action: MeshAction, axes: Set<Int>, value: Float,
                    viewAxis: SIMD3<Float> = SIMD3(0,0,1), translation: SIMD3<Float>? = nil,
-                   frame: simd_quatf = simd_quatf(real: 1, imag: .zero), rotateObjects: Set<Int> = [], pivot: SIMD3<Float>? = nil) -> MeshData {
+                   frame: simd_quatf = simd_quatf(real: 1, imag: .zero), rotateObjects: Set<Int> = [], pivot: SIMD3<Float>? = nil,
+                   soft: [Int: Float] = [:]) -> MeshData {
         guard !targets.isEmpty, value.isFinite, value != (action == .scale ? 1 : 0) else { return source }
         var center = SIMD3<Float>.zero
         for i in targets.sorted() { center += source.vertices[i].position }
@@ -156,8 +157,17 @@ struct EditTopology {
             case .scale: result.objects[i].origin = p + masked(p-center)*(value-1)
             }
         }
-        let whole = targets.count == Set(corner).count
+        let whole = soft.isEmpty && targets.count == Set(corner).count
         var affected = Set<Int>()
+        for i in soft.isEmpty ? 0..<0 : corner.indices {
+            guard let w = soft[corner[i]] else { continue }
+            let p = source.vertices[i].position
+            switch action {
+            case .move: result.vertices[i].position = p + delta * w
+            case .rotate: result.vertices[i].position = center + simd_quatf(angle: value * w * .pi / 180, axis: spin).act(p - center)
+            case .scale: result.vertices[i].position = p + masked(p - center) * (value - 1) * w
+            }
+        }
         for i in corner.indices where targets.contains(corner[i]) {
             let p = source.vertices[i].position
             switch action {
@@ -175,7 +185,7 @@ struct EditTopology {
         }
         if !whole {
             for i in stride(from: 0, to: points.count, by: 3) {
-                if (i...i+2).contains(where: { targets.contains(points[$0]) }) {
+                if (i...i+2).contains(where: { targets.contains(points[$0]) || soft[points[$0]] != nil }) {
                     for k in i...i+2 { affected.insert(Int(source.indices[k])) }
                 }
             }
@@ -716,6 +726,58 @@ final class ModelEdit: ObservableObject {
     }
     private(set) var buffer: MTLBuffer?
     private var targets = Set<Int>()
+    /// How much the points around the selection move with it.
+    private(set) var softWeights = [Int: Float]()
+    /// What the drag just landed on.
+    var snapSpot: SIMD3<Float>?
+
+    var softSelection: SoftSelection {
+        get { doc.softSelection }
+        set {
+            objectWillChange.send()
+            doc.softSelection = newValue
+            if newValue.on && newValue.radius == nil { doc.softSelection.radius = span * 0.4 }
+            weighSurroundings()
+            if action != nil && surfaceTool == nil { update(value, snap: false) }
+        }
+    }
+
+    private func weighSurroundings() {
+        let soft = doc.softSelection
+        guard soft.on, mode != .object, action != nil, surfaceTool == nil, let radius = soft.radius else {
+            softWeights = [:]
+            return
+        }
+        softWeights = topology.falloff(doc.mesh, targets: targets, radius: radius, shape: soft.shape)
+    }
+
+    /// Keeps a movement to the axes in use.
+    func masked(_ v: SIMD3<Float>) -> SIMD3<Float> {
+        var d = frame.inverse.act(v)
+        for i in 0..<3 where !axes.contains([0,2,1][i]) { d[i] = 0 }
+        return frame.act(d)
+    }
+
+    /// The points that land on things: each selected one while there are few, otherwise the pivot.
+    var snapSources: [SIMD3<Float>] {
+        let mesh = staged ?? doc.mesh
+        return targets.count <= 8 ? targets.sorted().map { mesh.vertices[$0].position } : [pivot]
+    }
+
+    /// Everything in sight that isn't moving along.
+    func snapField(_ screen: @escaping (SIMD3<Float>) -> SIMD2<Float>?) -> MoveSnap? {
+        guard doc.snapTarget == .points || doc.snapTarget == .edges else { return nil }
+        let mesh = doc.mesh
+        var still = Set<Int>()
+        for (i, item) in mesh.objects.enumerated() where visible(i) {
+            for v in item.vertices where topology.corner[v] == v && !targets.contains(v) && softWeights[v] == nil { still.insert(v) }
+        }
+        if doc.snapTarget == .points {
+            return MoveSnap(points: still.sorted().map { mesh.vertices[$0].position }, edges: [], screen: screen)
+        }
+        let edges = topology.edges.filter { still.contains($0.x) && still.contains($0.y) }
+        return MoveSnap(points: [], edges: edges.map { (mesh.vertices[$0.x].position, mesh.vertices[$0.y].position) }, screen: screen)
+    }
     var neutral: Float { action == .scale ? 1 : 0 }
     var factor: Float { (surfaceTool == .cut || surfaceTool == .slide) ? 100 : action == .move ? units : 1 }
     var span: Float = 1
@@ -839,6 +901,7 @@ final class ModelEdit: ObservableObject {
         action = op
         value = neutral
         step = 0
+        weighSurroundings()
     }
 
     func update(_ input: Float, snap: Bool = true) {
@@ -865,7 +928,8 @@ final class ModelEdit: ObservableObject {
         guard !allowed.isEmpty else { preview = nil; buffer = nil; return }
         let mesh = topology.transform(staged ?? doc.mesh, targets: targets, action: action, axes: allowed,
                                       value: value, viewAxis: viewAxis, translation: movement,
-                                      frame: frame, rotateObjects: mode == .object ? selectedObjects : [], pivot: pivot)
+                                      frame: frame, rotateObjects: mode == .object ? selectedObjects : [], pivot: pivot,
+                                      soft: softWeights)
         preview = mesh
         buffer = GPU.shared.device.makeBuffer(bytes: mesh.vertices, length: mesh.vertices.count * MemoryLayout<Vertex>.stride, options: .storageModeShared)
     }
@@ -895,6 +959,8 @@ final class ModelEdit: ObservableObject {
         buffer = nil
         action = nil
         targets.removeAll()
+        softWeights = [:]
+        snapSpot = nil
     }
 }
 

@@ -306,11 +306,14 @@ extension ViewportView: MTKViewDelegate {
         overrideType = inspect.type.gpuIndex
     }
 
+    /// The size of a square of the grid as it's shown now.
+    var gridUnit: Float { powf(10, floorf(log10(distance/4))) }
+
     func encodeGrid(_ enc: MTLRenderCommandEncoder) {
         guard doc.gridOpacity > 0 else { return }
         var frame = FrameUniforms(viewProj:viewProjection(),cameraPos:SIMD4(eye,1),lightDir:.zero,params:.zero)
         var tint = SIMD4<Float>(0.53,0.56,0.6,Float(doc.gridOpacity))
-        let unit = powf(10, floorf(log10(distance/4)))
+        let unit = gridUnit
         let (a,b) = AxisProjection.gridAxes(forward:basis.forward,parallel:usesParallelProjection)
         let x = (target[a]/unit).rounded()*unit
         let z = (target[b]/unit).rounded()*unit

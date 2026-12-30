@@ -220,6 +220,7 @@ final class ViewportView: MTKView, UIGestureRecognizerDelegate {
     var lastCurveTap: (point: Int, time: CFTimeInterval)?
     var projectionStart: UVProjectionShape?
     var initialMovement = SIMD3<Float>.zero
+    var snapField: MoveSnap?
     var initialDrag: Float = 0
     var pickVisibility = 0
     var pickIsolation: UUID?

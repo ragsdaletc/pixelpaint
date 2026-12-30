@@ -189,6 +189,11 @@ final class GizmoOverlay: UIView {
     /// A projection being placed: its outline, and where it's cut open.
     var shape: [[CGPoint?]] = []
     var seam: [CGPoint?] = []
+    /// Soft selection: its circle, and the points inside with how much each one moves.
+    var soft: (CGPoint, CGFloat)?
+    var softPoints: [(CGPoint, CGFloat)] = []
+    /// What the dragged selection has landed on.
+    var snapSpot: CGPoint?
     var layoutData: TransformGizmo? { didSet { setNeedsDisplay() } }
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
@@ -239,6 +244,30 @@ final class GizmoOverlay: UIView {
             path.lineWidth = i == shape.count ? 2.5 : 1.5
             (i == shape.count ? UIColor.systemOrange : UIColor.cyan.withAlphaComponent(0.85)).setStroke()
             path.stroke()
+        }
+        if let (center, radius) = soft, radius < 20_000 {
+            for (p, weight) in softPoints {
+                UIColor.systemOrange.withAlphaComponent(0.15 + 0.85 * weight).setFill()
+                ctx.fill(CGRect(x: p.x - 2.5, y: p.y - 2.5, width: 5, height: 5))
+            }
+            let ring = UIBezierPath(ovalIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
+            UIColor.black.withAlphaComponent(0.5).setStroke()
+            ring.lineWidth = 3
+            ring.stroke()
+            UIColor.white.setStroke()
+            ring.lineWidth = 1.5
+            ring.stroke()
+        }
+        defer {
+            if let p = snapSpot {
+                let box = CGRect(x: p.x - 8, y: p.y - 8, width: 16, height: 16)
+                ctx.setShadow(offset: .zero, blur: 0, color: nil)
+                for (color, width) in [(UIColor.black, CGFloat(5)), (UIColor.systemYellow, CGFloat(2.5))] {
+                    ctx.setStrokeColor(color.cgColor)
+                    ctx.setLineWidth(width)
+                    ctx.stroke(box)
+                }
+            }
         }
         guard let g = layoutData else { return }
         let k = CGFloat(TransformGizmo.size)

@@ -272,6 +272,11 @@ final class PaintDocument {
         sunChanged.send()
     }
     var importTextureSize = 256
+    var softSelection = SoftSelection()
+    /// What a selection dragged in Model lands on.
+    var snapTarget = SnapTarget(rawValue: UserDefaults.standard.string(forKey: "model.snap") ?? "") ?? .off {
+        didSet { UserDefaults.standard.set(snapTarget.rawValue, forKey: "model.snap") }
+    }
     var hierarchyOpen = false
     var projectURL:URL?
     /// Its entry among the recent projects.
