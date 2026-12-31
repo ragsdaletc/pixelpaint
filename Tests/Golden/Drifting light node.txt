@@ -1,0 +1,208 @@
+// Drifting light: a material shader made in PixelPaint, as nodes for Unreal Engine
+//
+// 1. Import these exported textures with the settings next to them. Set the Filter of each to Nearest.
+//    EmissiveMap   Test_Emissive.png
+//    BaseColorMap  Test_BaseColor.png
+//    ORMMap        Test_ORM.png, sRGB off
+//    NormalMap     Test_Normal.png, Compression Normalmap
+//    OpacityMap    Test_Opacity.png, sRGB off
+// 2. Make a material.
+// 3. Copy everything in this file and paste it into the material's graph.
+// 4. Pick the texture in every texture node. The node has the name from the list.
+// 5. Connect the nodes to the material. The note above a node says where it goes.
+//
+// Opacity only does something when the material's Blend Mode is Masked or Translucent.
+
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="PixelPaint_0"
+   Begin Object Class=/Script/Engine.MaterialExpressionTextureCoordinate Name="PixelPaintTextureCoordinate_0"
+   End Object
+   Begin Object Name="PixelPaintTextureCoordinate_0"
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionTextureCoordinate'PixelPaintTextureCoordinate_0'"
+   NodePosX=-416
+   NodePosY=0
+   CustomProperties Pin (PinId=C7F355A2EC15A454F1EEC20E5C4CB122,PinName="Output",Direction="EGPD_Output",LinkedTo=(PixelPaint_6 C16C91844EC85EEFD81289FE5997BEDD,),)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="PixelPaint_1"
+   Begin Object Class=/Script/Engine.MaterialExpressionTime Name="PixelPaintTime_1"
+   End Object
+   Begin Object Name="PixelPaintTime_1"
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionTime'PixelPaintTime_1'"
+   NodePosX=-416
+   NodePosY=112
+   CustomProperties Pin (PinId=B64C39B01BA1E721F4F81E42826D59A7,PinName="Output",Direction="EGPD_Output",LinkedTo=(PixelPaint_6 C16C90844EC85D3CD81288FE5997BD2A,),)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="PixelPaint_2"
+   Begin Object Class=/Script/Engine.MaterialExpressionTextureObjectParameter Name="PixelPaintTextureObjectParameter_2"
+   End Object
+   Begin Object Name="PixelPaintTextureObjectParameter_2"
+      ParameterName="EmissiveMap"
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionTextureObjectParameter'PixelPaintTextureObjectParameter_2'"
+   NodePosX=-416
+   NodePosY=224
+   CustomProperties Pin (PinId=9A5D88B456AE171E00B4B43BE7313368,PinName="Output",Direction="EGPD_Output",LinkedTo=(PixelPaint_6 C16C93844EC86255D81287FE5997BB77,),)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="PixelPaint_3"
+   Begin Object Class=/Script/Engine.MaterialExpressionScalarParameter Name="PixelPaintScalarParameter_3"
+   End Object
+   Begin Object Name="PixelPaintScalarParameter_3"
+      DefaultValue=12.000000
+      ParameterName="DriftingLightScale"
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionScalarParameter'PixelPaintScalarParameter_3'"
+   NodePosX=-416
+   NodePosY=464
+   CustomProperties Pin (PinId=ABCEDE76187884B3BEDEB86FE66DDEF5,PinName="Output",Direction="EGPD_Output",LinkedTo=(PixelPaint_6 C16C92844EC860A2D81286FE5997B9C4,),)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="PixelPaint_4"
+   Begin Object Class=/Script/Engine.MaterialExpressionScalarParameter Name="PixelPaintScalarParameter_4"
+   End Object
+   Begin Object Name="PixelPaintScalarParameter_4"
+      DefaultValue=0.800000
+      ParameterName="DriftingLightSpeed"
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionScalarParameter'PixelPaintScalarParameter_4'"
+   NodePosX=-416
+   NodePosY=576
+   CustomProperties Pin (PinId=4796776C76CFB240CF21178F562CA4A6,PinName="Output",Direction="EGPD_Output",LinkedTo=(PixelPaint_6 C16C8D844EC85823D81285FE5997B811,),)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="PixelPaint_5"
+   Begin Object Class=/Script/Engine.MaterialExpressionVectorParameter Name="PixelPaintVectorParameter_5"
+   End Object
+   Begin Object Name="PixelPaintVectorParameter_5"
+      DefaultValue=(R=0.172611,G=0.612066,B=0.793110,A=1.000000)
+      ParameterName="DriftingLightTint"
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionVectorParameter'PixelPaintVectorParameter_5'"
+   NodePosX=-416
+   NodePosY=688
+   CustomProperties Pin (PinId=2CE89CAC7499DF0D7DEF3B462919695B,PinName="Output",Direction="EGPD_Output",LinkedTo=(PixelPaint_6 C16C8C844EC85670D81284FE5997B65E,),)
+   CustomProperties Pin (PinId=2CE89BAC7499DD5A7DEF3A46291967A8,PinName="Output2",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=2CE89AAC7499DBA77DEF3D4629196CC1,PinName="Output3",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=2CE899AC7499D9F47DEF3C4629196B0E,PinName="Output4",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=2CE898AC7499D8417DEF3F4629197027,PinName="Output5",Direction="EGPD_Output",LinkedTo=(PixelPaint_6 C16C8F844EC85B89D81283FE5997B4AB,),)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode_Custom Name="PixelPaint_6"
+   Begin Object Class=/Script/Engine.MaterialExpressionCustom Name="PixelPaintCustom_6"
+   End Object
+   Begin Object Name="PixelPaintCustom_6"
+      Code="struct PixelPaint\n{\n    float3 DriftingLightCode(float Scale, float Speed, float4 Tint, float2 UV, float Time)\n    {\n    // Bright lines that drift over the surface, as light does under water.\n    float2 p = UV * Scale;\n    float light = 1.0;\n    for (int i = 1; i <= 3; i++)\n    {\n        p += 0.6 / i * sin(p.yx * i + Time * Speed + i);\n        light = min(light, abs(sin(p.x + p.y)));\n    }\n    return Tint.rgb * pow(1.0 - light, 6.0);\n    }\n};\nPixelPaint Paint;\n\nfloat4 LayerEmissive = float4(Texture2DSample(EmissiveMap, EmissiveMapSampler, UV).rgb, 1.0);\n\nfloat3 VectorMathA = LayerEmissive.rgb;\nfloat3 DriftingLight = Paint.DriftingLightCode(DriftingLightScale, DriftingLightSpeed, float4(DriftingLightTint, DriftingLightTintAlpha), UV, Time);\nfloat3 Vector = VectorMathA + DriftingLight;\nreturn Vector;\n"
+      OutputType=CMOT_Float3
+      Description="Drifting light"
+      Inputs(0)=(InputName="UV")
+      Inputs(1)=(InputName="Time")
+      Inputs(2)=(InputName="EmissiveMap")
+      Inputs(3)=(InputName="DriftingLightScale")
+      Inputs(4)=(InputName="DriftingLightSpeed")
+      Inputs(5)=(InputName="DriftingLightTint")
+      Inputs(6)=(InputName="DriftingLightTintAlpha")
+      Desc="Emissive Color"
+      bCommentBubbleVisible=True
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionCustom'PixelPaintCustom_6'"
+   NodePosX=0
+   NodePosY=0
+   bCommentBubblePinned=True
+   bCommentBubbleVisible=True
+   NodeComment="Emissive Color"
+   CustomProperties Pin (PinId=C16C91844EC85EEFD81289FE5997BEDD,PinName="UV",LinkedTo=(PixelPaint_0 C7F355A2EC15A454F1EEC20E5C4CB122,),)
+   CustomProperties Pin (PinId=C16C90844EC85D3CD81288FE5997BD2A,PinName="Time",LinkedTo=(PixelPaint_1 B64C39B01BA1E721F4F81E42826D59A7,),)
+   CustomProperties Pin (PinId=C16C93844EC86255D81287FE5997BB77,PinName="EmissiveMap",LinkedTo=(PixelPaint_2 9A5D88B456AE171E00B4B43BE7313368,),)
+   CustomProperties Pin (PinId=C16C92844EC860A2D81286FE5997B9C4,PinName="DriftingLightScale",LinkedTo=(PixelPaint_3 ABCEDE76187884B3BEDEB86FE66DDEF5,),)
+   CustomProperties Pin (PinId=C16C8D844EC85823D81285FE5997B811,PinName="DriftingLightSpeed",LinkedTo=(PixelPaint_4 4796776C76CFB240CF21178F562CA4A6,),)
+   CustomProperties Pin (PinId=C16C8C844EC85670D81284FE5997B65E,PinName="DriftingLightTint",LinkedTo=(PixelPaint_5 2CE89CAC7499DF0D7DEF3B462919695B,),)
+   CustomProperties Pin (PinId=C16C8F844EC85B89D81283FE5997B4AB,PinName="DriftingLightTintAlpha",LinkedTo=(PixelPaint_5 2CE898AC7499D8417DEF3F4629197027,),)
+   CustomProperties Pin (PinId=506F21E40612BC1AD206B362BDD73A1C,PinName="Output",Direction="EGPD_Output",)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="PixelPaint_7"
+   Begin Object Class=/Script/Engine.MaterialExpressionTextureSampleParameter2D Name="PixelPaintTextureSampleParameter2D_7"
+   End Object
+   Begin Object Name="PixelPaintTextureSampleParameter2D_7"
+      ParameterName="BaseColorMap"
+      Desc="RGB to Base Color"
+      bCommentBubbleVisible=True
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionTextureSampleParameter2D'PixelPaintTextureSampleParameter2D_7'"
+   NodePosX=0
+   NodePosY=896
+   bCommentBubblePinned=True
+   bCommentBubbleVisible=True
+   NodeComment="RGB to Base Color"
+   CustomProperties Pin (PinId=9A80477EE14AC060EDE9E1058802CC2E,PinName="UVs",)
+   CustomProperties Pin (PinId=FC2FD5AA02970E3F0342A7966C976209,PinName="Output",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=FC2FD4AA02970C8C0342A6966C976056,PinName="Output2",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=FC2FD7AA029711A50342A5966C975EA3,PinName="Output3",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=FC2FD6AA02970FF20342A4966C975CF0,PinName="Output4",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=FC2FD1AA029707730342AB966C9768D5,PinName="Output5",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=FC2FD0AA029705C00342AA966C976722,PinName="Output6",Direction="EGPD_Output",)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="PixelPaint_8"
+   Begin Object Class=/Script/Engine.MaterialExpressionTextureSampleParameter2D Name="PixelPaintTextureSampleParameter2D_8"
+   End Object
+   Begin Object Name="PixelPaintTextureSampleParameter2D_8"
+      ParameterName="ORMMap"
+      Desc="B to Metallic, G to Roughness, R to Ambient Occlusion"
+      bCommentBubbleVisible=True
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionTextureSampleParameter2D'PixelPaintTextureSampleParameter2D_8'"
+   NodePosX=0
+   NodePosY=1216
+   bCommentBubblePinned=True
+   bCommentBubbleVisible=True
+   NodeComment="B to Metallic, G to Roughness, R to Ambient Occlusion"
+   CustomProperties Pin (PinId=82FF459C41AA6A4D175955E6676E7DBF,PinName="UVs",)
+   CustomProperties Pin (PinId=409EF0B3794947ECE1D664934A9FD4CA,PinName="Output",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=409EF1B37949499FE1D665934A9FD67D,PinName="Output2",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=409EF2B379494B52E1D662934A9FD164,PinName="Output3",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=409EF3B379494D05E1D663934A9FD317,PinName="Output4",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=409EECB379494120E1D660934A9FCDFE,PinName="Output5",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=409EEDB3794942D3E1D661934A9FCFB1,PinName="Output6",Direction="EGPD_Output",)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="PixelPaint_9"
+   Begin Object Class=/Script/Engine.MaterialExpressionTextureSampleParameter2D Name="PixelPaintTextureSampleParameter2D_9"
+   End Object
+   Begin Object Name="PixelPaintTextureSampleParameter2D_9"
+      ParameterName="NormalMap"
+      Texture="/Script/Engine.Texture2D'/Engine/EngineMaterials/DefaultNormal.DefaultNormal'"
+      SamplerType=SAMPLERTYPE_Normal
+      Desc="RGB to Normal"
+      bCommentBubbleVisible=True
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionTextureSampleParameter2D'PixelPaintTextureSampleParameter2D_9'"
+   NodePosX=0
+   NodePosY=1536
+   bCommentBubblePinned=True
+   bCommentBubbleVisible=True
+   NodeComment="RGB to Normal"
+   CustomProperties Pin (PinId=47211A8B7018925E1BA54BE234A95430,PinName="UVs",)
+   CustomProperties Pin (PinId=9BD6961F2BDE4F9939381A6C620663AF,PinName="Output",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=9BD6951F2BDE4DE63938196C620661FC,PinName="Output2",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=9BD6941F2BDE4C3339381C6C62066715,PinName="Output3",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=9BD6931F2BDE4A8039381B6C62066562,PinName="Output4",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=9BD69A1F2BDE56653938166C62065CE3,PinName="Output5",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=9BD6991F2BDE54B23938156C62065B30,PinName="Output6",Direction="EGPD_Output",)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="PixelPaint_10"
+   Begin Object Class=/Script/Engine.MaterialExpressionTextureSampleParameter2D Name="PixelPaintTextureSampleParameter2D_10"
+   End Object
+   Begin Object Name="PixelPaintTextureSampleParameter2D_10"
+      ParameterName="OpacityMap"
+      Desc="R to Opacity or Opacity Mask"
+      bCommentBubbleVisible=True
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionTextureSampleParameter2D'PixelPaintTextureSampleParameter2D_10'"
+   NodePosX=0
+   NodePosY=1840
+   bCommentBubblePinned=True
+   bCommentBubbleVisible=True
+   NodeComment="R to Opacity or Opacity Mask"
+   CustomProperties Pin (PinId=FCE6AD5DE992746E4E5EBEC88CBC1AF4,PinName="UVs",)
+   CustomProperties Pin (PinId=0C2D21C43523DB49A78B2B929228994B,PinName="Output",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=0C2D20C43523D996A78B2A9292289798,PinName="Output2",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=0C2D1FC43523D7E3A78B2D9292289CB1,PinName="Output3",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=0C2D1EC43523D630A78B2C9292289AFE,PinName="Output4",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=0C2D25C43523E215A78B2F929228A017,PinName="Output5",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=0C2D24C43523E062A78B2E9292289E64,PinName="Output6",Direction="EGPD_Output",)
+End Object

@@ -1,0 +1,228 @@
+// Pulse: a material shader made in PixelPaint, as nodes for Unreal Engine
+//
+// 1. Import these exported textures with the settings next to them. Set the Filter of each to Nearest.
+//    EmissiveMap   Test_Emissive.png
+//    BaseColorMap  Test_BaseColor.png
+//    ORMMap        Test_ORM.png, sRGB off
+//    NormalMap     Test_Normal.png, Compression Normalmap
+//    OpacityMap    Test_Opacity.png, sRGB off
+// 2. Make a material.
+// 3. Copy everything in this file and paste it into the material's graph.
+// 4. Pick the texture in every texture node. The node has the name from the list.
+// 5. Connect the nodes to the material. The note above a node says where it goes.
+//
+// Opacity only does something when the material's Blend Mode is Masked or Translucent.
+
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="PixelPaint_0"
+   Begin Object Class=/Script/Engine.MaterialExpressionTextureSampleParameter2D Name="PixelPaintTextureSampleParameter2D_0"
+   End Object
+   Begin Object Name="PixelPaintTextureSampleParameter2D_0"
+      ParameterName="EmissiveMap"
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionTextureSampleParameter2D'PixelPaintTextureSampleParameter2D_0'"
+   NodePosX=0
+   NodePosY=0
+   CustomProperties Pin (PinId=8A0C835B706073175605EC855EDC27AD,PinName="UVs",)
+   CustomProperties Pin (PinId=44D9CA71CC43DA62B1D7AED4FE3DE4CC,PinName="Output",Direction="EGPD_Output",LinkedTo=(PixelPaint_8 0F274F4789B20AFF842F38765FD07235,),)
+   CustomProperties Pin (PinId=44D9CB71CC43DC15B1D7AFD4FE3DE67F,PinName="Output2",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=44D9C871CC43D6FCB1D7B0D4FE3DE832,PinName="Output3",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=44D9C971CC43D8AFB1D7B1D4FE3DE9E5,PinName="Output4",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=44D9C671CC43D396B1D7AAD4FE3DDE00,PinName="Output5",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=44D9C771CC43D549B1D7ABD4FE3DDFB3,PinName="Output6",Direction="EGPD_Output",)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="PixelPaint_1"
+   Begin Object Class=/Script/Engine.MaterialExpressionTime Name="PixelPaintTime_1"
+   End Object
+   Begin Object Name="PixelPaintTime_1"
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionTime'PixelPaintTime_1'"
+   NodePosX=272
+   NodePosY=1536
+   CustomProperties Pin (PinId=47E326A5F26482E75F2D71D58E458879,PinName="Output",Direction="EGPD_Output",LinkedTo=(PixelPaint_3 2EBA9E8875A1B322BCE95289CF426774,),)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="PixelPaint_2"
+   Begin Object Class=/Script/Engine.MaterialExpressionScalarParameter Name="PixelPaintScalarParameter_2"
+   End Object
+   Begin Object Name="PixelPaintScalarParameter_2"
+      DefaultValue=3.000000
+      ParameterName="TimeSpeed"
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionScalarParameter'PixelPaintScalarParameter_2'"
+   NodePosX=272
+   NodePosY=1648
+   CustomProperties Pin (PinId=AA24BC9A6F29B1A82B0BE1CE77DACB16,PinName="Output",Direction="EGPD_Output",LinkedTo=(PixelPaint_3 2EBA9F8875A1B4D5BCE95389CF426927,),)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="PixelPaint_3"
+   Begin Object Class=/Script/Engine.MaterialExpressionMultiply Name="PixelPaintMultiply_3"
+   End Object
+   Begin Object Name="PixelPaintMultiply_3"
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionMultiply'PixelPaintMultiply_3'"
+   NodePosX=512
+   NodePosY=624
+   CustomProperties Pin (PinId=2EBA9E8875A1B322BCE95289CF426774,PinName="A",LinkedTo=(PixelPaint_1 47E326A5F26482E75F2D71D58E458879,),)
+   CustomProperties Pin (PinId=2EBA9F8875A1B4D5BCE95389CF426927,PinName="B",LinkedTo=(PixelPaint_2 AA24BC9A6F29B1A82B0BE1CE77DACB16,),)
+   CustomProperties Pin (PinId=0E63C0D35381DF350350BCF69C5C96CB,PinName="Output",Direction="EGPD_Output",LinkedTo=(PixelPaint_4 DB7A104553441333A20230A72CBEB201,),)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="PixelPaint_4"
+   Begin Object Class=/Script/Engine.MaterialExpressionSine Name="PixelPaintSine_4"
+   End Object
+   Begin Object Name="PixelPaintSine_4"
+      Period=0.000000
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionSine'PixelPaintSine_4'"
+   NodePosX=880
+   NodePosY=624
+   CustomProperties Pin (PinId=DB7A104553441333A20230A72CBEB201,PinName="Input",LinkedTo=(PixelPaint_3 0E63C0D35381DF350350BCF69C5C96CB,),)
+   CustomProperties Pin (PinId=23FA179C8D8413E6DB31B8045D546F18,PinName="Output",Direction="EGPD_Output",LinkedTo=(PixelPaint_7 E5B7DA66AA46596E5572859F4EA58498,),)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="PixelPaint_5"
+   Begin Object Class=/Script/Engine.MaterialExpressionScalarParameter Name="PixelPaintScalarParameter_5"
+   End Object
+   Begin Object Name="PixelPaintScalarParameter_5"
+      DefaultValue=0.250000
+      ParameterName="MapRangeToMin"
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionScalarParameter'PixelPaintScalarParameter_5'"
+   NodePosX=1024
+   NodePosY=736
+   CustomProperties Pin (PinId=CD7443A9962D699B714E02AA201C80E5,PinName="Output",Direction="EGPD_Output",LinkedTo=(PixelPaint_7 E5B7DB66AA465B215572869F4EA5864B,),)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="PixelPaint_6"
+   Begin Object Class=/Script/Engine.MaterialExpressionScalarParameter Name="PixelPaintScalarParameter_6"
+   End Object
+   Begin Object Name="PixelPaintScalarParameter_6"
+      DefaultValue=1.500000
+      ParameterName="MapRangeToMax"
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionScalarParameter'PixelPaintScalarParameter_6'"
+   NodePosX=1024
+   NodePosY=1040
+   CustomProperties Pin (PinId=80CAB36B1013275CCEC258FD7745E992,PinName="Output",Direction="EGPD_Output",LinkedTo=(PixelPaint_7 E5B7D866AA4656085572879F4EA587FE,),)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode_Custom Name="PixelPaint_7"
+   Begin Object Class=/Script/Engine.MaterialExpressionCustom Name="PixelPaintCustom_7"
+   End Object
+   Begin Object Name="PixelPaintCustom_7"
+      Code="struct PixelPaint\n{\n    float MapRange(float v, float fromMin, float fromMax, float toMin, float toMax)\n    {\n        float span = fromMax - fromMin;\n        return toMin + (abs(span) < 0.00000001 ? 0.0 : (v - fromMin) / span) * (toMax - toMin);\n    }\n};\nPixelPaint Paint;\n\nfloat Range = Paint.MapRange(Value, -1.0, 1.0, MapRangeToMin, MapRangeToMax);\nreturn Range;\n"
+      OutputType=CMOT_Float1
+      Description="Map range"
+      Inputs(0)=(InputName="Value")
+      Inputs(1)=(InputName="MapRangeToMin")
+      Inputs(2)=(InputName="MapRangeToMax")
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionCustom'PixelPaintCustom_7'"
+   NodePosX=1264
+   NodePosY=848
+   CustomProperties Pin (PinId=E5B7DA66AA46596E5572859F4EA58498,PinName="Value",LinkedTo=(PixelPaint_4 23FA179C8D8413E6DB31B8045D546F18,),)
+   CustomProperties Pin (PinId=E5B7DB66AA465B215572869F4EA5864B,PinName="MapRangeToMin",LinkedTo=(PixelPaint_5 CD7443A9962D699B714E02AA201C80E5,),)
+   CustomProperties Pin (PinId=E5B7D866AA4656085572879F4EA587FE,PinName="MapRangeToMax",LinkedTo=(PixelPaint_6 80CAB36B1013275CCEC258FD7745E992,),)
+   CustomProperties Pin (PinId=5B81A7A3A6D1FA49F672EEBFD6F72957,PinName="Output",Direction="EGPD_Output",LinkedTo=(PixelPaint_8 0F274E4789B2094C842F37765FD07082,),)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="PixelPaint_8"
+   Begin Object Class=/Script/Engine.MaterialExpressionMultiply Name="PixelPaintMultiply_8"
+   End Object
+   Begin Object Name="PixelPaintMultiply_8"
+      Desc="Emissive Color"
+      bCommentBubbleVisible=True
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionMultiply'PixelPaintMultiply_8'"
+   NodePosX=1696
+   NodePosY=480
+   bCommentBubblePinned=True
+   bCommentBubbleVisible=True
+   NodeComment="Emissive Color"
+   CustomProperties Pin (PinId=0F274F4789B20AFF842F38765FD07235,PinName="A",LinkedTo=(PixelPaint_0 44D9CA71CC43DA62B1D7AED4FE3DE4CC,),)
+   CustomProperties Pin (PinId=0F274E4789B2094C842F37765FD07082,PinName="B",LinkedTo=(PixelPaint_7 5B81A7A3A6D1FA49F672EEBFD6F72957,),)
+   CustomProperties Pin (PinId=8D34649B99F8990A87E431594B99B434,PinName="Output",Direction="EGPD_Output",)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="PixelPaint_9"
+   Begin Object Class=/Script/Engine.MaterialExpressionTextureSampleParameter2D Name="PixelPaintTextureSampleParameter2D_9"
+   End Object
+   Begin Object Name="PixelPaintTextureSampleParameter2D_9"
+      ParameterName="BaseColorMap"
+      Desc="RGB to Base Color"
+      bCommentBubbleVisible=True
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionTextureSampleParameter2D'PixelPaintTextureSampleParameter2D_9'"
+   NodePosX=0
+   NodePosY=272
+   bCommentBubblePinned=True
+   bCommentBubbleVisible=True
+   NodeComment="RGB to Base Color"
+   CustomProperties Pin (PinId=B98845483C0863705DED2D662B9AD4C6,PinName="UVs",)
+   CustomProperties Pin (PinId=88BD22CFCF1A63EF7AA477CCB5B58981,PinName="Output",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=88BD21CFCF1A623C7AA476CCB5B587CE,PinName="Output2",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=88BD24CFCF1A67557AA475CCB5B5861B,PinName="Output3",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=88BD23CFCF1A65A27AA474CCB5B58468,PinName="Output4",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=88BD1ECFCF1A5D237AA47BCCB5B5904D,PinName="Output5",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=88BD1DCFCF1A5B707AA47ACCB5B58E9A,PinName="Output6",Direction="EGPD_Output",)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="PixelPaint_10"
+   Begin Object Class=/Script/Engine.MaterialExpressionTextureSampleParameter2D Name="PixelPaintTextureSampleParameter2D_10"
+   End Object
+   Begin Object Name="PixelPaintTextureSampleParameter2D_10"
+      ParameterName="ORMMap"
+      Desc="B to Metallic, G to Roughness, R to Ambient Occlusion"
+      bCommentBubbleVisible=True
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionTextureSampleParameter2D'PixelPaintTextureSampleParameter2D_10'"
+   NodePosX=0
+   NodePosY=592
+   bCommentBubblePinned=True
+   bCommentBubbleVisible=True
+   NodeComment="B to Metallic, G to Roughness, R to Ambient Occlusion"
+   CustomProperties Pin (PinId=A08DC300DEF1D2B4114F6936E4A7A676,PinName="UVs",)
+   CustomProperties Pin (PinId=2AEF174B29FCEB0B44BECB768BA82A91,PinName="Output",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=2AEF164B29FCE95844BECA768BA828DE,PinName="Output2",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=2AEF194B29FCEE7144BEC9768BA8272B,PinName="Output3",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=2AEF184B29FCECBE44BEC8768BA82578,PinName="Output4",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=2AEF1B4B29FCF1D744BECF768BA8315D,PinName="Output5",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=2AEF1A4B29FCF02444BECE768BA82FAA,PinName="Output6",Direction="EGPD_Output",)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="PixelPaint_11"
+   Begin Object Class=/Script/Engine.MaterialExpressionTextureSampleParameter2D Name="PixelPaintTextureSampleParameter2D_11"
+   End Object
+   Begin Object Name="PixelPaintTextureSampleParameter2D_11"
+      ParameterName="NormalMap"
+      Texture="/Script/Engine.Texture2D'/Engine/EngineMaterials/DefaultNormal.DefaultNormal'"
+      SamplerType=SAMPLERTYPE_Normal
+      Desc="RGB to Normal"
+      bCommentBubbleVisible=True
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionTextureSampleParameter2D'PixelPaintTextureSampleParameter2D_11'"
+   NodePosX=0
+   NodePosY=896
+   bCommentBubblePinned=True
+   bCommentBubbleVisible=True
+   NodeComment="RGB to Normal"
+   CustomProperties Pin (PinId=F7B0EBF5669CE8C30DADB23050B4D125,PinName="UVs",)
+   CustomProperties Pin (PinId=AE8333C7E7BFE3567E1FB8495843ED44,PinName="Output",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=AE8334C7E7BFE5097E1FB9495843EEF7,PinName="Output2",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=AE8331C7E7BFDFF07E1FBA495843F0AA,PinName="Output3",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=AE8332C7E7BFE1A37E1FBB495843F25D,PinName="Output4",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=AE8337C7E7BFEA227E1FB4495843E678,PinName="Output5",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=AE8338C7E7BFEBD57E1FB5495843E82B,PinName="Output6",Direction="EGPD_Output",)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="PixelPaint_12"
+   Begin Object Class=/Script/Engine.MaterialExpressionTextureSampleParameter2D Name="PixelPaintTextureSampleParameter2D_12"
+   End Object
+   Begin Object Name="PixelPaintTextureSampleParameter2D_12"
+      ParameterName="OpacityMap"
+      Desc="R to Opacity or Opacity Mask"
+      bCommentBubbleVisible=True
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionTextureSampleParameter2D'PixelPaintTextureSampleParameter2D_12'"
+   NodePosX=0
+   NodePosY=1216
+   bCommentBubblePinned=True
+   bCommentBubbleVisible=True
+   NodeComment="R to Opacity or Opacity Mask"
+   CustomProperties Pin (PinId=FE883616BABB2C7E9C921940C0604C8C,PinName="UVs",)
+   CustomProperties Pin (PinId=E60AC3CF010DC9B935DA0DD64DEF35A3,PinName="Output",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=E60AC2CF010DC80635DA0CD64DEF33F0,PinName="Output2",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=E60AC1CF010DC65335DA0FD64DEF3909,PinName="Output3",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=E60AC0CF010DC4A035DA0ED64DEF3756,PinName="Output4",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=E60AC7CF010DD08535DA11D64DEF3C6F,PinName="Output5",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=E60AC6CF010DCED235DA10D64DEF3ABC,PinName="Output6",Direction="EGPD_Output",)
+End Object
