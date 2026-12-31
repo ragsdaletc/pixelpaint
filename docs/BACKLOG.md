@@ -162,6 +162,14 @@ Design: `docs/superpowers/specs/2026-12-30-shader-graph-design.md`
   - Reroute and Named reroute work from there too.
   - Dragging from an input that has a wire still picks up that wire.
   - A wire that would make a loop is refused with the same message as now.
+- [ ] Anchors: give any node output a name and use it in the graph of another layer, like the anchor points in Substance Painter. Layer input only reads a layer's finished channels and its mask, so a shape from the middle of a graph can't be shared now.
+  - Making one: hold an output and pick Add anchor, beside Preview and Split. Or let go of a wire and pick Anchor in the node wheel. It has a name and passes on what goes in, so it can sit in the middle of a wire.
+  - Using one: in another layer's graph, the node wheel lists the material's anchors under From layers, by layer. The node that's added has one output of the same type as the source. In its own graph an anchor works like a Named reroute.
+  - A change in the source graph shows up in every layer that uses the anchor. It keeps working while the source layer is hidden, and when nothing else in that graph uses the output.
+  - Any layer of the same material can use it, above or below. One that would make a loop can't be picked, the same rule as Layer input.
+  - Renaming an anchor renames it everywhere. If it's deleted, the nodes that used it are marked like a Layer input without a layer.
+  - Not from another material, because its UVs and size differ. Not in material shaders and post processes, which can't read layers.
+  - For building it: an anchor needs an id of its own, because copying a layer or saving a smart material gives its nodes new ids. Nodes that don't lead to Output aren't worked out while the graph is closed, so an anchor has to count as an output too. Layers that use one have to be told when it changes, even if the source layer looks the same.
 
 ## Deferred — map baking and graph access
 
