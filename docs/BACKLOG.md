@@ -193,6 +193,11 @@ Design: `docs/superpowers/specs/2026-12-30-shader-graph-design.md`
   - Sine and Zigzag start at mid gray and rise to white first, so Warp doesn't shift the edge where they start. Count is the number of waves, and Angle turns them as now.
   - Width only shows for Sharp.
   - At 0° and 90° they tile, like Sharp does. The exported shaders give the same picture.
+- [ ] Bug: a project keeps the name "Untitled" after it's saved under another name, in the corner of the Model view and on the start screen's Continue card.
+  - Cause: the name is set when a project is made or a model is imported (`modelName`) and stored in the file. Saving never changes it, and opening reads the stored name instead of the file's.
+  - The project takes the file's name after Save, Save As and Open, and when the last session comes back. Files saved as "Untitled" before then show their own name once they're opened.
+  - A project that was never saved keeps "Untitled", or the name of the imported model.
+  - Exported texture folders and shaders use the same name, so they follow it too.
 - [ ] Bug: Gradient lets Repeat be typed up to 4096 but counts anything above 32 as 32, in the app and in the exported shaders.
 - Already seamless: Hex tiles, Splatter (Random and Grid) and Shape. Checker and Bricks need even counts, and Stripes 0° or 90°.
 
