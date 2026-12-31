@@ -183,6 +183,13 @@ Design: `docs/superpowers/specs/2026-12-30-shader-graph-design.md`
   - The exported shaders have to give the same picture.
 - [ ] Bricks: a brick that's cut by the left and right edges gets one Cell value and one size. Today the two halves differ in shifted rows.
 - [ ] Blur, Directional blur, Warp, Edge detect and Grow and shrink get an option to continue across the texture's edge. Today they stop there, which leaves a line in a pattern that tiles.
+- [ ] Warp gets three ways to push, in the one node, like Warp, Directional Warp and Vector Warp in Substance Designer.
+  - A plain value in Direction: a choice between Angle and Slope. Angle pushes along the Angle setting, with 0.5 as no shift. Slope treats the value as a height map and pushes away from the white areas, so a noise bends the picture in every direction.
+  - A color or a vector in Direction works as it does now: X is sideways, Y is up and down. The choice and Angle are hidden then, because they do nothing.
+  - With nothing in Direction, the picture's own brightness is the value, as now.
+  - Today a plain value always pushes diagonally, and Angle stays visible while something is wired in but does nothing.
+  - Layers, material shaders and post processes, and the exported shaders, all give the same picture. The Underwater example uses a noise in Warp, so it needs a new look.
+- [ ] Bug: Gradient lets Repeat be typed up to 4096 but counts anything above 32 as 32, in the app and in the exported shaders.
 - Already seamless: Hex tiles, Splatter (Random and Grid) and Shape. Checker and Bricks need even counts, and Stripes 0° or 90°.
 
 ## Deferred — map baking and graph access
