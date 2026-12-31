@@ -152,6 +152,11 @@ Design: `docs/superpowers/specs/2026-12-30-shader-graph-design.md`
 - [ ] Output hides the inputs of channels that are off on the layer, with their wires, the way Paint hides its outputs since build 112. Turning the channel on brings both back.
   - Mask always stays, because it isn't a channel.
   - Nodes that only fed a hidden input stay where they are, and aren't worked out while it's off.
+- [ ] Tapping outside a text field in the node graph keeps what was typed, with a finger or the Pencil.
+  - Cause: the tap deselects the node, so its card closes before the field can save. This loses the names of groups, frames, group pins and HLSL inputs.
+  - The name of a reroute and the hex color only save on Return, or with the reroute's button. They get the same rule.
+  - The first tap only ends the typing, as it does in the 3D and UV views. The card stays open.
+  - A new pin keeps its Add and Cancel buttons.
 
 ## Deferred — map baking and graph access
 
