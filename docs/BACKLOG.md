@@ -157,6 +157,11 @@ Design: `docs/superpowers/specs/2026-12-30-shader-graph-design.md`
   - The name of a reroute and the hex color only save on Return, or with the reroute's button. They get the same rule.
   - The first tap only ends the typing, as it does in the 3D and UV views. The card stays open.
   - A new pin keeps its Add and Cancel buttons.
+- [ ] A wire can be drawn from an empty input to an output, the other way round from now.
+  - Let go on empty space, it opens the node wheel with only the nodes that have an output that fits. The one that's picked gets connected. The wheel and adding a node can already do this.
+  - Reroute and Named reroute work from there too.
+  - Dragging from an input that has a wire still picks up that wire.
+  - A wire that would make a loop is refused with the same message as now.
 
 ## Deferred — map baking and graph access
 
