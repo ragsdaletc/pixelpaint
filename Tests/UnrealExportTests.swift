@@ -307,6 +307,16 @@ final class UnrealExportTests: XCTestCase {
         try b.wire(noise, "Value", product, "B")
         let mixed = UnrealGraph.paste(b.graph, ShaderCode(b.graph), setup("Test")).nodes.nodes
         XCTAssertEqual(mixed.filter { $0.type == "Custom" }.count, 1)
+
+        // Where Unreal's node gives something else: a cosine without a period, and an exponent that can go below 0.
+        b.edit(wave) { $0.params["op"] = .option("cos") }
+        b.edit(product) { $0.params["op"] = .option("power"); $0.inputValues["B"] = .float(2) }
+        b.graph.disconnect(to: product, socket: "B")
+        let typed = UnrealGraph.paste(b.graph, ShaderCode(b.graph), setup("Test")).nodes.nodes
+        XCTAssertEqual(typed.first { $0.type == "Cosine" }?.settings.first, "Period=6.283185")
+        XCTAssertTrue(typed.contains { $0.type == "Power" })
+        try b.wire(rim, "Value", product, "B")
+        XCTAssertFalse(UnrealGraph.paste(b.graph, ShaderCode(b.graph), setup("Test")).nodes.nodes.contains { $0.type == "Power" })
     }
 
     func testExportedShaders() throws {

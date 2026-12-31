@@ -280,7 +280,10 @@ final class UnrealGraph {
         case "multiply": return two("Multiply")
         case "min": return two("Min")
         case "max": return two("Max")
-        case "power": return node("Power", [("Base", "", a()), ("Exp", "ConstExponent", b())])
+        case "power":
+            // Below 0 Unreal always gives 0, and with an exponent that isn't above 0 the app doesn't.
+            guard case .fixed(let exponent) = b(), exponent > 0 else { return nil }
+            return node("Power", [("Base", "", a()), ("Exp", "ConstExponent", .fixed(exponent))])
         case "step": return node("Step", [("Y", "ConstY", b()), ("X", "ConstX", a())])
         case "lerp": return node("LinearInterpolate", [("A", "ConstA", a()), ("B", "ConstB", b()), ("Alpha", "ConstAlpha", number(n, "Factor"))])
         case "abs": return one("Abs")
@@ -288,9 +291,9 @@ final class UnrealGraph {
         case "fraction": return one("Frac")
         case "sign": return one("Sign")
         case "clamp": return one("Saturate")
-        // Without a period Unreal takes the number as it is.
+        // Without a period Sine takes the number as it is. Cosine always divides by it.
         case "sin": return one("Sine", ["Period=0.000000"])
-        case "cos": return one("Cosine", ["Period=0.000000"])
+        case "cos": return one("Cosine", ["Period=6.283185"])
         case "negate": return node("Multiply", [("A", "ConstA", a()), ("B", "ConstB", .fixed(-1))])
         default: return nil
         }

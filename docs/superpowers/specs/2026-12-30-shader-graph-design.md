@@ -151,9 +151,9 @@ The Export sheet gets a **Shaders** section when the Unreal preset is chosen: **
 
 ### HLSL (main)
 
-Two files per shader:
+For each shader:
 
-- `Planet.hlsl`: the code. Its first lines list the output type, the pins, the extra outputs and the starred values with their numbers.
+- `Planet.hlsl`: the code. Its first lines list the output type, the pins, the extra outputs and the starred values with their numbers. A changed Normal or Position offset has a file of its own, because Unreal works those out separately.
 - `Planet node.txt`: the same code as a finished Unreal Custom node, with its pins, a texture sample for each map, and a parameter for each starred value, already wired. It's copied and pasted into an empty material.
 
 Unreal can't open an `.hlsl` file as a material. The code has to sit in a Custom node, and the second file saves making that node by hand.
@@ -167,13 +167,16 @@ Unreal can't open an `.hlsl` file as a material. The code has to sit in a Custom
 ### Nodes to paste (option)
 
 - `Planet nodes.txt`: the whole graph as separate Unreal nodes, in the same arrangement.
-- Math, Time, Fresnel, Pan, textures and starred values become Unreal's own nodes. Anything Unreal doesn't have becomes a small Custom node with its HLSL.
+- Math, Time, Fresnel, Pan, textures and starred values become Unreal's own nodes. Anything Unreal doesn't have becomes a small Custom node with its HLSL. So do the operations where Unreal gives other numbers: divide, modulo, smoothstep, normalize, rotate, and power with an exponent that can go below 0.
+
+Both paste files start with numbered lines that say what to do in Unreal. Unreal skips those lines, so the whole file can be copied. A shader with a mistake in its code stops the export with a message that names it.
 
 ### What's left for the user in Unreal
 
 1. Import the textures and set Filter to Nearest.
 2. Paste into a new material.
-3. Pick the textures, and connect the node to the material. Pasting can't make those last wires.
+3. Pick the textures, and connect the outputs that have a comment to the material pin it names. Pasting can't make those last wires.
+4. Set what the first lines name, such as the blend mode, or the domain of a post process. Pasting can't change a material's settings.
 
 The lighting is Unreal's own, so the result is close and not identical.
 
@@ -190,7 +193,9 @@ Read in Unreal 5.4's source: how a Custom node's pins become names, how textures
 
 Drawn in Unreal 5.4 for build 119: every post process node and example, as a post process material after tone mapping. Color, distance, direction, pixel blocks and typed code gave the numbers worked out for the same scene.
 
-Not tried yet: pasting generated text into Unreal, any of this in newer Unreal versions, and compiling a shader while the app runs on the iPad. The first two are the first job in 118 and the third is in its first run.
+Pasted into Unreal 5.4 for build 120: every node, every example, every math and vector operation, stars, groups and pictures, both as one finished Custom node and as separate nodes. All of them compile, every wire arrives, and both ways draw the same picture. In a post process a few pixels along the edges of the model differ, and just as many differ when Unreal draws the same material twice.
+
+Not tried yet: newer Unreal versions.
 
 ## My calls, easy to change
 
