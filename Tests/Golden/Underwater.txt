@@ -7,7 +7,7 @@
 //    ColorNode   Scene Texture, set to PostProcessInput0. The code reads it by itself, and only needs the node to be there
 //    Time        Time
 //    NoiseScale  Scalar Parameter, 5.0
-//    WarpAmount  Scalar Parameter, 24.0
+//    WarpAmount  Scalar Parameter, 40.0
 //    Color       Vector Parameter, its RGB: 0.45, 0.8, 0.95
 //    ColorAlpha  The same Vector Parameter, its A: 1.0
 // 5. Add the material to a camera or a Post Process Volume, under Post Process Materials.
@@ -99,11 +99,27 @@ PixelPaint Paint;
 float2 UV = GetViewportUV(Parameters);
 float2 TextureSize = GetSceneTextureViewSize(PPI_PostProcessInput0).xy;
 
-float2 Panned = UV + float2(0.04, 0.08) * Time;
+float Side = min(TextureSize.x, TextureSize.y);
+float Reach = max(floor(Side / 128.0), 1.0);
+float2 At = Paint.Stay(UV + float2(Reach, 0.0) / TextureSize, TextureSize);
+float2 Panned = At + float2(0.04, 0.08) * Time;
 float Noise = Paint.PerlinOctaves((float3(Panned, 0.0) + float3(0.0, 0.0, 0.0)) * NoiseScale + float3(0.0, 0.0, 0.5), 3, 0.5, 2.0, 0u);
-float3 WarpDirection = float3(Noise, Noise, Noise);
-float2 At = Paint.Stay(UV + floor((WarpDirection.xy - 0.5) * 2.0 * WarpAmount + 0.5) / TextureSize, TextureSize);
-float4 Picture = Paint.SceneColor(At);
+float Height = Noise;
+float2 At2 = Paint.Stay(UV + float2(-1.0 * Reach, 0.0) / TextureSize, TextureSize);
+float2 Panned2 = At2 + float2(0.04, 0.08) * Time;
+float Noise2 = Paint.PerlinOctaves((float3(Panned2, 0.0) + float3(0.0, 0.0, 0.0)) * NoiseScale + float3(0.0, 0.0, 0.5), 3, 0.5, 2.0, 0u);
+float Height2 = Noise2;
+float2 At3 = Paint.Stay(UV + float2(0.0, Reach) / TextureSize, TextureSize);
+float2 Panned3 = At3 + float2(0.04, 0.08) * Time;
+float Noise3 = Paint.PerlinOctaves((float3(Panned3, 0.0) + float3(0.0, 0.0, 0.0)) * NoiseScale + float3(0.0, 0.0, 0.5), 3, 0.5, 2.0, 0u);
+float Height3 = Noise3;
+float2 At4 = Paint.Stay(UV + float2(0.0, -1.0 * Reach) / TextureSize, TextureSize);
+float2 Panned4 = At4 + float2(0.04, 0.08) * Time;
+float Noise4 = Paint.PerlinOctaves((float3(Panned4, 0.0) + float3(0.0, 0.0, 0.0)) * NoiseScale + float3(0.0, 0.0, 0.5), 3, 0.5, 2.0, 0u);
+float Height4 = Noise4;
+float2 Slope = float2(Height - Height2, Height3 - Height4) * (Side / (16.0 * Reach));
+float2 At5 = Paint.Stay(UV + floor(Slope * (WarpAmount / max(length(Slope), 1.0)) + 0.5) / TextureSize, TextureSize);
+float4 Picture = Paint.SceneColor(At5);
 float4 Warp = Picture;
 float4 Blend = Paint.Over(Warp, float4(Color, ColorAlpha), Paint.BlendMultiply(saturate(Warp.rgb), saturate(float4(Color, ColorAlpha).rgb)), 1.0);
 return Blend.rgb;

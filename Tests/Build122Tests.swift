@@ -142,6 +142,22 @@ final class Build122Tests: XCTestCase {
         }
     }
 
+    func testTileDoesNothingOnTheModel() throws {
+        var s = Setup()
+        let noise = s.add(.noise, ["tile": .bool(true)]), bricks = s.add(.bricks), place = s.add(.position), scale = s.add(.vectorMath, ["op": .option("scale")])
+        func node(_ id: UUID) throws -> GraphNode { try XCTUnwrap(s.graph.node(id)) }
+        XCTAssertFalse(s.graph.isIdle("tile", of: try node(noise)))
+        try s.wire(place, "Vector", scale, "A")
+        for id in [noise, bricks] { try s.wire(scale, "Vector", id, "Coords") }
+        XCTAssertTrue(s.graph.isIdle("tile", of: try node(noise)))
+        XCTAssertTrue(s.graph.followsModel(try node(bricks)))
+        XCTAssertFalse(s.graph.isIdle("scale", of: try node(noise)))
+        let mapped = s.add(.uvMapping)
+        s.graph.links.removeAll { $0.to == noise }
+        try s.wire(mapped, "Coords", noise, "Coords")
+        XCTAssertFalse(s.graph.isIdle("tile", of: try node(noise)), "That's still on the texture")
+    }
+
     func testABrickOnTheEdgeIsOneBrick() throws {
         try XCTSkipUnless(NodeGPU.isAvailable)
         let size = 64, settings: [String: NodeValue] = ["columns": .int(4), "rows": .int(4), "sizeJitter": .float(1), "seed": .int(5)]

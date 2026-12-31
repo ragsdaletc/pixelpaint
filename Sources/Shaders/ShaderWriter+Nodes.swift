@@ -70,7 +70,7 @@ extension ShaderWriter {
         case .bricks:
             return cells(n, "Bricks", call("Bricks", flat(coords(n)), count(n, "columns"), count(n, "rows"), number(n, "mortar"),
                                            number(n, "offset"), number(n, "sizeJitter"),
-                                           hasFreeCoords(n) ? "false" : "true", seed(n)))
+                                           graph.followsModel(n) ? "false" : "true", seed(n)))
         case .hexTiles:
             return cells(n, "Tiles", call("HexTiles", flat(coords(n)), count(n, "columns"), count(n, "pairs"), number(n, "gap"),
                                           number(n, "bevel"), seed(n)))
@@ -267,11 +267,6 @@ extension ShaderWriter {
 
     // MARK: Patterns
 
-    /// Coordinates that aren't laid over a texture, so there's no edge for a pattern to meet at (NodeEvaluator.coordsAreTexels).
-    private func hasFreeCoords(_ n: GraphNode) -> Bool {
-        link(n, "Coords") != nil && NodeEvaluator.coordsAreTexels(n, graph: graph, texelNodes: NodeEvaluator.texelNodes(in: graph))
-    }
-
     private func noise(_ n: GraphNode) -> Term {
         let type = option(n, "type")
         if type == "white" {
@@ -282,7 +277,7 @@ extension ShaderWriter {
         let from = "\(deep(coords(n))) + \(vector(n, "offset"))", scale = number(n, "scale")
         let names = ["perlin": "Perlin", "simplex": "Simplex", "value": "Value", "ridged": "Ridged", "billow": "Billow"]
         let function = (names[type] ?? "Perlin") + "Octaves"
-        if flag(n, "tile"), !hasFreeCoords(n) {
+        if flag(n, "tile"), !graph.followsModel(n) {
             if type == "cells" {
                 let show = NodeCatalog.cellOutputs.firstIndex(of: option(n, "cellOutput")) ?? 0
                 return bind(.float, "Noise", call("TiledCells", from, scale, number(n, "jitter"), "\(show)", seed(n)))

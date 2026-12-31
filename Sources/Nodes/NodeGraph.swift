@@ -284,10 +284,21 @@ struct NodeGraph: Codable, Equatable {
         return NodeSockets.visibleOutputs(from).first { $0.name == l.fromSocket }?.type == .value
     }
 
+    /// Whether a pattern is read at a place on the model instead of on the texture, so there's no edge for it to meet at.
+    /// For a graph that's ready for the evaluator.
+    func followsModel(_ n: GraphNode) -> Bool {
+        link(into: n.id, socket: "Coords") != nil
+            && NodeEvaluator.coordsAreTexels(n, graph: self, texelNodes: NodeEvaluator.texelNodes(in: self, onModel: true))
+    }
+
     /// True for a setting that does nothing because of what's wired into the node.
     func isIdle(_ param: String, of n: GraphNode) -> Bool {
         switch n.kind {
         case .image: return param == "image" && projectsWire(n)
+        case .noise:
+            guard param == "tile", isWired(n.id, "Coords") else { return false }
+            let ready = expandedForEvaluation().graph
+            return ready.node(n.id).map { ready.followsModel($0) } ?? false
         case .warp: return (param == "push" || param == "angle") && !warpsByValue(n)
         default: return false
         }

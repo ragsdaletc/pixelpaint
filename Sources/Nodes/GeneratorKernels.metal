@@ -139,7 +139,7 @@ static inline float genOctave(int type, float3 q, uint seed, int period) {
 /// Slots (spec order): f[0].x scale, f[1].xyz offset, f[2].x roughness, f[3].x lacunarity,
 /// f[4].x jitter; i: 0 type (perlin, simplex, value, cells, white, ridged, billow), 1 octaves,
 /// 2 cellOutput (distance, second, edge, random), 3 tile. With tile, scale and lacunarity count as whole numbers and
-/// every octave repeats once across the texture. Texel coordinates have no texture to fit, so they ignore it.
+/// every octave repeats once across the texture. The evaluator switches it off for places on the model.
 kernel void node_noise(NODE_ARGS) {
     NODE_GUARD
     int type = nodeInt(p, 0);
@@ -328,7 +328,8 @@ kernel void node_shape(NODE_ARGS) {
 
 // MARK: - Bricks
 
-/// Slots: f[0].x mortar, f[1].x row offset, f[2].x size jitter; i: 0 columns, 1 rows; seed in info.w.
+/// Slots: f[0].x mortar, f[1].x row offset, f[2].x size jitter; i: 0 columns, 1 rows, 2 whether they lie on the texture (set by the
+/// evaluator); seed in info.w.
 /// Cell is one random 0-1 value per brick (constant across it). Size jitter shrinks each
 /// brick's body by a random amount, never past the mortar-free middle. A brick the texture's edge cuts goes on at the
 /// other side.
@@ -344,7 +345,7 @@ kernel void node_bricks(NODE_ARGS) {
     float colF = floor(x);
     float2 f = float2(x - colF, c.y * rows - rowF);
     int3 cell = int3(int(colF), int(rowF), 0);
-    if (!nodeTexelCoords(p)) {
+    if (nodeInt(p, 2) != 0) {
         int2 count = int2(int(cols), int(rows));
         int2 m = cell.xy % count;
         cell.xy = select(m, m + count, m < 0);

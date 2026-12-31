@@ -220,6 +220,7 @@ final class NodeEvaluator {
         }
         defer { region = nil }
         texelNodes = Self.texelNodes(in: graph)
+        modelNodes = Self.texelNodes(in: graph, onModel: true)
         for id in runList {
             guard let node = graph.node(id) else { continue }
             if node.kind == .output {
@@ -354,6 +355,10 @@ final class NodeEvaluator {
             }
         }
         if node.kind == .warp { params.setInt(2, graph.warpsByValue(node) ? 1 : 0) }
+        // A place on the model has no texture edge where a pattern should meet.
+        let onModel = Self.coordsAreTexels(node, graph: graph, texelNodes: modelNodes)
+        if node.kind == .noise, onModel { params.setInt(3, 0) }
+        if node.kind == .bricks { params.setInt(2, onModel ? 0 : 1) }
         if Self.coordsAreTexels(node, graph: graph, texelNodes: texelNodes) { mask |= Self.texelCoordsBit }
         params.info.z = mask
         let scene = node.isSurfaceInput && node.kind.requiresAnalysis ? inputs.analysis : nil
@@ -430,6 +435,8 @@ final class NodeEvaluator {
 
     /// Nodes of the graph being evaluated whose vector output carries texel coordinates.
     private var texelNodes = Set<UUID>()
+    /// The same, with places in the object's box too.
+    private var modelNodes = Set<UUID>()
 
     /// True when the node has a Coords input that carries texel units: its link traces upstream
     /// to a Position or Texel node, directly or through coordinate-preserving nodes.
@@ -464,7 +471,8 @@ final class NodeEvaluator {
 
     /// Nodes whose vector output holds texel coordinates, computed once per graph (memoised, so
     /// fan-in chains stay linear). `graph` is the expanded graph the evaluator runs.
-    static func texelNodes(in graph: NodeGraph) -> Set<UUID> {
+    /// With `onModel`, also those that hold places in the object's box.
+    static func texelNodes(in graph: NodeGraph, onModel: Bool = false) -> Set<UUID> {
         var memo: [UUID: Bool] = [:]
         func visit(_ id: UUID) -> Bool {
             if let known = memo[id] { return known }
@@ -473,7 +481,7 @@ final class NodeEvaluator {
             var result = false
             switch n.kind {
             case .position, .texel:
-                result = !n.isSurfaceInput
+                result = onModel || !n.isSurfaceInput
             case .transform, .warp:
                 if let first = n.spec.inputs.first, let l = graph.link(into: id, socket: first.name) {
                     result = visit(l.from)
