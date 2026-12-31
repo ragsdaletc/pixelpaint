@@ -174,6 +174,17 @@ Design: `docs/superpowers/specs/2026-12-30-shader-graph-design.md`
   - Copying a layer keeps its anchors, so the copy has its own of the same name. Duplicating an anchor in its graph makes a new one.
   - Painting on a layer whose anchor is used updates the other layers a moment after the stroke, like Layer input does.
 
+## Build 122 — list, not started
+
+- [ ] A Tile switch on Noise, so the left and right edges match, and the top and bottom. Today only White does.
+  - With Tile on, Scale and Lacunarity are whole numbers, because the noise has to repeat a whole number of times. Every octave repeats at the edge too.
+  - Perlin, Value, Cells, Ridged and Billow can wrap their grid. Simplex has a slanted grid that can't be wrapped the same way: find another way, or leave Tile out for it.
+  - Tile does nothing while Position is wired into Coords. That noise already has no seams on the model.
+  - The exported shaders have to give the same picture.
+- [ ] Bricks: a brick that's cut by the left and right edges gets one Cell value and one size. Today the two halves differ in shifted rows.
+- [ ] Blur, Directional blur, Warp, Edge detect and Grow and shrink get an option to continue across the texture's edge. Today they stop there, which leaves a line in a pattern that tiles.
+- Already seamless: Hex tiles, Splatter (Random and Grid) and Shape. Checker and Bricks need even counts, and Stripes 0° or 90°.
+
 ## Deferred — map baking and graph access
 
 - [ ] Add a per-material Bake Maps panel with selectable outputs. Group related methods under one map entry. Support the current mesh and high-poly sources projected onto a UV-mapped target.
