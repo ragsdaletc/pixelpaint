@@ -149,6 +149,9 @@ Design: `docs/superpowers/specs/2026-12-30-shader-graph-design.md`
   - While something is wired in, the picture picker steps aside.
   - In a layer the wired part is drawn flat at the layer's size first, then projected. What follows the model by itself (Position, Curvature, Ambient occlusion) is laid out by the UVs there, so it doesn't make a useful picture.
   - In a material shader the wired part is worked out again at the projected place, like Blur does in a post process.
+- [ ] Output hides the inputs of channels that are off on the layer, with their wires, the way Paint hides its outputs since build 112. Turning the channel on brings both back.
+  - Mask always stays, because it isn't a channel.
+  - Nodes that only fed a hidden input stay where they are, and aren't worked out while it's off.
 
 ## Deferred — map baking and graph access
 
