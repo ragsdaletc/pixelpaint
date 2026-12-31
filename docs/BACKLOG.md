@@ -134,14 +134,21 @@ From the audit of 2026-12-29. Builds 113, 114 and 115 hold the whole plan, combi
 - [x] Transform node: a Coords input, and handles in the preview's UV view to move, turn and scale.
 - [ ] Node ideas for later: Direction mask, Bevel, dithering in Snap to palette, Bypass, Color mask, Random per part, Outline, replacing a node, dropping a node on a wire, keeping the connection when deleting.
 
-## Builds 118 to 120 — shader graph, design approved
+## Builds 118 to 120 — shader graph, done, merged 2026-12-30
 
 Design: `docs/superpowers/specs/2026-12-30-shader-graph-design.md`
 
 - [x] 118: a shader graph per material, new Shader nodes, an HLSL node, starred values, shaders in the Library, Share HLSL. Sent for iPad testing on 2026-12-30.
 - [x] 119: a post process graph for the whole view, with Scene and Outline. Blur, Grow and shrink, Edge detect, Pixelate, Transform, Warp and Dither work in it. Five examples, starred values in the View menu, Library, Share HLSL. Sent for iPad testing on 2026-12-30.
-- [ ] 120: export for Unreal as HLSL, or as nodes to paste. Pasting nodes and wires into Unreal 5.4 works in a test project. Still to prove there: that the pasted Custom node also compiles.
+- [x] 120: export for Unreal as HLSL, or as nodes to paste. Every example compiles and draws the same both ways in Unreal 5.4.
 - [ ] Later: the same for Godot and Unity.
+
+## Build 121 — next, not started
+
+- [ ] An input on the Image node that takes a color, so anything wired into it is projected instead of a picked picture. Every projection works, Triplanar included, and so do the Projection tab and its handles. This replaces the idea of a Projection node.
+  - While something is wired in, the picture picker steps aside.
+  - In a layer the wired part is drawn flat at the layer's size first, then projected. What follows the model by itself (Position, Curvature, Ambient occlusion) is laid out by the UVs there, so it doesn't make a useful picture.
+  - In a material shader the wired part is worked out again at the projected place, like Blur does in a post process.
 
 ## Deferred — map baking and graph access
 

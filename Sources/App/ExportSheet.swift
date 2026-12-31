@@ -7,12 +7,17 @@ struct ExportSheet: View {
     @AppStorage("export.preset") private var presetRaw = ExportPreset.gltf.rawValue
     @AppStorage("export.scale") private var scale = 1
     @AppStorage("export.glb") private var includeGLB = true
+    @AppStorage("export.shaders") private var formRaw = ShaderForm.hlsl.rawValue
+    /// Every shader that changes something, and the ones that are switched off.
+    @State private var shaders: [ExportedShader] = []
+    @State private var skipped: Set<String> = []
     @State private var failure: String?
     @State private var working = false
     @State private var folder: FolderDocument?
     @State private var saving = false
 
     private var preset: ExportPreset { ExportPreset(rawValue: presetRaw) ?? .gltf }
+    private var form: ShaderForm { ShaderForm(rawValue: formRaw) ?? .hlsl }
 
     var body: some View {
         let _ = doc.changes
@@ -30,6 +35,8 @@ struct ExportSheet: View {
                 } footer: {
                     Text(presetHelp)
                 }
+
+                if preset == .unreal, !shaders.isEmpty { shaderSection }
 
                 Section {
                     Segments("Pixel scale", selection: $scale, [1, 2, 4, 8].map { ($0, "\($0)×") })
@@ -64,6 +71,7 @@ struct ExportSheet: View {
                 }.listRowBackground(Theme.well)
             }
             .sheetStyle()
+            .onAppear { shaders = doc.exportedShaders() }
             .scrollBounceBehavior(.basedOnSize)
             .interactiveDismissDisabled(working)
             .alert("Export failed", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
@@ -88,6 +96,41 @@ struct ExportSheet: View {
         }
     }
 
+    private var shaderSection: some View {
+        Section {
+            Segments("Shaders", selection: $formRaw, [(ShaderForm.hlsl.rawValue, "HLSL"), (ShaderForm.nodes.rawValue, "Nodes to paste")])
+            ForEach(shaders) { shader in
+                Toggle(isOn: Binding(get: { !skipped.contains(shader.id) }, set: { on in
+                    if on { skipped.remove(shader.id) } else { skipped.insert(shader.id) }
+                })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(shader.name)
+                        Text(shader.problem == nil ? shader.names(form).joined(separator: ", ") : "Has a mistake to fix first")
+                            .font(.caption).foregroundStyle(Theme.dim)
+                    }
+                }
+            }
+        } header: {
+            Text("Shaders")
+        } footer: {
+            Text(shaderHelp)
+        }
+    }
+
+    private var shaderHelp: String {
+        let how = form == .hlsl
+            ? "The code for each shader, and the same code as one finished Custom node that you can paste into an Unreal material."
+            : "The whole graph as separate Unreal nodes. Bigger, but easier to change in Unreal afterwards."
+        let listed = Set(shaders.map(\.id))
+        let others = doc.materials.filter { !listed.contains($0.id.uuidString) }.map(\.name)
+        switch others.count {
+        case 0: return how
+        case 1: return how + " \(others[0]) isn’t listed because it has no shader of its own."
+        case 2: return how + " \(others[0]) and \(others[1]) aren’t listed because they have no shader of their own."
+        default: return how + " \(others.count) materials aren’t listed because they have no shader of their own."
+        }
+    }
+
     private var presetHelp: String {
         switch preset {
         case .separate: return "Base color, roughness, metallic, opacity, height, normal (OpenGL), emissive and AO."
@@ -101,7 +144,8 @@ struct ExportSheet: View {
 
     private func startExport() {
         working = true
-        let options = Exporter.Options(preset: preset, scale: scale, includeGLB: includeGLB)
+        let wanted = preset == .unreal ? Set(shaders.map(\.id)).subtracting(skipped) : []
+        let options = Exporter.Options(preset: preset, scale: scale, includeGLB: includeGLB, shaders: wanted, form: form)
         Exporter.export(doc, options: options) { result in
             working = false
             switch result {

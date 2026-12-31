@@ -1,0 +1,179 @@
+// Toon steps: a post process made in PixelPaint, as nodes for Unreal Engine
+//
+// 1. Make a material. Set its Material Domain to Post Process and its Blendable Location to Scene Color After Tonemapping.
+// 2. Copy everything in this file and paste it into the material's graph.
+// 3. Connect the nodes to the material. The note above a node says where it goes.
+// 4. Add the material to a camera or a Post Process Volume, under Post Process Materials.
+//
+// If lines flicker, that's from Unreal's anti-aliasing, which moves the scene a little in every frame. FXAA doesn't.
+
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="PixelPaint_0"
+   Begin Object Class=/Script/Engine.MaterialExpressionSceneTexture Name="PixelPaintSceneTexture_0"
+   End Object
+   Begin Object Name="PixelPaintSceneTexture_0"
+      SceneTextureId=PPI_PostProcessInput0
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionSceneTexture'PixelPaintSceneTexture_0'"
+   NodePosX=-240
+   NodePosY=0
+   CustomProperties Pin (PinId=C5497E6C1AB82C03425988D4D304FB45,PinName="UVs",)
+   CustomProperties Pin (PinId=CF355380DB836896F60F51D7AD082B64,PinName="Output",Direction="EGPD_Output",LinkedTo=(PixelPaint_1 C8115572ADF193F4EF75BFE04EF5A216,),)
+   CustomProperties Pin (PinId=CF355480DB836A49F60F52D7AD082D17,PinName="Output2",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=CF355180DB836530F60F53D7AD082ECA,PinName="Output3",Direction="EGPD_Output",)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="PixelPaint_1"
+   Begin Object Class=/Script/Engine.MaterialExpressionComponentMask Name="PixelPaintComponentMask_1"
+   End Object
+   Begin Object Name="PixelPaintComponentMask_1"
+      R=True
+      G=True
+      B=True
+      A=False
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionComponentMask'PixelPaintComponentMask_1'"
+   NodePosX=-240
+   NodePosY=160
+   CustomProperties Pin (PinId=C8115572ADF193F4EF75BFE04EF5A216,PinName="Input",LinkedTo=(PixelPaint_0 CF355380DB836896F60F51D7AD082B64,),)
+   CustomProperties Pin (PinId=A77A2EA90005344B0DDF6D562E2A4EB1,PinName="Output",Direction="EGPD_Output",LinkedTo=(PixelPaint_3 CC20C88D6ED66FBED3E7EBBA27D22E2C,),)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="PixelPaint_2"
+   Begin Object Class=/Script/Engine.MaterialExpressionScalarParameter Name="PixelPaintScalarParameter_2"
+   End Object
+   Begin Object Name="PixelPaintScalarParameter_2"
+      DefaultValue=6.000000
+      ParameterName="PosterizeSteps"
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionScalarParameter'PixelPaintScalarParameter_2'"
+   NodePosX=304
+   NodePosY=0
+   CustomProperties Pin (PinId=5601208761E6824CC37975ED8DA9C36E,PinName="Output",Direction="EGPD_Output",LinkedTo=(PixelPaint_3 CC20C98D6ED67171D3E7ECBA27D22FDF,),)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode_Custom Name="PixelPaint_3"
+   Begin Object Class=/Script/Engine.MaterialExpressionCustom Name="PixelPaintCustom_3"
+   End Object
+   Begin Object Name="PixelPaintCustom_3"
+      Code="struct PixelPaint\n{\n    float4 Posterize(float4 c, int steps)\n    {\n        float m = float(max(steps, 2) - 1);\n        return float4(floor(saturate(c.rgb) * m + 0.5) / m, c.a);\n    }\n};\nPixelPaint Paint;\n\nfloat4 Posterize = Paint.Posterize(float4(Color, 1.0), int(round(PosterizeSteps)));\nreturn Posterize;\n"
+      OutputType=CMOT_Float4
+      Description="Posterize"
+      Inputs(0)=(InputName="Color")
+      Inputs(1)=(InputName="PosterizeSteps")
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionCustom'PixelPaintCustom_3'"
+   NodePosX=544
+   NodePosY=112
+   CustomProperties Pin (PinId=CC20C88D6ED66FBED3E7EBBA27D22E2C,PinName="Color",LinkedTo=(PixelPaint_1 A77A2EA90005344B0DDF6D562E2A4EB1,),)
+   CustomProperties Pin (PinId=CC20C98D6ED67171D3E7ECBA27D22FDF,PinName="PosterizeSteps",LinkedTo=(PixelPaint_2 5601208761E6824CC37975ED8DA9C36E,),)
+   CustomProperties Pin (PinId=0356E387F1EE25F9B043922115E399C3,PinName="Output",Direction="EGPD_Output",LinkedTo=(PixelPaint_9 F7BE6058E8E6A9DCAAD753EEAFED2C4E,),)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="PixelPaint_4"
+   Begin Object Class=/Script/Engine.MaterialExpressionConstant3Vector Name="PixelPaintConstant3Vector_4"
+   End Object
+   Begin Object Name="PixelPaintConstant3Vector_4"
+      Constant=(R=0.000000,G=0.000000,B=0.000000,A=1.000000)
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionConstant3Vector'PixelPaintConstant3Vector_4'"
+   NodePosX=544
+   NodePosY=1088
+   CustomProperties Pin (PinId=72EBCAAFDAEE8712F633A4D453994790,PinName="Output",Direction="EGPD_Output",LinkedTo=(PixelPaint_9 F7BE6158E8E6AB8FAAD754EEAFED2E01,),)
+   CustomProperties Pin (PinId=72EBCBAFDAEE88C5F633A5D453994943,PinName="Output2",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=72EBC8AFDAEE83ACF633A6D453994AF6,PinName="Output3",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=72EBC9AFDAEE855FF633A7D453994CA9,PinName="Output4",Direction="EGPD_Output",)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="PixelPaint_5"
+   Begin Object Class=/Script/Engine.MaterialExpressionSceneTexture Name="PixelPaintSceneTexture_5"
+   End Object
+   Begin Object Name="PixelPaintSceneTexture_5"
+      SceneTextureId=PPI_SceneDepth
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionSceneTexture'PixelPaintSceneTexture_5'"
+   NodePosX=304
+   NodePosY=448
+   CustomProperties Pin (PinId=609A88882D54B118676922F1336943EA,PinName="UVs",)
+   CustomProperties Pin (PinId=9A9C60723A9FC6D7094F16C9358F80DD,PinName="Output",Direction="EGPD_Output",LinkedTo=(PixelPaint_8 8CCB0739B79AB4CB94FF7CE78181457D,),)
+   CustomProperties Pin (PinId=9A9C5F723A9FC524094F15C9358F7F2A,PinName="Output2",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=9A9C62723A9FCA3D094F14C9358F7D77,PinName="Output3",Direction="EGPD_Output",)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="PixelPaint_6"
+   Begin Object Class=/Script/Engine.MaterialExpressionSceneTexture Name="PixelPaintSceneTexture_6"
+   End Object
+   Begin Object Name="PixelPaintSceneTexture_6"
+      SceneTextureId=PPI_WorldNormal
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionSceneTexture'PixelPaintSceneTexture_6'"
+   NodePosX=304
+   NodePosY=800
+   CustomProperties Pin (PinId=AD2A33900B6DDE81D446C8CF8F58DDDF,PinName="UVs",)
+   CustomProperties Pin (PinId=7F5B29B6C0FD0C98D1FE06C21C70036A,PinName="Output",Direction="EGPD_Output",LinkedTo=(PixelPaint_8 8CCB0639B79AB31894FF7BE7818143CA,),)
+   CustomProperties Pin (PinId=7F5B2AB6C0FD0E4BD1FE07C21C70051D,PinName="Output2",Direction="EGPD_Output",)
+   CustomProperties Pin (PinId=7F5B2BB6C0FD0FFED1FE04C21C700004,PinName="Output3",Direction="EGPD_Output",)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="PixelPaint_7"
+   Begin Object Class=/Script/Engine.MaterialExpressionScalarParameter Name="PixelPaintScalarParameter_7"
+   End Object
+   Begin Object Name="PixelPaintScalarParameter_7"
+      DefaultValue=2.000000
+      ParameterName="OutlineWidth"
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionScalarParameter'PixelPaintScalarParameter_7'"
+   NodePosX=304
+   NodePosY=976
+   CustomProperties Pin (PinId=1577745C83C51E65D2DABCA01BD53D4F,PinName="Output",Direction="EGPD_Output",LinkedTo=(PixelPaint_8 8CCB0939B79AB83194FF7AE781814217,),)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode_Custom Name="PixelPaint_8"
+   Begin Object Class=/Script/Engine.MaterialExpressionCustom Name="PixelPaintCustom_8"
+   End Object
+   Begin Object Name="PixelPaintCustom_8"
+      Code="struct PixelPaint\n{\n    float SceneDepth(float2 uv) { return min(SceneTextureLookup(ClampSceneTextureUV(ViewportUVToSceneTextureUV(uv, PPI_SceneDepth), PPI_SceneDepth), PPI_SceneDepth, false).r / 100.0, 100000.0); }\n\n    float3 SceneNormal(float2 uv)\n    {\n        float3 n = SceneTextureLookup(ClampSceneTextureUV(ViewportUVToSceneTextureUV(uv, PPI_WorldNormal), PPI_WorldNormal), PPI_WorldNormal, false).xyz;\n        return dot(n, n) > 2.0 ? float3(0.0, 0.0, 0.0) : n * float3(1.0, -1.0, 1.0);\n    }\n\n    float Outline(float2 uv, float2 size, float width, float sensitivity)\n    {\n        float gap = 0.5 * pow(0.001, saturate(sensitivity));\n        float bend = pow(0.004, saturate(sensitivity));\n        float away = SceneDepth(uv);\n        if (away >= 99999.0) { return 0.0; }\n        float here = 1.0 / max(away, 0.0001);\n        float3 facing = SceneNormal(uv);\n        float found = 0.0;\n        for (int i = 0; i < 4; i++)\n        {\n            float2 way = i == 0 ? float2(1.0, 0.0) : (i == 1 ? float2(0.0, 1.0) : (i == 2 ? float2(0.7071, 0.7071) : float2(-0.7071, 0.7071)));\n            float2 apart = floor(way * max(width, 1.0) + 0.5) / size;\n            float a = 1.0 / max(SceneDepth(uv + apart), 0.0001);\n            float b = 1.0 / max(SceneDepth(uv - apart), 0.0001);\n            if (2.0 * here - a - b > gap * here) { found = 1.0; }\n            if (i < 2 && abs(a - here) < gap * here && 1.0 - dot(facing, SceneNormal(uv + apart)) > bend) { found = 1.0; }\n        }\n        return found;\n    }\n};\nPixelPaint Paint;\n\nfloat2 UV = GetViewportUV(Parameters);\nfloat2 TextureSize = GetSceneTextureViewSize(PPI_PostProcessInput0).xy;\n\nfloat Outline = Paint.Outline(UV, TextureSize, OutlineWidth, 0.5);\nreturn Outline;\n"
+      OutputType=CMOT_Float1
+      Description="Outline"
+      Inputs(0)=(InputName="DepthNode")
+      Inputs(1)=(InputName="NormalNode")
+      Inputs(2)=(InputName="OutlineWidth")
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionCustom'PixelPaintCustom_8'"
+   NodePosX=544
+   NodePosY=608
+   CustomProperties Pin (PinId=8CCB0739B79AB4CB94FF7CE78181457D,PinName="DepthNode",LinkedTo=(PixelPaint_5 9A9C60723A9FC6D7094F16C9358F80DD,),)
+   CustomProperties Pin (PinId=8CCB0639B79AB31894FF7BE7818143CA,PinName="NormalNode",LinkedTo=(PixelPaint_6 7F5B29B6C0FD0C98D1FE06C21C70036A,),)
+   CustomProperties Pin (PinId=8CCB0939B79AB83194FF7AE781814217,PinName="OutlineWidth",LinkedTo=(PixelPaint_7 1577745C83C51E65D2DABCA01BD53D4F,),)
+   CustomProperties Pin (PinId=AA6BC0DE7507E27EC22DD5918FA68F3C,PinName="Output",Direction="EGPD_Output",LinkedTo=(PixelPaint_9 F7BE6258E8E6AD42AAD751EEAFED28E8,),)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode_Custom Name="PixelPaint_9"
+   Begin Object Class=/Script/Engine.MaterialExpressionCustom Name="PixelPaintCustom_9"
+   End Object
+   Begin Object Name="PixelPaintCustom_9"
+      Code="struct PixelPaint\n{\n    float4 Over(float4 a, float4 b, float3 mixed, float amount) // b over a, where mixed is b blended with a\n    {\n        float k = saturate(amount) * saturate(b.a);\n        float below = saturate(a.a);\n        float alpha = k + below * (1.0 - k);\n        float3 top = lerp(b.rgb, mixed, below);\n        return float4((top * k + a.rgb * below * (1.0 - k)) / max(alpha, 0.00001), alpha);\n    }\n};\nPixelPaint Paint;\n\nfloat4 BlendB = float4(B, 1.0);\nfloat4 Blend = Paint.Over(A, BlendB, BlendB.rgb, 1.0 * Factor);\nreturn Blend;\n"
+      OutputType=CMOT_Float4
+      Description="Blend"
+      Inputs(0)=(InputName="A")
+      Inputs(1)=(InputName="B")
+      Inputs(2)=(InputName="Factor")
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionCustom'PixelPaintCustom_9'"
+   NodePosX=1088
+   NodePosY=176
+   CustomProperties Pin (PinId=F7BE6058E8E6A9DCAAD753EEAFED2C4E,PinName="A",LinkedTo=(PixelPaint_3 0356E387F1EE25F9B043922115E399C3,),)
+   CustomProperties Pin (PinId=F7BE6158E8E6AB8FAAD754EEAFED2E01,PinName="B",LinkedTo=(PixelPaint_4 72EBCAAFDAEE8712F633A4D453994790,),)
+   CustomProperties Pin (PinId=F7BE6258E8E6AD42AAD751EEAFED28E8,PinName="Factor",LinkedTo=(PixelPaint_8 AA6BC0DE7507E27EC22DD5918FA68F3C,),)
+   CustomProperties Pin (PinId=134F2BDEDE885B13A04B49CA294964A9,PinName="Output",Direction="EGPD_Output",LinkedTo=(PixelPaint_10 21B78B422D1EF81854AB19A3101A12DE,),)
+End Object
+Begin Object Class=/Script/UnrealEd.MaterialGraphNode Name="PixelPaint_10"
+   Begin Object Class=/Script/Engine.MaterialExpressionComponentMask Name="PixelPaintComponentMask_10"
+   End Object
+   Begin Object Name="PixelPaintComponentMask_10"
+      R=True
+      G=True
+      B=True
+      A=False
+      Desc="Emissive Color"
+      bCommentBubbleVisible=True
+   End Object
+   MaterialExpression="/Script/Engine.MaterialExpressionComponentMask'PixelPaintComponentMask_10'"
+   NodePosX=1392
+   NodePosY=0
+   bCommentBubblePinned=True
+   bCommentBubbleVisible=True
+   NodeComment="Emissive Color"
+   CustomProperties Pin (PinId=21B78B422D1EF81854AB19A3101A12DE,PinName="Input",LinkedTo=(PixelPaint_9 134F2BDEDE885B13A04B49CA294964A9,),)
+   CustomProperties Pin (PinId=892F027FDF566BD79ED38B440E6BA919,PinName="Output",Direction="EGPD_Output",)
+End Object

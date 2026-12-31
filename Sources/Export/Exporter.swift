@@ -240,6 +240,21 @@ enum Exporter {
         var preset: ExportPreset
         var scale: Int
         var includeGLB: Bool
+        /// The shaders to add, by ExportedShader's id, and how.
+        var shaders: Set<String> = []
+        var form = ShaderForm.hlsl
+    }
+
+    /// What each material's files start with.
+    static func names(_ doc: PaintDocument) -> [String] {
+        let model = safeName(doc.modelName.isEmpty ? "Model" : doc.modelName)
+        var used = Set<String>()
+        return doc.materials.enumerated().map { (i, m) -> String in
+            var name = doc.materials.count == 1 ? model : safeName(m.name)
+            while used.contains(name) { name += "_\(i)" }
+            used.insert(name)
+            return name
+        }
     }
 
     /// Reads every material on the main thread, then packs and encodes in the background.
@@ -275,16 +290,18 @@ enum Exporter {
         }
         let model = safeName(doc.modelName.isEmpty ? "Model" : doc.modelName)
         var mapsList: [(name: String, maps: MaterialMaps, emissiveStrength: Float)] = []
-        var used = Set<String>()
+        let shaders = options.shaders.isEmpty ? [] : doc.exportedShaders().filter { options.shaders.contains($0.id) }
+        if let shader = shaders.first(where: { $0.problem != nil }), let problem = shader.problem {
+            completion(.failure(Failure(message: "The shader of \(shader.name) has a mistake: \(problem) Fix it, or switch the shader off here. No files were exported.")))
+            return
+        }
+        let names = Self.names(doc)
         for i in doc.materials.indices {
             guard let maps = readMaps(doc, material: i) else {
                 completion(.failure(Failure(message: "Could not read texture maps for \(doc.materials[i].name). Export cancelled.")))
                 return
             }
-            var name = doc.materials.count == 1 ? model : safeName(doc.materials[i].name)
-            while used.contains(name) { name += "_\(i)" }
-            used.insert(name)
-            mapsList.append((name, maps, doc.materials[i].emissiveStrength))
+            mapsList.append((names[i], maps, doc.materials[i].emissiveStrength))
         }
         let mesh = doc.mesh
         DispatchQueue.global(qos: .userInitiated).async {
@@ -296,12 +313,24 @@ enum Exporter {
                     return bytes
                 }
                 var files: [String: FileWrapper] = [:]
+                func add(_ name: String, _ data: Data) {
+                    let fw = FileWrapper(regularFileWithContents: data)
+                    fw.preferredFilename = name
+                    files[name] = fw
+                }
+                for shader in shaders {
+                    for file in shader.files(options.form) { add(file.name, Data(file.text.utf8)) }
+                    for picture in shader.pictures { add(picture.name, picture.data) }
+                    let own = shader.ownMaps
+                    guard let i = shader.material, !own.isEmpty else { continue }
+                    for img in pack(mapsList[i].maps, preset: .separate, prefix: mapsList[i].name) where own.contains(img.name) {
+                        add(img.name, try encode(img, scale: options.scale))
+                    }
+                }
                 var glbMaterials: [GLBWriter.MaterialImages] = []
                 for entry in mapsList {
                     for img in pack(entry.maps, preset: options.preset, prefix: entry.name) {
-                        let fw = FileWrapper(regularFileWithContents: try encode(img, scale: options.scale))
-                        fw.preferredFilename = img.name
-                        files[img.name] = fw
+                        add(img.name, try encode(img, scale: options.scale))
                     }
                     if options.includeGLB {
                         let g = pack(entry.maps, preset: .gltf, prefix: entry.name)
@@ -317,9 +346,7 @@ enum Exporter {
                 }
                 if options.includeGLB {
                     let glb = try GLBWriter.write(mesh: mesh.evaluated(exporting: true), materials: glbMaterials)
-                    let fw = FileWrapper(regularFileWithContents: glb)
-                    fw.preferredFilename = "\(model).glb"
-                    files["\(model).glb"] = fw
+                    add("\(model).glb", glb)
                 }
                 let folder = FileWrapper(directoryWithFileWrappers: files)
                 folder.preferredFilename = "\(model) textures"
