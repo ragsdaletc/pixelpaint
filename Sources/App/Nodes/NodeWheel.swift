@@ -42,10 +42,13 @@ enum WheelSlice: String, CaseIterable {
 enum WheelItem: Equatable {
     case kind(NodeKind)
     case custom(CustomNode)
+    /// An anchor of another layer.
+    case anchor(AnchorChoice)
 
     var title: String {
         switch self {
         case .kind(let k): return k.spec.label
+        case .anchor(let a): return a.name
         case .custom(let c): return c.name
         }
     }
@@ -54,6 +57,7 @@ enum WheelItem: Equatable {
     func unusable(in use: GraphUse) -> String? {
         switch self {
         case .kind(let k): return k.unusable(in: use)
+        case .anchor: return NodeKind.anchorInput.unusable(in: use)
         case .custom(let c): return c.node.unusable(in: use) ?? c.node.subgraph?.unusable(in: use)
         }
     }
@@ -62,6 +66,7 @@ enum WheelItem: Equatable {
     var icon: String {
         switch self {
         case .kind(let k): return k.icon
+        case .anchor: return NodeKind.anchorInput.icon
         case .custom: return "library"
         }
     }
@@ -86,6 +91,7 @@ extension NodeKind {
         case .frame: return "frame"
         case .layerInput: return "layers"
         case .everythingBelow: return "below"
+        case .anchorInput: return "anchor"
         case .value: return "value"
         case .color: return "palette"
         case .image: return "photo"
@@ -160,8 +166,10 @@ enum NodeWheel {
     /// Items of a slice, in catalog order (custom nodes by name). Output only when the graph
     /// has none, at the end of Inputs. While dropping a wire, only items with a socket on the
     /// side the wire needs. A shader also lists what it can't use, dimmed, so it's clear that it isn't missing.
+    /// The other layers' anchors are inputs too.
     static func items(_ slice: WheelSlice, hasOutput: Bool, blocked: Set<NodeKind>,
-                      custom: [CustomNode], wire: WireDrop?, use: GraphUse = .layer) -> [WheelItem] {
+                      custom: [CustomNode], wire: WireDrop?, use: GraphUse = .layer,
+                      anchors: [AnchorChoice] = []) -> [WheelItem] {
         func fits(_ node: GraphNode) -> Bool {
             guard let wire else { return true }
             return wire.source.isInput
@@ -179,16 +187,18 @@ enum NodeWheel {
         if use == .layer { kinds.removeAll { NodeKind.shaderKinds.contains($0) } }
         if slice == .inputs, !hasOutput { kinds.append(use.output) }
         if slice == .adjust { kinds.append(.frame) }
-        return kinds.filter { kind in
+        let found: [WheelItem] = kinds.filter { kind in
             var g = NodeGraph(nodes: [], links: [], images: [:])
             let id = g.add(kind, at: .zero)
             return g.node(id).map(fits) ?? false
         }.map { .kind($0) }
+        guard slice == .inputs else { return found }
+        return found + anchors.filter { fits($0.node(at: .zero)) }.map { .anchor($0) }
     }
 
     private static let headings: [(slice: WheelSlice, title: String, kinds: [NodeKind])] = [
         (.inputs, "From the model", [.position, .texel, .normal, .curvature, .ambientOcclusion, .islandID, .partMask]),
-        (.inputs, "From layers", [.layerInput, .everythingBelow]),
+        (.inputs, fromLayers, [.layerInput, .everythingBelow]),
         (.inputs, "Fixed values", [.materialFill, .value, .color, .image]),
         (.shader, "Surface", [.shaderLayers, .fresnel, .textureRead, .surfaceDirection]),
         (.shader, "Camera and time", [.shaderTime, .cameraDirection, .cameraDistance]),
@@ -200,6 +210,7 @@ enum NodeWheel {
         (.adjust, "Layout", [.frame])
     ]
 
+    private static let fromLayers = "From layers"
     private static let ofPost = "Post process only"
 
     /// The items under their headings. Whatever has no heading comes last, without one. A post process starts with its
@@ -211,13 +222,29 @@ enum NodeWheel {
             let under = heading.kinds.map { WheelItem.kind($0) }.filter(rest.contains)
             rest.removeAll { under.contains($0) }
             if !under.isEmpty { found.append(NodeSection(title: heading.title, items: under)) }
+            if heading.title == fromLayers { found += anchorSections(items) }
         }
+        rest.removeAll { if case .anchor = $0 { return true } else { return false } }
         if !rest.isEmpty { found.append(NodeSection(title: "", items: rest)) }
         func rank(_ section: NodeSection) -> Int {
             if section.items.allSatisfy({ $0.unusable(in: use) != nil }) { return 2 }
             return use == .post && section.title == ofPost ? 0 : 1
         }
         return (0...2).flatMap { r in found.filter { rank($0) == r } }
+    }
+
+    /// Each layer's anchors under a heading of their own.
+    private static func anchorSections(_ items: [WheelItem]) -> [NodeSection] {
+        var sections = [(layer: UUID, title: String, items: [WheelItem])]()
+        for item in items {
+            guard case .anchor(let a) = item else { continue }
+            if let i = sections.firstIndex(where: { $0.layer == a.ref.layer }) {
+                sections[i].items.append(item)
+            } else {
+                sections.append((layer: a.ref.layer, title: "Anchors in " + a.layerName, items: [item]))
+            }
+        }
+        return sections.map { NodeSection(title: $0.title, items: $0.items) }
     }
 
     /// Long lists open beside the wheel instead of as a ring.
@@ -235,6 +262,7 @@ struct NodeWheelView: View {
     let hasOutput: Bool
     let blocked: Set<NodeKind>
     let custom: [CustomNode]
+    let anchors: [AnchorChoice]
     let routes: [GraphNode]
     let onRoute: (RouteRole, SocketRef?) -> Void
     let onPick: (WheelItem) -> Void
@@ -283,7 +311,7 @@ struct NodeWheelView: View {
 
     @ViewBuilder
     private func itemsView(for s: WheelSlice, layout: RadialLayout) -> some View {
-        let items = NodeWheel.items(s, hasOutput: hasOutput, blocked: blocked, custom: custom, wire: state.wire, use: use)
+        let items = NodeWheel.items(s, hasOutput: hasOutput, blocked: blocked, custom: custom, wire: state.wire, use: use, anchors: anchors)
             .filter { $0 != .kind(.directionalBlur) }
         if items.isEmpty {
             Text(s == .myNodes ? "No saved nodes yet" : "Nothing fits here")
@@ -293,8 +321,10 @@ struct NodeWheelView: View {
         } else if s == .inputs || NodeWheel.opensAsList(s, count: items.count) {
             let onRight = layout.center.x < size.width/2
             let sections = NodeWheel.sections(s, items, use: use)
-            let wires = s == .inputs ? 2 + (state.wire == nil ? routes.count : 0) : 0
-            let titles = sections.filter { !$0.title.isEmpty }.count + (wires > 0 ? 1 : 0) + (wires > 2 ? 1 : 0)
+            // A wire drawn from an input can come out of one that's there already.
+            let named = state.wire == nil || state.wire?.source.isInput == true ? routes : []
+            let wires = s == .inputs ? (use == .layer ? 3 : 2) + named.count : 0
+            let titles = sections.filter { !$0.title.isEmpty }.count + (wires > 0 ? 1 : 0) + (wires > 0 && !named.isEmpty ? 1 : 0)
             let height = min(CGFloat(items.count + wires)*48 + CGFloat(titles)*30 + 16,max(120,size.height-24))
             let x = onRight ? layout.center.x+layout.radius+150 : layout.center.x-layout.radius-150
             ScrollView {
@@ -307,10 +337,11 @@ struct NodeWheelView: View {
                         heading("Wires")
                         routeButton("Reroute", "reroute") { onRoute(.junction, state.wire?.source) }
                         routeButton("Named reroute", "named") { onRoute(.declaration, state.wire?.source) }
-                        if state.wire == nil && !routes.isEmpty {
+                        if use == .layer { routeButton("Anchor", "anchor") { onRoute(.anchor, state.wire?.source) } }
+                        if !named.isEmpty {
                             heading("Named reroutes")
-                            ForEach(routes) { route in
-                                routeButton(route.name ?? "Signal", "named") {
+                            ForEach(named) { route in
+                                routeButton(route.name ?? "Signal", route.routeRole == .anchor ? "anchor" : "named") {
                                     onRoute(.reference, SocketRef(node: route.id, socket: "Out", isInput: false))
                                 }
                             }
@@ -334,7 +365,7 @@ struct NodeWheelView: View {
     }
 
     private func heading(_ text: String) -> some View {
-        Text(text).font(.section).foregroundStyle(Theme.dim).frame(height: 26, alignment: .bottomLeading).padding(.leading, 4)
+        Text(text).font(.section).foregroundStyle(Theme.dim).lineLimit(1).frame(height: 26, alignment: .bottomLeading).padding(.leading, 4)
     }
 
     private func routeButton(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
@@ -359,6 +390,7 @@ struct NodeWheelView: View {
         // Dimmed, but it can be tapped: that says why it isn't for shaders.
         let dimmed = item.unusable(in: use) != nil
         if case .kind(let k) = item { isBlocked = blocked.contains(k) }
+        if case .anchor(let a) = item { isBlocked = a.loops }
         return Button { onPick(item) } label: { rowLabel(item.title, item.icon) }
         .buttonStyle(.plain)
         .disabled(isBlocked)

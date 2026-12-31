@@ -366,15 +366,21 @@ extension ShaderWriter {
     }
 
     private func image(_ n: GraphNode) -> [String: Term] {
-        var source = ShaderCode.Picture.Source.none
-        if case .image(let id?) = n.value("image") { source = .image(id) }
-        let map = picture(source, data: false, label: "Image")
+        // What's wired in takes the picture's place.
+        let drawn = link(n, "Color") != nil
+        var map = ""
+        if !drawn {
+            var source = ShaderCode.Picture.Source.none
+            if case .image(let id?) = n.value("image") { source = .image(id) }
+            map = picture(source, data: false, label: "Image")
+        }
         let wrap = option(n, "wrap")
         let tiling = "float2(\(number(n, "tileU")), \(number(n, "tileV")))"
         let offset = "float2(\(number(n, "offsetU")), \(number(n, "offsetV")))"
         let angle = "radians(\(number(n, "angle")))"
         func read(_ plane: String) -> String {
             let uv = bind(.float2, "ImageCoords", call("Place", plane, tiling, offset, angle)).text
+            if drawn { return projected(n, at: uv, wrap) }
             let (at, inside) = wrapped(uv, wrap, map)
             return sample(map, at) + (inside.map { " * " + $0 } ?? "")
         }
@@ -409,6 +415,29 @@ extension ShaderWriter {
             }
         }
         return ["Color": result, "Alpha": part(result.text, "a")]
+    }
+
+    /// What's wired into an Image node, worked out at a place on the picture it stands for.
+    private func projected(_ n: GraphNode, at uv: String, _ wrap: String) -> String {
+        let place: String
+        switch wrap {
+        case "Mirror": place = bind(.float2, "At", call("MirrorTile", uv)).text
+        case "Clamp": place = bind(.float2, "At", "saturate(\(uv))").text
+        case "Clip": place = uv
+        default: place = bind(.float2, "At", "frac(\(uv))").text
+        }
+        let color = reading(at: place) { read(n, "Color", .float4) }
+        return bind(.float4, "Projected", wrap == "Clip" ? "\(color) * \(call("Inside", uv))" : color).text
+    }
+
+    /// What the layers give at another place than the pixel's own, from their maps.
+    func layerMap(_ pin: String) -> Term {
+        let read = sample(picture(.map(pin), data: false, label: pin), given(.uv).text)
+        switch pin {
+        case "Base color", "Emissive": return bind(.float4, "Layers", read)
+        case "Normal": return bind(.float3, "Layers", call("UnpackNormal", read))
+        default: return bind(.float, "Layers", read + ShaderCode.mark(part: pin))
+        }
     }
 
     private func texture(_ n: GraphNode) -> [String: Term] {

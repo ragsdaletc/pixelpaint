@@ -33,14 +33,14 @@ enum NodeSockets {
         s.type == .vector && s.name == "Coords"
     }
 
-    /// Inputs in spec order; a split pin is replaced by its components (value sockets,
+    /// Inputs in spec order, without those of channels that are off; a split pin is replaced by its components (value sockets,
     /// defaulting like `GraphNode.inputDefault`: 0, alpha 1). Components are editable except
     /// on pins that fall back to mesh UV.
     static func visibleInputs(_ n: GraphNode) -> [SocketSpec] {
         var bare = n
         bare.inputValues = [:]
         var out: [SocketSpec] = []
-        for s in n.spec.inputs where s.isVisible(in: n) {
+        for s in n.spec.inputs where s.isVisible(in: n) && !n.hidesInput(s.name) {
             let comps = components(s.type)
             guard !comps.isEmpty, n.split.contains("in:" + s.name) else {
                 out.append(s)

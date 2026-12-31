@@ -2,7 +2,7 @@ import Foundation
 
 /// Which layers a node layer reads, which it may read, and which graph inputs are unresolved.
 enum NodeDependencies {
-    /// Layer ids the layer's Layer input nodes name, plus (with an Everything below node)
+    /// Layer ids the layer's Layer input and Anchor nodes name, plus (with an Everything below node)
     /// every layer below it within its parent. Groups include their descendants.
     static func directReads(of layerID: UUID, in layers: [LayerNode]) -> Set<UUID> {
         guard let layer = layers.find(layerID), let graph = layer.nodeGraph else { return [] }
@@ -14,6 +14,9 @@ enum NodeDependencies {
                 out.insert(target.id)
                 out.formUnion(descendantIDs(of: target))
             }
+        }
+        for node in all {
+            if let ref = node.anchorRef, layers.find(ref.layer) != nil { out.insert(ref.layer) }
         }
         if all.contains(where: { $0.kind == .everythingBelow }) {
             out.formUnion(belowIDs(of: layerID, in: layers))
@@ -101,7 +104,7 @@ enum NodeDependencies {
         return false
     }
 
-    /// Layer input nodes with a nil or missing layer, and Image nodes with nil or missing data.
+    /// Layer input nodes with a nil or missing layer, the same for anchors, and Image nodes with nil or missing data.
     /// With the graph's own `layer`, also Layer input and Everything below nodes that read
     /// back the layer itself (a loop). Ids are at this level: a group node stands for any
     /// unresolved node inside it (images are looked up in this, the root, graph).
@@ -124,6 +127,16 @@ enum NodeDependencies {
                 out.append(node.id)
             case .everythingBelow:
                 if let layer, everythingBelowMakesLoop(for: layer, in: layers) { out.append(node.id) }
+            case .anchorInput:
+                guard let ref = node.anchorRef, layers.find(ref.layer)?.nodeGraph?.anchor(ref.anchor) != nil else {
+                    out.append(node.id)
+                    continue
+                }
+                if let layer, ref.layer == layer || transitiveReads(of: ref.layer, in: layers).contains(layer) {
+                    out.append(node.id)
+                }
+            case .image where graph.projectsWire(node):
+                break
             case .image:
                 if case .image(let id?) = node.value("image"), images[id] != nil { continue }
                 out.append(node.id)

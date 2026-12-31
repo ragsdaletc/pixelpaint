@@ -260,24 +260,24 @@ enum GraphEditing {
         case rejected(String?)
     }
 
-    /// What a drag starting on a socket carries. From an output: a new wire. From a connected
-    /// input: that wire, detached (the returned graph lacks it). An unconnected input: nil.
-    static func beginWire(at s: SocketRef, in graph: NodeGraph) -> (source: SocketRef, graph: NodeGraph)? {
-        if !s.isInput { return (s, graph) }
-        guard let l = graph.link(into: s.node, socket: s.socket) else { return nil }
+    /// What a drag starting on a socket carries. From an output or an empty input: a new wire. From a
+    /// connected input: that wire, detached (the returned graph lacks it).
+    static func beginWire(at s: SocketRef, in graph: NodeGraph) -> (source: SocketRef, graph: NodeGraph) {
+        guard s.isInput, let l = graph.link(into: s.node, socket: s.socket) else { return (s, graph) }
         var g = graph
         g.disconnect(to: s.node, socket: s.socket)
         return (SocketRef(node: l.from, socket: l.fromSocket, isInput: false), g)
     }
 
-    /// Connects an output to an input. Every socket type converts to every other (values
+    /// Connects an output to an input, whichever the wire was drawn from. Every socket type converts to every other (values
     /// broadcast, colors and vectors average), so types never block a wire; loops do.
     static func connect(from source: SocketRef, to target: SocketRef?, in graph: NodeGraph) -> ConnectResult {
-        guard let target, target.isInput, !source.isInput else { return .rejected(nil) }
+        guard let target, target.isInput != source.isInput else { return .rejected(nil) }
+        let (output, input) = source.isInput ? (target, source) : (source, target)
         var g = graph
         do {
-            try g.connect(NodeLink(from: source.node, fromSocket: source.socket,
-                                   to: target.node, toSocket: target.socket))
+            try g.connect(NodeLink(from: output.node, fromSocket: output.socket,
+                                   to: input.node, toSocket: input.socket))
             return .connected(g)
         } catch NodeGraphError.cycle, NodeGraphError.sameNode {
             return .rejected(loopMessage)
@@ -293,6 +293,7 @@ enum GraphEditing {
         copy.id = UUID()
         copy.position = n.position + SIMD2<Float>(24, 24)
         copy.exposed = []
+        copy.renewAnchors()
         var g = graph
         g.nodes.append(copy)
         if n.routeRole == .reference, var feed = graph.link(into: n.id, socket: "In") {
@@ -663,6 +664,7 @@ extension GraphEditing {
             copy.position = n.position + SIMD2<Float>(24, 24)
             copy.exposed = []
             copy.subgraph = n.subgraph.map { unexposed($0.withFreshIDs()) }
+            copy.renewAnchors()
             map[n.id] = copy.id
             g.nodes.append(copy)
         }

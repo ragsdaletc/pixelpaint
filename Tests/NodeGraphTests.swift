@@ -88,7 +88,7 @@ final class NodeGraphTests: XCTestCase {
         }
         XCTAssertEqual(NodeKind.output.spec.inputs.map(\.name),
                        ["Color", "Roughness", "Metal", "Opacity", "Height", "Emissive", "AO", "Mask"])
-        XCTAssertEqual(NodeKind.allCases.count, 71)
+        XCTAssertEqual(NodeKind.allCases.count, 72)
     }
 
     func testOptionParamDefaultsAreListed() {
@@ -284,12 +284,16 @@ final class NodeGraphTests: XCTestCase {
         XCTAssertEqual(GraphEditing.connect(from: from1, to: from2, in: g), .rejected(nil))
         XCTAssertEqual(GraphEditing.connect(from: from1, to: nil, in: g), .rejected(nil))
         // Dragging from a connected input carries its wire, detached.
-        let drag = try XCTUnwrap(GraphEditing.beginWire(at: intoA2, in: g))
+        let drag = GraphEditing.beginWire(at: intoA2, in: g)
         XCTAssertEqual(drag.source, from1)
         XCTAssertNil(drag.graph.link(into: m2, socket: "A"))
-        // An unconnected input starts nothing; an output starts a new wire.
-        XCTAssertNil(GraphEditing.beginWire(at: SocketRef(node: m2, socket: "B", isInput: true), in: g))
-        XCTAssertEqual(GraphEditing.beginWire(at: from2, in: g)?.graph, g)
+        // An unconnected input and an output start a new wire.
+        let empty = SocketRef(node: m2, socket: "B", isInput: true)
+        for socket in [empty, from2] {
+            let new = GraphEditing.beginWire(at: socket, in: g)
+            XCTAssertEqual(new.source, socket)
+            XCTAssertEqual(new.graph, g)
+        }
     }
 
     func testDuplicateDeleteAndExpose() throws {

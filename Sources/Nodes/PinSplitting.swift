@@ -128,6 +128,8 @@ extension NodeGraph {
             for input in spec.inputs where n.split.contains("in:" + input.name) {
                 let comps = NodeSockets.components(input.type)
                 guard !comps.isEmpty else { continue }
+                // With nothing wired into its parts, an Image node still shows its picture.
+                if n.kind == .image, input.name == "Color", !isWired(n.id, input.name) { continue }
                 let kind: NodeKind = input.type == .vector ? .combineVector : .combineColor
                 let hspec = kind.spec
                 let hid = UUID.derived(from: n.id, salt: "in:" + input.name)
@@ -184,7 +186,7 @@ extension NodeGraph {
         var nodeSpecs: [UUID: NodeSpec] = [:]
         for n in g.nodes where nodeSpecs[n.id] == nil {
             switch n.kind {
-            case .group, .groupInputs, .groupOutputs, .hlsl:
+            case .group, .groupInputs, .groupOutputs, .hlsl, .anchorInput:
                 nodeSpecs[n.id] = n.spec
             default:
                 if let s = specs[n.kind] {

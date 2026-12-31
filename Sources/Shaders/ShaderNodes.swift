@@ -71,7 +71,7 @@ extension NodeKind {
                 return label + " needs a finished picture, and a material shader only knows one point at a time. Use it in a layer instead."
             case .curvature, .ambientOcclusion, .partMask, .islandID, .texel:
                 return label + " is measured from the model in this app, which a game engine can't repeat. Use it in a layer instead."
-            case .paint, .paintMask, .materialFill, .layerInput, .everythingBelow, .output:
+            case .paint, .paintMask, .materialFill, .layerInput, .everythingBelow, .anchorInput, .output:
                 return label + " belongs to a layer. The Layers node brings the painted layers into a shader."
             default: return nil
             }
@@ -83,7 +83,7 @@ extension NodeKind {
                 return label + " belongs to a point of the model, and the post process works on the finished picture. The Scene node knows how far away things are and which way they face."
             case .curvature, .ambientOcclusion, .partMask, .islandID, .texel:
                 return label + " is measured from the model, and the post process works on the finished picture. Use it in a layer instead."
-            case .paint, .paintMask, .materialFill, .layerInput, .everythingBelow, .output:
+            case .paint, .paintMask, .materialFill, .layerInput, .everythingBelow, .anchorInput, .output:
                 return label + " belongs to a layer, and the post process works on the finished picture."
             default: return nil
             }
@@ -122,6 +122,11 @@ extension NodeGraph {
             // Textures repeat, the screen doesn't.
             if use == .post, g.nodes[i].params["tile"] == nil, [.transform, .directionalBlur, .growShrink].contains(g.nodes[i].kind) {
                 g.nodes[i].params["tile"] = .bool(false)
+            }
+            // Anchors are for other layers.
+            if use != .layer, g.nodes[i].routeRole == .anchor {
+                g.nodes[i].params["routeRole"] = .option(RouteRole.declaration.rawValue)
+                g.nodes[i].params["anchor"] = nil
             }
             if let sub = g.nodes[i].subgraph { g.nodes[i].subgraph = sub.adapted(to: use) }
         }

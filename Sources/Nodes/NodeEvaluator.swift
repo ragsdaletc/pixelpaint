@@ -17,6 +17,8 @@ struct NodeInputs {
     var layer: (UUID) -> [Channel: MTLTexture]?
     var layerMask: (UUID) -> MTLTexture? = { _ in nil }
     var processedLayer: (UUID) -> [Channel: MTLTexture]? = { _ in nil }
+    /// What reaches the anchor that a node reads in another layer, and its type.
+    var anchor: (GraphNode) -> (texture: MTLTexture, type: SocketType)? = { _ in nil }
     /// The combined result of everything below the node layer, per channel.
     var below: [Channel: MTLTexture]
     /// Image node pictures by image id (rgba8, straight alpha).
@@ -55,6 +57,11 @@ final class NodeEvaluator {
     /// kept even when nothing reads it. Changing it reallocates on the next evaluation.
     var previewSocket: OutputRef?
 
+    /// Anchors that other layers read (before flattening): worked out and kept, also when nothing here uses them.
+    var anchors: Set<OutputRef> = []
+    /// The nodes the last `evaluate` ran.
+    private var ran = Set<UUID>()
+
     struct SocketKey: Hashable {
         let node: UUID
         let socket: Int
@@ -71,6 +78,7 @@ final class NodeEvaluator {
         let allNodes: Bool
         let thumbnails: Bool
         let preview: OutputRef?
+        let anchors: Set<OutputRef>
     }
 
     private let gpu: NodeGPU?
@@ -150,20 +158,22 @@ final class NodeEvaluator {
     /// which are dirty whenever their owner is (and get no thumbnails).
     func evaluate(graph source: NodeGraph, inputs: NodeInputs, dirty: Set<UUID>, commands: MTLCommandBuffer,
                   live: Bool = false, bounds: CGRect? = nil, changedPaint: Set<Channel>? = nil) -> Bool {
+        ran = []
         guard let gpu else { return false }
         let expanded = source.expandedForEvaluation()
         var graph = expanded.graph
         graph.nodes.removeAll { $0.kind == .frame }
         let owner = expanded.owner
-        let order = evaluatesAllNodes ? graph.fullEvaluationOrder() : graph.evaluationOrder()
+        let kept = anchors.compactMap { expanded.resolve($0) }
+        let order = evaluatesAllNodes ? graph.fullEvaluationOrder() : graph.evaluationOrder(also: kept.map { $0.node })
         let shape = Structure(nodes: graph.nodes.map { NodeShape(id: $0.id, kind: $0.kind) },
                               links: Set(graph.links), allNodes: evaluatesAllNodes,
-                              thumbnails: wantsThumbnails, preview: previewSocket)
+                              thumbnails: wantsThumbnails, preview: previewSocket, anchors: anchors)
         let structureChanged = shape != structure
         var toRun = Set<UUID>()
         if structureChanged {
             structure = shape
-            allocate(graph: graph, order: order, preview: previewSocket.flatMap { expanded.resolve($0) }, gpu: gpu)
+            allocate(graph: graph, order: order, preview: previewSocket.flatMap { expanded.resolve($0) }, kept: kept, gpu: gpu)
             results.removeAll()
             converted.removeAll()
             toRun = Set(order)
@@ -181,7 +191,7 @@ final class NodeEvaluator {
         }
         let reuse = live && !structureChanged && preview != nil && lastGraph == graph
         var affected: Set<Channel>?
-        if reuse, let changedPaint, let paint = graph.paintID, dirty == [paint], let output = graph.outputNode {
+        if reuse, anchors.isEmpty, let changedPaint, let paint = graph.paintID, dirty == [paint], let output = graph.outputNode {
             let branches = Self.paintBranches(graph, paint: paint, changed: changedPaint)
             guard branches.contains(output.id) else { return false }
             toRun = branches
@@ -200,6 +210,7 @@ final class NodeEvaluator {
         let hasOutput = graph.outputNode != nil
         if !hasOutput && structureChanged { packedChannels = [] }
         let runList = order.filter { toRun.contains($0) }
+        ran = Set(runList)
         if runList.isEmpty { return !hasOutput && structureChanged }
 
         // Nonlocal filters can change pixels outside the dab (including wrapped edges).
@@ -229,18 +240,18 @@ final class NodeEvaluator {
     }
 
     /// The output textures an evaluation of `graph` (expanded) keeps: socket 0 of every node in
-    /// `order`, sockets something reads, and the previewed socket.
-    static func socketsToAllocate(graph: NodeGraph, order: [UUID],
-                                  preview: (node: UUID, index: Int)?) -> [SocketKey: MTLPixelFormat] {
+    /// `order`, sockets something reads, the previewed socket, and those that reach anchors (`kept`).
+    static func socketsToAllocate(graph: NodeGraph, order: [UUID], preview: (node: UUID, index: Int)?,
+                                  kept: [(node: UUID, index: Int)] = []) -> [SocketKey: MTLPixelFormat] {
         var needed: [SocketKey: MTLPixelFormat] = [:]
         for id in order {
             guard let node = graph.node(id) else { continue }
-            if node.kind == .paint { continue }
+            if node.kind == .paint || node.kind == .anchorInput { continue }
             let outs = node.spec.outputs
             for (s, socket) in outs.enumerated() {
                 let read = graph.links.contains { $0.from == id && $0.fromSocket == socket.name }
                 let previewed = preview?.node == id && preview?.index == s
-                if s == 0 || read || previewed {
+                if s == 0 || read || previewed || kept.contains(where: { $0.node == id && $0.index == s }) {
                     needed[SocketKey(node: id, socket: s)] = socket.type == .vector ? .rgba32Float : .rgba16Float
                 }
             }
@@ -248,8 +259,9 @@ final class NodeEvaluator {
         return needed
     }
 
-    private func allocate(graph: NodeGraph, order: [UUID], preview: (node: UUID, index: Int)?, gpu: NodeGPU) {
-        let needed = Self.socketsToAllocate(graph: graph, order: order, preview: preview)
+    private func allocate(graph: NodeGraph, order: [UUID], preview: (node: UUID, index: Int)?,
+                          kept: [(node: UUID, index: Int)], gpu: NodeGPU) {
+        let needed = Self.socketsToAllocate(graph: graph, order: order, preview: preview, kept: kept)
         var next: [SocketKey: MTLTexture] = [:]
         for (key, format) in needed {
             if let t = pool[key], t.pixelFormat == format {
@@ -287,6 +299,14 @@ final class NodeEvaluator {
                 let source = inputs.paint[Channel.allCases[s]]
                 results[SocketKey(node: node.id, socket: s)] = source ?? gpu.constant(.zero)
             }
+            return
+        }
+        if node.kind == .anchorInput {
+            let key = SocketKey(node: node.id, socket: 0)
+            let read = inputs.anchor(node).flatMap {
+                convert($0.texture, from: $0.type, to: node.anchorType, key: key, gpu: gpu, commands: commands)
+            }
+            results[key] = read ?? gpu.constant(.zero)
             return
         }
         guard let pipe = gpu.pipeline(node.kind) else {
@@ -327,7 +347,8 @@ final class NodeEvaluator {
         if node.kind == .partMask, let mask = inputs.part(node) { ins[0] = mask }
         if node.kind == .image {
             params.f[15] = inputs.projectionFrame
-            if case .image(let imageID?) = node.value("image"), let t = inputs.images[imageID] {
+            // What's wired into Color comes before the picture.
+            if mask & (1 << 1) == 0, case .image(let imageID?) = node.value("image"), let t = inputs.images[imageID] {
                 ins[1] = t
                 mask |= 1 << 1
             }
@@ -497,10 +518,15 @@ final class NodeEvaluator {
               let src = graph.node(link.from),
               let si = src.spec.outputs.firstIndex(where: { $0.name == link.fromSocket }),
               let tex = results[SocketKey(node: src.id, socket: si)] else { return nil }
-        let fromType = src.spec.outputs[si].type
-        if fromType == socket.type { return tex }
-        let key = SocketKey(node: node.id, socket: k)
-        let format: MTLPixelFormat = socket.type == .vector ? .rgba32Float : .rgba16Float
+        return convert(tex, from: src.spec.outputs[si].type, to: socket.type, key: SocketKey(node: node.id, socket: k),
+                       gpu: gpu, commands: commands)
+    }
+
+    /// The texture as another type, kept under `key`.
+    private func convert(_ tex: MTLTexture, from fromType: SocketType, to type: SocketType, key: SocketKey, gpu: NodeGPU,
+                         commands: MTLCommandBuffer) -> MTLTexture? {
+        if fromType == type { return tex }
+        let format: MTLPixelFormat = type == .vector ? .rgba32Float : .rgba16Float
         if converted[key]?.pixelFormat != format {
             converted[key] = gpu.makeTexture(width: width, height: height, format: format)
         }
@@ -510,7 +536,7 @@ final class NodeEvaluator {
         var p = NodeParams()
         p.info = SIMD4<UInt32>(UInt32(width), UInt32(height), 1, 0)
         p.setInt(0, fromType.gpuIndex)
-        p.setInt(1, socket.type.gpuIndex)
+        p.setInt(1, type.gpuIndex)
         let textures = [tex, zero, zero, zero, dst, dummy] + maps
         dispatch(pipe, textures: textures, params: p, extra: [], commands: commands)
         return dst
@@ -762,6 +788,13 @@ final class NodeEvaluator {
               let r = EvaluationGraph(graph: g, owner: [:], outputAlias: lastAlias, splitOutputs: lastSplits)
                 .resolve(ref) else { return nil }
         return result(r.node, r.index)
+    }
+
+    /// Whether the last `evaluate` ran the node that an output comes from.
+    func didRun(_ ref: OutputRef) -> Bool {
+        guard let g = lastGraph else { return false }
+        let flat = EvaluationGraph(graph: g, owner: [:], outputAlias: lastAlias, splitOutputs: lastSplits)
+        return flat.resolve(ref).map { ran.contains($0.node) } ?? false
     }
 
     private func result(_ id: UUID, _ index: Int) -> (texture: MTLTexture, type: SocketType)? {

@@ -265,6 +265,7 @@ extension PaintDocument {
                 n.processedMask = nil
             }
         }
+        m.layers.followAnchors(of: layer)
         m.compositeDirty = true
         markEdited()
         nodes.markGraphChanged(layer: layer, nodes: changed)
