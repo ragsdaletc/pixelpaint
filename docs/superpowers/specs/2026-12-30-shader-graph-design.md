@@ -1,6 +1,6 @@
 # Shader graph: builds 118, 119 and 120
 
-Status: approved on 2026-12-30. Builds 118 and 119 work on the iPad and are in main. Build 120 is on branch `build120/unreal-export`.
+Status: approved on 2026-12-30. Builds 118, 119 and 120 work on the iPad and are in main.
 
 ## Intent
 
