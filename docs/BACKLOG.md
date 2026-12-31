@@ -174,7 +174,7 @@ Design: `docs/superpowers/specs/2026-12-30-shader-graph-design.md`
   - Copying a layer keeps its anchors, so the copy has its own of the same name. Duplicating an anchor in its graph makes a new one.
   - Painting on a layer whose anchor is used updates the other layers a moment after the stroke, like Layer input does.
 
-## Build 122 — done, waiting to be tested on the iPad
+## Build 122 — done, tested on the iPad and merged 2026-12-31
 
 - [x] A Tile switch on Noise, so the left and right edges match, and the top and bottom. It's off at the start.
   - With Tile on, Scale and Lacunarity count as whole numbers, because the noise has to repeat a whole number of times. Every octave repeats at the edge too.
