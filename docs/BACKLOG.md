@@ -189,6 +189,10 @@ Design: `docs/superpowers/specs/2026-12-30-shader-graph-design.md`
   - With nothing in Direction, the picture's own brightness is the value, as now.
   - Today a plain value always pushes diagonally, and Angle stays visible while something is wired in but does nothing.
   - Layers, material shaders and post processes, and the exported shaders, all give the same picture. The Underwater example uses a noise in Warp, so it needs a new look.
+- [ ] Stripes gets a Type: Sharp (as now), Sine or Zigzag, so one node can drive Warp with a wave.
+  - Sine and Zigzag start at mid gray and rise to white first, so Warp doesn't shift the edge where they start. Count is the number of waves, and Angle turns them as now.
+  - Width only shows for Sharp.
+  - At 0° and 90° they tile, like Sharp does. The exported shaders give the same picture.
 - [ ] Bug: Gradient lets Repeat be typed up to 4096 but counts anything above 32 as 32, in the app and in the exported shaders.
 - Already seamless: Hex tiles, Splatter (Random and Grid) and Shape. Checker and Bricks need even counts, and Stripes 0° or 90°.
 
