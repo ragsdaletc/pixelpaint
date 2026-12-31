@@ -62,8 +62,15 @@ final class Build121Tests: XCTestCase {
         }
     }
 
-    private func pixel(_ doc: PaintDocument, _ layer: UUID, _ x: Int = 1, _ y: Int = 1) -> SIMD4<UInt8>? {
-        doc.activeMaterialObject.layers.find(layer)?.images[.baseColor]?.get(x, y)
+    private func pixel(_ doc: PaintDocument, _ layer: UUID, _ at: (x: Int, y: Int)) -> SIMD4<UInt8>? {
+        doc.activeMaterialObject.layers.find(layer)?.images[.baseColor]?.get(at.x, at.y)
+    }
+
+    /// A pixel that's on the model. A layer's nodes leave the others see-through.
+    private func covered(_ doc: PaintDocument, _ layer: UUID) throws -> (x: Int, y: Int) {
+        let image = try XCTUnwrap(doc.activeMaterialObject.layers.find(layer)?.images[.baseColor])
+        let i = try XCTUnwrap((0..<image.width * image.height).first { image.get($0 % image.width, $0 / image.width).w > 0 }, "Nothing is covered")
+        return (i % image.width, i / image.width)
     }
 
     // MARK: Color wired into Image
@@ -416,7 +423,8 @@ final class Build121Tests: XCTestCase {
         let m = doc.activeMaterialObject
         doc.nodes.markGraphChanged(layer: into, nodes: [node])
         try settle(doc)
-        XCTAssertEqual(pixel(doc, into), SIMD4(255, 0, 0, 255), "The layer below uses it")
+        let at = try covered(doc, into)
+        XCTAssertEqual(pixel(doc, into, at), SIMD4(255, 0, 0, 255), "The layer below uses it")
         XCTAssertEqual(m.layers.find(source)?.images[.baseColor]?.pixels.contains { $0 != 0 }, false, "The source shows nothing itself")
 
         // The source changes while it's hidden, and then in a hidden group.
@@ -424,24 +432,24 @@ final class Build121Tests: XCTestCase {
         var g = GraphEditing.setParam(made.graph, node: made.color, param: "color", .color([0, 1, 0, 1]))
         doc.setNodeGraph(g, layer: source, changed: [made.color], undoable: false)
         try settle(doc)
-        XCTAssertEqual(pixel(doc, into), SIMD4(0, 255, 0, 255))
+        XCTAssertEqual(pixel(doc, into, at), SIMD4(0, 255, 0, 255))
         m.layers.update(group) { $0.visible = false }
         g = GraphEditing.setParam(g, node: made.color, param: "color", .color([0, 0, 1, 1]))
         doc.setNodeGraph(g, layer: source, changed: [made.color], undoable: false)
         try settle(doc)
-        XCTAssertEqual(pixel(doc, into), SIMD4(0, 0, 255, 255))
+        XCTAssertEqual(pixel(doc, into, at), SIMD4(0, 0, 255, 255))
 
         // Without the anchor, and with it again.
         doc.setNodeGraph(GraphEditing.delete([made.anchor.id], in: g), layer: source, changed: [], undoable: false)
         try settle(doc)
-        XCTAssertEqual(pixel(doc, into)?.w, 0)
+        XCTAssertEqual(pixel(doc, into, at)?.w, 0)
         doc.setNodeGraph(g, layer: source, changed: [], undoable: false)
         try settle(doc)
-        XCTAssertEqual(pixel(doc, into), SIMD4(0, 0, 255, 255))
+        XCTAssertEqual(pixel(doc, into, at), SIMD4(0, 0, 255, 255))
         doc.nodes.releaseMemory()
         doc.nodes.markGraphChanged(layer: into, nodes: [node])
         try settle(doc)
-        XCTAssertEqual(pixel(doc, into), SIMD4(0, 0, 255, 255), "What isn't kept is worked out again")
+        XCTAssertEqual(pixel(doc, into, at), SIMD4(0, 0, 255, 255), "What isn't kept is worked out again")
     }
 
     func testPaintThatGoesStraightToOutputCanHaveAnAnchor() throws {
@@ -450,7 +458,7 @@ final class Build121Tests: XCTestCase {
         let doc = document { w, h in
             var painted = LayerNode.paint(name: "Paint", width: w, height: h)
             painted.materializePaintGraph()
-            painted.images[.baseColor]?.set(1, 1, SIMD4(255, 0, 0, 255))
+            painted.images[.baseColor] = PixelImage(width: w, height: h, fill: SIMD4(255, 0, 0, 255))
             guard var g = painted.nodeGraph, let paint = g.paintID else { return [] }
             let anchor = GraphNode.route(.anchor, type: .color, name: "Strokes", position: .zero)
             g.nodes.append(anchor)
@@ -465,13 +473,13 @@ final class Build121Tests: XCTestCase {
         let painted = try XCTUnwrap(doc.activeMaterialObject.layers.last)
         doc.nodes.markGraphChanged(layer: into, nodes: [node])
         try settle(doc)
-        XCTAssertEqual(pixel(doc, into), SIMD4(255, 0, 0, 255))
-        XCTAssertEqual(pixel(doc, into, 2, 1)?.w, 0)
+        let at = try covered(doc, into)
+        XCTAssertEqual(pixel(doc, into, at), SIMD4(255, 0, 0, 255))
         let image = try XCTUnwrap(painted.images[.baseColor])
-        image.set(2, 1, SIMD4(0, 255, 0, 255))
-        image.markDirty(2, 1)
+        image.set(at.x, at.y, SIMD4(0, 255, 0, 255))
+        image.markDirty(at.x, at.y)
         try settle(doc)
-        XCTAssertEqual(pixel(doc, into, 2, 1), SIMD4(0, 255, 0, 255), "It follows the brush")
+        XCTAssertEqual(pixel(doc, into, at), SIMD4(0, 255, 0, 255), "It follows the brush")
         XCTAssertTrue(doc.activeMaterialObject.layers.find(painted.id)?.displayImage(.baseColor) === image, "The layer itself still shows its paint")
     }
 }

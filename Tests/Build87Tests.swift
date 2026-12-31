@@ -128,8 +128,8 @@ final class Build87Tests: XCTestCase {
         let image = g.add(.image,at:.zero)
         var texture = try XCTUnwrap(g.node(image))
         texture.set("projection",.option("Triplanar"))
-        XCTAssertTrue(NodeSockets.visibleInputs(texture).isEmpty)
+        XCTAssertEqual(NodeSockets.visibleInputs(texture).map(\.name),["Color"])
         texture.set("projection",.option("UV"))
-        XCTAssertEqual(NodeSockets.visibleInputs(texture).map(\.name),["Coords"])
+        XCTAssertEqual(NodeSockets.visibleInputs(texture).map(\.name),["Coords","Color"])
     }
 }
