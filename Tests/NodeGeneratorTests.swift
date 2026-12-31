@@ -37,7 +37,8 @@ final class NodeGeneratorTests: XCTestCase {
         let p = NodeParams.pack(node(.noise, ["type": .option("ridged"), "scale": .float(16),
                                               "octaves": .int(4), "roughness": .float(0.25),
                                               "lacunarity": .float(3), "jitter": .float(0.5),
-                                              "cellOutput": .option("edge"), "seed": .int(7)]))
+                                              "cellOutput": .option("edge"), "tile": .bool(true), "seed": .int(7)]))
+        XCTAssertEqual(Int(p.i[0].w), 1)
         XCTAssertEqual(Int(p.i[0].x), NodeCatalog.noiseTypes.firstIndex(of: "ridged"))
         XCTAssertEqual(Int(p.i[0].y), 4)
         XCTAssertEqual(Int(p.i[0].z), NodeCatalog.cellOutputs.firstIndex(of: "edge"))
@@ -110,7 +111,7 @@ final class NodeGeneratorTests: XCTestCase {
     }
 
     func testStripesHasWidth() throws {
-        XCTAssertEqual(paramNames(.stripes), ["count", "angle", "width"])
+        XCTAssertEqual(paramNames(.stripes), ["type", "count", "angle", "width"])
         let width = try XCTUnwrap(NodeKind.stripes.spec.params.first { $0.name == "width" })
         XCTAssertEqual(width.defaultValue, .float(0.5))
         XCTAssertEqual(width.range, 0.01...1)

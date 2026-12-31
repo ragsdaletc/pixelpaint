@@ -237,7 +237,7 @@ enum ShaderStarters {
         var b = Builder(post: 5, right: 1280)
         let drift = b.add(.pan, 0, 320, ["speedU": .float(0.04), "speedV": .float(0.08)])
         let noise = b.add(.noise, 320, 320, ["scale": .float(5)], stars: ["scale"])
-        let sway = b.add(.warp, 640, 0, ["amount": .float(24)], stars: ["amount"])
+        let sway = b.add(.warp, 640, 0, ["push": .option("slope"), "amount": .float(40)], stars: ["amount"])
         let water = b.add(.color, 640, 320, ["color": .color(SIMD4(0.45, 0.8, 0.95, 1))], stars: ["color"])
         let tint = b.add(.blend, 960, 60, ["mode": .option("multiply")])
         b.link(drift, "Coords", noise, "Coords")

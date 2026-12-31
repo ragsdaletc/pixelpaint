@@ -108,6 +108,15 @@ extension ShaderTests {
         out.append(Case(name: "average 16", kind: .pixelate, params: ["size": .int(16), "pick": .option("average")], rough: true))
         out.append(Case(name: "warp", kind: .warp, params: ["amount": .float(9)], wired: ["Direction"]))
         out.append(Case(name: "warp by itself", kind: .warp, params: ["amount": .float(12), "angle": .float(70)]))
+        out.append(Case(name: "warp by a value", kind: .warp, params: ["amount": .float(9), "angle": .float(70)], wired: ["Value"]))
+        // The layer keeps heights in fewer bits, so some places come out a pixel apart.
+        out.append(Case(name: "warp downhill", kind: .warp, params: ["amount": .float(20), "push": .option("slope")], wired: ["Value"], rough: true))
+        out.append(Case(name: "warp downhill by itself", kind: .warp, params: ["amount": .float(20), "push": .option("slope")], rough: true))
+        let on = NodeValue.bool(true)
+        out.append(Case(name: "warp tiled", kind: .warp, params: ["amount": .float(20), "tile": on], wired: ["Direction"]))
+        out.append(Case(name: "warp downhill tiled", kind: .warp, params: ["amount": .float(20), "push": .option("slope"), "tile": on], wired: ["Value"], rough: true))
+        out.append(Case(name: "blur tiled", kind: .blur, params: ["radius": .float(3), "tile": on]))
+        out.append(Case(name: "edges tiled", kind: .edgeDetect, params: ["width": .float(2), "tile": on], hard: true))
         for p in DitherPattern.allCases.map({ String(describing: $0) }) where NodeCatalog.ditherOptions.contains(p) {
             out.append(Case(name: "dither " + p, kind: .dither, params: ["pattern": .option(p)]))
         }
@@ -133,6 +142,7 @@ extension ShaderTests {
                 if sockets.contains("Color") { try b.wire(color, "Color", node, "Color") }
                 if sockets.contains("Value") { try b.wire(c.hard ? hard : first, "Value", node, "Value") }
                 if c.wired.contains("Direction") { try b.wire(vector, "Vector", node, "Direction") }
+                if c.wired.contains("Value") { try b.wire(second, "Value", node, "Direction") }
                 ids.append(node)
             }
             made.append((b.graph, ids, ShaderCode(b.graph, for: .post, every: true)))
@@ -317,6 +327,17 @@ extension ShaderTests {
             try b.wire(sway, "Color", two, "Color")
             try b.wire(two, "Color", b.out, "Color")
             out.append(("post \(first.rawValue) then \(second.rawValue)", b.graph))
+        }
+        // A picture that moves downhill, by a value or its own brightness, with and without going on at the other side.
+        for (name, wired, tile) in [("by a value", true, false), ("by itself", false, false), ("tiled", true, true)] {
+            var b = Build.post()
+            let sway = b.add(.warp, ["push": .option("slope"), "tile": .bool(tile)]), noise = b.add(.noise, ["tile": .bool(tile)])
+            let soft = b.add(.blur, ["tile": .bool(tile), "radius": .float(2)])
+            try b.wire(b.scene, "Color", sway, "Color")
+            if wired { try b.wire(noise, "Value", sway, "Direction") }
+            try b.wire(sway, "Color", soft, "Color")
+            try b.wire(soft, "Color", b.out, "Color")
+            out.append(("post downhill " + name, b.graph))
         }
         var lines = Build.post()
         let depth = lines.scene, edges = lines.add(.edgeDetect, ["width": .float(3)]), grown = lines.add(.growShrink, ["radius": .int(-5)])

@@ -276,6 +276,34 @@ struct NodeGraph: Codable, Equatable {
     /// True for an Image node that projects what's wired into it instead of its picture.
     func projectsWire(_ n: GraphNode) -> Bool { n.kind == .image && isWired(n.id, "Color") }
 
+    /// Whether a single value pushes a Warp node's picture: a value wired into Direction, or the picture's own
+    /// brightness when nothing is. A color or vector there says itself which way to push.
+    func warpsByValue(_ n: GraphNode) -> Bool {
+        if n.split.contains("in:Direction") { return false }
+        guard let l = link(into: n.id, socket: "Direction"), let from = node(l.from) else { return true }
+        return NodeSockets.visibleOutputs(from).first { $0.name == l.fromSocket }?.type == .value
+    }
+
+    /// Whether a pattern is read at a place on the model instead of on the texture, so there's no edge for it to meet at.
+    /// For a graph that's ready for the evaluator.
+    func followsModel(_ n: GraphNode) -> Bool {
+        link(into: n.id, socket: "Coords") != nil
+            && NodeEvaluator.coordsAreTexels(n, graph: self, texelNodes: NodeEvaluator.texelNodes(in: self, onModel: true))
+    }
+
+    /// True for a setting that does nothing because of what's wired into the node.
+    func isIdle(_ param: String, of n: GraphNode) -> Bool {
+        switch n.kind {
+        case .image: return param == "image" && projectsWire(n)
+        case .noise:
+            guard param == "tile", isWired(n.id, "Coords") else { return false }
+            let ready = expandedForEvaluation().graph
+            return ready.node(n.id).map { ready.followsModel($0) } ?? false
+        case .warp: return (param == "push" || param == "angle") && !warpsByValue(n)
+        default: return false
+        }
+    }
+
     /// Every link into a node, whatever its socket: spec inputs first (in spec order),
     /// then component and hidden sockets in link order.
     func incomingLinks(_ id: UUID) -> [NodeLink] {

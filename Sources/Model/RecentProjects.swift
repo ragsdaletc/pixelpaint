@@ -70,9 +70,16 @@ enum RecentProjects {
 extension PaintDocument {
     /// After the project was opened from or written to `url`.
     func projectSettled(at url: URL, id: UUID?) {
+        belongs(to: url, id: id)
+        if let id { storePicture(id) }
+    }
+
+    /// The project takes its file's name.
+    private func belongs(to url: URL, id: UUID?) {
         projectURL = url
         projectID = id
-        if let id { storePicture(id) }
+        let name = url.deletingPathExtension().lastPathComponent
+        if !name.isEmpty { modelName = name }
     }
 
     /// Redraws the start screen's picture of this project.
@@ -102,8 +109,7 @@ extension PaintDocument {
     func resume(_ session: ProjectFile.SessionRec) {
         if let id = session.project, let item = RecentProjects.load().first(where: { $0.id == id }),
            let url = RecentProjects.url(item) {
-            projectURL = url
-            projectID = id
+            belongs(to: url, id: id)
         }
         unsaved = session.unsaved
     }

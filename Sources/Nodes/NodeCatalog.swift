@@ -302,6 +302,7 @@ enum NodeCatalog {
                       ParamSpec(name: "cellOutput", label: "Cell output", defaultValue: .option("distance"),
                                 range: nil, options: cellOutputs, clamp: true,
                                 visibleWhen: VisibleWhen(param: "type", values: ["cells"])),
+                      gated("tile", "Tile", .bool(false), nil, notWhite),
                       seed()])
         case .gradient:
             return s("Gradient", .generators, [coords], [v("Value")],
@@ -343,10 +344,11 @@ enum NodeCatalog {
                       p("countY", "Count Y", .int(8), range: 1...128).upTo(1...4096)])
         case .stripes:
             return s("Stripes", .generators, [coords], [v("Value")],
-                     [p("count", "Count", .int(8), range: 1...128).upTo(1...4096),
+                     [p("type", "Type", .option("sharp"), options: ["sharp", "sine", "zigzag"]),
+                      p("count", "Count", .int(8), range: 1...128).upTo(1...4096),
                       ParamSpec(name: "angle", label: "Angle", defaultValue: .float(0), range: 0...360,
                                 options: [], clamp: false),
-                      f("width", "Width", 0.5, 0.01...1)])
+                      pv("width", "Width", .float(0.5), 0.01...1, when: "type", ["sharp"])])
         case .splatter:
             var offsetType = p("offsetType", "Offset type", .option("horizontalQuincunx"), options: offsetTypes)
             offsetType.visibleWhen = VisibleWhen(param: "layout", values: ["grid"])
@@ -454,11 +456,13 @@ enum NodeCatalog {
         case .warp:
             return s("Warp", .adjust, [col("Color"), SocketSpec("Direction", .vector, default: SIMD4<Float>(0.5, 0.5, 0.5, 0), editable: false)],
                      [col("Color")],
-                     [f("amount", "Amount", 4, 0...64).upTo(-4096...4096),
+                     [p("push", "Push along", .option("angle"), options: ["angle", "slope"]),
+                      f("amount", "Amount", 4, 0...64).upTo(-4096...4096),
                       ParamSpec(name: "angle", label: "Angle", defaultValue: .float(0), range: 0...360,
-                                options: [], clamp: false)])
+                                options: [], clamp: false, visibleWhen: VisibleWhen(param: "push", values: ["angle"])),
+                      p("tile", "Tile", .bool(false))])
         case .blur:
-            return s("Blur", .adjust, [col("Color")], [col("Color")], [f("radius", "Radius", 1, 1...64)])
+            return s("Blur", .adjust, [col("Color")], [col("Color")], [f("radius", "Radius", 1, 1...64), p("tile", "Tile", .bool(false))])
         case .directionalBlur:
             return s("Directional blur", .adjust, [col("Color")], [col("Color")],
                      [p("radius", "Radius", .int(4), range: 0...128),
@@ -469,7 +473,8 @@ enum NodeCatalog {
                      [p("radius", "Signed radius", .int(1), range: -64...64),
                       p("tile", "Tile", .bool(true))])
         case .edgeDetect:
-            return s("Edge detect", .adjust, [v("Value")], [v("Value")], [f("width", "Width", 1, 1...64)])
+            return s("Edge detect", .adjust, [v("Value")], [v("Value")],
+                     [f("width", "Width", 1, 1...64), p("tile", "Tile", .bool(false))])
         case .posterize:
             return s("Posterize", .adjust, [col("Color")], [col("Color")],
                      [p("steps", "Steps", .int(4), range: 2...32).upTo(2...256)])

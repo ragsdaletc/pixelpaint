@@ -30,14 +30,21 @@ static inline float3 genScaled(float3 c, float scale, bool texel) {
 
 static inline float genSmooth(float t) { return t * t * (3.0 - 2.0 * t); }
 
-static inline float valueNoise3(float3 q, uint seed) {
+/// The cell a random number belongs to. With a period above 0 the pattern repeats after that many cells in x and y.
+static inline int3 genCell(int3 c, int period) {
+    if (period <= 0) { return c; }
+    int2 m = c.xy % period;
+    return int3(select(m, m + period, m < 0), c.z);
+}
+
+static inline float valueNoise3(float3 q, uint seed, int period) {
     float3 fl = floor(q);
     int3 c = int3(fl);
     float3 f = q - fl;
     float3 w = float3(genSmooth(f.x), genSmooth(f.y), genSmooth(f.z));
     float v[8];
     for (int k = 0; k < 8; k++) {
-        v[k] = hash1(c + int3(k & 1, (k >> 1) & 1, (k >> 2) & 1), seed);
+        v[k] = hash1(genCell(c + int3(k & 1, (k >> 1) & 1, (k >> 2) & 1), period), seed);
     }
     float x00 = mix(v[0], v[1], w.x);
     float x10 = mix(v[2], v[3], w.x);
@@ -54,7 +61,7 @@ static inline float3 genGrad(int3 c, uint seed) {
 }
 
 /// Signed Perlin gradient noise, about -1...1.
-static inline float perlin3(float3 q, uint seed) {
+static inline float perlin3(float3 q, uint seed, int period) {
     float3 fl = floor(q);
     int3 c = int3(fl);
     float3 f = q - fl;
@@ -62,7 +69,7 @@ static inline float perlin3(float3 q, uint seed) {
     float v[8];
     for (int k = 0; k < 8; k++) {
         int3 o = int3(k & 1, (k >> 1) & 1, (k >> 2) & 1);
-        v[k] = dot(genGrad(c + o, seed), f - float3(o));
+        v[k] = dot(genGrad(genCell(c + o, period), seed), f - float3(o));
     }
     float x00 = mix(v[0], v[1], w.x);
     float x10 = mix(v[2], v[3], w.x);
@@ -71,8 +78,14 @@ static inline float perlin3(float3 q, uint seed) {
     return clamp(mix(mix(x00, x10, w.y), mix(x01, x11, w.y), w.z) * 1.2, -1.0, 1.0);
 }
 
-/// Signed 3D simplex noise, about -1...1.
-static inline float simplex3(float3 v, uint seed) {
+/// Signed 3D simplex noise, about -1...1. Its corners lie on a slanted grid, which only repeats along x and y after
+/// being turned half way round its diagonal. So with a period the place is turned first, and each corner is turned back
+/// to find its cell, counted in halves.
+static inline float simplex3(float3 v, uint seed, int period) {
+    if (period > 0) {
+        v.z += 0.25;    // Between two layers of corners, where the noise would be 0.
+        v = (v.x + v.y + v.z) * (2.0 / 3.0) - v;
+    }
     const float F3 = 1.0 / 3.0;
     const float G3 = 1.0 / 6.0;
     float s = (v.x + v.y + v.z) * F3;
@@ -105,17 +118,19 @@ static inline float simplex3(float3 v, uint seed) {
         float t = 0.6 - dot(xs[k], xs[k]);
         if (t > 0.0) {
             t *= t;
-            n += t * t * dot(genGrad(i + offs[k], seed), xs[k]);
+            int3 corner = i + offs[k];
+            if (period > 0) { corner = genCell(corner.x + corner.y + corner.z - 2 * corner, 2 * period); }
+            n += t * t * dot(genGrad(corner, seed), xs[k]);
         }
     }
     return clamp(45.0 * n, -1.0, 1.0);
 }
 
 /// One octave of a fractal type, 0...1. Types: 0 perlin, 1 simplex, 2 value, 5 ridged, 6 billow.
-static inline float genOctave(int type, float3 q, uint seed) {
-    if (type == 1) { return simplex3(q, seed) * 0.5 + 0.5; }
-    if (type == 2) { return valueNoise3(q, seed); }
-    float n = perlin3(q, seed);
+static inline float genOctave(int type, float3 q, uint seed, int period) {
+    if (type == 1) { return simplex3(q, seed, period) * 0.5 + 0.5; }
+    if (type == 2) { return valueNoise3(q, seed, period); }
+    float n = perlin3(q, seed, period);
     if (type == 5) { return 1.0 - fabs(n); }
     if (type == 6) { return fabs(n); }
     return n * 0.5 + 0.5;
@@ -123,7 +138,8 @@ static inline float genOctave(int type, float3 q, uint seed) {
 
 /// Slots (spec order): f[0].x scale, f[1].xyz offset, f[2].x roughness, f[3].x lacunarity,
 /// f[4].x jitter; i: 0 type (perlin, simplex, value, cells, white, ridged, billow), 1 octaves,
-/// 2 cellOutput (distance, second, edge, random).
+/// 2 cellOutput (distance, second, edge, random), 3 tile. With tile, scale and lacunarity count as whole numbers and
+/// every octave repeats once across the texture. The evaluator switches it off for places on the model.
 kernel void node_noise(NODE_ARGS) {
     NODE_GUARD
     int type = nodeInt(p, 0);
@@ -133,7 +149,8 @@ kernel void node_noise(NODE_ARGS) {
     }
     bool texel = nodeTexelCoords(p);
     float3 c = nodeCoords(in0, nodeConnected(p, 0), gid, nodeSize(p)) + p.f[1].xyz;
-    float3 q = genScaled(c, p.f[0].x, texel);
+    int period = !texel && nodeInt(p, 3) != 0 ? int(clamp(floor(p.f[0].x + 0.5), 1.0, 4096.0)) : 0;
+    float3 q = genScaled(c, period > 0 ? float(period) : p.f[0].x, texel);
     if (type == 3) {
         // UV coordinates have z = 0: sample the plane through the feature points (z = 0.5) so a
         // texel at a cell centre can reach distance 0.
@@ -147,7 +164,7 @@ kernel void node_noise(NODE_ARGS) {
             for (int y = -1; y <= 1; y++) {
                 for (int x = -1; x <= 1; x++) {
                     int3 cell = base + int3(x, y, z);
-                    float3 h = hash3(cell, p.info.w);
+                    float3 h = hash3(genCell(cell, period), p.info.w);
                     float3 pt = float3(cell) + 0.5 + (h - 0.5) * jitter;
                     float d = distance(q, pt);
                     if (d < f1) { f2 = f1; f1 = d; bestCell = cell; }
@@ -159,7 +176,7 @@ kernel void node_noise(NODE_ARGS) {
         float r = f1;
         if (co == 1) { r = f2; }
         else if (co == 2) { r = f2 - f1; }
-        else if (co == 3) { r = hash1(bestCell, p.info.w + 1u); }
+        else if (co == 3) { r = hash1(genCell(bestCell, period), p.info.w + 1u); }
         nodeWrite(out0, gid, nodeValueOut(clamp(r, 0.0, 1.0)));
         return;
     }
@@ -167,14 +184,17 @@ kernel void node_noise(NODE_ARGS) {
     int octaves = clamp(nodeInt(p, 1), 1, 12);
     float gain = clamp(p.f[2].x, 0.0, 1.0);
     float lac = clamp(p.f[3].x, 1.0, 16.0);
+    if (period > 0) { lac = floor(lac + 0.5); }
     float sum = 0.0;
     float norm = 0.0;
     float amp = 1.0;
     for (int o = 0; o < octaves; o++) {
-        sum += amp * genOctave(type, q, p.info.w + uint(o) * 101u);
+        sum += amp * genOctave(type, q, p.info.w + uint(o) * 101u, period);
         norm += amp;
         amp *= gain;
         q *= lac;
+        // Past four million cells no texture shows where it repeats.
+        if (period < 4000000) { period *= int(lac); }
     }
     float v = norm > 0.0 ? sum / norm : 0.0;
     nodeWrite(out0, gid, nodeValueOut(clamp(v, 0.0, 1.0)));
@@ -308,9 +328,11 @@ kernel void node_shape(NODE_ARGS) {
 
 // MARK: - Bricks
 
-/// Slots: f[0].x mortar, f[1].x row offset, f[2].x size jitter; i: 0 columns, 1 rows; seed in info.w.
+/// Slots: f[0].x mortar, f[1].x row offset, f[2].x size jitter; i: 0 columns, 1 rows, 2 whether they lie on the texture (set by the
+/// evaluator); seed in info.w.
 /// Cell is one random 0-1 value per brick (constant across it). Size jitter shrinks each
-/// brick's body by a random amount, never past the mortar-free middle.
+/// brick's body by a random amount, never past the mortar-free middle. A brick the texture's edge cuts goes on at the
+/// other side.
 kernel void node_bricks(NODE_ARGS) {
     NODE_GUARD
     float3 c = genCoords(in0, p, gid);
@@ -323,6 +345,11 @@ kernel void node_bricks(NODE_ARGS) {
     float colF = floor(x);
     float2 f = float2(x - colF, c.y * rows - rowF);
     int3 cell = int3(int(colF), int(rowF), 0);
+    if (nodeInt(p, 2) != 0) {
+        int2 count = int2(int(cols), int(rows));
+        int2 m = cell.xy % count;
+        cell.xy = select(m, m + count, m < 0);
+    }
     float shrink = clamp(p.f[2].x, 0.0, 1.0) * hash1(cell, p.info.w + 7u) * (0.5 - mortar) * 0.9;
     float lo = mortar + shrink;
     float hi = 1.0 - mortar - shrink;
@@ -342,12 +369,17 @@ kernel void node_checker(NODE_ARGS) {
     nodeWrite(out0, gid, nodeValueOut(((cx + cy) & 1) != 0 ? 1.0 : 0.0));
 }
 
+/// Slots: f[0].x angle, f[1].x width; i: 0 type (sharp, sine, zigzag), 1 count. The waves start halfway and rise first.
 kernel void node_stripes(NODE_ARGS) {
     NODE_GUARD
     float3 c = genCoords(in0, p, gid);
     float a = p.f[0].x * (M_PI_F / 180.0);
-    float t = dot(c.xy, float2(cos(a), sin(a))) * float(max(nodeInt(p, 0), 1));
-    nodeWrite(out0, gid, nodeValueOut((t - floor(t)) < clamp(p.f[1].x, 0.01, 1.0) ? 1.0 : 0.0));
+    float t = dot(c.xy, float2(cos(a), sin(a))) * float(max(nodeInt(p, 1), 1));
+    float r = fract(t);
+    if (nodeInt(p, 0) == 1) { r = 0.5 + 0.5 * sin(2.0 * M_PI_F * r); }
+    else if (nodeInt(p, 0) == 2) { r = 1.0 - fabs(fract(t + 0.25) * 2.0 - 1.0); }
+    else { r = (t - floor(t)) < clamp(p.f[1].x, 0.01, 1.0) ? 1.0 : 0.0; }
+    nodeWrite(out0, gid, nodeValueOut(r));
 }
 
 // MARK: - Splatter

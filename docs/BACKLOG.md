@@ -174,6 +174,25 @@ Design: `docs/superpowers/specs/2026-12-30-shader-graph-design.md`
   - Copying a layer keeps its anchors, so the copy has its own of the same name. Duplicating an anchor in its graph makes a new one.
   - Painting on a layer whose anchor is used updates the other layers a moment after the stroke, like Layer input does.
 
+## Build 122 — done, tested on the iPad and merged 2026-12-31
+
+- [x] A Tile switch on Noise, so the left and right edges match, and the top and bottom. It's off at the start.
+  - With Tile on, Scale and Lacunarity count as whole numbers, because the noise has to repeat a whole number of times. Every octave repeats at the edge too.
+  - It works for every type, Simplex included: its slanted grid repeats along both sides once it's turned half way round its diagonal. White always tiled.
+  - The switch hides while Position is wired into Coords, because that noise already has no seams on the model.
+- [x] Bricks: a brick that's cut by the left and right edges gets one Cell value and one size.
+- [x] Blur, Warp and Edge detect get a Tile switch, to go on across the texture's edge. It's off at the start, because a post process shouldn't bring in the other side of the screen. Directional blur and Grow / shrink already had one, on at the start.
+- [x] Warp has three ways to push, in the one node, like Warp, Directional Warp and Vector Warp in Substance Designer.
+  - A plain value in Direction: Push along Angle or Slope. Angle pushes along the Angle setting, with 0.5 as no shift. Slope treats the value as a height map and pushes away from the white areas. Amount is the most it moves; a slope from black to white over an eighth of the texture gets there.
+  - A color or a vector in Direction works as before: X is sideways, Y is up and down. Push along and Angle are hidden then.
+  - With nothing in Direction, the picture's own brightness is the value.
+  - The Underwater example uses Slope now.
+- [x] Stripes has a Type: Sharp, Sine or Zigzag. The waves start at mid gray and rise first. Width only shows for Sharp.
+- [x] A project takes its file's name after Save, Save As and Open, and when the last session comes back. Exports use it too.
+- [x] Gradient repeats as often as its Repeat says, up to 4096. It stopped at 32.
+- The exported shaders give the same pictures.
+- Already seamless: Hex tiles, Splatter (Random and Grid) and Shape. Checker and Bricks need even counts, and Stripes 0° or 90°.
+
 ## Deferred — map baking and graph access
 
 - [ ] Add a per-material Bake Maps panel with selectable outputs. Group related methods under one map entry. Support the current mesh and high-poly sources projected onto a UV-mapped target.

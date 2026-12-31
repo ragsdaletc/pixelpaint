@@ -43,7 +43,7 @@ extension PaintDocument {
                     self.projectSettled(at: url, id: entry)
                     self.autosaveNow()
                     self.isLoading = false
-                    self.flash("Opened \(decoded.modelName).")
+                    self.flash("Opened \(self.modelName).")
                 }
             } catch {
                 DispatchQueue.main.async {

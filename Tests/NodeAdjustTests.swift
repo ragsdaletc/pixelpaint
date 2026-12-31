@@ -80,7 +80,7 @@ final class NodeAdjustTests: XCTestCase {
 
     func testWarpHasAngleAndDirectionNotEditable() throws {
         let spec = NodeKind.warp.spec
-        XCTAssertEqual(spec.params.map { $0.name }, ["amount", "angle"])
+        XCTAssertEqual(spec.params.map { $0.name }, ["push", "amount", "angle", "tile"])
         let angle = try XCTUnwrap(spec.params.first { $0.name == "angle" })
         XCTAssertFalse(angle.clamp)
         XCTAssertEqual(angle.range, 0...360)

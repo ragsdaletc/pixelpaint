@@ -69,15 +69,20 @@ extension ShaderWriter {
         case .shape: return ["Value": shape(n)]
         case .bricks:
             return cells(n, "Bricks", call("Bricks", flat(coords(n)), count(n, "columns"), count(n, "rows"), number(n, "mortar"),
-                                           number(n, "offset"), number(n, "sizeJitter"), seed(n)))
+                                           number(n, "offset"), number(n, "sizeJitter"),
+                                           graph.followsModel(n) ? "false" : "true", seed(n)))
         case .hexTiles:
             return cells(n, "Tiles", call("HexTiles", flat(coords(n)), count(n, "columns"), count(n, "pairs"), number(n, "gap"),
                                           number(n, "bevel"), seed(n)))
         case .checker:
             return ["Value": bind(.float, "Checker", call("Checker", flat(coords(n)), count(n, "countX"), count(n, "countY")))]
         case .stripes:
-            return ["Value": bind(.float, "Stripes", call("Stripes", flat(coords(n)), count(n, "count"),
-                                                          "radians(\(number(n, "angle")))", number(n, "width")))]
+            let at = flat(coords(n)), times = count(n, "count"), angle = "radians(\(number(n, "angle")))"
+            switch option(n, "type") {
+            case "sine": return ["Value": bind(.float, "Stripes", call("SineStripes", at, times, angle))]
+            case "zigzag": return ["Value": bind(.float, "Stripes", call("ZigzagStripes", at, times, angle))]
+            default: return ["Value": bind(.float, "Stripes", call("Stripes", at, times, angle, number(n, "width")))]
+            }
         case .splatter: return ["Value": splatter(n)]
         // Shader
         case .shaderLayers:
@@ -269,15 +274,25 @@ extension ShaderWriter {
             let cell = "int3(int2(floor(\(given(.uv).text) * \(given(.textureSize).text))), 0)"
             return bind(.float, "Noise", call("Random", cell, seed(n)) + ".x")
         }
-        let at = "(\(deep(coords(n))) + \(vector(n, "offset"))) * \(number(n, "scale"))"
+        let from = "\(deep(coords(n))) + \(vector(n, "offset"))", scale = number(n, "scale")
+        let names = ["perlin": "Perlin", "simplex": "Simplex", "value": "Value", "ridged": "Ridged", "billow": "Billow"]
+        let function = (names[type] ?? "Perlin") + "Octaves"
+        if flag(n, "tile"), !graph.followsModel(n) {
+            if type == "cells" {
+                let show = NodeCatalog.cellOutputs.firstIndex(of: option(n, "cellOutput")) ?? 0
+                return bind(.float, "Noise", call("TiledCells", from, scale, number(n, "jitter"), "\(show)", seed(n)))
+            }
+            return bind(.float, "Noise", call("Tiled" + function, from, scale, count(n, "octaves"),
+                                              number(n, "roughness"), number(n, "lacunarity"), seed(n)))
+        }
+        let at = "(\(from)) * \(scale)"
         if type == "cells" {
             let q = bind(.float3, "NoiseCoords", at).text
             add("\(q).z = 0.5;")
             let show = NodeCatalog.cellOutputs.firstIndex(of: option(n, "cellOutput")) ?? 0
             return bind(.float, "Noise", call("Cells", q, number(n, "jitter"), "\(show)", seed(n)))
         }
-        let names = ["perlin": "Perlin", "simplex": "Simplex", "value": "Value", "ridged": "Ridged", "billow": "Billow"]
-        return bind(.float, "Noise", call((names[type] ?? "Perlin") + "Octaves", at + " + float3(0.0, 0.0, 0.5)", count(n, "octaves"),
+        return bind(.float, "Noise", call(function, at + " + float3(0.0, 0.0, 0.5)", count(n, "octaves"),
                                           number(n, "roughness"), number(n, "lacunarity"), seed(n)))
     }
 

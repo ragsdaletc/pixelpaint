@@ -137,21 +137,13 @@ enum ShaderLibrary {
         }
         """,
         """
-        float ValueNoise(float3 q, uint seed)
+        int3 Wrapped(int3 cell, int period) // the pattern repeats after that many cells in x and y
         {
-            int3 cell = int3(floor(q));
-            float3 f = q - floor(q);
-            float3 w = f * f * (3.0 - 2.0 * f);
-            float v[8];
-            for (int k = 0; k < 8; k++)
-            {
-                v[k] = Random(cell + int3(k & 1, (k >> 1) & 1, (k >> 2) & 1), seed).x;
-            }
-            float4 x = lerp(float4(v[0], v[2], v[4], v[6]), float4(v[1], v[3], v[5], v[7]), w.x);
-            float2 y = lerp(x.xz, x.yw, w.y);
-            return lerp(y.x, y.y, w.z);
+            int2 back = cell.xy % int2(period, period);
+            return int3(back.x < 0 ? back.x + period : back.x, back.y < 0 ? back.y + period : back.y, cell.z);
         }
         """,
+        valueNoise(repeats: false), valueNoise(repeats: true),
         """
         float3 RandomDirection(int3 cell, uint seed)
         {
@@ -160,23 +152,7 @@ enum ShaderLibrary {
             return size > 0.0001 ? d / size : float3(1.0, 0.0, 0.0);
         }
         """,
-        """
-        float PerlinNoise(float3 q, uint seed)
-        {
-            int3 cell = int3(floor(q));
-            float3 f = q - floor(q);
-            float3 w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-            float v[8];
-            for (int k = 0; k < 8; k++)
-            {
-                int3 corner = int3(k & 1, (k >> 1) & 1, (k >> 2) & 1);
-                v[k] = dot(RandomDirection(cell + corner, seed), f - float3(corner));
-            }
-            float4 x = lerp(float4(v[0], v[2], v[4], v[6]), float4(v[1], v[3], v[5], v[7]), w.x);
-            float2 y = lerp(x.xz, x.yw, w.y);
-            return clamp(lerp(y.x, y.y, w.z) * 1.2, -1.0, 1.0);
-        }
-        """,
+        perlinNoise(repeats: false), perlinNoise(repeats: true),
         """
         float SimplexNoise(float3 q, uint seed)
         {
@@ -203,39 +179,128 @@ enum ShaderLibrary {
             return clamp(45.0 * sum, -1.0, 1.0);
         }
         """,
+        """
+        float TiledSimplexNoise(float3 q, int period, uint seed) // its corners only repeat along x and y in a turned grid
+        {
+            q.z += 0.25;
+            q = float3(1.0, 1.0, 1.0) * ((q.x + q.y + q.z) * 2.0 / 3.0) - q;
+            int3 cell = int3(floor(q + (q.x + q.y + q.z) / 3.0));
+            float3 a = q - (float3(cell) - float(cell.x + cell.y + cell.z) / 6.0);
+            int3 second = a.x >= a.y ? (a.x >= a.z ? int3(1, 0, 0) : int3(0, 0, 1)) : (a.y > a.z ? int3(0, 1, 0) : int3(0, 0, 1));
+            int3 third = int3(1, 1, 1) - (a.x >= a.y ? (a.y >= a.z ? int3(0, 0, 1) : int3(0, 1, 0)) : (a.x < a.z ? int3(1, 0, 0) : int3(0, 0, 1)));
+            float3 at[4];
+            int3 corner[4];
+            at[0] = a;
+            at[1] = a - float3(second) + 1.0 / 6.0;
+            at[2] = a - float3(third) + 1.0 / 3.0;
+            at[3] = a - 0.5;
+            corner[0] = cell;
+            corner[1] = cell + second;
+            corner[2] = cell + third;
+            corner[3] = cell + int3(1, 1, 1);
+            float sum = 0.0;
+            for (int k = 0; k < 4; k++)
+            {
+                int across = corner[k].x + corner[k].y + corner[k].z;
+                int3 back = Wrapped(int3(across, across, across) - 2 * corner[k], 2 * period);
+                float t = max(0.6 - dot(at[k], at[k]), 0.0);
+                sum += t * t * t * t * dot(RandomDirection(back, seed), at[k]);
+            }
+            return clamp(45.0 * sum, -1.0, 1.0);
+        }
+        """,
         fractal("Perlin", "PerlinNoise(q, seed + uint(i) * 101u) * 0.5 + 0.5"),
         fractal("Simplex", "SimplexNoise(q, seed + uint(i) * 101u) * 0.5 + 0.5"),
         fractal("Value", "ValueNoise(q, seed + uint(i) * 101u)"),
         fractal("Ridged", "1.0 - abs(PerlinNoise(q, seed + uint(i) * 101u))"),
         fractal("Billow", "abs(PerlinNoise(q, seed + uint(i) * 101u))"),
+        fractal("Perlin", "TiledPerlinNoise(q, period, seed + uint(i) * 101u) * 0.5 + 0.5", repeats: true),
+        fractal("Simplex", "TiledSimplexNoise(q, period, seed + uint(i) * 101u) * 0.5 + 0.5", repeats: true),
+        fractal("Value", "TiledValueNoise(q, period, seed + uint(i) * 101u)", repeats: true),
+        fractal("Ridged", "1.0 - abs(TiledPerlinNoise(q, period, seed + uint(i) * 101u))", repeats: true),
+        fractal("Billow", "abs(TiledPerlinNoise(q, period, seed + uint(i) * 101u))", repeats: true),
+        cells(repeats: false), cells(repeats: true)
+    ]
+
+    private static func cell(_ text: String, _ repeats: Bool) -> String { repeats ? "Wrapped(\(text), period)" : text }
+
+    /// How many cells fit across, which has to be a whole number for the edges to match.
+    private static let tiles = "int period = int(clamp(floor(scale + 0.5), 1.0, 4096.0));\n    "
+
+    /// With `repeats`, the pattern starts over after `period` cells.
+    private static func valueNoise(repeats: Bool) -> String {
         """
-        float Cells(float3 q, float jitter, int show, uint seed) // show: 0 nearest, 1 second nearest, 2 their difference, 3 random per cell
+        float \(repeats ? "Tiled" : "")ValueNoise(float3 q, \(repeats ? "int period, " : "")uint seed)
         {
-            int3 home = int3(floor(q));
+            int3 cell = int3(floor(q));
+            float3 f = q - floor(q);
+            float3 w = f * f * (3.0 - 2.0 * f);
+            float v[8];
+            for (int k = 0; k < 8; k++)
+            {
+                v[k] = Random(\(cell("cell + int3(k & 1, (k >> 1) & 1, (k >> 2) & 1)", repeats)), seed).x;
+            }
+            float4 x = lerp(float4(v[0], v[2], v[4], v[6]), float4(v[1], v[3], v[5], v[7]), w.x);
+            float2 y = lerp(x.xz, x.yw, w.y);
+            return lerp(y.x, y.y, w.z);
+        }
+        """
+    }
+
+    /// As above.
+    private static func perlinNoise(repeats: Bool) -> String {
+        """
+        float \(repeats ? "Tiled" : "")PerlinNoise(float3 q, \(repeats ? "int period, " : "")uint seed)
+        {
+            int3 cell = int3(floor(q));
+            float3 f = q - floor(q);
+            float3 w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+            float v[8];
+            for (int k = 0; k < 8; k++)
+            {
+                int3 corner = int3(k & 1, (k >> 1) & 1, (k >> 2) & 1);
+                v[k] = dot(RandomDirection(\(cell("cell + corner", repeats)), seed), f - float3(corner));
+            }
+            float4 x = lerp(float4(v[0], v[2], v[4], v[6]), float4(v[1], v[3], v[5], v[7]), w.x);
+            float2 y = lerp(x.xz, x.yw, w.y);
+            return clamp(lerp(y.x, y.y, w.z) * 1.2, -1.0, 1.0);
+        }
+        """
+    }
+
+    /// As above, with the scale rounded in here.
+    private static func cells(repeats: Bool) -> String {
+        """
+        float \(repeats ? "TiledCells(float3 at, float scale" : "Cells(float3 q"), float jitter, int show, uint seed) // show: 0 nearest, 1 second nearest, 2 their difference, 3 random per cell
+        {
+            \(repeats ? tiles + "float3 q = at * float(period);\n    q.z = 0.5;\n    " : "")int3 home = int3(floor(q));
             int3 owner = home;
             float nearest = 1000.0;
             float next = 1000.0;
             for (int k = 0; k < 27; k++)
             {
                 int3 cell = home + int3(k % 3, (k / 3) % 3, k / 9) - 1;
-                float3 middle = float3(cell) + 0.5 + (Random(cell, seed) - 0.5) * saturate(jitter);
+                float3 middle = float3(cell) + 0.5 + (Random(\(cell("cell", repeats)), seed) - 0.5) * saturate(jitter);
                 float d = distance(q, middle);
                 if (d < nearest) { next = nearest; nearest = d; owner = cell; }
                 else if (d < next) { next = d; }
             }
             if (show == 1) { return saturate(next); }
             if (show == 2) { return saturate(next - nearest); }
-            if (show == 3) { return Random(owner, seed + 1u).x; }
+            if (show == 3) { return Random(\(cell("owner", repeats)), seed + 1u).x; }
             return saturate(nearest);
         }
         """
-    ]
+    }
 
-    private static func fractal(_ name: String, _ octave: String) -> String {
+    private static let fractalStart = "float3 q = at * float(period) + float3(0.0, 0.0, 0.5);\n"
+        + "    lacunarity = floor(clamp(lacunarity, 1.0, 16.0) + 0.5);\n    "
+
+    private static func fractal(_ name: String, _ octave: String, repeats: Bool = false) -> String {
         """
-        float \(name)Octaves(float3 q, int octaves, float roughness, float lacunarity, uint seed)
+        float \(repeats ? "Tiled" : "")\(name)Octaves(\(repeats ? "float3 at, float scale" : "float3 q"), int octaves, float roughness, float lacunarity, uint seed)
         {
-            float sum = 0.0;
+            \(repeats ? tiles + fractalStart : "")float sum = 0.0;
             float total = 0.0;
             float amount = 1.0;
             for (int i = 0; i < clamp(octaves, 1, 12); i++)
@@ -243,7 +308,7 @@ enum ShaderLibrary {
                 sum += amount * (\(octave));
                 total += amount;
                 amount *= saturate(roughness);
-                q *= clamp(lacunarity, 1.0, 16.0);
+                q *= \(repeats ? "lacunarity;\n        if (period < 4000000) { period *= int(lacunarity); }" : "clamp(lacunarity, 1.0, 16.0);")
             }
             return saturate(sum / total);
         }
@@ -362,18 +427,24 @@ enum ShaderLibrary {
         """
         float Repeats(float t, int count, bool mirrored)
         {
-            float n = float(clamp(count, 1, 32));
+            float n = float(clamp(count, 1, 4096));
             float g = saturate(t) * n;
             if (mirrored) { return 1.0 - abs(fmod(g, 2.0) - 1.0); }
             return g >= n ? 1.0 : frac(g);
         }
         """,
         """
-        float2 Bricks(float2 c, int columns, int rows, float mortar, float shift, float jitter, uint seed) // the brick, and random per brick
+        float2 Bricks(float2 c, int columns, int rows, float mortar, float shift, float jitter, bool repeats, uint seed) // the brick, and random per brick
         {
             float y = c.y * float(max(rows, 1));
             float x = c.x * float(max(columns, 1)) + ((int(floor(y)) & 1) != 0 ? shift : 0.0);
             int3 brick = int3(int(floor(x)), int(floor(y)), 0);
+            if (repeats) // one that the edge cuts goes on at the other side
+            {
+                int2 count = int2(max(columns, 1), max(rows, 1));
+                int2 back = brick.xy % count;
+                brick = int3(back.x < 0 ? back.x + count.x : back.x, back.y < 0 ? back.y + count.y : back.y, 0);
+            }
             float2 f = float2(x - floor(x), y - floor(y));
             mortar = clamp(mortar, 0.0, 0.5);
             float inset = saturate(jitter) * Random(brick, seed + 7u).x * (0.5 - mortar) * 0.9;
@@ -408,6 +479,18 @@ enum ShaderLibrary {
         {
             float t = dot(c, float2(cos(angle), sin(angle))) * float(max(count, 1));
             return t - floor(t) < clamp(width, 0.01, 1.0) ? 1.0 : 0.0;
+        }
+        """,
+        """
+        float SineStripes(float2 c, int count, float angle) // starts halfway and rises
+        {
+            return 0.5 + 0.5 * sin(6.2831853 * frac(dot(c, float2(cos(angle), sin(angle))) * float(max(count, 1))));
+        }
+        """,
+        """
+        float ZigzagStripes(float2 c, int count, float angle)
+        {
+            return 1.0 - abs(frac(dot(c, float2(cos(angle), sin(angle))) * float(max(count, 1)) + 0.25) * 2.0 - 1.0);
         }
         """
     ]

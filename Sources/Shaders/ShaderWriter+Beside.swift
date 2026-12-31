@@ -73,15 +73,33 @@ extension ShaderWriter {
     }
 
     private func warped(_ n: GraphNode) -> Term {
-        let shift: String
-        if link(n, "Direction") != nil {
+        let shift: String, wraps = flag(n, "tile")
+        if !graph.warpsByValue(n) {
             shift = "(\(readName(n, "Direction", .float3)).xy - 0.5) * 2.0 * \(number(n, "amount"))"
+        } else if option(n, "push") == "slope" {
+            shift = downhill(n, wraps: wraps)
         } else {
             let angle = "radians(\(number(n, "angle")))"
-            shift = "float2(cos(\(angle)), sin(\(angle))) * (\(read(n, "Color", .float)) * \(number(n, "amount")))"
+            let push = link(n, "Direction") == nil ? read(n, "Color", .float) : "(\(read(n, "Direction", .float)) - 0.5) * 2.0"
+            shift = "float2(cos(\(angle)), sin(\(angle))) * (\(push) * \(number(n, "amount")))"
         }
-        let at = place("\(given(.uv).text) + floor(\(shift) + 0.5) / \(given(.textureSize).text)")
+        let at = place("\(given(.uv).text) + floor(\(shift) + 0.5) / \(given(.textureSize).text)", wraps: wraps)
         return bind(.float4, "Warp", reading(at: at) { read(n, "Color", .float4) })
+    }
+
+    /// The value, or without one the picture's brightness, is a height: where to read so that everything moves downhill.
+    private func downhill(_ n: GraphNode, wraps: Bool) -> String {
+        let here = given(.uv).text, size = given(.textureSize).text
+        let side = bind(.float, "Side", "min(\(size).x, \(size).y)").text
+        let reach = bind(.float, "Reach", "max(floor(\(side) / 128.0), 1.0)").text
+        let socket = link(n, "Direction") == nil ? "Color" : "Direction"
+        func height(_ away: String) -> String {
+            reading(at: place("\(here) + \(away) / \(size)", wraps: wraps)) { bind(.float, "Height", read(n, socket, .float)).text }
+        }
+        let right = height("float2(\(reach), 0.0)"), left = height("float2(-1.0 * \(reach), 0.0)")
+        let low = height("float2(0.0, \(reach))"), high = height("float2(0.0, -1.0 * \(reach))")
+        let slope = bind(.float2, "Slope", "float2(\(right) - \(left), \(low) - \(high)) * (\(side) / (16.0 * \(reach)))").text
+        return "\(slope) * (\(number(n, "amount")) / max(length(\(slope)), 1.0))"
     }
 
     // MARK: Many other places
@@ -107,7 +125,7 @@ extension ShaderWriter {
         let here = given(.uv).text, size = given(.textureSize).text, most = limit(n)
         let radius = pixels(n, "radius")
         let reads = whole("Reads", call("BoxReads", radius, most))
-        return average(n, reads) { "\(here) + \(self.call("BoxPlace", $0, radius, most)) / \(size)" }
+        return average(n, reads, wraps: flag(n, "tile")) { "\(here) + \(self.call("BoxPlace", $0, radius, most)) / \(size)" }
     }
 
     private func streaked(_ n: GraphNode) -> Term {
@@ -157,7 +175,7 @@ extension ShaderWriter {
         let edge = bind(.float, "Edge", "0.0")
         loop(reads) { i in
             let step = bind(.float2, "Away", call("EdgePlace", i, width, most)).text
-            let value = reading(at: place("\(here) + \(step) / \(size)")) { read(n, "Value", .float) }
+            let value = reading(at: place("\(here) + \(step) / \(size)", wraps: flag(n, "tile"))) { read(n, "Value", .float) }
             add("\(edge.text) = max(\(edge.text), \(call("Differs", own, value, step)));")
         }
         return edge

@@ -205,27 +205,52 @@ kernel void node_transform(NODE_ARGS) {
     nodeWrite(out0, gid, inside ? nodeInAt(in0, q) : float4(0,0,0,1));
 }
 
-/// Shifts each texel by (Direction - 0.5) * 2 * amount, rounded to whole texels, clamped.
-/// Direction is centered at 0.5 (so a 0...1 field such as noise pushes both ways).
-/// An unconnected Direction shifts along (cos angle, sin angle) by the Color's luminance * amount.
-/// f[0].x = amount, f[1].x = angle (degrees).
+/// The value that pushes: Direction's, or the picture's own brightness when nothing is connected there.
+static float warpHeight(texture2d<float, access::read> color, texture2d<float, access::read> direction,
+                        constant NodeParams& p, int2 q) {
+    q = adjustWrap(q, nodeSize(p), nodeInt(p, 1) != 0);
+    return nodeConnected(p, 1) ? nodeInAt(direction, q).x : dot(nodeInAt(color, q).rgb, float3(0.2126, 0.7152, 0.0722));
+}
+
+/// Shifts each texel by whole texels. f[0].x = amount, f[1].x = angle (degrees); i: 0 push (angle, slope), 1 tile,
+/// 2 whether a single value pushes (set by the evaluator; NodeGraph.warpsByValue).
+/// A color or vector shifts by (Direction - 0.5) * 2 * amount, so 0.5 stays in place.
+/// Angle: a connected value does the same along (cos angle, sin angle). The picture's own brightness pushes one way only.
+/// Slope: the value is a height, and the picture moves downhill, away from white. A slope that would go from black to
+/// white over an eighth of the texture moves it by the whole amount, which is also the most.
 kernel void node_warp(NODE_ARGS) {
     NODE_GUARD
+    int2 at = int2(gid);
+    float amount = p.f[0].x;
     float2 shift;
-    if (nodeConnected(p, 1)) {
-        shift = (nodeInVector(in1, gid).xy - 0.5) * 2.0 * p.f[0].x;
+    if (nodeInt(p, 2) == 0) {
+        shift = (nodeInVector(in1, gid).xy - 0.5) * 2.0 * amount;
+    } else if (nodeInt(p, 0) == 1) {
+        uint2 size = nodeSize(p);
+        int side = int(min(size.x, size.y));
+        int reach = max(side / 128, 1);
+        float2 slope = float2(warpHeight(in0, in1, p, at + int2(reach, 0)) - warpHeight(in0, in1, p, at - int2(reach, 0)),
+                              warpHeight(in0, in1, p, at + int2(0, reach)) - warpHeight(in0, in1, p, at - int2(0, reach)));
+        slope *= float(side) / float(16 * reach);
+        shift = slope * (amount / max(length(slope), 1.0));
     } else {
         float a = p.f[1].x * (M_PI_F / 180.0);
-        float lum = dot(nodeInAt(in0, int2(gid)).rgb, float3(0.2126, 0.7152, 0.0722));
-        shift = float2(cos(a), sin(a)) * lum * p.f[0].x;
+        float push = warpHeight(in0, in1, p, at);
+        if (nodeConnected(p, 1)) { push = (push - 0.5) * 2.0; }
+        shift = float2(cos(a), sin(a)) * push * amount;
     }
-    int2 q = adjustWrap(int2(gid) + int2(floor(shift + 0.5)), nodeSize(p), false);
+    int2 q = adjustWrap(at + int2(floor(shift + 0.5)), nodeSize(p), nodeInt(p, 1) != 0);
     nodeWrite(out0, gid, nodeInAt(in0, q));
 }
 
-/// Box blur (alpha-weighted), radius f[0].x rounded to 1...64, clamp to edge. A square average is
+/// Box blur (alpha-weighted), radius f[0].x rounded to 1...64, i[0].x tile. A square average is
 /// an average of rows followed by one of columns, so the cost grows with the radius, not its square.
 static int blurRadius(constant NodeParams& p) { return clamp(int(p.f[0].x + 0.5), 1, 64); }
+
+/// A place beside a texel, for Blur and Edge detect: past the edge it's the edge, or the other side with tile.
+static int2 besideTexel(uint2 gid, int2 away, constant NodeParams& p) {
+    return adjustWrap(int2(gid) + away, nodeSize(p), nodeInt(p, 0) != 0);
+}
 
 /// First pass: averages along x, color multiplied by alpha.
 kernel void node_blurRows(NODE_ARGS) {
@@ -233,7 +258,7 @@ kernel void node_blurRows(NODE_ARGS) {
     int r = blurRadius(p);
     float4 sum = float4(0.0);
     for (int dx = -r; dx <= r; dx++) {
-        float4 c = nodeInAt(in0, int2(gid) + int2(dx, 0));
+        float4 c = nodeInAt(in0, besideTexel(gid, int2(dx, 0), p));
         sum += float4(c.rgb * c.a, c.a);
     }
     nodeWrite(out0, gid, sum / float(2 * r + 1));
@@ -244,26 +269,26 @@ kernel void node_blur(NODE_ARGS) {
     NODE_GUARD
     int r = blurRadius(p);
     float4 sum = float4(0.0);
-    for (int dy = -r; dy <= r; dy++) { sum += nodeInAt(in0, int2(gid) + int2(0, dy)); }
+    for (int dy = -r; dy <= r; dy++) { sum += nodeInAt(in0, besideTexel(gid, int2(0, dy), p)); }
     float3 rgb = sum.a > 1e-6 ? sum.rgb / sum.a : float3(0.0);
     nodeWrite(out0, gid, float4(rgb, sum.a / float(2 * r + 1)));
 }
 
-static bool adjustIsEdge(texture2d<float, access::read> t, int2 q) {
-    float c = nodeInAt(t, q).x;
-    float m = max(max(abs(c - nodeInAt(t, q + int2(1, 0)).x), abs(c - nodeInAt(t, q + int2(-1, 0)).x)),
-                  max(abs(c - nodeInAt(t, q + int2(0, 1)).x), abs(c - nodeInAt(t, q + int2(0, -1)).x)));
+static bool adjustIsEdge(texture2d<float, access::read> t, uint2 gid, constant NodeParams& p) {
+    float c = nodeIn(t, gid).x;
+    float m = max(max(abs(c - nodeInAt(t, besideTexel(gid, int2(1, 0), p)).x), abs(c - nodeInAt(t, besideTexel(gid, int2(-1, 0), p)).x)),
+                  max(abs(c - nodeInAt(t, besideTexel(gid, int2(0, 1), p)).x), abs(c - nodeInAt(t, besideTexel(gid, int2(0, -1), p)).x)));
     return m >= (1.0 / 255.0) - 1e-4;
 }
 
-/// 1 where a value differs from a 4-neighbor by at least 1/255; f[0].x = width (1...64), the
+/// 1 where a value differs from a 4-neighbor by at least 1/255; i[0].x tile; f[0].x = width (1...64), the
 /// number of texels (width - 1 dilation steps) the edge grows outward, first along x, then y.
 static int edgeSteps(constant NodeParams& p) { return clamp(int(p.f[0].x + 0.5), 1, 64) - 1; }
 
 /// First pass: edges.
 kernel void node_edgeMask(NODE_ARGS) {
     NODE_GUARD
-    nodeWrite(out0, gid, nodeValueOut(adjustIsEdge(in0, int2(gid)) ? 1.0 : 0.0));
+    nodeWrite(out0, gid, nodeValueOut(adjustIsEdge(in0, gid, p) ? 1.0 : 0.0));
 }
 
 /// Second pass: in0 = edges.
@@ -271,7 +296,7 @@ kernel void node_edgeRows(NODE_ARGS) {
     NODE_GUARD
     int steps = edgeSteps(p);
     float result = 0.0;
-    for (int dx = -steps; dx <= steps && result == 0.0; dx++) { result = nodeInAt(in0, int2(gid) + int2(dx, 0)).x; }
+    for (int dx = -steps; dx <= steps && result == 0.0; dx++) { result = nodeInAt(in0, besideTexel(gid, int2(dx, 0), p)).x; }
     nodeWrite(out0, gid, nodeValueOut(result));
 }
 
@@ -280,7 +305,7 @@ kernel void node_edgeDetect(NODE_ARGS) {
     NODE_GUARD
     int steps = edgeSteps(p);
     float result = 0.0;
-    for (int dy = -steps; dy <= steps && result == 0.0; dy++) { result = nodeInAt(in0, int2(gid) + int2(0, dy)).x; }
+    for (int dy = -steps; dy <= steps && result == 0.0; dy++) { result = nodeInAt(in0, besideTexel(gid, int2(0, dy), p)).x; }
     nodeWrite(out0, gid, nodeValueOut(result));
 }
 
