@@ -276,6 +276,23 @@ struct NodeGraph: Codable, Equatable {
     /// True for an Image node that projects what's wired into it instead of its picture.
     func projectsWire(_ n: GraphNode) -> Bool { n.kind == .image && isWired(n.id, "Color") }
 
+    /// Whether a single value pushes a Warp node's picture: a value wired into Direction, or the picture's own
+    /// brightness when nothing is. A color or vector there says itself which way to push.
+    func warpsByValue(_ n: GraphNode) -> Bool {
+        if n.split.contains("in:Direction") { return false }
+        guard let l = link(into: n.id, socket: "Direction"), let from = node(l.from) else { return true }
+        return NodeSockets.visibleOutputs(from).first { $0.name == l.fromSocket }?.type == .value
+    }
+
+    /// True for a setting that does nothing because of what's wired into the node.
+    func isIdle(_ param: String, of n: GraphNode) -> Bool {
+        switch n.kind {
+        case .image: return param == "image" && projectsWire(n)
+        case .warp: return (param == "push" || param == "angle") && !warpsByValue(n)
+        default: return false
+        }
+    }
+
     /// Every link into a node, whatever its socket: spec inputs first (in spec order),
     /// then component and hidden sockets in link order.
     func incomingLinks(_ id: UUID) -> [NodeLink] {

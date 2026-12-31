@@ -51,7 +51,7 @@ enum ExposedParams {
         var out: [Entry] = []
         let spec = node.spec
         do {
-            for p in spec.params where p.isVisible(in: node) && !(p.name == "image" && graph.projectsWire(node)) {
+            for p in spec.params where p.isVisible(in: node) && !graph.isIdle(p.name, of: node) {
                 let key = GraphEditing.exposedKey(node: node.id, param: p.name)
                 guard node.exposed.contains(key) else { continue }
                 out.append(Entry(path: path, key: key, node: node.id, param: p.name,

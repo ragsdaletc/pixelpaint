@@ -85,7 +85,7 @@ struct NodeCard: View {
         // A post process has no layers to read, so there's nothing to choose.
         let onlyPicture = model.use == .post && node.kind == .textureRead && node.value("source") == .option("Picture")
         let wired = model.graph.projectsWire(node)
-        let params = spec.params.filter { $0.isVisible(in: node) && !(onlyPicture && $0.name == "source") && !(wired && $0.name == "image") }
+        let params = spec.params.filter { $0.isVisible(in: node) && !(onlyPicture && $0.name == "source") && !model.graph.isIdle($0.name, of: node) }
         let inputs = Self.editableInputs(node, graph: model.graph)
         return VStack(alignment: .leading, spacing: 12) {
             if params.isEmpty && inputs.isEmpty {

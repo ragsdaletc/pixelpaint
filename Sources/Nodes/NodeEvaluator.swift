@@ -353,6 +353,7 @@ final class NodeEvaluator {
                 mask |= 1 << 1
             }
         }
+        if node.kind == .warp { params.setInt(2, graph.warpsByValue(node) ? 1 : 0) }
         if Self.coordsAreTexels(node, graph: graph, texelNodes: texelNodes) { mask |= Self.texelCoordsBit }
         params.info.z = mask
         let scene = node.isSurfaceInput && node.kind.requiresAnalysis ? inputs.analysis : nil

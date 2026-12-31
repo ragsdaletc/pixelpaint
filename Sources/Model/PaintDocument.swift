@@ -337,7 +337,8 @@ final class PaintDocument {
             if oldValue != paintObject { for m in materials { m.wireframe = nil } }
         }
     }
-    private(set) var modelName = ""
+    /// What the project is called: its file's name once it has one, before that the imported model's.
+    var modelName = ""
     private(set) var canUndo = false
     private(set) var canRedo = false
     var isLoading = false

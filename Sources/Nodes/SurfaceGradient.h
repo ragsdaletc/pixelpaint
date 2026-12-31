@@ -13,7 +13,7 @@ static float surfaceGradient(float3 c,int type,int repeatCount,int mirror,float 
         float a = angle * (M_PI_F / 180.0);
         t = dot(c.xy - 0.5, float2(cos(a), sin(a))) + 0.5;
     }
-    int count = clamp(repeatCount, 1, 32);
+    int count = clamp(repeatCount, 1, 4096);
     float g = clamp(t, 0.0, 1.0) * float(count);
     float r;
     if (mirror != 0) {

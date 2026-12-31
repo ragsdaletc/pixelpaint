@@ -192,10 +192,15 @@ final class ShaderTests: XCTestCase {
             add(.noise, type, ["type": .option(type), "seed": .int(7), "octaves": .int(4), "offset": .vector(SIMD3(0.1, 0.2, 0.3))])
         }
         for c in NodeCatalog.cellOutputs { add(.noise, "cells " + c, ["type": .option("cells"), "cellOutput": .option(c), "jitter": .float(0.8)]) }
+        for type in NodeCatalog.noiseTypes where type != "white" {
+            add(.noise, type + " tiled", ["type": .option(type), "tile": .bool(true), "scale": .float(4.7), "lacunarity": .float(2.6), "seed": .int(7),
+                                          "offset": .vector(SIMD3(0.1, 0.2, 0.3)), "cellOutput": .option("random")])
+        }
         for type in NodeCatalog.gradientTypes {
             add(.gradient, type, ["type": .option(type), "angle": .float(35), "center": .vector(SIMD3(0.4, 0.6, 0)), "repeat": .int(2)])
             add(.gradient, type + " mirrored", ["type": .option(type), "repeat": .int(3), "mirror": .bool(true)])
         }
+        add(.gradient, "often", ["repeat": .int(50), "angle": .float(20)])
         let own: [String: NodeValue] = ["corner": .float(0.15), "bevel": .float(0.3), "softness": .float(0.4), "roundness": .float(0.6),
                                         "fullness": .float(1.5), "sharpness": .float(2), "flatTop": .float(0.3), "midpoint": .float(0.3),
                                         "crescent": .float(0.5), "hole": .float(0.5), "rotation": .float(20)]
@@ -217,7 +222,9 @@ final class ShaderTests: XCTestCase {
         add(.bricks, "", ["sizeJitter": .float(0.4), "seed": .int(3)])
         add(.hexTiles, "", ["seed": .int(3)])
         add(.checker)
-        add(.stripes, "", ["angle": .float(25), "width": .float(0.3)])
+        for type in ["sharp", "sine", "zigzag"] {
+            add(.stripes, type, ["type": .option(type), "count": .int(5), "angle": .float(25), "width": .float(0.3)])
+        }
         for wrap in TextureMapping.Wrap.allCases {
             add(.image, wrap.rawValue, ["wrap": .option(wrap.rawValue), "tileU": .float(1.7), "tileV": .float(2.2), "angle": .float(12), "offsetU": .float(0.3)])
         }
@@ -360,6 +367,18 @@ final class ShaderTests: XCTestCase {
             try b.wire(node, "Color", b.out, "Emissive")
             try b.wire(node, "Color", b.out, "Position offset")
             out.append(("texture " + source, b.graph))
+        }
+        for type in NodeCatalog.noiseTypes where type != "white" {
+            var b = Build.shader()
+            let node = b.add(.noise, ["type": .option(type), "tile": .bool(true)])
+            try b.wire(node, "Value", b.out, "Roughness")
+            out.append(("tiled " + type, b.graph))
+        }
+        for type in ["sine", "zigzag"] {
+            var b = Build.shader()
+            let node = b.add(.stripes, ["type": .option(type), "angle": .float(30)])
+            try b.wire(node, "Value", b.out, "Roughness")
+            out.append(("stripes " + type, b.graph))
         }
         for projection in TextureMapping.Projection.allCases {
             var b = Build.shader()
