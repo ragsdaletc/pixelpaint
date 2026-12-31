@@ -48,6 +48,8 @@ struct NodeCard: View {
                             FrameControls(model: model, node: node, actions: actions(node.id, "color")).id(node.id)
                         case .group where node.routeRole != nil:
                             RouteControls(model: model, node: node).id(node.id)
+                        case .anchorInput:
+                            AnchorControls(model: model, node: node).id(node.id)
                         case .group:
                             VStack(alignment: .leading, spacing: 12) {
                                 GroupControls(model: model, node: node)
@@ -82,7 +84,8 @@ struct NodeCard: View {
     private func rows(_ node: GraphNode, _ spec: NodeSpec) -> some View {
         // A post process has no layers to read, so there's nothing to choose.
         let onlyPicture = model.use == .post && node.kind == .textureRead && node.value("source") == .option("Picture")
-        let params = spec.params.filter { $0.isVisible(in: node) && !(onlyPicture && $0.name == "source") }
+        let wired = model.graph.projectsWire(node)
+        let params = spec.params.filter { $0.isVisible(in: node) && !(onlyPicture && $0.name == "source") && !(wired && $0.name == "image") }
         let inputs = Self.editableInputs(node, graph: model.graph)
         return VStack(alignment: .leading, spacing: 12) {
             if params.isEmpty && inputs.isEmpty {
@@ -92,6 +95,10 @@ struct NodeCard: View {
             }
             if node.kind == .colorLerp || node.kind == .blur || node.kind == .directionalBlur {
                 NodeFamilyPicker(model:model,node:node)
+            }
+            if wired {
+                Text("What’s wired into Color is projected instead of a picture.")
+                    .font(.note).foregroundStyle(Theme.dim)
             }
             ForEach(params, id: \.name) { p in
                 paramRow(node, p)
@@ -228,7 +235,11 @@ struct NodeCard: View {
     /// The unconnected inputs that take a typed-in value, in the order the node shows them
     /// (split pins show their components). Wired inputs and Coords-style inputs are left out.
     static func editableInputs(_ node: GraphNode, graph: NodeGraph) -> [SocketSpec] {
-        NodeSockets.visibleInputs(node).filter { s in
+        // The parts of an Image node's Color count once one of them is wired.
+        if node.kind == .image && !graph.projectsWire(node) && node.split.contains("in:Color") {
+            return []
+        }
+        return NodeSockets.visibleInputs(node).filter { s in
             s.editable && graph.link(into: node.id, socket: s.name) == nil
         }
     }

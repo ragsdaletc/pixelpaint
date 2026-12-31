@@ -34,10 +34,16 @@ struct GraphNode: Codable, Identifiable, Equatable {
     /// Paint node outputs whose channel is off on the layer. The layer keeps this up to date
     /// (`LayerNode.syncPaintOutputs`), so it isn't saved.
     var hiddenOutputs: Set<String> = []
+    /// The same for the Output node's inputs.
+    var hiddenInputs: Set<String> = []
 
     /// True for a hidden output, or a component of one ("Color.r").
     func hidesOutput(_ socket: String) -> Bool {
         !hiddenOutputs.isEmpty && hiddenOutputs.contains(NodeSockets.parent(of: socket)?.pin ?? socket)
+    }
+
+    func hidesInput(_ socket: String) -> Bool {
+        !hiddenInputs.isEmpty && hiddenInputs.contains(NodeSockets.parent(of: socket)?.pin ?? socket)
     }
 
     /// Sockets and label of this node: the catalog for fixed kinds, the inner pins for groups.
@@ -65,6 +71,10 @@ struct GraphNode: Codable, Identifiable, Equatable {
             // Keep the serialized output name stable for old links and named reroutes.
             return NodeSpec(kind:kind,label:"Mix · " + label,category:.math,inputs:inputs,
                             outputs:[SocketSpec("Color",type,label:label)],params:base.params)
+        case .anchorInput:
+            let type = anchorType
+            return NodeSpec(kind: kind, label: name ?? kind.spec.label, category: .inputs, inputs: [],
+                            outputs: [SocketSpec("Out", type, label: type.rawValue.capitalized)], params: [], listed: false)
         case .frame:
             let base = kind.spec
             return NodeSpec(kind: kind, label: name ?? base.label, category: base.category, inputs: [], outputs: [], params: base.params)
@@ -249,12 +259,22 @@ struct NodeGraph: Codable, Equatable {
     }
 
     /// The wire is kept but acts as if it weren't there: its channel is off on the layer.
-    func hides(_ link: NodeLink) -> Bool { node(link.from)?.hidesOutput(link.fromSocket) ?? false }
+    func hides(_ link: NodeLink) -> Bool {
+        node(link.from)?.hidesOutput(link.fromSocket) == true || node(link.to)?.hidesInput(link.toSocket) == true
+    }
 
-    /// The wire feeding a socket, unless it comes from a hidden output.
+    /// The wire feeding a socket, unless it's hidden.
     func link(into: UUID, socket: String) -> NodeLink? {
         links.first { $0.to == into && $0.toSocket == socket && !hides($0) }
     }
+
+    /// Whether anything is wired into a pin, or into a part of it when it's split.
+    func isWired(_ id: UUID, _ pin: String) -> Bool {
+        links.contains { $0.to == id && (NodeSockets.parent(of: $0.toSocket)?.pin ?? $0.toSocket) == pin && !hides($0) }
+    }
+
+    /// True for an Image node that projects what's wired into it instead of its picture.
+    func projectsWire(_ n: GraphNode) -> Bool { n.kind == .image && isWired(n.id, "Color") }
 
     /// Every link into a node, whatever its socket: spec inputs first (in spec order),
     /// then component and hidden sockets in link order.
@@ -268,9 +288,8 @@ struct NodeGraph: Codable, Equatable {
         return result
     }
 
-    /// Nodes that reach Output, dependencies first. Empty if there is no Output.
-    func evaluationOrder() -> [UUID] {
-        guard let out = outputNode else { return [] }
+    /// Nodes that reach Output or one of `also`, dependencies first. Empty if there is neither.
+    func evaluationOrder(also others: [UUID] = []) -> [UUID] {
         var order: [UUID] = []
         var seen = Set<UUID>()
         func visit(_ id: UUID) {
@@ -280,7 +299,8 @@ struct NodeGraph: Codable, Equatable {
             for l in incomingLinks(id) { visit(l.from) }
             order.append(id)
         }
-        visit(out.id)
+        if let out = outputNode { visit(out.id) }
+        for id in others { visit(id) }
         return order
     }
 

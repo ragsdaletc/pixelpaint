@@ -153,6 +153,11 @@ final class ShaderTests: XCTestCase {
         let params: [String: NodeValue]
     }
 
+    /// An Image node shows its picture only while nothing is wired into Color.
+    private func takesWire(_ kind: NodeKind, _ socket: String) -> Bool {
+        socket != "Coords" && socket != "Pattern" && !(kind == .image && socket == "Color")
+    }
+
     /// Every way a node can be set that takes another path through the code.
     private var cases: [Case] {
         var out: [Case] = []
@@ -260,7 +265,7 @@ final class ShaderTests: XCTestCase {
                 if kind == .image { b.edit(node) { $0.params["image"] = .image(id) } }
                 ids.append(node)
                 var used = 0
-                for socket in NodeSockets.visibleInputs(b.graph.node(node)!) where socket.name != "Coords" && socket.name != "Pattern" {
+                for socket in NodeSockets.visibleInputs(b.graph.node(node)!) where takesWire(kind, socket.name) {
                     switch socket.type {
                     case .value: try b.wire([first, second, third][used % 3], "Value", node, socket.name)
                     case .color: try b.wire([colorA, colorB][used % 2], "Color", node, socket.name)
@@ -302,6 +307,37 @@ final class ShaderTests: XCTestCase {
         XCTAssertEqual(report, [])
     }
 
+    /// What's wired into an Image node: a layer draws it flat first, a shader works it out at the projected place.
+    func testProjectedColorsLookLikeInALayer() throws {
+        try XCTSkipUnless(NodeGPU.isAvailable)
+        let size = 64
+        var b = Build()
+        let slope = b.add(.gradient, ["angle": .float(30)]), round = b.add(.gradient, ["type": .option("radial")])
+        let color = b.add(.combineColor)
+        try b.wire(slope, "Value", color, "R")
+        try b.wire(round, "Value", color, "G")
+        var ids: [UUID] = []
+        for wrap in TextureMapping.Wrap.allCases {
+            let node = b.add(.image, ["wrap": .option(wrap.rawValue), "tileU": .float(1.7), "tileV": .float(0.8), "angle": .float(12), "offsetU": .float(0.3)])
+            try b.wire(color, "Color", node, "Color")
+            ids.append(node)
+        }
+        let code = ShaderCode(b.graph, linear: false, every: true)
+        guard let build = compile(code, "Projected", nodes: true, passes: [.numbers]) else { return }
+        let expected = try evaluate(b.graph, ids + [color], inputs: NodeInputs(), size: size)
+        let outputs = try XCTUnwrap(code.pieces[.nodes]).outputs
+        let places = try ids.map { id in try XCTUnwrap(outputs.firstIndex { $0.ref.node == id }) }
+        let got = try draw(code, ready(code, build), places, size: size)
+        for (wrap, (node, place)) in zip(TextureMapping.Wrap.allCases, zip(ids, places)) {
+            let wanted = try XCTUnwrap(expected[node]), shown = try XCTUnwrap(got[place])
+            XCTAssertNotEqual(wanted, expected[color], "It's moved")
+            XCTAssertGreaterThan(wanted.map(\.x).max() ?? 0, 0.5, wrap.rawValue)
+            // The layer reads the nearest pixel, so they're only as close as two pixels are.
+            let wrong = wanted.indices.filter { !(abs(wanted[$0] - shown[$0]).max() <= 0.06) }
+            XCTAssertLessThan(wrong.count, wanted.count / 12, "\(wrap.rawValue): most at \(wrong.prefix(3).map { (wanted[$0], shown[$0]) })")
+        }
+    }
+
     // MARK: Compiling
 
     /// A small graph around every node a shader can have.
@@ -331,6 +367,26 @@ final class ShaderTests: XCTestCase {
             try b.wire(node, "Color", b.out, "Base color")
             out.append(("image " + projection.rawValue, b.graph))
         }
+        let wraps = TextureMapping.Wrap.allCases
+        for (i, projection) in TextureMapping.Projection.allCases.enumerated() {
+            var b = Build.shader()
+            let dots = b.add(.noise), tint = b.add(.colorRamp)
+            let node = b.add(.image, ["projection": .option(projection.rawValue), "wrap": .option(wraps[i % wraps.count].rawValue), "tileU": .float(3)])
+            try b.wire(dots, "Value", tint, "Value")
+            try b.wire(tint, "Color", node, "Color")
+            try b.wire(node, "Color", b.out, "Base color")
+            try b.wire(node, "Alpha", b.out, "Roughness")
+            out.append(("projected " + projection.rawValue, b.graph))
+        }
+        var painted = Build.shader()
+        let packed = painted.add(.combineColor), all = painted.add(.image, ["projection": .option("Triplanar")])
+        let turned = painted.add(.image, ["projection": .option("Box"), "wrap": .option("Mirror")])
+        for (pin, part) in [("Roughness", "R"), ("AO", "G"), ("Metallic", "B"), ("Height", "A")] { try painted.wire(painted.layers, pin, packed, part) }
+        try painted.wire(packed, "Color", all, "Color")
+        try painted.wire(painted.layers, "Normal", turned, "Color")
+        try painted.wire(all, "Color", painted.out, "Emissive")
+        try painted.wire(turned, "Color", painted.out, "Base color")
+        out.append(("projected layers", painted.graph))
         var normal = Build.shader()
         let bumps = normal.add(.noise), space = normal.add(.position, ["space": .option("World")]), rim = normal.add(.fresnel)
         let tilt = normal.add(.combineVector, typed: ["Z": .float(1)])

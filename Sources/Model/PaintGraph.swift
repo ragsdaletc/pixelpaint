@@ -42,7 +42,7 @@ extension NodeGraph {
     /// The editor retains every wire.
     var processingGraph: NodeGraph {
         var g = self
-        if nodes.contains(where: { !$0.hiddenOutputs.isEmpty }) { g.links.removeAll { hides($0) } }
+        if nodes.contains(where: { !$0.hiddenOutputs.isEmpty || !$0.hiddenInputs.isEmpty }) { g.links.removeAll { hides($0) } }
         guard let output = outputNode?.id, let paint = paintID else { return g }
         let mask = maskID
         let directMask = directPaintMask
@@ -64,11 +64,13 @@ extension LayerNode {
     var adjustsStack: Bool { nodeGraph?.outputNode?.params["preserveAlpha"] == .bool(true) }
     var hasPaintSource: Bool { nodeGraph?.paintID != nil }
 
-    /// Hides the Paint node's outputs for channels that are off here, with their wires.
+    /// Hides the Paint node's outputs and the Output node's inputs for channels that are off here, with their wires.
     mutating func syncPaintOutputs() {
         guard let i = nodeGraph?.nodes.firstIndex(where: { $0.kind == .paint }) else { return }
         let off = Set(Self.socketChannels.filter { !enabledChannels.contains($0.1) }.map { $0.0 })
         if nodeGraph?.nodes[i].hiddenOutputs != off { nodeGraph?.nodes[i].hiddenOutputs = off }
+        guard let o = nodeGraph?.nodes.firstIndex(where: { $0.kind == .output }) else { return }
+        if nodeGraph?.nodes[o].hiddenInputs != off { nodeGraph?.nodes[o].hiddenInputs = off }
     }
 
     func displayImage(_ channel: Channel) -> PixelImage? {

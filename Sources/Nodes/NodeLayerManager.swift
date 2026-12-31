@@ -11,7 +11,7 @@ struct NodeSchedule {
     struct Dirt: Equatable {
         /// Every node (new evaluator, model maps or texture size changed).
         var full = false
-        /// Something the graph reads changed: re-run its Layer input / Everything below nodes.
+        /// Something the graph reads changed: re-run its Layer input, Anchor and Everything below nodes.
         var inputs = false
         /// Nodes edited in the graph (the evaluator also finds param changes on its own).
         var nodes: Set<UUID> = []
@@ -28,7 +28,7 @@ struct NodeSchedule {
             if full { return Set(graph.nodes.map { $0.id } + graph.flattenedNodes().map { $0.id }) }
             var out = nodes
             if inputs {
-                for n in graph.flattenedNodes() where n.kind == .layerInput || n.kind == .everythingBelow {
+                for n in graph.flattenedNodes() where [.layerInput, .anchorInput, .everythingBelow].contains(n.kind) {
                     out.insert(n.id)
                 }
             }
@@ -73,8 +73,9 @@ struct NodeSchedule {
 
     /// Every node layer of the material re-runs every node.
     mutating func markAll(material: Int, in tree: [LayerNode]) {
+        let read = Set(NodeDependencies.anchorReads(in: tree).values.flatMap { $0 }.map { $0.layer })
         for id in Self.nodeLayerIDs(tree) {
-            if let graph = tree.find(id)?.nodeGraph, graph.paintID != nil, !graph.needsProcessing { continue }
+            if let graph = tree.find(id)?.nodeGraph, graph.paintID != nil, !graph.needsProcessing, !read.contains(id) { continue }
             mark(material: material, layer: id, Dirt(full: true))
         }
     }
@@ -97,11 +98,24 @@ struct NodeSchedule {
     /// Pending layers that will evaluate (not waiting inside a hidden group; the `open`
     /// layer, whose workspace is showing, always evaluates).
     func runnable(material: Int, in tree: [LayerNode], open: UUID? = nil) -> [UUID] {
-        pending(material: material, in: tree).filter { $0 == open || !Self.insideHiddenGroup($0, in: tree) }
+        Self.awake(pending(material: material, in: tree), in: tree, open: open)
+    }
+
+    /// Without the layers inside hidden groups, unless one that isn't reads their anchors.
+    private static func awake(_ ids: [UUID], in tree: [LayerNode], open: UUID?) -> [UUID] {
+        let hidden = Set(ids.filter { $0 != open && insideHiddenGroup($0, in: tree) })
+        if hidden.isEmpty { return ids }
+        let reads = NodeDependencies.anchorReads(in: tree)
+        var next = nodeLayerIDs(tree).filter { $0 == open || !insideHiddenGroup($0, in: tree) }
+        var read = Set<UUID>()
+        while let id = next.popLast() {
+            for ref in reads[id] ?? [] where read.insert(ref.layer).inserted { next.append(ref.layer) }
+        }
+        return ids.filter { !hidden.contains($0) || read.contains($0) }
     }
 
     /// Coalesce edits while the GPU is busy. Each layer can run again on the first
-    /// frame after completion. Layers inside hidden groups stay pending until visible.
+    /// frame after completion. Layers inside hidden groups stay pending until visible, unless their anchors are read.
     /// A layer that reads another pending or `busy` (awaiting readback) node layer waits for it,
     /// except for layers on a loop with it (they would wait for each other forever). The
     /// `open` layer is never held back by a hidden group.
@@ -109,8 +123,7 @@ struct NodeSchedule {
                        busy: Set<UUID> = [], open: UUID? = nil) -> [(layer: UUID, dirt: Dirt)] {
         guard var map = dirty[material], !map.isEmpty else { return [] }
         for id in Array(map.keys) where tree.find(id)?.hasGraph != true { map[id] = nil }
-        let runnable = Self.ordered(Set(map.keys), in: tree)
-            .filter { $0 == open || !Self.insideHiddenGroup($0, in: tree) }
+        let runnable = Self.awake(Self.ordered(Set(map.keys), in: tree), in: tree, open: open)
         let waiting = Set(runnable).union(busy)
         let loops = NodeDependencies.loopPeers(in: tree)
         var out: [(layer: UUID, dirt: Dirt)] = []
@@ -345,15 +358,17 @@ final class NodeLayerManager {
     private var previewSockets: [UUID: OutputRef] = [:]
 
     /// What makes the evaluator rebuild its structure (and so re-run Everything below): node
-    /// ids and kinds, links, and whether the workspace is open (all nodes, thumbnails). Taken
+    /// ids and kinds, links, the anchors kept, and whether the workspace is open (all nodes, thumbnails). Taken
     /// from the expanded graph the evaluator runs, so splitting or combining a pin counts.
     struct GraphShape: Equatable {
         let ids: [UUID]
         let kinds: [NodeKind]
         let links: [NodeLink]
         let open: Bool
+        let anchors: Set<OutputRef>
 
-        init(_ source: NodeGraph, open: Bool) {
+        init(_ source: NodeGraph, open: Bool, anchors: Set<OutputRef> = []) {
+            self.anchors = anchors
             let g = source.expandedForEvaluation().graph
             ids = g.nodes.map { $0.id }
             kinds = g.nodes.map { $0.kind }
@@ -375,6 +390,7 @@ final class NodeLayerManager {
         var stamps: [UUID: NodeSchedule.LayerStamp]
         var graphs: [UUID: NodeSchedule.GraphStamp]
         var reads: [UUID: Set<UUID>]
+        var anchors: [UUID: Set<AnchorRef>]
         var visible: [UUID: Bool]
     }
     private var seen: [Int: Seen] = [:]
@@ -422,6 +438,15 @@ final class NodeLayerManager {
     /// Most straightened inputs kept (each can be 2048² half-float).
     static let straightCacheLimit = 16
     private var dummyOut: MTLTexture?
+
+    /// The anchors each layer reads, and each layer's anchors that are read.
+    private var anchorReads: [UUID: Set<AnchorRef>] = [:]
+    private var anchorsRead: [UUID: Set<String>] = [:]
+    /// What reached an anchor when its layer last ran; nothing when no wire leads there.
+    private struct AnchorResult {
+        let output: (texture: MTLTexture, type: SocketType)?
+    }
+    private var anchorResults: [AnchorRef: AnchorResult] = [:]
     /// A readback arrived during a stroke without telling SwiftUI; told at stroke end.
     private var changedDuringStroke = false
     private var memoryObserver: NSObjectProtocol?
@@ -475,6 +500,7 @@ final class NodeLayerManager {
         doc?.materials[safe: material]?.livePaint.removeAll()
         evaluators = evaluators.filter { $0.value.material != material }
         busy = busy.filter { $0.value.material != material }
+        anchorResults = [:]
         maps[material] = nil
         if let tree = doc?.materials[safe: material]?.layers {
             schedule.markAll(material: material, in: tree)
@@ -502,6 +528,7 @@ final class NodeLayerManager {
         schedule.reset()
         if !keepingSurfaces { surfaces = [:]; surfaceWarnings = []; sceneAnalysis = AnalysisCache() }
         evaluators = [:]
+        anchorResults = [:]
         busy = [:]
         lastShape = [:]
         previewSockets = [:]
@@ -560,6 +587,66 @@ final class NodeLayerManager {
         }
     }
 
+    // MARK: Anchors
+
+    /// Finds the anchors that other layers read. What was kept of others goes.
+    private func findAnchors(_ doc: PaintDocument) {
+        anchorReads = [:]
+        anchorsRead = [:]
+        for m in doc.materials {
+            for (id, refs) in NodeDependencies.anchorReads(in: m.layers) {
+                anchorReads[id] = refs
+                for ref in refs { anchorsRead[ref.layer, default: []].insert(ref.anchor) }
+            }
+        }
+        anchorResults = anchorResults.filter { anchorsRead[$0.key.layer]?.contains($0.key.anchor) == true }
+    }
+
+    /// Whether a layer is worked out while its workspace is closed. Paint that goes straight to Output only is for its anchors.
+    private func evaluates(_ id: UUID, _ graph: NodeGraph) -> Bool {
+        graph.paintID == nil || graph.needsProcessing || anchorsRead[id] != nil
+    }
+
+    /// The layers about to run need the anchors they read. What isn't kept is worked out first.
+    private func requestAnchors(material i: Int, in tree: [LayerNode]) {
+        guard !anchorReads.isEmpty else { return }
+        var next = schedule.runnable(material: i, in: tree, open: openLayer)
+        var asked = Set<UUID>()
+        while let id = next.popLast() {
+            for ref in anchorReads[id] ?? [] where anchorResults[ref] == nil && !asked.contains(ref.layer) {
+                asked.insert(ref.layer)
+                schedule.mark(material: i, layer: ref.layer, NodeSchedule.Dirt(full: true))
+                next.append(ref.layer)
+            }
+        }
+    }
+
+    /// Keeps what reaches the layer's anchors. Layers that read one that ran again do too.
+    private func keepAnchors(_ anchors: [Anchor], of id: UUID, material i: Int, from ev: NodeEvaluator) {
+        var changed = Set<AnchorRef>()
+        for a in anchors {
+            let ref = AnchorRef(layer: id, anchor: a.id)
+            let output = ev.resultTexture(for: a.output)
+            if let kept = anchorResults[ref], (kept.output == nil) == (output == nil), !ev.didRun(a.output) { continue }
+            anchorResults[ref] = AnchorResult(output: output)
+            changed.insert(ref)
+        }
+        if changed.isEmpty { return }
+        for (reader, refs) in anchorReads where !refs.isDisjoint(with: changed) {
+            schedule.mark(material: i, layer: reader, NodeSchedule.Dirt(inputs: true))
+        }
+    }
+
+    /// Anchors are kept while their layer or one that reads them is being worked on.
+    private func dropIdleAnchors() {
+        guard !anchorResults.isEmpty else { return }
+        var active = Set(evaluators.keys)
+        for waiting in schedule.dirty.values { active.formUnion(waiting.keys) }
+        var read = Set<AnchorRef>()
+        for id in active { read.formUnion(anchorReads[id] ?? []) }
+        anchorResults = anchorResults.filter { active.contains($0.key.layer) || read.contains($0.key) }
+    }
+
     /// Drops every evaluator except the open layer's (and, unless `includingDrag`, the one
     /// whose exposed parameter is being dragged).
     private func dropAllIdleEvaluators(includingDrag: Bool) {
@@ -591,6 +678,7 @@ final class NodeLayerManager {
     /// by the observer).
     func releaseMemory() {
         dropAllIdleEvaluators(includingDrag: true)
+        anchorResults = [:]
         straight = [:]
     }
 
@@ -721,6 +809,7 @@ final class NodeLayerManager {
         observe(doc)
         let now = ProcessInfo.processInfo.systemUptime
         dropIdleEvaluators(now: now)
+        dropIdleAnchors()
         let sameDevice = (gpu.device as AnyObject) === (commands.device as AnyObject)
         if !sameDevice && !loggedForeignDevice {
             loggedForeignDevice = true
@@ -733,6 +822,7 @@ final class NodeLayerManager {
                 schedule.markAll(material: i, in: m.layers)
             }
             guard schedule.hasPending(material: i) else { continue }
+            requestAnchors(material: i, in: m.layers)
             let mapsState = mapState(doc,i,m)
             if sameDevice, let source = doc.generated?.vertices ?? doc.vertexBuffer {
                 let ids = schedule.pending(material:i,in:m.layers)
@@ -780,12 +870,13 @@ final class NodeLayerManager {
         let paletteChanged = lastPalette != nil && lastPalette != palette
         lastPalette = palette
         var everyID = Set<UUID>()
+        findAnchors(doc)
         for (i, m) in doc.materials.enumerated() {
             let tree = m.layers
             everyID.formUnion(Self.allLayerIDs(tree))
             let nodeLayers = NodeSchedule.nodeLayerIDs(tree).filter { id in
-                guard id != openLayer, let graph = tree.find(id)?.nodeGraph, graph.paintID != nil else { return true }
-                return graph.needsProcessing
+                guard id != openLayer, let graph = tree.find(id)?.nodeGraph else { return true }
+                return evaluates(id, graph)
             }
             if nodeLayers.isEmpty {
                 seen[i] = nil
@@ -798,7 +889,7 @@ final class NodeLayerManager {
             var reads: [UUID: Set<UUID>] = [:]
             for id in nodeLayers {
                 guard let g = tree.find(id)?.nodeGraph else { continue }
-                if let source = g.paintID, g.needsProcessing || openLayer == id {
+                if let source = g.paintID, evaluates(id, g) || openLayer == id {
                     let previous = seen[i]?.stamps[id]
                     if previous == nil || previous?.raw != stamps[id]?.raw || previous?.rawMask != stamps[id]?.rawMask ||
                         previous?.correction != stamps[id]?.correction || previous?.inverted != stamps[id]?.inverted {
@@ -835,6 +926,10 @@ final class NodeLayerManager {
                     if let oldReads = old.reads[id], oldReads != reads[id] {
                         schedule.mark(material: i, layer: id, NodeSchedule.Dirt(full: true))
                     }
+                    // An anchor was deleted, or is back.
+                    if (old.anchors[id] ?? []) != (anchorReads[id] ?? []) {
+                        schedule.mark(material: i, layer: id, NodeSchedule.Dirt(inputs: true))
+                    }
                 }
             }
             if paletteChanged {
@@ -844,7 +939,8 @@ final class NodeLayerManager {
                     if !snaps.isEmpty { schedule.markGraphChanged(material: i, layer: id, nodes: snaps) }
                 }
             }
-            seen[i] = Seen(fill: m.fill, stamps: stamps, graphs: graphs, reads: reads, visible: visible)
+            seen[i] = Seen(fill: m.fill, stamps: stamps, graphs: graphs, reads: reads,
+                           anchors: anchorReads.filter { reads[$0.key] != nil }, visible: visible)
         }
         for i in Array(seen.keys) where i >= doc.materials.count { seen[i] = nil }
         prune(keeping: everyID)
@@ -892,11 +988,13 @@ final class NodeLayerManager {
                           doc: PaintDocument, maps modelMaps: ModelMaps?, gpu: NodeGPU,
                           commands: MTLCommandBuffer, sameDevice: Bool) {
         guard let layer = m.layers.find(id), let graph = layer.nodeGraph else { return }
-        if layer.hasPaintSource && !graph.needsProcessing && openLayer != id { return }
+        if openLayer != id && !evaluates(id, graph) { return }
         let existing = evaluators[id]?.evaluator
         let ev = evaluator(for: id, material: i, width: m.width, height: m.height)
         let open = openLayer == id
-        let shape = GraphShape(graph, open: open)
+        let anchors = (anchorsRead[id] ?? []).compactMap { graph.anchor($0) }
+        ev.anchors = Set(anchors.map { $0.output })
+        let shape = GraphShape(graph, open: open, anchors: ev.anchors)
         let needsBelow = Self.needsBelow(newEvaluator: existing !== ev, dirt: dirt, last: lastShape[id], now: shape)
         lastShape[id] = shape
         ev.wantsThumbnails = open
@@ -909,7 +1007,7 @@ final class NodeLayerManager {
         inputs.part = { [weak self] node in self?.partTexture(PartMask(node), material: i, m, mesh: doc.paintMesh, gpu: gpu) }
         inputs.palette = Self.paletteColors(doc.activePalette?.colors ?? [])
         inputs.images = imageTextures(graph, gpu: gpu)
-        if !inputs.images.isEmpty {
+        if graph.flattenedNodes().contains(where: { $0.kind == .image }) {
             let box = doc.paintMesh.bounds()
             let center = (box.min + box.max) / 2
             let extent = box.max - box.min
@@ -969,10 +1067,16 @@ final class NodeLayerManager {
         inputs.layer = { lid in
             self.layerTextures(lid, m, gpu: gpu, commands: commands, sameDevice: sameDevice)
         }
+        inputs.anchor = { node in
+            guard let ref = node.anchorRef else { return nil }
+            return self.anchorResults[ref]?.output
+        }
 
         let evaluation = layer.hasPaintSource ? graph.processingGraph : graph
-        guard ev.evaluate(graph: evaluation, inputs: inputs, dirty: dirt.dirtyNodes(in: graph), commands: commands,
-                          live: live, bounds: bounds, changedPaint: changedPaint) else {
+        let ran = ev.evaluate(graph: evaluation, inputs: inputs, dirty: dirt.dirtyNodes(in: graph), commands: commands,
+                              live: live, bounds: bounds, changedPaint: changedPaint)
+        keepAnchors(anchors, of: id, material: i, from: ev)
+        guard ran else {
             // An unchanged graph needs no command buffer work and is safe to export.
             if !NodeGPU.isAvailable { failedLayers.insert(id) }
             return
@@ -1005,7 +1109,7 @@ final class NodeLayerManager {
             if self.openLayer == id { doc.nodeThumbnailsChanged() }
             if layer.hasPaintSource {
                 guard m.layers.find(id)?.nodeGraph == graph else {
-                    if m.layers.find(id)?.nodeGraph?.needsProcessing == true {
+                    if let now = m.layers.find(id)?.nodeGraph, self.evaluates(id, now) {
                         self.schedule.mark(material: i, layer: id, NodeSchedule.Dirt(full: true))
                         doc.requestRedraw()
                     }

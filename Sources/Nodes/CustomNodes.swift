@@ -78,6 +78,7 @@ extension NodeGraph {
         wrapper = wrapper.withFreshIDs().unassigningLayers()
         var node = wrapper.nodes[0]
         node.position = position
+        node.renewAnchors()
         var g = self
         g.nodes.append(node)
         for (k, v) in c.images where g.images[k] == nil { g.images[k] = v }

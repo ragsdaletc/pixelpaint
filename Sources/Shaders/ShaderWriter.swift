@@ -61,6 +61,8 @@ final class ShaderWriter {
     var outside: ((OutputRef, String) -> Term?)?
     /// Nodes that give the same everywhere, found while all of them were written.
     private var still: Set<UUID> = []
+    /// Nodes that the painted layers lead into. What the layers give is only ready-made for the pixel itself.
+    private lazy var layered: Set<UUID> = graph.affectedNodes(Set(graph.nodes.filter { $0.kind == .shaderLayers }.map { $0.id }))
     private var rows: [UUID: Int] = [:]
     /// More than this many lines is a graph that no graphics chip gets through in time.
     private static let lineLimit = 6000
@@ -182,7 +184,8 @@ final class ShaderWriter {
             note(needs[ref.node] ?? [])
             return term
         }
-        if let outside, !working.isEmpty, scopes.count == 1 || still.contains(ref.node), let term = outside(ref, socket) {
+        let isStill = still.contains(ref.node) && !layered.contains(ref.node)
+        if let outside, !working.isEmpty, scopes.count == 1 || isStill, let term = outside(ref, socket) {
             scopes[0].made[ref] = term
             needs[ref.node] = still.contains(ref.node) ? [] : [.uv]
             return term
@@ -190,8 +193,15 @@ final class ShaderWriter {
         let nothing = Term(text: "0.0", kind: .float, isName: false)
         guard let n = nodes[ref.node], !working.contains(n.id) else { return nothing }
         guard piece.lines.count < Self.lineLimit else {
-            problem(n, "The graph is too large here. Nodes that read their neighbors repeat everything that’s wired into them.")
+            problem(n, "The graph is too large here. Nodes that read other places repeat everything that’s wired into them.")
             return nothing
+        }
+        if n.kind == .shaderLayers, use == .material, isElsewhere {
+            working.append(n.id)
+            defer { working.removeLast() }
+            let term = layerMap(ref.socket)
+            scopes[scopes.count - 1].made[ref] = term
+            return term
         }
         working.append(n.id)
         gathering.append([])
@@ -207,7 +217,7 @@ final class ShaderWriter {
     /// What was written before. At another place, only what's the same everywhere can be used again.
     private func known(_ ref: OutputRef) -> Term? {
         if let term = scopes.last?.made[ref] { return term }
-        guard needs[ref.node]?.contains(.uv) == false else { return nil }
+        guard needs[ref.node]?.contains(.uv) == false, !layered.contains(ref.node) else { return nil }
         for scope in scopes.dropLast().reversed() { if let term = scope.made[ref] { return term } }
         return nil
     }

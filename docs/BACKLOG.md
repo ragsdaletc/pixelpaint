@@ -143,12 +143,36 @@ Design: `docs/superpowers/specs/2026-12-30-shader-graph-design.md`
 - [x] 120: export for Unreal as HLSL, or as nodes to paste. Every example compiles and draws the same both ways in Unreal 5.4.
 - [ ] Later: the same for Godot and Unity.
 
-## Build 121 — next, not started
+## Build 121 — done, tested on the iPad and merged 2026-12-31
 
-- [ ] An input on the Image node that takes a color, so anything wired into it is projected instead of a picked picture. Every projection works, Triplanar included, and so do the Projection tab and its handles. This replaces the idea of a Projection node.
+- [x] An input on the Image node that takes a color, so anything wired into it is projected instead of a picked picture. Every projection works, Triplanar included, and so do the Projection tab and its handles. This replaces the idea of a Projection node.
   - While something is wired in, the picture picker steps aside.
   - In a layer the wired part is drawn flat at the layer's size first, then projected. What follows the model by itself (Position, Curvature, Ambient occlusion) is laid out by the UVs there, so it doesn't make a useful picture.
   - In a material shader the wired part is worked out again at the projected place, like Blur does in a post process.
+- [x] Output hides the inputs of channels that are off on the layer, with their wires, the way Paint hides its outputs since build 112. Turning the channel on brings both back.
+  - Mask always stays, because it isn't a channel.
+  - Nodes that only fed a hidden input stay where they are, and aren't worked out while it's off.
+- [x] Tapping outside a text field in the node graph keeps what was typed, with a finger or the Pencil.
+  - Cause: the tap deselects the node, so its card closes before the field can save. This loses the names of groups, frames, group pins and HLSL inputs.
+  - The name of a reroute and the hex color only save on Return, or with the reroute's button. They get the same rule.
+  - The first tap only ends the typing, as it does in the 3D and UV views. The card stays open.
+  - A new pin keeps its Add and Cancel buttons.
+- [x] A wire can be drawn from an empty input to an output, the other way round from now.
+  - Let go on empty space, it opens the node wheel with only the nodes that have an output that fits. The one that's picked gets connected. The wheel and adding a node can already do this.
+  - Reroute and Named reroute work from there too.
+  - Dragging from an input that has a wire still picks up that wire.
+  - A wire that would make a loop is refused with the same message as now.
+- [x] Anchors: give any node output a name and use it in the graph of another layer, like the anchor points in Substance Painter. Layer input only reads a layer's finished channels and its mask, so a shape from the middle of a graph can't be shared now.
+  - Making one: hold an output and pick Add anchor, beside Preview and Split. Or let go of a wire and pick Anchor in the node wheel. It has a name and passes on what goes in, so it can sit in the middle of a wire.
+  - Using one: in another layer's graph, the node wheel lists the material's anchors under From layers, by layer. The node that's added has one output of the same type as the source. In its own graph an anchor works like a Named reroute.
+  - A change in the source graph shows up in every layer that uses the anchor. It keeps working while the source layer is hidden, and when nothing else in that graph uses the output.
+  - Any layer of the same material can use it, above or below. One that would make a loop can't be picked, the same rule as Layer input.
+  - Renaming an anchor renames it everywhere. If it's deleted, the nodes that used it are marked like a Layer input without a layer.
+  - Not from another material, because its UVs and size differ. Not in material shaders and post processes, which can't read layers.
+  - For building it: an anchor needs an id of its own, because copying a layer or saving a smart material gives its nodes new ids. Nodes that don't lead to Output aren't worked out while the graph is closed, so an anchor has to count as an output too. Layers that use one have to be told when it changes, even if the source layer looks the same.
+  - An anchor is listed under a heading for its layer, right after From layers. Hold menu and wheel only offer it in layers.
+  - Copying a layer keeps its anchors, so the copy has its own of the same name. Duplicating an anchor in its graph makes a new one.
+  - Painting on a layer whose anchor is used updates the other layers a moment after the stroke, like Layer input does.
 
 ## Deferred — map baking and graph access
 

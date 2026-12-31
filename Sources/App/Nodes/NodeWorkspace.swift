@@ -6,7 +6,7 @@ import SwiftUI
 /// evaluation. Only the canvas observes it, so the settings card doesn't re-render then.
 final class CanvasState: ObservableObject {
     @Published var transform = CanvasTransform()
-    /// The wire being dragged: from this output to a point on the canvas (graph points).
+    /// The wire being dragged: from this output or input to a point on the canvas (graph points).
     @Published var liveWire: (source: SocketRef, end: CGPoint)?
     /// The node being dragged and where it is now (the graph changes on drop).
     @Published var movingNode: (id: UUID, position: SIMD2<Float>)?
@@ -21,7 +21,7 @@ final class CanvasState: ObservableObject {
     @Published var inspected: NodeInspect?
 }
 
-/// The Split / Combine / Preview menu of a long-pressed pin; `point` is in canvas screen points.
+/// The Split / Combine / Preview / Add anchor menu of a long-pressed pin; `point` is in canvas screen points.
 struct PinMenu: Identifiable {
     let id = UUID()
     let node: UUID
@@ -34,7 +34,7 @@ struct PinMenu: Identifiable {
     let showsSplit: Bool
     /// Split (whole pin) rather than Combine (a component).
     let canSplit: Bool
-    /// Preview is offered (outputs).
+    /// Preview is offered (outputs), and in a layer an anchor.
     let canPreview: Bool
     let point: CGPoint
 }
@@ -131,7 +131,7 @@ final class NodeWorkspaceModel: ObservableObject {
     }
 
     /// The layers a layer's graph can read. A shader gets them all through its Layers node.
-    private var layers: [LayerNode] { use == .layer ? material?.layers ?? [] : [] }
+    var layers: [LayerNode] { use == .layer ? material?.layers ?? [] : [] }
 
     /// Puts the graph where it belongs.
     private func store(_ graph: NodeGraph, changed: Set<UUID>) {
@@ -299,6 +299,10 @@ final class NodeWorkspaceModel: ObservableObject {
             flash(GraphEditing.loopMessage)
             return
         }
+        if case .anchor(let choice) = item, choice.loops {
+            flash(GraphEditing.loopMessage)
+            return
+        }
         if let reason = item.unusable(in: use) { flash(reason); return }
         var g = graph
         let at = SIMD2<Float>(Float(point.x), Float(point.y))
@@ -311,6 +315,10 @@ final class NodeWorkspaceModel: ObservableObject {
             if kind == .colorLerp, let type = wire?.type, let i = g.nodes.firstIndex(where: { $0.id == id }) {
                 g.nodes[i].params["mixType"] = .option(type.rawValue)
             }
+        case .anchor(let choice):
+            let node = choice.node(at: at)
+            g.nodes.append(node)
+            id = node.id
         case .custom(let c):
             // Images live in the root graph only, so the level gets the node without them.
             var lvl = g
@@ -855,8 +863,8 @@ final class NodeWorkspaceModel: ObservableObject {
         menu = nil
         pinMenu = nil
         let gp = transform.toGraph(p)
-        if let s = NodeGeometry.socket(at: gp, in: graph, scale: transform.scale),
-           let w = GraphEditing.beginWire(at: s, in: graph) {
+        if let s = NodeGeometry.socket(at: gp, in: graph, scale: transform.scale) {
+            let w = GraphEditing.beginWire(at: s, in: graph)
             if w.graph != graph { graph = w.graph }
             boxSelection = []
             drag = .wire(w.source)
@@ -953,7 +961,7 @@ final class NodeWorkspaceModel: ObservableObject {
             }
             switch GraphEditing.connect(from: source, to: target, in: graph) {
             case .connected(let g):
-                apply(g, changed: Set([target?.node].compactMap { $0 }))
+                apply(g, changed: Set([source.isInput ? source.node : target?.node].compactMap { $0 }))
             case .rejected(let message):
                 if let message { flash(message) }
                 // A detached wire dropped on nothing stays removed.
@@ -1061,10 +1069,11 @@ struct NodeWorkspace: View {
                                 use: model.use, input:model.ringInput,state: w, size: geo.size,
                                 // Inside a group there is no Output to add (the group's outputs take its place).
                                 hasOutput: model.graph.outputNode != nil || !model.path.isEmpty,
-                                blocked: model.blockedKinds, custom: doc.customNodes,
+                                blocked: model.blockedKinds, custom: doc.customNodes, anchors: model.anchorChoices,
                                 routes: model.graph.declarations,
                                 onRoute: { role, source in
-                                    model.addRoute(role, at: w.graph, source: source)
+                                    let from = w.wire?.source.isInput == true ? w.wire?.source : nil
+                                    model.addRoute(role, at: w.graph, source: source?.isInput == true ? nil : source, into: from)
                                 },
                                 onPick: { item in
                                     // The wheel stays open, so there's something else to pick.
@@ -1084,7 +1093,7 @@ struct NodeWorkspace: View {
                     if let pin = model.pinMenu {
                         PinMenuView(model: model, menu: pin)
                             .position(x: min(max(pin.point.x + 90, 100), geo.size.width - 100),
-                                      y: min(max(pin.point.y, 60), geo.size.height - 60))
+                                      y: min(max(pin.point.y, 76), geo.size.height - 76))
                     }
                     if let menu = model.menu, let node = model.graph.node(menu.node) {
                         NodeMenu(model: model, node: node)

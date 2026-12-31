@@ -29,7 +29,7 @@ struct NodeLocation: Identifiable {
                 let number = counts[label] ?? 1
                 let title = number == 1 ? label : label + " · " + String(number)
                 var terms = [title, n.kind.rawValue] + names
-                if n.kind == .layerInput, case .layer(let id?) = n.value("layer"), let target = layers.find(id) {
+                if n.kind == .layerInput || n.kind == .anchorInput, case .layer(let id?) = n.value("layer"), let target = layers.find(id) {
                     terms.append(target.name)
                 }
                 results.append(NodeLocation(path: path, node: n.id, title: title,
@@ -54,12 +54,14 @@ extension WheelItem {
         switch self {
         case .kind(let k): return "kind." + k.rawValue
         case .custom(let c): return "custom." + c.id.uuidString
+        case .anchor(let a): return "anchor." + a.ref.layer.uuidString + "." + a.ref.anchor
         }
     }
     var searchTerms: String {
         switch self {
-        case .kind(let k): return ([title, k == .blend ? "Mix Lerp" : k == .partMask ? "Object Material Vertex group" : k == .switcher ? "Switch Choose" : k == .frame ? "Comment Label" : k.shaderWords, k.rawValue, k.spec.category.rawValue] + k.spec.params.map { $0.label }).joined(separator: " ")
+        case .kind(let k): return ([title, k == .blend ? "Mix Lerp" : k == .partMask ? "Object Material Vertex group" : k == .switcher ? "Switch Choose" : k == .frame ? "Comment Label" : k == .image ? "Picture Project Projection" : k.shaderWords, k.rawValue, k.spec.category.rawValue] + k.spec.params.map { $0.label }).joined(separator: " ")
         case .custom: return title + " My nodes"
+        case .anchor(let a): return title + " Anchor " + a.layerName
         }
     }
 }
@@ -75,13 +77,14 @@ enum NodeLibrary {
     }
 
     static func items(hasOutput: Bool, blocked: Set<NodeKind>, custom: [CustomNode], wire: WireDrop?,
-                      use: GraphUse = .layer) -> [WheelItem] {
+                      use: GraphUse = .layer, anchors: [AnchorChoice] = []) -> [WheelItem] {
         WheelSlice.slices(for: use).flatMap {
-            NodeWheel.items($0, hasOutput: hasOutput, blocked: blocked, custom: custom, wire: wire, use: use)
+            NodeWheel.items($0, hasOutput: hasOutput, blocked: blocked, custom: custom, wire: wire, use: use, anchors: anchors)
         }.filter { item in
             guard item.unusable(in: use) == nil else { return false }
             switch item {
             case .kind(let k): return !blocked.contains(k)
+            case .anchor(let a): return !a.loops
             case .custom(let c): return !(c.node.subgraph?.flattenedNodes().contains { blocked.contains($0.kind) } ?? false)
             }
         }
@@ -105,7 +108,7 @@ struct NodeBrowser: View {
         self.model = model
         self.size = size
         items = mode == .add ? NodeLibrary.items(hasOutput: model.graph.outputNode != nil || !model.path.isEmpty,
-            blocked: model.blockedKinds, custom: custom, wire: model.wheel?.wire, use: model.use) : []
+            blocked: model.blockedKinds, custom: custom, wire: model.wheel?.wire, use: model.use, anchors: model.anchorChoices) : []
         locations = mode == .find ? model.locations : []
     }
 
@@ -174,8 +177,11 @@ struct NodeBrowser: View {
     }
 
     private func category(_ item: WheelItem) -> String {
-        if case .kind(let k) = item { return k.spec.category.rawValue.capitalized }
-        return "My nodes"
+        switch item {
+        case .kind(let k): return k.spec.category.rawValue.capitalized
+        case .anchor(let a): return "Anchor in " + a.layerName
+        case .custom: return "My nodes"
+        }
     }
 
     private var finder: some View {

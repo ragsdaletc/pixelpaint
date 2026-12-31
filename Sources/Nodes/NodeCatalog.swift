@@ -10,6 +10,8 @@ enum NodeKind: String, Codable, CaseIterable {
     case paint, paintMask, materialFill
     case uv, position, texel, normal, curvature, ambientOcclusion, islandID
     case layerInput, everythingBelow, value, color, image
+    /// Reads an anchor of another layer (Anchors.swift). It's added from the list of anchors.
+    case anchorInput
     case noise, gradient
     case shape, bricks, hexTiles, checker, stripes, splatter, uvMapping
     case math, vectorMath, colorLerp, mapRange, clamp, splitColor, combineColor, splitVector, combineVector
@@ -255,6 +257,10 @@ enum NodeCatalog {
                       p("source", "Source", .option("Raw"), options: ["Raw", "Processed"])])
         case .everythingBelow:
             return s("Everything below", .inputs, [], layerChannels)
+        case .anchorInput:
+            // The name and type are those of the anchor (`GraphNode.spec`).
+            return NodeSpec(kind: kind, label: "Anchor", category: .inputs, inputs: [], outputs: [SocketSpec("Out", .color)],
+                            params: [], listed: false)
         case .value:
             return s("Value", .inputs, [], [v("Value")],
                      [ParamSpec(name: "value", label: "Value", defaultValue: .float(0.5), range: nil, options: [],
@@ -265,7 +271,8 @@ enum NodeCatalog {
                      [p("color", "Color", .color(SIMD4<Float>(0.5, 0.5, 0.5, 1)))])
         case .image:
             return s("Image", .inputs, [SocketSpec("Coords", .vector, editable: false,
-                     visibleWhen: VisibleWhen(param: "projection", values: ["UV"]))], [col("Color"), v("Alpha")],
+                     visibleWhen: VisibleWhen(param: "projection", values: ["UV"])),
+                     SocketSpec("Color", .color, editable: false)], [col("Color"), v("Alpha")],
                      [p("image", "Image", .image(nil)),
                       p("projection", "Projection", .option("UV"), options: TextureMapping.Projection.allCases.map { $0.rawValue }),
                       p("wrap", "Wrap", .option("Repeat"), options: TextureMapping.Wrap.allCases.map { $0.rawValue }),

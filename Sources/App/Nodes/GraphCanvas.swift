@@ -155,9 +155,10 @@ private struct WireLayer: View {
                 draw(&ctx, from: transform.toScreen(p0), to: transform.toScreen(p1), color: SocketStyle.color(type))
             }
             if let live, let a = graph.node(live.source.node),
-               let p0 = NodeGeometry.socketCenter(a, socket: live.source.socket, isInput: false) {
+               let p0 = NodeGeometry.socketCenter(a, socket: live.source.socket, isInput: live.source.isInput) {
                 let type = NodeGeometry.socketType(live.source, in: graph)
-                draw(&ctx, from: transform.toScreen(p0), to: transform.toScreen(live.end),
+                let socket = transform.toScreen(p0), end = transform.toScreen(live.end)
+                draw(&ctx, from: live.source.isInput ? end : socket, to: live.source.isInput ? socket : end,
                      color: SocketStyle.color(type).opacity(0.8))
             }
         }
@@ -218,7 +219,7 @@ private struct NodeView: View {
                     Icon("splitout").foregroundStyle(color)
                         .frame(maxWidth: .infinity)
                 } else {
-                    Icon(role == .declaration ? "up" : "down")
+                    Icon(role == .anchor ? "anchor" : role == .declaration ? "up" : "down")
                         .foregroundStyle(color)
                     Text(node.name ?? "Signal").lineLimit(1).font(.system(size: 13, weight: .semibold))
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -327,7 +328,7 @@ private struct NodeView: View {
 }
 
 /// Split / Combine for a long-pressed vector or color pin (or one of its components), and
-/// Preview for an output.
+/// Preview and Add anchor for an output.
 struct PinMenuView: View {
     @ObservedObject var model: NodeWorkspaceModel
     let menu: PinMenu
@@ -349,6 +350,15 @@ struct PinMenuView: View {
                     model.preview(menu)
                 } label: {
                     Label("Preview", icon: "eye")
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+            }
+            if menu.canPreview && model.use == .layer {
+                Divider()
+                Button {
+                    model.addAnchor(menu)
+                } label: {
+                    Label("Add anchor", icon: "anchor")
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
             }
@@ -526,6 +536,8 @@ struct GraphGestureView: UIViewRepresentable {
         private var lastPan: CGPoint = .zero
         /// The one-touch drag's touch is the Pencil (recorded as the touch arrives).
         private var dragIsPencil = false
+        /// When a touch arrived that ended typing.
+        private var endedTyping: TimeInterval?
 
         init(_ handlers: Handlers) { self.handlers = handlers }
 
@@ -614,6 +626,9 @@ struct GraphGestureView: UIViewRepresentable {
         }
 
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            // The touch that ends typing does nothing else, so the card stays and keeps what was typed.
+            if EndEditingOnTap.dismissIfEditing(in: g.view?.window) { endedTyping = touch.timestamp }
+            if endedTyping == touch.timestamp { return false }
             // Only the touch that can start the drag (a later touch doesn't change its type).
             if g === drag, g.state == .possible { dragIsPencil = touch.type == .pencil }
             return true

@@ -79,6 +79,7 @@ struct NodeColorPicker: View {
     /// The hue to keep while the color is grey (HSV of grey has no hue).
     @State private var hueMemory: Float = 0
     @State private var hexText = ""
+    @FocusState private var typingHex: Bool
     /// The last HSV picked and the color it made. Dark and gray colors can't be turned back into it.
     @State private var held: (hsv: SIMD3<Float>, rgb: SIMD3<Float>)?
     @ObservedObject private var recent = RecentColors.shared
@@ -146,7 +147,10 @@ struct NodeColorPicker: View {
                     .autocorrectionDisabled()
                     .font(.item.monospaced())
                     .padding(.horizontal, 8).frame(height: 36).wellStyle()
+                    .focused($typingHex)
+                    .submitLabel(.done)
                     .onSubmit(applyHex)
+                    .onChange(of: typingHex) { _, on in if !on { keepHex() } }
             }
             if !recent.colors.isEmpty {
                 Text("Recent").font(.note).foregroundStyle(Theme.dim)
@@ -163,6 +167,7 @@ struct NodeColorPicker: View {
             hexText = ColorConvert.hex(rgb)
             hueMemory = ColorConvert.rememberedHue(previous: hueMemory, rgb: rgb)
         }
+        .onDisappear(perform: keepHex)
     }
 
     // MARK: Tabs
@@ -251,6 +256,11 @@ struct NodeColorPicker: View {
         held = (next, out)
         color = SIMD4(out.x, out.y, out.z, color.w)
         hueMemory = ColorConvert.rememberedHue(previous: hueMemory, rgb: out)
+    }
+
+    /// A color that was typed counts without Return too.
+    private func keepHex() {
+        if hexText != ColorConvert.hex(rgb) { applyHex() }
     }
 
     private func applyHex() {

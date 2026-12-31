@@ -415,6 +415,7 @@ final class UnrealGraph {
     }
 
     private func image(_ n: GraphNode) -> [String: Term]? {
+        guard writer.link(n, "Color") == nil else { return nil }
         let plain: [(String, Float)] = [("tileU", 1), ("tileV", 1), ("angle", 0), ("offsetU", 0), ("offsetV", 0)]
         let moved = plain.contains { writer.isStarred(n, $0.0) || ShaderWriter.number(n.value($0.0)) != $0.1 }
         guard writer.option(n, "projection") == "UV", writer.option(n, "wrap") == "Repeat", !moved else { return nil }
