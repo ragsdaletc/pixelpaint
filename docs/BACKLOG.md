@@ -143,7 +143,7 @@ Design: `docs/superpowers/specs/2026-12-30-shader-graph-design.md`
 - [x] 120: export for Unreal as HLSL, or as nodes to paste. Every example compiles and draws the same both ways in Unreal 5.4.
 - [ ] Later: the same for Godot and Unity.
 
-## Build 121 — done, waiting to be tested on the iPad
+## Build 121 — done, tested on the iPad and merged 2026-12-31
 
 - [x] An input on the Image node that takes a color, so anything wired into it is projected instead of a picked picture. Every projection works, Triplanar included, and so do the Projection tab and its handles. This replaces the idea of a Projection node.
   - While something is wired in, the picture picker steps aside.
