@@ -199,7 +199,7 @@ The plan: [All styles](superpowers/specs/2027-01-01-all-styles-design.md).
 
 - [ ] 123: smooth look. A Pixel / Smooth style for each material, filtering, edge padding, smooth resizing, matching exports.
 - [ ] 124: smooth painting. Hardness, flow, bigger brushes, sharper tips, smooth shapes, stencils, projection and nodes.
-- [ ] 125: detail. A Normal channel, normal maps from imported models, better AO and curvature.
+- [ ] 125: detail and baking. A Normal channel, normal maps from imported models, better AO and curvature, and high-poly baking of Normal, AO, Height, Curvature and material colors.
 - [ ] 126: optimization, memory and saving. Tiles, one copy of every image, autosave of changes only.
 - [ ] 127: optimization, strokes and nodes on the graphics chip. Then 4096 textures and 16-bit Height and Normal.
 

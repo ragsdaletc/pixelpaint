@@ -17,7 +17,6 @@ The app was made for pixel textures. It should also serve smooth, hand-painted w
 
 - Sculpting, or a second app mode.
 - UDIMs (several texture tiles for one material).
-- High-poly baking. It was turned down earlier. It's the one larger tool realistic work would still miss, so it stays in the backlog under "Deferred".
 
 ## Approaches
 
@@ -62,12 +61,20 @@ For the order, doing 4096 first was considered. Filtering and soft brushes don't
 - **Transform, Warp and UV mapping nodes** move by parts of a pixel, and the Image node reads smoothly. The exported shaders do the same.
 - Dither, snap to palette and the shading brush stay available on both, and keep working on whole pixels.
 
-## Build 125: detail
+## Build 125: detail and baking
 
 - **A Normal channel** for layers: a normal map as a picture, from a node graph, or from a stencil. Layers combine as detail normals, over the normals from Height.
 - **Normal maps come along** when a model is imported, with a choice of green up or down.
 - **AO** with more rays and no steps, and with a distance setting. The 5-step version stays for Pixel.
 - **Curvature** with a width setting. Today it always looks 2.5 pixels around.
+- **High-poly baking** copies the detail of a dense model onto the simpler one being painted.
+  - The dense model is another object in the scene, or a file that's opened only for baking and isn't stored in the project.
+  - It bakes Normal, AO, Height and Curvature, and a color for each of the dense model's materials, to make masks from. Each one can be switched off.
+  - A Reach setting says how far from the surface to look. A preview marks places where nothing was found.
+  - With several objects, matching by name keeps neighbors from leaving marks on each other.
+  - The result is a layer called Baked maps. Baking again updates it, and the layers above stay as they are. The layer shows when the model or its UVs have changed since.
+  - It works for both styles. It's in this build because it needs the Normal channel, and because AO and baking trace the same rays.
+  - The wider list of bakers and the Baked Map node stay in the backlog under "Deferred".
 - **Inspecting:** the normal view and single channels work for the new channel, and every export preset includes it.
 
 ## Build 126: optimization, memory and saving
@@ -107,4 +114,5 @@ Today's memory is worked out from the code, not measured. The first step of buil
 
 - **Strokes on the graphics chip** have to give the same pixels as today for Pixel materials. Tests compare the two, stroke by stroke, before the old way goes.
 - **The simulator on GitHub can't blend layers.** The new parts are written as compute kernels, which it can run.
+- **Dense models** can have millions of triangles. Baking reads them without drawing or editing them, shows its progress and can be cancelled. The simulator on GitHub may not be able to trace rays on the graphics chip, so the tests use a slower way that gives the same result.
 - **Mipmaps cost time** after each change. They're made only for the changed material, once per frame.
