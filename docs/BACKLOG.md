@@ -193,6 +193,16 @@ Design: `docs/superpowers/specs/2026-12-30-shader-graph-design.md`
 - The exported shaders give the same pictures.
 - Already seamless: Hex tiles, Splatter (Random and Grid) and Shape. Checker and Bricks need even counts, and Stripes 0° or 90°.
 
+## Builds 123 to 127 — all styles, planned, not started
+
+The plan: [All styles](superpowers/specs/2027-01-01-all-styles-design.md).
+
+- [ ] 123: smooth look. A Pixel / Smooth style for each material, filtering, edge padding, smooth resizing, matching exports.
+- [ ] 124: smooth painting. Hardness, flow, bigger brushes, sharper tips, smooth shapes, stencils, projection and nodes.
+- [ ] 125: detail. A Normal channel, normal maps from imported models, better AO and curvature.
+- [ ] 126: optimization, memory and saving. Tiles, one copy of every image, autosave of changes only.
+- [ ] 127: optimization, strokes and nodes on the graphics chip. Then 4096 textures and 16-bit Height and Normal.
+
 ## Deferred — map baking and graph access
 
 - [ ] Add a per-material Bake Maps panel with selectable outputs. Group related methods under one map entry. Support the current mesh and high-poly sources projected onto a UV-mapped target.
