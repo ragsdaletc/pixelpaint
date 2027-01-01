@@ -363,12 +363,12 @@ final class Build124Tests: XCTestCase {
         imported.textures[.normal] = try png(SIMD4(150, 180, 230, 255))
         let up = ImportedTextures.makeMaterial(name: "Up", imported: imported, defaultSize: (4, 4), greenUp: true)
         let down = ImportedTextures.makeMaterial(name: "Down", imported: imported, defaultSize: (4, 4), greenUp: false)
-        XCTAssertEqual(up.layers.first?.images[.normal]?.get(1, 1), SIMD4(150, 76, 230, 255))
-        XCTAssertEqual(down.layers.first?.images[.normal]?.get(1, 1), SIMD4(150, 180, 230, 255))
+        XCTAssertEqual(up.layers.last?.images[.normal]?.get(1, 1), SIMD4(150, 76, 230, 255))
+        XCTAssertEqual(down.layers.last?.images[.normal]?.get(1, 1), SIMD4(150, 180, 230, 255))
         imported.textures[.normal] = try png(SIMD4(90, 90, 90, 255))
         let bump = ImportedTextures.makeMaterial(name: "Bump", imported: imported, defaultSize: (4, 4))
-        XCTAssertNil(bump.layers.first?.images[.normal])
-        XCTAssertEqual(bump.layers.first?.images[.height]?.get(1, 1).x, 90)
+        XCTAssertNil(bump.layers.last?.images[.normal])
+        XCTAssertEqual(bump.layers.last?.images[.height]?.get(1, 1).x, 90)
     }
 
     func testImageNodesReadNormalMaps() throws {
