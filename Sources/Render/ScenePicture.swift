@@ -12,6 +12,8 @@ struct PostUniforms {
 struct ScenePicture {
     let color: MTLTexture
     let depth: MTLTexture
+    /// What `color` and `depth` are made of where each dot has several samples.
+    var samples: (color: MTLTexture, depth: MTLTexture)?
     /// Only while the post process asks for it.
     let normal: MTLTexture?
     /// The normals are drawn apart, with a depth of their own.
@@ -21,23 +23,32 @@ struct ScenePicture {
 
     static let colorFormat = MTLPixelFormat.bgra8Unorm, normalFormat = MTLPixelFormat.rgb10a2Unorm, depthFormat = MTLPixelFormat.depth32Float
 
-    init?(width: Int, height: Int, normals: Bool) {
-        func texture(_ format: MTLPixelFormat) -> MTLTexture? {
+    init?(width: Int, height: Int, normals: Bool, samples count: Int = 1) {
+        func texture(_ format: MTLPixelFormat, _ count: Int = 1) -> MTLTexture? {
             let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: max(width, 1), height: max(height, 1), mipmapped: false)
             desc.usage = [.renderTarget, .shaderRead]
+            if count > 1 {
+                desc.textureType = .type2DMultisample
+                desc.sampleCount = count
+                desc.usage = .renderTarget
+            }
             desc.storageMode = .private
             return GPU.shared.device.makeTexture(descriptor: desc)
         }
         guard let color = texture(Self.colorFormat), let depth = texture(Self.depthFormat) else { return nil }
         self.color = color
         self.depth = depth
+        if count > 1 {
+            guard let colors = texture(Self.colorFormat, count), let depths = texture(Self.depthFormat, count) else { return nil }
+            samples = (colors, depths)
+        }
         normal = normals ? texture(Self.normalFormat) : nil
         normalDepth = normals ? texture(Self.depthFormat) : nil
         if normals && (normal == nil || normalDepth == nil) { return nil }
     }
 
-    func fits(width: Int, height: Int, normals: Bool) -> Bool {
-        color.width == width && color.height == height && (normal != nil) == normals
+    func fits(width: Int, height: Int, normals: Bool, samples count: Int = 1) -> Bool {
+        color.width == width && color.height == height && (normal != nil) == normals && (samples?.color.sampleCount ?? 1) == count
     }
 
     /// The numbers that turn depth back into the distance along the view: (x - d y) / (z - d w).

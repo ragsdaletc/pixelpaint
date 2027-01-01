@@ -296,6 +296,12 @@ extension ViewportView: MTKViewDelegate {
         let started = CACurrentMediaTime()
         defer { Timing.add("3D view", CACurrentMediaTime() - started) }
         if !isPreview { doc.viewportSize = bounds.size }
+        if sampleCount != SmoothOutlines.samples {
+            // Its surfaces are made again, so it draws on the next frame.
+            sampleCount = SmoothOutlines.samples
+            DispatchQueue.main.async { [weak self] in self?.setNeedsDisplay() }
+            return
+        }
         updateCamera()
         if let editor {
             if let request = editor.focusRequest {

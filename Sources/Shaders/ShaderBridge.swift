@@ -80,6 +80,7 @@ enum ShaderBridge {
         // MARK: Textures
         typedef sampler SamplerState;
         constexpr sampler repeatSampler(filter::nearest, address::repeat);
+        constexpr sampler smoothRepeat(filter::linear, mip_filter::linear, max_anisotropy(8), address::repeat);
         /// A texture that gives the same colors as an engine would: linear, and with the material's own
         /// value where nothing is painted.
         struct Texture2D {
@@ -88,13 +89,18 @@ enum ShaderBridge {
             float curve;
             float gain;
             float covered; // 1: the picture is premultiplied, and goes over `fill`
+            float smooth;  // 1: blends between pixels, as the material's texture style says
             float4 Finish(float4 c) {
                 if (covered > 0.5f) { c = float4(fill.rgb * (1.0f - c.a) + c.rgb, 1.0f); }
                 if (curve != 1.0f) { c = float4(metal::pow(metal::max(c.rgb, 0.0f), float3(curve)), c.a); }
                 return float4(c.rgb * gain, c.a);
             }
-            float4 SampleLevel(SamplerState s, float2 uv, float size) { return Finish(image.sample(repeatSampler, uv, level(0.0f))); }
-            float4 Sample(SamplerState s, float2 uv) { return SampleLevel(s, uv, 0.0f); }
+            float4 SampleLevel(SamplerState s, float2 uv, float size) {
+                return Finish(smooth > 0.5f ? image.sample(smoothRepeat, uv, level(size)) : image.sample(repeatSampler, uv, level(0.0f)));
+            }
+            float4 Sample(SamplerState s, float2 uv) {
+                return smooth > 0.5f ? Finish(image.sample(smoothRepeat, uv)) : SampleLevel(s, uv, 0.0f);
+            }
             float4 Load(int3 at) {
                 uint2 size = uint2(image.get_width(), image.get_height());
                 return Finish(image.read(metal::min(uint2(metal::max(at.xy, 0)), size - 1u)));
@@ -102,8 +108,8 @@ enum ShaderBridge {
             void GetDimensions(thread uint &w, thread uint &h) { w = image.get_width(); h = image.get_height(); }
             void GetDimensions(thread float &w, thread float &h) { w = float(image.get_width()); h = float(image.get_height()); }
         };
-        static float4 Texture2DSample(Texture2D t, SamplerState s, float2 uv) { return t.SampleLevel(s, uv, 0.0f); }
-        static float4 Texture2DSample(Texture2D t, SamplerState s, float3 uv) { return t.SampleLevel(s, uv.xy, 0.0f); }
+        static float4 Texture2DSample(Texture2D t, SamplerState s, float2 uv) { return t.Sample(s, uv); }
+        static float4 Texture2DSample(Texture2D t, SamplerState s, float3 uv) { return t.Sample(s, uv.xy); }
         static float4 Texture2DSampleLevel(Texture2D t, SamplerState s, float2 uv, float size) { return t.SampleLevel(s, uv, size); }
         static float4 Texture2DSampleLevel(Texture2D t, SamplerState s, float3 uv, float size) { return t.SampleLevel(s, uv.xy, size); }
 

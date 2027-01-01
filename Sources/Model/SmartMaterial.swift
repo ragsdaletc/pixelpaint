@@ -42,7 +42,7 @@ extension PaintDocument {
         let m = activeMaterialObject
         var root = source.layers[0]
         if source.width != m.width || source.height != m.height {
-            root = root.resized(width: m.width, height: m.height)
+            root = root.resized(width: m.width, height: m.height, smooth: m.smooth)
         }
         let protected = LayerNode.rawGraphInputs(in: [root])
         root.upgradeGraphs(width: m.width, height: m.height, preserving: protected)
@@ -69,7 +69,7 @@ extension PaintDocument {
                 let bounds = mesh.bounds()
                 let size = bounds.max - bounds.min
                 layer.images = layer.mapping.render(originals, width: m.width, height: m.height,
-                    map: map, center: (bounds.min + bounds.max) / 2, extent: max(size.x, size.y, size.z))
+                    map: map, center: (bounds.min + bounds.max) / 2, extent: max(size.x, size.y, size.z), smooth: m.smooth)
             }
             for i in layer.children.indices { try prepare(&layer.children[i]) }
         }

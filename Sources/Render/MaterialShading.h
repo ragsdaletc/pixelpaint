@@ -13,21 +13,28 @@ struct MaterialUniforms {
     float4 scalars;   // roughness, metallic, opacity, ao fills
     float4 params;    // height fill, normal strength, emissive strength, material index
     float4 view;      // view mode, solid from this opacity up, object, 1 = see-through pass
+    float4 style;     // 1 = smooth texture
 };
 struct LightingUniforms {
     float4 light;       // main light radiance, exposure multiplier
     float4 environment; // which, strength, sine and cosine of the rotation
 };
 
-// Hard pixels everywhere: nearest filtering, no mipmaps.
+// The Pixel style has hard pixels everywhere: nearest filtering, no mipmaps. The Smooth one blends between them.
 constexpr sampler pixelSampler(filter::nearest, address::clamp_to_edge);
+constexpr sampler smoothTexture(filter::linear, mip_filter::linear, max_anisotropy(8), address::clamp_to_edge);
+
+static float4 materialSample(texture2d<float> tex, float2 uv, constant MaterialUniforms& mat) {
+    return mat.style.x > 0.5 ? tex.sample(smoothTexture, uv) : tex.sample(pixelSampler, uv);
+}
 
 struct MeshOut {
     float4 position [[position]];
     float3 worldPos;
     float3 normal;
     float4 tangent;
-    float2 uv;
+    // Where the model covers only part of a dot, this still lies on it, and not past the edge of its UV island.
+    float2 uv [[centroid_perspective]];
 };
 
 /// From the scene's axes, where Y is up, to the ones the app shows, where Z is.
@@ -36,8 +43,8 @@ static float3 shownAxes(float3 v) { return float3(v.x, -v.z, v.y); }
 static float4 keptNormal(float3 n) { return float4(shownAxes(n) * 0.5 + 0.5, 1.0); }
 
 // Layer composites are premultiplied; show the material's fill where unpainted.
-static float4 channelValue(texture2d<float> tex, float2 uv, float4 fill) {
-    float4 t = tex.sample(pixelSampler, uv);
+static float4 channelValue(texture2d<float> tex, float2 uv, float4 fill, constant MaterialUniforms& mat) {
+    float4 t = materialSample(tex, uv, mat);
     return float4(fill.rgb * (1.0 - t.a) + t.rgb, 1.0);
 }
 
@@ -68,14 +75,14 @@ static PaintedLayers paintedLayers(float2 uv, texture2d<float> baseTex, texture2
                                    texture2d<float> opacityTex, texture2d<float> normalTex, texture2d<float> emissiveTex,
                                    texture2d<float> aoTex, texture2d<float> heightTex, constant MaterialUniforms& mat) {
     PaintedLayers p;
-    p.base = channelValue(baseTex, uv, mat.baseFill).rgb;
-    p.rough = channelValue(roughTex, uv, float4(mat.scalars.x)).r;
-    p.metal = channelValue(metalTex, uv, float4(mat.scalars.y)).r;
-    p.opacity = channelValue(opacityTex, uv, float4(mat.scalars.z)).r;
-    p.ao = channelValue(aoTex, uv, float4(mat.scalars.w)).r;
-    p.height = channelValue(heightTex, uv, float4(mat.params.x)).r;
-    p.emissive = channelValue(emissiveTex, uv, mat.emissiveFill).rgb;
-    p.normal = normalTex.sample(pixelSampler, uv).xyz;
+    p.base = channelValue(baseTex, uv, mat.baseFill, mat).rgb;
+    p.rough = channelValue(roughTex, uv, float4(mat.scalars.x), mat).r;
+    p.metal = channelValue(metalTex, uv, float4(mat.scalars.y), mat).r;
+    p.opacity = channelValue(opacityTex, uv, float4(mat.scalars.z), mat).r;
+    p.ao = channelValue(aoTex, uv, float4(mat.scalars.w), mat).r;
+    p.height = channelValue(heightTex, uv, float4(mat.params.x), mat).r;
+    p.emissive = channelValue(emissiveTex, uv, mat.emissiveFill, mat).rgb;
+    p.normal = materialSample(normalTex, uv, mat).xyz;
     return p;
 }
 

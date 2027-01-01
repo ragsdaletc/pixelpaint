@@ -83,6 +83,8 @@ enum ProjectFile {
         var groupCounter: Int
         /// Only for a material with a shader of its own.
         var shader: ShaderGraph? = nil
+        /// Only for the Smooth texture style.
+        var smooth: Bool? = nil
     }
 
     struct SubmeshRec: Codable {
@@ -200,7 +202,7 @@ enum ProjectFile {
                         normalStrength: m.normalStrength, emissiveStrength: m.emissiveStrength,
                         layers: preset.map { [rec($0)] } ?? m.layers.map(rec), activeLayerID: preset?.id ?? m.activeLayerID, editingMask: m.editingMask,
                         layerCounter: m.layerCounter, groupCounter: m.groupCounter,
-                        shader: preset == nil ? m.shader : nil)
+                        shader: preset == nil ? m.shader : nil, smooth: m.smooth ? true : nil)
         }
         let settings = Settings(brush: preset == nil ? doc.brush : BrushMaterial(name: "Custom"), brushSize: doc.paintSize, eraserSize: doc.eraserSize, roundBrush: doc.brushShape == .round,
                                 pressureMode: doc.pressureMode.rawValue, activeMaterial: preset == nil ? doc.activeMaterial : 0,
@@ -411,6 +413,7 @@ enum ProjectFile {
             m.normalStrength = mr.normalStrength
             m.emissiveStrength = mr.emissiveStrength
             m.shader = mr.shader
+            m.smooth = mr.smooth == true
             for (k, v) in mr.fill where v.count == 4 {
                 if let ch = Channel(rawValue: k) { m.fill[ch] = SIMD4(v[0], v[1], v[2], v[3]) }
             }

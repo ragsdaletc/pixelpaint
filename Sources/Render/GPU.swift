@@ -21,7 +21,7 @@ final class GPU {
     }
 
     func makePipeline(vertex: String, fragment: String, colorFormats: [MTLPixelFormat],
-                      depth: MTLPixelFormat = .invalid, blending: Bool = false) -> MTLRenderPipelineState {
+                      depth: MTLPixelFormat = .invalid, blending: Bool = false, samples: Int = 1) -> MTLRenderPipelineState {
         let desc = MTLRenderPipelineDescriptor()
         desc.vertexFunction = library.makeFunction(name: vertex)
         desc.fragmentFunction = library.makeFunction(name: fragment)
@@ -29,6 +29,7 @@ final class GPU {
             Self.set(desc.colorAttachments[i], format, blending: blending)
         }
         desc.depthAttachmentPixelFormat = depth
+        desc.rasterSampleCount = samples
         do {
             return try device.makeRenderPipelineState(descriptor: desc)
         } catch {

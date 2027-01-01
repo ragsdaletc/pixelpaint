@@ -21,6 +21,7 @@ enum ImportedTextures {
             size = (clampSize(ref.width), clampSize(ref.height))
         }
         let m = PaintMaterial(name: name, width: size.0, height: size.1)
+        m.smooth = imported.smooth
         let f = imported.factors
 
         if f.hasValues {
@@ -82,7 +83,7 @@ enum ImportedTextures {
             node.sources = images
             node.images = images.mapValues { source in
                 if source.width == w && source.height == h { return source }
-                return source.resizedNearest(width: w, height: h)
+                return source.resized(width: w, height: h, smooth: imported.smooth)
             }
             m.layers.append(node) // below the empty Layer 1, which stays active
         }

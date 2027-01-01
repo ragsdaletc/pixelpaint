@@ -82,7 +82,7 @@ extension PaintDocument {
         }
         let m = activeMaterialObject
         let original = Self.sourceImage(src, channel: channel)
-        let img = original.resizedNearest(width: m.width, height: m.height)
+        let img = original.resized(width: m.width, height: m.height, smooth: m.smooth)
         editLayers { mat in
             var node = LayerNode.paint(name: name, width: mat.width, height: mat.height)
             node.images = [channel: img]

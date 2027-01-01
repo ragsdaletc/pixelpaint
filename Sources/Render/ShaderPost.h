@@ -58,7 +58,7 @@ vertex PostVertex post_vertex(uint vid [[vertex_id]], constant float4& part [[bu
     texture2d<float> picture4 [[texture(28)]], texture2d<float> picture5 [[texture(29)]], \
     constant float4 *V [[buffer(7)]], constant PostUniforms& u [[buffer(8)]]
 
-#define PICTURE(T) { T, float4(0.0), 1.0f, 1.0f, 0.0f }
+#define PICTURE(T) { T, float4(0.0), 1.0f, 1.0f, 0.0f, 0.0f }
 // The point, the picture and the graph's own pictures. There are no layers here, so their maps stay empty.
 #define POST_START \
     ShaderPoint at = {}; \

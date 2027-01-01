@@ -44,13 +44,14 @@ struct ExportSheet: View {
                     Text("Pixel scale")
                 } footer: {
                     Text("Upscales with hard pixels, for engines or viewers that blur small textures. "
-                         + "1× is best when you can set the engine to point/nearest filtering.")
+                         + "1× is best when you can set the engine to point/nearest filtering."
+                         + (doc.materials.contains { $0.smooth } ? " Smooth textures always stay at 1×." : ""))
                 }
 
                 Section {
                     Toggle("Include model (.glb)", isOn: $includeGLB)
                 } footer: {
-                    Text("A binary glTF with your textures applied and nearest filtering set, at 1× scale. "
+                    Text("A binary glTF with your textures applied and their filtering set to match their style, at 1× scale. "
                          + "Opens in Blender, Godot, Unity (with glTFast), Unreal and most viewers.")
                 }
 

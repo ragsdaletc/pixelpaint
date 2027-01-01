@@ -43,7 +43,7 @@ extension PaintDocument {
                 return false
             }
             layer.images[ch] = settings.render([ch: source], width: m.width, height: m.height, map: pm,
-                                               center: box.center, extent: box.extent)[ch]
+                                               center: box.center, extent: box.extent, smooth: m.smooth)[ch]
         }
         return true
     }

@@ -22,11 +22,14 @@ final class ShaderBuild {
     }
 
     let program: ShaderProgram
+    /// How many samples a dot of the 3D view has.
+    let samples: Int
     private let pipelines: [Pass: MTLRenderPipelineState]
 
     /// Takes a moment, so it belongs on a queue of its own.
-    init(_ program: ShaderProgram, passes: [Pass], gpu: GPU = .shared) throws {
+    init(_ program: ShaderProgram, passes: [Pass], samples: Int = 1, gpu: GPU = .shared) throws {
         self.program = program
+        self.samples = samples
         let library: MTLLibrary
         let options = MTLCompileOptions()
         options.languageVersion = .version3_0
@@ -35,7 +38,7 @@ final class ShaderBuild {
         }
         var made: [Pass: MTLRenderPipelineState] = [:]
         for pass in passes {
-            do { made[pass] = try Self.pipeline(pass, library, gpu) } catch { throw Failure(report: (error as NSError).localizedDescription) }
+            do { made[pass] = try Self.pipeline(pass, library, gpu, samples) } catch { throw Failure(report: (error as NSError).localizedDescription) }
         }
         pipelines = made
     }
@@ -48,7 +51,7 @@ final class ShaderBuild {
         (code.pieces[.offset] == nil ? [.solid, .blended] : [.solid, .blended, .picking, .hover, .selection]) + (normals ? [.normals] : [])
     }
 
-    private static func pipeline(_ pass: Pass, _ library: MTLLibrary, _ gpu: GPU) throws -> MTLRenderPipelineState {
+    private static func pipeline(_ pass: Pass, _ library: MTLLibrary, _ gpu: GPU, _ samples: Int) throws -> MTLRenderPipelineState {
         let desc = MTLRenderPipelineDescriptor()
         var formats: [MTLPixelFormat] = [.bgra8Unorm]
         var blending = false
@@ -84,6 +87,10 @@ final class ShaderBuild {
             desc.fragmentFunction = library.makeFunction(name: "post_thumbnail_fragment")
             desc.depthAttachmentPixelFormat = .invalid
             formats = [pass == .postThumbnail ? .rgba8Unorm : .rgba32Float]
+        }
+        switch pass {
+        case .solid, .blended, .hover, .selection, .node, .post, .postNode: desc.rasterSampleCount = samples
+        case .picking, .nodeFlat, .thumbnail, .numbers, .normals, .postThumbnail, .postNumbers: break
         }
         desc.vertexFunction = library.makeFunction(name: vertex)
         for (i, format) in formats.enumerated() { GPU.set(desc.colorAttachments[i], format, blending: blending) }

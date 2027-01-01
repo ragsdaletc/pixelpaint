@@ -18,9 +18,9 @@ struct ProceduralMask {
         cache.resolve(base: base, data: self)
     }
 
-    func resized(_ w: Int, _ h: Int) -> ProceduralMask {
-        ProceduralMask(generated: generated.resizedNearest(width: w, height: h),
-                       corrections: corrections.resizedNearest(width: w, height: h), inverted: inverted)
+    func resized(_ w: Int, _ h: Int, smooth: Bool) -> ProceduralMask {
+        ProceduralMask(generated: generated.resized(width: w, height: h, smooth: smooth),
+                       corrections: corrections.resized(width: w, height: h, smooth: smooth), inverted: inverted)
     }
 }
 

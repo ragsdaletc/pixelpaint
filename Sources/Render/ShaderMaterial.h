@@ -67,17 +67,17 @@ static ShaderMaps shaderMaps(texture2d<float> baseTex, texture2d<float> roughTex
                              texture2d<float> picture4, texture2d<float> picture5, constant MaterialUniforms& mat) {
     float4 none = float4(0.0);
     ShaderMaps m = {
-        { baseTex, mat.baseFill, 2.2f, 1.0f, 1.0f },
-        { metalTex, float4(mat.scalars.y), 1.0f, 1.0f, 1.0f },
-        { roughTex, float4(mat.scalars.x), 1.0f, 1.0f, 1.0f },
-        { normalTex, none, 1.0f, 1.0f, 0.0f },
-        { opacityTex, float4(mat.scalars.z), 1.0f, 1.0f, 1.0f },
-        { aoTex, float4(mat.scalars.w), 1.0f, 1.0f, 1.0f },
-        { emissiveTex, mat.emissiveFill, 2.2f, mat.params.z, 1.0f },
-        { heightTex, float4(mat.params.x), 1.0f, 1.0f, 1.0f },
-        { picture0, none, 1.0f, 1.0f, 0.0f }, { picture1, none, 1.0f, 1.0f, 0.0f },
-        { picture2, none, 1.0f, 1.0f, 0.0f }, { picture3, none, 1.0f, 1.0f, 0.0f },
-        { picture4, none, 1.0f, 1.0f, 0.0f }, { picture5, none, 1.0f, 1.0f, 0.0f }
+        { baseTex, mat.baseFill, 2.2f, 1.0f, 1.0f, mat.style.x },
+        { metalTex, float4(mat.scalars.y), 1.0f, 1.0f, 1.0f, mat.style.x },
+        { roughTex, float4(mat.scalars.x), 1.0f, 1.0f, 1.0f, mat.style.x },
+        { normalTex, none, 1.0f, 1.0f, 0.0f, mat.style.x },
+        { opacityTex, float4(mat.scalars.z), 1.0f, 1.0f, 1.0f, mat.style.x },
+        { aoTex, float4(mat.scalars.w), 1.0f, 1.0f, 1.0f, mat.style.x },
+        { emissiveTex, mat.emissiveFill, 2.2f, mat.params.z, 1.0f, mat.style.x },
+        { heightTex, float4(mat.params.x), 1.0f, 1.0f, 1.0f, mat.style.x },
+        { picture0, none, 1.0f, 1.0f, 0.0f, mat.style.x }, { picture1, none, 1.0f, 1.0f, 0.0f, mat.style.x },
+        { picture2, none, 1.0f, 1.0f, 0.0f, mat.style.x }, { picture3, none, 1.0f, 1.0f, 0.0f, mat.style.x },
+        { picture4, none, 1.0f, 1.0f, 0.0f, mat.style.x }, { picture5, none, 1.0f, 1.0f, 0.0f, mat.style.x }
     };
     return m;
 }

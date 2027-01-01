@@ -725,8 +725,10 @@ final class PaintDocument {
     /// Views also run pending node layers here (`commands` must then be committed).
     func prepareFrame(_ commands: MTLCommandBuffer, evaluateNodes: Bool = true) {
         if evaluateNodes { nodes.tick(self, commands: commands) }
-        for m in materials where m.compositeDirty {
-            Compositor.shared.encode(m, commands)
+        for (i, m) in materials.enumerated() {
+            let surface = m.smooth ? finishedSurface(i) : nil
+            guard m.compositeDirty || m.smooth && m.finished.isOutdated(surface, width: m.width, height: m.height) else { continue }
+            Compositor.shared.encode(m, commands, surface: surface)
             m.compositeDirty = false
             mixes += 1
         }
@@ -934,6 +936,26 @@ final class PaintDocument {
         activeMaterialObject.compositeDirty = true
         markEdited()
         noteChange()
+    }
+
+    /// Changes how the material's texture is shown. Painted pixels stay as they are.
+    func setSmooth(_ on: Bool) {
+        let m = activeMaterialObject
+        guard m.smooth != on, !strokeInProgress else { return }
+        m.smooth = on
+        // Pictures on layers that can't be painted, and nodes, are made again in the new style.
+        for var node in m.layers.allPaintLayers where node.requiresFlatten {
+            if !node.sources.isEmpty {
+                if refreshSources(&node, all: true) { m.layers.update(node.id) { $0 = node } }
+            } else if let originals = node.mappingSource {
+                let map = node.mapping.projection == .uv ? nil : positionMap(for: activeMaterial), box = projectionBox
+                let images = node.mapping.render(originals, width: m.width, height: m.height, map: map,
+                                                 center: box.center, extent: box.extent, smooth: on)
+                m.layers.update(node.id) { $0.images = images }
+            }
+        }
+        nodes.sizeChanged(material: activeMaterial)
+        materialChanged()
     }
 
     func fillBinding(_ channel: Channel) -> Binding<Double> {

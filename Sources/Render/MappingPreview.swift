@@ -8,6 +8,15 @@ struct MappingPreview {
     let coordinates: MTLTexture?
     let normals: MTLTexture?
     let channel: Channel?
+    /// The material is smooth.
+    var smooth = false
+    /// A texture pixel on the model, against its largest dimension.
+    var unit: Float = 0
+
+    func projection(_ picture: MTLTexture, width: Int, height: Int) -> ImageProjection {
+        ImageProjection(settings, density: smooth ? max(0.01, settings.density(SIMD2(picture.width, picture.height),
+                                                                                texture: SIMD2(width, height), unit: unit)) : 0)
+    }
 }
 
 extension PaintDocument {
@@ -21,6 +30,7 @@ extension PaintDocument {
             // The model's points and normals, uploaded once per drag. The shader does the rest.
             var coordinates: MTLTexture?
             var normals: MTLTexture?
+            var unit: Float = 0
             if settings.projection != .uv {
                 guard let device = NodeGPU.shared?.device else { return }
                 let pm = positionMap(for: activeMaterial), box = projectionBox
@@ -40,11 +50,13 @@ extension PaintDocument {
                 for i in points.indices where pm.covered[i] {
                     points[i] = SIMD4((pm.positions[i] - box.center) / box.extent, 1)
                 }
+                unit = pm.texelWorldSize / box.extent
                 coordinates = upload(points)
                 normals = upload(pm.normals)
                 guard coordinates != nil, normals != nil else { return }
             }
-            m.mappingPreview = MappingPreview(layer: id, settings: settings, coordinates: coordinates, normals: normals, channel: channel)
+            m.mappingPreview = MappingPreview(layer: id, settings: settings, coordinates: coordinates, normals: normals, channel: channel,
+                                             smooth: m.smooth, unit: unit)
         }
         if let graph = node.nodeGraph, let paint = graph.paintID, graph.needsProcessing {
             nodes.markGraphChanged(layer: id, nodes: [paint])
@@ -79,7 +91,7 @@ extension MappingPreview {
                   let target = gpu.makeTexture(width: width, height: height, format: .rgba8Unorm),
                   let pipe = gpu.pipeline(named: "map_picture"), let empty = gpu.constant(.zero),
                   let enc = commands.makeComputeCommandEncoder() else { continue }
-            var u = ImageProjection(settings)
+            var u = projection(source, width: width, height: height)
             enc.setComputePipelineState(pipe)
             enc.setTexture(source, index: 0)
             enc.setTexture(target, index: 1)

@@ -55,7 +55,7 @@ struct UnrealPaste {
         }
         let textures = nodes.textures
         if !textures.isEmpty {
-            add("Import these exported textures with the settings next to them. Set the Filter of each to Nearest.")
+            add("Import these exported textures with the settings next to them. " + setup.filter("each"))
             out += ShaderExport.columns(textures.map { ($0.name, $0.file) })
         }
         add("Make a material." + (isPost ? " Set its Material Domain to Post Process and its Blendable Location to Scene Color After Tonemapping." : ""))

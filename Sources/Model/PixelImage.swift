@@ -114,6 +114,57 @@ final class PixelImage {
         return tex
     }
 
+    func resized(width newW: Int, height newH: Int, smooth: Bool) -> PixelImage {
+        smooth ? resizedSmooth(width: newW, height: newH) : resizedNearest(width: newW, height: newH)
+    }
+
+    /// Averages the pixels that become one, and blends between them where one becomes several.
+    func resizedSmooth(width newW: Int, height newH: Int) -> PixelImage {
+        guard newW != width || newH != height else { return copy() }
+        // Which old pixels a new one is made of, along one side.
+        struct Mix { var first: Int; var weights: [Float] }
+        func mixes(_ old: Int, _ new: Int) -> [Mix] {
+            let scale = Float(old) / Float(new)
+            return (0..<new).map { i in
+                if scale > 1 {
+                    let from = Float(i) * scale, to = Float(i + 1) * scale
+                    let first = min(old - 1, Int(from)), last = max(first, min(old - 1, Int(to.rounded(.up)) - 1))
+                    let weights = (first...last).map { max(0, min(to, Float($0 + 1)) - max(from, Float($0))) / scale }
+                    return Mix(first: first, weights: weights)
+                }
+                let at = (Float(i) + 0.5) * scale - 0.5
+                let low = Int(at.rounded(.down)), part = at - Float(low)
+                if low < 0 { return Mix(first: 0, weights: [1]) }
+                if low >= old - 1 { return Mix(first: old - 1, weights: [1]) }
+                return Mix(first: low, weights: [1 - part, part])
+            }
+        }
+        let across = mixes(width, newW), down = mixes(height, newH)
+        // Colors count by how much of them there is, so clear pixels don't darken an edge.
+        var rows = [SIMD4<Float>](repeating: .zero, count: newW * height)
+        for y in 0..<height {
+            for (x, mix) in across.enumerated() {
+                var sum = SIMD4<Float>.zero
+                for (k, weight) in mix.weights.enumerated() {
+                    let p = SIMD4<Float>(get(mix.first + k, y))
+                    sum += SIMD4(p.x * p.w, p.y * p.w, p.z * p.w, p.w) * weight
+                }
+                rows[y * newW + x] = sum
+            }
+        }
+        let out = PixelImage(width: newW, height: newH)
+        for (y, mix) in down.enumerated() {
+            for x in 0..<newW {
+                var sum = SIMD4<Float>.zero
+                for (k, weight) in mix.weights.enumerated() { sum += rows[(mix.first + k) * newW + x] * weight }
+                guard sum.w > 0.001 else { continue }
+                let c = SIMD4(sum.x / sum.w, sum.y / sum.w, sum.z / sum.w, sum.w)
+                out.set(x, y, SIMD4<UInt8>(clamping: SIMD4<Int32>(c.rounded(.toNearestOrAwayFromZero))))
+            }
+        }
+        return out
+    }
+
     /// Nearest-neighbor resample: pixels stay hard.
     func resizedNearest(width newW: Int, height newH: Int) -> PixelImage {
         let out = PixelImage(width: newW, height: newH)

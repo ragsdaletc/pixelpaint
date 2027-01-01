@@ -63,12 +63,23 @@ final class PaintMaterial {
     var fill: [Channel: SIMD4<Float>] = Dictionary(uniqueKeysWithValues: Channel.allCases.map { ($0, $0.defaultFill) })
     var normalStrength: Float = 2
     var emissiveStrength: Float = 1
+    /// Smooth textures blend from pixel to pixel, Pixel ones have hard edges. What's painted is the same.
+    var smooth = false {
+        didSet {
+            guard smooth != oldValue else { return }
+            finished.clear()
+            normalTexture = nil
+            compositeDirty = true
+        }
+    }
     /// How the painted layers are turned into a surface. Without one they're shown as they are.
     var shader: ShaderGraph? { didSet { shaderRevision += 1 } }
     private(set) var shaderRevision = 0
 
     /// Premultiplied composite per channel. Missing = no layer uses that channel.
     private(set) var composites: [Channel: MTLTexture] = [:]
+    /// What a smooth material shows on the model, made from `composites`.
+    let finished = FinishedMaps()
     /// Tangent-space normal map generated from the height composite.
     var normalTexture: MTLTexture?
     var dirtyChannels: Set<Channel> = Set(Channel.allCases)
@@ -176,10 +187,11 @@ final class PaintMaterial {
 
     func resize(width newW: Int, height newH: Int) {
         guard newW != width || newH != height else { return }
-        layers = layers.resized(width: newW, height: newH)
+        layers = layers.resized(width: newW, height: newH, smooth: smooth)
         width = newW
         height = newH
         composites.removeAll()
+        finished.clear()
         normalTexture = nil
         compositeDirty = true
         positionMap = nil

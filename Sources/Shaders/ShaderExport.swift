@@ -75,6 +75,13 @@ struct ShaderExport {
         var prefix: String
         var size: SIMD2<Float> = SIMD2(512, 512)
         var emissiveStrength: Float = 1
+        /// The material's texture style is Smooth.
+        var smooth = false
+
+        /// How to set the Filter of its textures in Unreal. The default there blends, with smaller versions for afar.
+        func filter(_ which: String) -> String {
+            smooth ? "Leave the Filter of \(which) at the default." : "Set the Filter of \(which) to Nearest."
+        }
     }
 
     private(set) var nodes: [Node] = []
@@ -424,7 +431,7 @@ struct ShaderExport {
             }
         }
         if inputs.contains(where: { $0.name.hasSuffix("Map") }) {
-            add("Export the painted textures with the Unreal preset. Set the Filter of every texture here to Nearest.")
+            add("Export the painted textures with the Unreal preset. " + setup.filter("every texture here"))
         }
         if stage == .post {
             add("Add the material to a camera or a Post Process Volume, under Post Process Materials.")

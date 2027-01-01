@@ -9,7 +9,7 @@ struct ImageProjection {
     float4 tile;    // tiling, offset
     float4 spin;    // cosine, sine, blend sharpness, wrap
     float4 place;   // position, kind
-    float4 size;
+    float4 size;    // w: 0 reads the nearest pixel. Otherwise pixels blend, this many of the picture's behind one dot
     float4 turn;    // quaternion from the model to the projection
 };
 
@@ -33,12 +33,42 @@ static inline float2 projectionPlane(int kind, float3 q, float3 n) {
     return float2(q.x, -q.y);
 }
 
-/// The nearest texel of `picture`, any texture type that can be read.
+/// One pixel of `picture`, also beyond its edges. Its color is multiplied by how much of it there is.
+template <typename T>
+static inline float4 projectionPixel(T picture, int2 at, int wrap) {
+    int2 size = int2(picture.get_width(), picture.get_height());
+    if (wrap == 0) { at = ((at % size) + size) % size; }
+    else if (wrap == 1) { at = ((at % (2 * size)) + 2 * size) % (2 * size); at = min(at, 2 * size - 1 - at); }
+    else if (wrap == 3 && (any(at < 0) || any(at >= size))) { return float4(0.0); }
+    float4 c = picture.read(uint2(clamp(at, int2(0), size - 1)));
+    return float4(c.rgb * c.a, c.a);
+}
+
+/// Blends between the pixels, and takes the average of several where the picture gets smaller.
+template <typename T>
+static inline float4 projectionBlend(T picture, float2 uv, int wrap, float density) {
+    if (any(abs(uv) > 1e5)) { return float4(0.0); }
+    float2 at = uv * float2(picture.get_width(), picture.get_height()) - 0.5;
+    int n = clamp(int(ceil(density * 0.5)), 1, 6);
+    float4 sum = float4(0.0);
+    for (int i = 0; i < n * n; ++i) {
+        float2 q = at + ((float2(i % n, i / n) + 0.5) / float(n) - 0.5) * (n > 1 ? density : 0.0);
+        float2 low = floor(q), part = q - low;
+        int2 a = int2(low);
+        sum += mix(mix(projectionPixel(picture, a, wrap), projectionPixel(picture, a + int2(1, 0), wrap), part.x),
+                   mix(projectionPixel(picture, a + int2(0, 1), wrap), projectionPixel(picture, a + int2(1, 1), wrap), part.x), part.y);
+    }
+    sum /= float(n * n);
+    return sum.a > 1e-5 ? float4(sum.rgb / sum.a, sum.a) : float4(0.0);
+}
+
+/// The texel of `picture` at a place, any texture type that can be read.
 template <typename T>
 static inline float4 projectionRead(T picture, float2 pos, ImageProjection p) {
     float2 v = pos - p.tile.zw;
     float2 uv = float2(p.spin.x * v.x + p.spin.y * v.y, p.spin.x * v.y - p.spin.y * v.x) * p.tile.xy + 0.5;
     int wrap = int(p.spin.w + 0.5);
+    if (p.size.w > 0.0) { return projectionBlend(picture, uv, wrap, p.size.w); }
     if (wrap == 0) { uv = fract(uv); }
     else if (wrap == 1) { uv = 1.0 - abs(2.0 * fract(uv * 0.5) - 1.0); }
     else if (wrap == 3 && (any(uv < 0.0) || any(uv > 1.0))) { return float4(0.0); }

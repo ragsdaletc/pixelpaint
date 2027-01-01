@@ -39,6 +39,8 @@ struct MaterialFactors {
 struct ImportedMaterial {
     var textures: [TextureSlot: Data] = [:]
     var factors = MaterialFactors()
+    /// The file asks for its textures to be blended, not shown with hard pixels.
+    var smooth = false
 }
 
 struct MeshData {

@@ -2,7 +2,7 @@ import Foundation
 import simd
 
 /// Writes the model and its painted materials as one binary glTF (.glb). Textures are
-/// embedded as PNGs with NEAREST sampling so engines and viewers keep the pixels hard.
+/// embedded as PNGs. Pixel ones ask for NEAREST sampling, so engines and viewers keep the pixels hard.
 enum GLBWriter {
     struct MaterialImages {
         var name: String
@@ -14,6 +14,7 @@ enum GLBWriter {
         /// Some texels are partly see-through, so a cutout would lose them.
         var alphaBlend = false
         var emissiveStrength: Float
+        var smooth = false
     }
 
     static func write(mesh: MeshData, materials: [MaterialImages]) throws -> Data {
@@ -100,10 +101,10 @@ enum GLBWriter {
         }
         var images: [[String: Any]] = []
         var textures: [[String: Any]] = []
-        func addTexture(_ png: Data?) -> Int? {
+        func addTexture(_ png: Data?, smooth: Bool) -> Int? {
             guard let png = png else { return nil }
             images.append(["bufferView": addView(png, target: nil), "mimeType": "image/png"])
-            textures.append(["source": images.count - 1, "sampler": 0])
+            textures.append(["source": images.count - 1, "sampler": smooth ? 1 : 0])
             return textures.count - 1
         }
 
@@ -112,13 +113,13 @@ enum GLBWriter {
         for (mi, m) in materials.enumerated() {
             var pbr: [String: Any] = ["metallicFactor": 1, "roughnessFactor": 1]
             var mat: [String: Any] = ["name": m.name]
-            if let t = addTexture(m.baseColor) { pbr["baseColorTexture"] = ["index": t] }
-            if let t = addTexture(m.orm) {
+            if let t = addTexture(m.baseColor, smooth: m.smooth) { pbr["baseColorTexture"] = ["index": t] }
+            if let t = addTexture(m.orm, smooth: m.smooth) {
                 pbr["metallicRoughnessTexture"] = ["index": t]
                 mat["occlusionTexture"] = ["index": t]
             }
-            if let t = addTexture(m.normal) { mat["normalTexture"] = ["index": t] }
-            if let t = addTexture(m.emissive) {
+            if let t = addTexture(m.normal, smooth: m.smooth) { mat["normalTexture"] = ["index": t] }
+            if let t = addTexture(m.emissive, smooth: m.smooth) {
                 mat["emissiveTexture"] = ["index": t]
                 mat["emissiveFactor"] = [1, 1, 1]
                 if m.emissiveStrength > 1 {
@@ -158,6 +159,9 @@ enum GLBWriter {
         }
         align4()
 
+        // 9728 = NEAREST, 9729 = LINEAR, 9987 = LINEAR_MIPMAP_LINEAR, 10497 = REPEAT.
+        var samplers = [["magFilter": 9728, "minFilter": 9728, "wrapS": 10497, "wrapT": 10497]]
+        if materials.contains(where: { $0.smooth }) { samplers.append(["magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497]) }
         var root: [String: Any] = [
             "asset": ["version": "2.0", "generator": "PixelPaint"],
             "scene": 0,
@@ -168,8 +172,7 @@ enum GLBWriter {
             "bufferViews": bufferViews,
             "buffers": [["byteLength": bin.count]],
             "materials": gltfMaterials,
-            // 9728 = NEAREST for both filters; 10497 = REPEAT.
-            "samplers": [["magFilter": 9728, "minFilter": 9728, "wrapS": 10497, "wrapT": 10497]],
+            "samplers": samplers,
         ]
         if !images.isEmpty {
             root["images"] = images

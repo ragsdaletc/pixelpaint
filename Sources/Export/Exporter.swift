@@ -44,18 +44,23 @@ enum Exporter {
         doc.prepareFrame(commands, evaluateNodes: false)
         let w = m.width, h = m.height
         var buffers: [Channel: MTLBuffer] = [:]
+        var inHalves: Set<Channel> = []
         var normalBuffer: MTLBuffer?
         guard let blit = commands.makeBlitCommandEncoder() else { return nil }
         for ch in Channel.allCases {
-            guard let tex = m.existingComposite(ch),
+            guard let painted = m.existingComposite(ch),
                   let buf = GPU.shared.device.makeBuffer(length: w * h * 8, options: .storageModeShared) else {
                 if m.layers.usesChannel(ch) { blit.endEncoding(); return nil }
                 continue
             }
+            // A smooth material's colors go on past the edges of its UV islands.
+            let tex = m.smooth ? m.finished[ch] ?? painted : painted
+            let halves = tex.pixelFormat == .rgba16Float
             blit.copy(from: tex, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
                       sourceSize: MTLSize(width: w, height: h, depth: 1), to: buf, destinationOffset: 0,
-                      destinationBytesPerRow: w * 8, destinationBytesPerImage: w * h * 8)
+                      destinationBytesPerRow: w * (halves ? 8 : 4), destinationBytesPerImage: w * h * (halves ? 8 : 4))
             buffers[ch] = buf
+            if halves { inHalves.insert(ch) }
         }
         if let nt = m.normalTexture, let buf = GPU.shared.device.makeBuffer(length: w * h * 4, options: .storageModeShared) {
             blit.copy(from: nt, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
@@ -74,7 +79,15 @@ enum Exporter {
             let fill = m.fillValue(ch)
             let fc = ch.isColor ? SIMD3(fill.x, fill.y, fill.z) : SIMD3(repeating: fill.x)
             var out = [UInt8](repeating: 255, count: w * h * 4)
-            if let buf = buffers[ch] {
+            if let buf = buffers[ch], !inHalves.contains(ch) {
+                let src = buf.contents().bindMemory(to: UInt8.self, capacity: w * h * 4)
+                for i in 0..<(w * h) {
+                    let clear = 1 - Float(src[i * 4 + 3]) / 255
+                    out[i * 4] = byte(fc.x * clear + Float(src[i * 4]) / 255)
+                    out[i * 4 + 1] = byte(fc.y * clear + Float(src[i * 4 + 1]) / 255)
+                    out[i * 4 + 2] = byte(fc.z * clear + Float(src[i * 4 + 2]) / 255)
+                }
+            } else if let buf = buffers[ch] {
                 let src = buf.contents().bindMemory(to: Float16.self, capacity: w * h * 4)
                 for i in 0..<(w * h) {
                     let a = Float(src[i * 4 + 3])
@@ -289,7 +302,7 @@ enum Exporter {
             return
         }
         let model = safeName(doc.modelName.isEmpty ? "Model" : doc.modelName)
-        var mapsList: [(name: String, maps: MaterialMaps, emissiveStrength: Float)] = []
+        var mapsList: [(name: String, maps: MaterialMaps, emissiveStrength: Float, smooth: Bool)] = []
         let shaders = options.shaders.isEmpty ? [] : doc.exportedShaders().filter { options.shaders.contains($0.id) }
         if let shader = shaders.first(where: { $0.problem != nil }), let problem = shader.problem {
             completion(.failure(Failure(message: "The shader of \(shader.name) has a mistake: \(problem) Fix it, or switch the shader off here. No files were exported.")))
@@ -301,7 +314,7 @@ enum Exporter {
                 completion(.failure(Failure(message: "Could not read texture maps for \(doc.materials[i].name). Export cancelled.")))
                 return
             }
-            mapsList.append((names[i], maps, doc.materials[i].emissiveStrength))
+            mapsList.append((names[i], maps, doc.materials[i].emissiveStrength, doc.materials[i].smooth))
         }
         let mesh = doc.mesh
         DispatchQueue.global(qos: .userInitiated).async {
@@ -324,13 +337,13 @@ enum Exporter {
                     let own = shader.ownMaps
                     guard let i = shader.material, !own.isEmpty else { continue }
                     for img in pack(mapsList[i].maps, preset: .separate, prefix: mapsList[i].name) where own.contains(img.name) {
-                        add(img.name, try encode(img, scale: options.scale))
+                        add(img.name, try encode(img, scale: mapsList[i].smooth ? 1 : options.scale))
                     }
                 }
                 var glbMaterials: [GLBWriter.MaterialImages] = []
                 for entry in mapsList {
                     for img in pack(entry.maps, preset: options.preset, prefix: entry.name) {
-                        add(img.name, try encode(img, scale: options.scale))
+                        add(img.name, try encode(img, scale: entry.smooth ? 1 : options.scale))
                     }
                     if options.includeGLB {
                         let g = pack(entry.maps, preset: .gltf, prefix: entry.name)
@@ -341,7 +354,7 @@ enum Exporter {
                                 .contains { $0.offset % 4 != 3 && $0.element > 0 } ? try encode(g[3]) : nil,
                             alphaMask: g[0].hasAlpha,
                             alphaBlend: g[0].hasPartialAlpha,
-                            emissiveStrength: entry.emissiveStrength))
+                            emissiveStrength: entry.emissiveStrength, smooth: entry.smooth))
                     }
                 }
                 if options.includeGLB {

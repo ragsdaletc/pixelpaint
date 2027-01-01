@@ -216,15 +216,16 @@ struct LayerNode: Identifiable {
         return c
     }
 
-    func resized(width: Int, height: Int) -> LayerNode {
+    func resized(width: Int, height: Int, smooth: Bool) -> LayerNode {
         var c = self
-        c.children = children.map { $0.resized(width: width, height: height) }
-        c.images = images.mapValues { $0.resizedNearest(width: width, height: height) }
-        c.processed = processed.mapValues { $0.resizedNearest(width: width, height: height) }
-        c.processedMask = processedMask?.resizedNearest(width: width, height: height)
-        c.mappingSource = mappingSource?.mapValues { $0.resizedNearest(width: width, height: height) }
-        c.procedural = procedural?.resized(width, height)
-        c.mask = mask?.resizedNearest(width: width, height: height)
+        func fitted(_ image: PixelImage) -> PixelImage { image.resized(width: width, height: height, smooth: smooth) }
+        c.children = children.map { $0.resized(width: width, height: height, smooth: smooth) }
+        c.images = images.mapValues(fitted)
+        c.processed = processed.mapValues(fitted)
+        c.processedMask = processedMask.map(fitted)
+        c.mappingSource = mappingSource?.mapValues(fitted)
+        c.procedural = procedural?.resized(width, height, smooth: smooth)
+        c.mask = mask.map(fitted)
         return c
     }
 }
@@ -349,8 +350,8 @@ extension Array where Element == LayerNode {
         return out
     }
 
-    func resized(width: Int, height: Int) -> [LayerNode] {
-        map { $0.resized(width: width, height: height) }
+    func resized(width: Int, height: Int, smooth: Bool) -> [LayerNode] {
+        map { $0.resized(width: width, height: height, smooth: smooth) }
     }
 
     /// True if any layer in the tree has pixels for this channel.

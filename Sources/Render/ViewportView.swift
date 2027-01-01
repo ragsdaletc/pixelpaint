@@ -18,6 +18,7 @@ struct MaterialUniforms {
     var scalars: SIMD4<Float> // roughness, metallic, opacity, ao fills
     var params: SIMD4<Float>  // height fill, normal strength, emissive strength, material index
     var view: SIMD4<Float>    // view mode, solid from this opacity up, object, 1 = see-through pass
+    var style: SIMD4<Float>   // 1 = smooth texture
 
     /// The highest opacity below 255/255 still blends.
     static let solidOpacity: Float = 254.5 / 255
@@ -29,6 +30,7 @@ struct MaterialUniforms {
                         m.fillValue(.opacity).x, m.fillValue(.ao).x)
         params = SIMD4(m.fillValue(.height).x, m.normalStrength, m.emissiveStrength, Float(index))
         view = SIMD4(Float(viewMode.rawValue), Self.solidOpacity, 0, blended ? 1 : 0)
+        style = SIMD4(m.smooth ? 1 : 0, 0, 0, 0)
     }
 }
 
@@ -43,22 +45,24 @@ final class ViewportView: MTKView, UIGestureRecognizerDelegate {
     var overrideMaterial = 0
     /// What the override holds: 0 value, 1 vector, 2 color (`SocketType.gpuIndex`).
     var overrideType: Int32 = 0
-    let overridePipeline: MTLRenderPipelineState
+    /// For the number of samples per dot it's drawn with now.
+    var pipelines: ViewportPipelines { ViewportPipelines.with(samples: sampleCount) }
+    var overridePipeline: MTLRenderPipelineState { pipelines.step }
     lazy var idPipeline = GPU.shared.makePipeline(vertex:"mesh_vertex",fragment:"selection_id",colorFormats:[.r32Float],depth:.depth32Float)
-    lazy var outlinePipeline = GPU.shared.makePipeline(vertex:"outline_vertex",fragment:"selection_outline",colorFormats:[.bgra8Unorm],depth:.depth32Float,blending:true)
+    var outlinePipeline: MTLRenderPipelineState { pipelines.outline }
     var outlineMask:MTLTexture?
     var outlineDepth:MTLTexture?
-    let mainPipeline: MTLRenderPipelineState
-    let xrayPipeline: MTLRenderPipelineState
+    var mainPipeline: MTLRenderPipelineState { pipelines.main }
+    var xrayPipeline: MTLRenderPipelineState { pipelines.xray }
     let pickPipeline: MTLRenderPipelineState
     let depthState: MTLDepthStencilState
-    let wirePipeline: MTLRenderPipelineState
-    let stencilPipeline: MTLRenderPipelineState
-    let backdropPipeline: MTLRenderPipelineState
+    var wirePipeline: MTLRenderPipelineState { pipelines.wire }
+    var stencilPipeline: MTLRenderPipelineState { pipelines.stencil }
+    var backdropPipeline: MTLRenderPipelineState { pipelines.backdrop }
     let overlayDepth: MTLDepthStencilState
     let wireDepth: MTLDepthStencilState
-    let hoverPipeline: MTLRenderPipelineState
-    let selectionPipeline: MTLRenderPipelineState
+    var hoverPipeline: MTLRenderPipelineState { pipelines.hover }
+    var selectionPipeline: MTLRenderPipelineState { pipelines.selection }
     let normalPipeline: MTLRenderPipelineState
     /// Replaces the depth of what it covers.
     let coverDepth: MTLDepthStencilState
@@ -286,12 +290,6 @@ final class ViewportView: MTKView, UIGestureRecognizerDelegate {
         self.doc = doc
         isPreview = preview
         let gpu = GPU.shared
-        mainPipeline = gpu.makePipeline(vertex: "mesh_vertex", fragment: "mesh_fragment",
-                                        colorFormats: [.bgra8Unorm], depth: .depth32Float)
-        overridePipeline = gpu.makePipeline(vertex: "mesh_vertex", fragment: "mesh_override_fragment",
-                                            colorFormats: [.bgra8Unorm], depth: .depth32Float)
-        xrayPipeline = gpu.makePipeline(vertex: "mesh_vertex", fragment: "mesh_fragment",
-                                        colorFormats: [.bgra8Unorm], depth: .depth32Float, blending: true)
         pickPipeline = gpu.makePipeline(vertex: "mesh_vertex", fragment: "pick_fragment",
                                         colorFormats: [.rgba32Float, .rgba32Float], depth: .depth32Float)
         let dd = MTLDepthStencilDescriptor()
@@ -301,16 +299,6 @@ final class ViewportView: MTKView, UIGestureRecognizerDelegate {
             fatalError("Depth state creation failed")
         }
         depthState = ds
-        wirePipeline = gpu.makePipeline(vertex: "wire3d_vertex", fragment: "wire3d_fragment",
-                                        colorFormats: [.bgra8Unorm], depth: .depth32Float, blending: true)
-        hoverPipeline = gpu.makePipeline(vertex: "mesh_vertex", fragment: "hover_mesh_fragment",
-                                         colorFormats: [.bgra8Unorm], depth: .depth32Float, blending: true)
-        selectionPipeline = gpu.makePipeline(vertex: "mesh_vertex", fragment: "selection_mesh_fragment",
-                                             colorFormats: [.bgra8Unorm], depth: .depth32Float, blending: true)
-        stencilPipeline = gpu.makePipeline(vertex: "stencil_vertex", fragment: "stencil_fragment",
-                                           colorFormats: [.bgra8Unorm], depth: .depth32Float, blending: true)
-        backdropPipeline = gpu.makePipeline(vertex: "uv_quad_vertex", fragment: "backdrop_fragment",
-                                            colorFormats: [.bgra8Unorm], depth: .depth32Float, blending: true)
         normalPipeline = gpu.makePipeline(vertex: "mesh_vertex", fragment: "mesh_normal_fragment",
                                           colorFormats: [ScenePicture.normalFormat], depth: .depth32Float)
         let wd = MTLDepthStencilDescriptor()
@@ -334,6 +322,7 @@ final class ViewportView: MTKView, UIGestureRecognizerDelegate {
 
         colorPixelFormat = .bgra8Unorm
         depthStencilPixelFormat = .depth32Float
+        sampleCount = SmoothOutlines.samples
         clearColor = MTLClearColor(red: 27.0 / 255, green: 27.0 / 255, blue: 29.0 / 255, alpha: 1)
         isMultipleTouchEnabled = true
         enableSetNeedsDisplay = true
