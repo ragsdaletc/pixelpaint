@@ -20,7 +20,15 @@ final class UVEditor: ObservableObject {
     @Published var transformTool = UVTransform.select {
         didSet { model.regionTool = RegionTool(rawValue:transformTool.rawValue) ?? .tap }
     }
-    @Published var margin = 2
+    @Published private var chosenMargin: Int?
+    /// Room between packed islands, in pixels. Until it's changed it suits the texture's size and style.
+    var margin: Int {
+        get {
+            let m = doc.activeMaterialObject
+            return chosenMargin ?? AutoUV.gap(max(m.width, m.height), smooth: m.smooth)
+        }
+        set { chosenMargin = newValue }
+    }
     @Published var equalDensity = true
     static let packRotateKey = "uv.packRotate", packScaleKey = "uv.packScale"
     /// Packing may turn islands a quarter, and resize them to fill the sheet.

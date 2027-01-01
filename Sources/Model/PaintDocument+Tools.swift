@@ -338,9 +338,10 @@ extension PaintDocument {
         let size = materials.map { max($0.width, $0.height) }.max() ?? 256
         let src = mesh
         let mats = materials
+        let gap = AutoUV.gap(size, smooth: materials.contains { $0.smooth })
         isLoading = true
         DispatchQueue.global(qos: .userInitiated).async {
-            let newMesh = AutoUV.generate(src, textureSize: size)
+            let newMesh = AutoUV.generate(src, textureSize: size, gap: gap)
             DispatchQueue.main.async {
                 for m in mats {
                     m.positionMap = nil

@@ -62,11 +62,13 @@ struct GLTFRoot: Decodable {
     var materials: [GLTFMaterial]?
     var textures: [GLTFTexture]?
     var images: [GLTFImage]?
+    var samplers: [GLTFSampler]?
     var extensionsRequired: [String]?
 }
 
 struct GLTFTextureRef: Decodable { var index: Int }
-struct GLTFTexture: Decodable { var source: Int? }
+struct GLTFTexture: Decodable { var source: Int?; var sampler: Int? }
+struct GLTFSampler: Decodable { var magFilter: Int? }
 struct GLTFImage: Decodable {
     var uri: String?
     var bufferView: Int?
@@ -194,7 +196,17 @@ private final class GLTFReader {
         out.textures[.occlusion] = m.occlusionTexture.flatMap { imageData($0.index) }
         out.textures[.emissive] = m.emissiveTexture.flatMap { imageData($0.index) }
         out.factors.hasValues = true
+        let used = [m.pbrMetallicRoughness?.baseColorTexture, m.pbrMetallicRoughness?.metallicRoughnessTexture, m.normalTexture,
+                    m.occlusionTexture, m.emissiveTexture]
+        out.smooth = used.contains { $0.map { isLinear($0.index) } ?? false }
         return out
+    }
+
+    /// The texture asks to be blended up close. One that doesn't say stays as it is.
+    private func isLinear(_ textureIndex: Int) -> Bool {
+        guard let textures = root.textures, textures.indices.contains(textureIndex), let i = textures[textureIndex].sampler,
+              let samplers = root.samplers, samplers.indices.contains(i) else { return false }
+        return samplers[i].magFilter == 9729
     }
 
     private func imageData(_ textureIndex: Int) -> Data? {

@@ -48,18 +48,20 @@ struct ShapePlane {
         return max(abs(at.x), abs(at.y)) < 1e6 ? at : nil
     }
 
-    /// The texel of the sheet that covers a world point on screen.
-    func cell(_ p: SIMD3<Float>, _ view: ShapeCamera) -> SIMD2<Int>? {
+    /// Where on the sheet a world point is on screen, in texels.
+    func place(_ p: SIMD3<Float>, _ view: ShapeCamera) -> SIMD2<Float>? {
         let ray = view.ray(to: p)
         // The nudge settles points that fall exactly between two texels.
-        guard let at = texel(view.parallel ? p : view.camera.eye, ray, bothWays: view.parallel) else { return nil }
-        return SIMD2(Int((at.x + 1e-3).rounded(.down)), Int((at.y + 1e-3).rounded(.down)))
+        return texel(view.parallel ? p : view.camera.eye, ray, bothWays: view.parallel).map { $0 + 1e-3 }
     }
 }
 
 /// A shape in progress on the model: its sheet, and where every texel in sight falls on it.
 struct ShapeSheet {
-    struct Spot { let material, index, x, y: Int32 }
+    struct Spot {
+        let material, index: Int32
+        let place: SIMD2<Float>
+    }
 
     let plane: ShapePlane
     let view: ShapeCamera

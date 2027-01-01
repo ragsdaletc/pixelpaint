@@ -104,11 +104,14 @@ final class PaintDocument {
     var pixelSelectionOp = SelectionOp.replace
     var selectMethod = SelectMethod.box
     var pixelClip: PixelClip?
+    /// How many pixels a selection fades over, on Smooth materials.
+    var selectionSoftness = 0
     @ObservationIgnored var pixelLift: PixelLift?
     @ObservationIgnored var pixelsBefore: PixelSelection?
     @ObservationIgnored private var outlinedSelection: UUID?
     @ObservationIgnored private var selectionMask = HoverPreview()
     var dynamics = BrushDynamics()
+    static let largestBrush = 256
     /// The size of the tool in use. The eraser has its own, and every other brush shares one.
     var brushSize = 1
     /// The one that isn't in use: the eraser's while painting, the brush's while erasing.
@@ -156,6 +159,8 @@ final class PaintDocument {
     var fillContiguous = true
     var fillAllLayers = true
     var fillTolerance = 0
+    /// How many pixels a color fill fades over at its edge, on Smooth materials.
+    var fillSoftness = 0
     var polygonSides = 6
     var cornerRadius = 0
     var fromCenter = false
@@ -598,7 +603,7 @@ final class PaintDocument {
     func applyPreset(_ preset: BrushMaterial) {
         if let setup = preset.setup {
             dynamics = setup.dynamics
-            paintSize = max(1, min(64, setup.size))
+            paintSize = max(1, min(Self.largestBrush, setup.size))
             brushShape = setup.round ? .round : .square
             pressureMode = PressureMode(rawValue: setup.pressure) ?? .size
             pressureCurve = setup.curve
@@ -725,8 +730,10 @@ final class PaintDocument {
     /// Views also run pending node layers here (`commands` must then be committed).
     func prepareFrame(_ commands: MTLCommandBuffer, evaluateNodes: Bool = true) {
         if evaluateNodes { nodes.tick(self, commands: commands) }
-        for m in materials where m.compositeDirty {
-            Compositor.shared.encode(m, commands)
+        for (i, m) in materials.enumerated() {
+            let surface = m.smooth ? finishedSurface(i) : nil
+            guard m.compositeDirty || m.smooth && m.finished.isOutdated(surface, width: m.width, height: m.height) else { continue }
+            Compositor.shared.encode(m, commands, surface: surface)
             m.compositeDirty = false
             mixes += 1
         }
@@ -934,6 +941,29 @@ final class PaintDocument {
         activeMaterialObject.compositeDirty = true
         markEdited()
         noteChange()
+    }
+
+    /// Changes how the material's texture is shown. Painted pixels stay as they are.
+    func setSmooth(_ on: Bool) {
+        let m = activeMaterialObject
+        guard m.smooth != on, !strokeInProgress else { return }
+        m.smooth = on
+        if let limit = paintLimit, limit.material == activeMaterial {
+            pixelSelection = PixelSelection(m, limit.area.softened(on ? selectionSoftness : 0, width: m.width, height: m.height))
+        }
+        // Pictures on layers that can't be painted, and nodes, are made again in the new style.
+        for var node in m.layers.allPaintLayers where node.requiresFlatten {
+            if !node.sources.isEmpty {
+                if refreshSources(&node, all: true) { m.layers.update(node.id) { $0 = node } }
+            } else if let originals = node.mappingSource {
+                let map = node.mapping.projection == .uv ? nil : positionMap(for: activeMaterial), box = projectionBox
+                let images = node.mapping.render(originals, width: m.width, height: m.height, map: map,
+                                                 center: box.center, extent: box.extent, smooth: on)
+                m.layers.update(node.id) { $0.images = images }
+            }
+        }
+        nodes.sizeChanged(material: activeMaterial)
+        materialChanged()
     }
 
     func fillBinding(_ channel: Channel) -> Binding<Double> {

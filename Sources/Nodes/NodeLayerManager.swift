@@ -1002,6 +1002,7 @@ final class NodeLayerManager {
         ev.previewSocket = open ? previewSockets[id] : nil
 
         var inputs = NodeInputs()
+        inputs.smooth = m.smooth
         if sameDevice { inputs.analysis = sceneAnalysis.buffer }
         if let mm = modelMaps, mm.width == m.width, mm.height == m.height { inputs.maps = mm }
         inputs.part = { [weak self] node in self?.partTexture(PartMask(node), material: i, m, mesh: doc.paintMesh, gpu: gpu) }

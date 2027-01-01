@@ -6,7 +6,10 @@ import simd
 /// triangles facing the same way form a chart; charts are packed into the texture
 /// without overlapping, all at the same texel density.
 enum AutoUV {
-    static func generate(_ mesh: MeshData, textureSize: Int) -> MeshData {
+    /// Room between islands, in pixels. A smooth texture's smaller versions need more, or islands run into each other.
+    static func gap(_ size: Int, smooth: Bool) -> Int { smooth ? max(4, size / 128) : 2 }
+
+    static func generate(_ mesh: MeshData, textureSize: Int, gap pixels: Int = 2) -> MeshData {
         let triCount = mesh.indices.count / 3
         guard triCount > 0 else { return mesh }
 
@@ -85,14 +88,14 @@ enum AutoUV {
             }
         }
 
-        // 4. Shelf-pack charts (tallest first) into a square, with a 2-texel gap.
+        // 4. Shelf-pack charts (tallest first) into a square, with a gap of `pixels`.
         let sizes = (0..<lo.count).map { hi[$0] - lo[$0] }
         let totalArea = sizes.reduce(Float(0)) { $0 + max($1.x, 1e-6) * max($1.y, 1e-6) }
         var side = max(totalArea.squareRoot() * 1.15, sizes.map { max($0.x, $0.y) }.max() ?? 1)
         var offsets = [SIMD2<Float>](repeating: .zero, count: lo.count)
         let order = (0..<lo.count).sorted { sizes[$0].y > sizes[$1].y }
         for _ in 0..<8 {
-            let gap = side / Float(textureSize) * 2
+            let gap = side / Float(textureSize) * Float(pixels)
             var x: Float = gap, y: Float = gap, shelf: Float = 0
             var fits = true
             for c in order {

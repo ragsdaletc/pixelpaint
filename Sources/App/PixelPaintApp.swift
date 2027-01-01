@@ -353,7 +353,7 @@ private struct KeyboardShortcuts: View {
             Button("Mirror X") { doc.mirrorX.toggle() }.keyboardShortcut("x", modifiers: [])
             Button("Wireframe") { doc.show3DWire.toggle() }.keyboardShortcut("w", modifiers: [])
             Button("Smaller brush") { doc.brushSize = max(1, doc.brushSize - 1) }.keyboardShortcut("[", modifiers: [])
-            Button("Larger brush") { doc.brushSize = min(64, doc.brushSize + 1) }.keyboardShortcut("]", modifiers: [])
+            Button("Larger brush") { doc.brushSize = min(PaintDocument.largestBrush, doc.brushSize + 1) }.keyboardShortcut("]", modifiers: [])
             Button("New layer") { doc.addLayer() }.keyboardShortcut("n", modifiers: [.command, .shift])
         }
         .opacity(0)

@@ -181,6 +181,26 @@ static int2 adjustWrap(int2 q, uint2 size, bool tile) {
     return select(m, m + s, m < 0);
 }
 
+/// How far wired coordinates get from one texel to the next. Of both sides the shorter step counts, because the
+/// other one can cross a seam.
+static float2 adjustSpread(texture2d<float, access::read> coords, uint2 gid, constant NodeParams& p) {
+    int2 at = int2(gid), last = int2(nodeSize(p)) - 1;
+    float2 here = nodeInAt(coords, at).xy, most = float2(0.0);
+    for (int k = 0; k < 2; k++) {
+        int2 step = k == 0 ? int2(1, 0) : int2(0, 1);
+        float2 after = nodeInAt(coords, at + step).xy - here, before = here - nodeInAt(coords, at - step).xy;
+        if (at[k] == 0) { before = after; }
+        if (at[k] >= last[k]) { after = before; }
+        most = max(most, abs(dot(after, after) < dot(before, before) ? after : before));
+    }
+    return most;
+}
+
+/// A picture between its texels, for Smooth materials. `density`: how many of them lie behind one texel.
+static float4 adjustBlend(texture2d<float, access::read> color, float2 at, constant NodeParams& p, bool tile, float density) {
+    return projectionBlend(color, at / float2(nodeSize(p)), tile ? 0 : 2, clamp(density, 1.0, 4096.0));
+}
+
 /// f[0].xy offset (texels), f[1].x rotation (degrees), f[2].x scale X, f[3].x scale Y, i[0].x tile.
 /// Inverse-maps each texel about the grid center, then reads the nearest source texel.
 /// A connected Coords says which place of the picture each texel shows, instead of its own.
@@ -198,6 +218,17 @@ kernel void node_transform(NODE_ARGS) {
     float2 d = at - size * 0.5;
     float2 r = float2(ca * d.x + sa * d.y, -sa * d.x + ca * d.y) / s;
     float2 src = r + size * 0.5 - p.f[0].xy;
+    if (nodeSmooth(p)) {
+        bool tile = nodeInt(p, 0) != 0;
+        float2 spread = float2(1.0);
+        if (nodeConnected(p, 1)) { spread = adjustSpread(in1, gid, p) * (nodeTexelCoords(p) ? float2(1.0) : size); }
+        float4 c = adjustBlend(in0, src, p, tile, max(spread.x, spread.y) / min(s.x, s.y));
+        float2 place = tile ? src - floor(src / size) * size : clamp(src, float2(0.5), size - 0.5);
+        float4 crop = float4(p.f[4].x, p.f[6].x, p.f[5].x, p.f[7].x);
+        float4 left = select(float4(1.0), saturate(float4(place, size - place) - crop * size.xyxy + 0.5), crop > 0.0);
+        nodeWrite(out0, gid, mix(float4(0, 0, 0, 1), c, left.x * left.y * left.z * left.w));
+        return;
+    }
     int2 q = adjustWrap(int2(floor(src)), nodeSize(p), nodeInt(p, 0) != 0);
     float2 uv = (float2(q) + 0.5) / size;
     bool inside = uv.x >= p.f[4].x && uv.x < 1.0 - p.f[5].x &&
@@ -212,7 +243,7 @@ static float warpHeight(texture2d<float, access::read> color, texture2d<float, a
     return nodeConnected(p, 1) ? nodeInAt(direction, q).x : dot(nodeInAt(color, q).rgb, float3(0.2126, 0.7152, 0.0722));
 }
 
-/// Shifts each texel by whole texels. f[0].x = amount, f[1].x = angle (degrees); i: 0 push (angle, slope), 1 tile,
+/// Shifts each texel, on Pixel materials by whole texels. f[0].x = amount, f[1].x = angle (degrees); i: 0 push (angle, slope), 1 tile,
 /// 2 whether a single value pushes (set by the evaluator; NodeGraph.warpsByValue).
 /// A color or vector shifts by (Direction - 0.5) * 2 * amount, so 0.5 stays in place.
 /// Angle: a connected value does the same along (cos angle, sin angle). The picture's own brightness pushes one way only.
@@ -238,6 +269,10 @@ kernel void node_warp(NODE_ARGS) {
         float push = warpHeight(in0, in1, p, at);
         if (nodeConnected(p, 1)) { push = (push - 0.5) * 2.0; }
         shift = float2(cos(a), sin(a)) * push * amount;
+    }
+    if (nodeSmooth(p)) {
+        nodeWrite(out0, gid, adjustBlend(in0, float2(at) + 0.5 + shift, p, nodeInt(p, 1) != 0, 1.0));
+        return;
     }
     int2 q = adjustWrap(at + int2(floor(shift + 0.5)), nodeSize(p), nodeInt(p, 1) != 0);
     nodeWrite(out0, gid, nodeInAt(in0, q));
@@ -326,7 +361,12 @@ kernel void node_image(NODE_ARGS) {
         projection.turn = p.f[9];
         if (nodeInt(p, 0) == 0) {
             float2 uv = nodeCoords(in0, nodeConnected(p, 0), gid, nodeSize(p)).xy;
-            if (nodeTexelCoords(p)) uv /= float2(max(nodeSize(p), uint2(1)));
+            float2 one = nodeTexelCoords(p) ? 1.0 / float2(max(nodeSize(p), uint2(1))) : float2(1.0);
+            uv *= one;
+            if (nodeConnected(p, 0) && projection.size.w > 0.0) {
+                float2 many = adjustSpread(in0, gid, p) * one * abs(projection.tile.xy) * float2(in1.get_width(), in1.get_height());
+                projection.size.w = clamp(max(many.x, many.y), 1.0, 4096.0);
+            }
             c = projectionRead(in1, uv - 0.5, projection);
         } else {
             float3 q = (nodeIn(position, gid).xyz - p.f[15].xyz) / max(p.f[15].w, 1e-6);

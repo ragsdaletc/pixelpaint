@@ -41,7 +41,8 @@
 //   info     x width, y height, z flag bits, w seed. z bits 0-3: input k connected; bit 8: the
 //            node's Coords input carries texel units (set by NodeEvaluator.coordsAreTexels:
 //            the link traces back to Position or Texel, directly or through Transform, Warp or
-//            Vector math). Read it with nodeTexelCoords().
+//            Vector math). Read it with nodeTexelCoords(). Bit 9: the material's texture style is Smooth,
+//            so pictures move by parts of a texel (nodeSmooth()).
 //   Ramp, layer, palette and image params are not packed into NodeParams (extra data /
 //   evaluator bindings carry them).
 //
@@ -94,6 +95,8 @@ static inline bool nodeConnected(constant NodeParams& p, uint k) { return ((p.in
 
 /// True when the Coords input is measured in texels (Position-derived) rather than UV 0...1.
 static inline bool nodeTexelCoords(constant NodeParams& p) { return ((p.info.z >> 8u) & 1u) != 0u; }
+
+static inline bool nodeSmooth(constant NodeParams& p) { return ((p.info.z >> 9u) & 1u) != 0u; }
 
 /// Int param slot n (0...11), spec order.
 static inline int nodeInt(constant NodeParams& p, uint n) { return p.i[n / 4][n % 4]; }

@@ -22,6 +22,7 @@ struct WorkspaceViewMenu: View {
     let workspace: WorkspaceMode
     @State private var open = false
     @State private var radial = false
+    @State private var outlines = SmoothOutlines.isOn
     @AppStorage("view.menu.page") private var page = Page.display
     @AppStorage(Timing.key) private var timing = false
 
@@ -68,6 +69,13 @@ struct WorkspaceViewMenu: View {
                 Text("Units")
                 Segments("Units",selection:Binding(get:{ doc.unit },set:{ doc.chooseUnit($0) }),SceneUnit.allCases.map { ($0,$0.rawValue) })
             }.frame(height:44)
+            if SmoothOutlines.isSupported {
+                Toggle("Smooth outlines",isOn:Binding(get:{ outlines },set:{ on in
+                    outlines = on
+                    SmoothOutlines.isOn = on
+                    doc.requestRedraw()
+                })).frame(height:44)
+            }
             Toggle("Show hidden faces",isOn:$doc.faceVisibility.showHidden).frame(height:44)
             Button("Unhide all faces",icon:"eye") { doc.unhideFaces() }.frame(height:44).disabled(doc.faceVisibility.isEmpty)
             // Model and UV have this above their hierarchies.

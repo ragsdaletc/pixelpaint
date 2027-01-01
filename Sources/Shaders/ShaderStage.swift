@@ -91,7 +91,10 @@ final class ShaderPlaces {
 extension PaintMaterial {
     /// What its layers add up to, in the order the shaders read them.
     var maps: [MTLTexture] {
-        func map(_ channel: Channel) -> MTLTexture { existingComposite(channel) ?? GPU.transparent }
+        func map(_ channel: Channel) -> MTLTexture {
+            guard let painted = existingComposite(channel) else { return GPU.transparent }
+            return smooth ? finished[channel] ?? painted : painted
+        }
         return [map(.baseColor), map(.roughness), map(.metallic), map(.opacity), normalTexture ?? GPU.flatNormal,
                 map(.emissive), map(.ao), map(.height)]
     }

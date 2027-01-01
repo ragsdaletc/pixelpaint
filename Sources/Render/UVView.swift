@@ -505,7 +505,7 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
         var u = UVUniforms(
             originSize: SIMD4(Float(origin.x), Float(origin.y),
                               Float(CGFloat(m.width) * scale), Float(CGFloat(m.height) * scale)),
-            viewSize: SIMD4(Float(bounds.width), Float(bounds.height), showRaw ? 1 : 0, 0),
+            viewSize: SIMD4(Float(bounds.width), Float(bounds.height), showRaw ? 1 : 0, m.smooth ? 1 : 0),
             fill: fill)
 
         showsMovement = false

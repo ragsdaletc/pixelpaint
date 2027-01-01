@@ -141,7 +141,7 @@ enum RadialAction: String, CaseIterable, Identifiable, WheelAction {
         case .undo: doc.performUndo()
         case .redo: doc.performRedo()
         case .sizeDown: doc.brushSize = max(1, doc.brushSize - 1)
-        case .sizeUp: doc.brushSize = min(64, doc.brushSize + 1)
+        case .sizeUp: doc.brushSize = min(PaintDocument.largestBrush, doc.brushSize + 1)
         case .roundSquare: doc.brushShape = doc.brushShape == .round ? .square : .round
         case .pressure: doc.pressureMode = doc.pressureMode.next
         case .mirrorX: doc.mirrorX.toggle()

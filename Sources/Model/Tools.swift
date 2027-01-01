@@ -242,15 +242,33 @@ final class Stencil {
         return CGPoint(x: c.x + dx * cs - dy * sn, y: c.y + dx * sn + dy * cs)
     }
 
-    func sample(at point: CGPoint) -> SIMD4<UInt8>? {
+    /// `smooth` blends between the picture's pixels.
+    func sample(at point: CGPoint, smooth: Bool = false) -> SIMD4<UInt8>? {
         let p = unrotated(point)
         let u = (p.x - origin.x) / size.width, v = (p.y - origin.y) / size.height
+        if smooth { return blended(SIMD2(Float(u), Float(v))) }
         guard u >= 0, v >= 0, u < 1, v < 1 else { return nil }
         let x = min(width - 1, Int(u * CGFloat(width))), y = min(height - 1, Int(v * CGFloat(height)))
         let o = (y * width + x) * 4
         let a = bytes[o + 3]
         guard a > 0 else { return nil }
         return SIMD4(bytes[o], bytes[o + 1], bytes[o + 2], a)
+    }
+
+    private func blended(_ uv: SIMD2<Float>) -> SIMD4<UInt8>? {
+        guard uv.x > -1, uv.y > -1, uv.x < 2, uv.y < 2 else { return nil }
+        let at = uv * SIMD2(Float(width), Float(height)) - 0.5
+        let low = at.rounded(.down), part = at - low
+        var sum = SIMD4<Float>.zero
+        for i in 0..<4 {
+            let x = Int(low.x) + (i & 1), y = Int(low.y) + (i >> 1)
+            guard x >= 0, y >= 0, x < width, y < height else { continue }
+            let weight = (i & 1 == 1 ? part.x : 1 - part.x) * (i >> 1 == 1 ? part.y : 1 - part.y), o = (y * width + x) * 4
+            let k = Float(bytes[o + 3]) * weight
+            sum += SIMD4(Float(bytes[o]) * k, Float(bytes[o + 1]) * k, Float(bytes[o + 2]) * k, k)
+        }
+        guard sum.w >= 0.5 else { return nil }
+        return SIMD4(Painter.byte(sum.x / sum.w), Painter.byte(sum.y / sum.w), Painter.byte(sum.z / sum.w), Painter.byte(sum.w))
     }
 
     func contains(_ point: CGPoint) -> Bool {

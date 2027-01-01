@@ -16,6 +16,14 @@ struct TextureSetupSheet: View {
             Form {
                 Group {
                 Section {
+                    TextureStyle(doc: doc)
+                } header: {
+                    Text("Texture style")
+                } footer: {
+                    Text(TextureStyle.note)
+                }
+
+                Section {
                     HStack {
                         Picker("Width", selection: $width) {
                             ForEach(ToolbarView.textureSizes, id: \.self) { Text("\($0)").tag($0) }
@@ -30,7 +38,8 @@ struct TextureSetupSheet: View {
                 } header: {
                     Text("Texture size: \(m.width) × \(m.height)")
                 } footer: {
-                    Text("Resizing keeps your pixels hard (nearest neighbor) and clears undo history.")
+                    Text(m.smooth ? "Resizing blends your pixels and clears undo history."
+                                  : "Resizing keeps your pixels hard (nearest neighbor) and clears undo history.")
                 }
 
                 Section {

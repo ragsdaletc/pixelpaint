@@ -31,6 +31,8 @@ final class GradientFill {
         let material: Int
         var texels: [Int32] = []
         var points: [SIMD2<Float>] = []
+        /// How strongly each one is filled, where the selection has a soft edge. Otherwise empty.
+        var weights: [Float] = []
     }
     struct Part {
         let area: Int
@@ -87,7 +89,8 @@ final class GradientFill {
                                     let level = options.level(t, x: i % w, y: i / w)
                                     let base = SIMD4(old[i * 4], old[i * 4 + 1], old[i * 4 + 2], old[i * 4 + 3])
                                     var result = base
-                                    let amount: Float = options.fades ? 1 - level : 1
+                                    var amount: Float = options.fades ? 1 - level : 1
+                                    if !area.weights.isEmpty { amount *= area.weights[k] }
                                     if amount > 0, !(target.lockAlpha && base.w == 0) {
                                         let mix = options.fades ? from : from + (to - from) * level
                                         let src = SIMD4(Painter.byte(mix.x), Painter.byte(mix.y), Painter.byte(mix.z), 255)
@@ -133,6 +136,7 @@ extension Painter {
                 if let limit, !limit.contains(x, y) { continue }
                 area.texels.append(Int32(i))
                 area.points.append(SIMD2(Float(x) + 0.5, Float(y) + 0.5))
+                if mat.smooth, let limit, limit.fade != nil { area.weights.append(limit.weight(x, y)) }
             }
         }
         return beginGradient([area])
@@ -161,6 +165,7 @@ extension Painter {
                 seen[i] = true
                 area.texels.append(Int32(i))
                 area.points.append(plane(position))
+                if doc.materials[mi].smooth, let limit, limit.area.fade != nil { area.weights.append(limit.area.weight(i % pm.width, i / pm.width)) }
             }
             areas.append(area)
         }

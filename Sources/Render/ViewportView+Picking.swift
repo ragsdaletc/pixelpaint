@@ -14,12 +14,12 @@ extension ViewportView {
         return CGPoint(x: CGFloat(nx * 0.5 + 0.5) * bounds.width, y: CGFloat(0.5 - ny * 0.5) * bounds.height)
     }
 
-    func makeStencilProjector() -> ((SIMD3<Float>) -> SIMD4<UInt8>?)? {
+    func makeStencilProjector() -> ((SIMD3<Float>, Bool) -> SIMD4<UInt8>?)? {
         guard doc.stencilVisible, let s = doc.stencil else { return nil }
         let vp = viewProjection()
-        return { [weak self] p in
+        return { [weak self] p, smooth in
             guard let self = self, let q = self.screenPoint(p, vp) else { return nil }
-            return s.sample(at: q)
+            return s.sample(at: q, smooth: smooth)
         }
     }
 

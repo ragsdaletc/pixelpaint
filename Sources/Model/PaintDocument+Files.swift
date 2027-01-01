@@ -58,8 +58,8 @@ extension PaintDocument {
         load(mesh: d.mesh, name: d.modelName, width: 64, height: 64, materials: d.materials)
         let st = d.settings
         brush = st.brush
-        paintSize = max(1, min(64, st.brushSize))
-        eraserSize = max(1, min(64, st.eraserSize ?? st.brushSize))
+        paintSize = max(1, min(Self.largestBrush, st.brushSize))
+        eraserSize = max(1, min(Self.largestBrush, st.eraserSize ?? st.brushSize))
         dynamics = st.dynamics ?? BrushDynamics()
         brushShape = st.roundBrush ? .round : .square
         pressureMode = PressureMode(rawValue: st.pressureMode) ?? .size
@@ -82,7 +82,7 @@ extension PaintDocument {
         }
         let m = activeMaterialObject
         let original = Self.sourceImage(src, channel: channel)
-        let img = original.resizedNearest(width: m.width, height: m.height)
+        let img = original.resized(width: m.width, height: m.height, smooth: m.smooth)
         editLayers { mat in
             var node = LayerNode.paint(name: name, width: mat.width, height: mat.height)
             node.images = [channel: img]

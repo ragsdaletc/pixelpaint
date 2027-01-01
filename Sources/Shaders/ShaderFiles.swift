@@ -72,7 +72,7 @@ extension PaintDocument {
         let palette = shaderPalette
         let code = ShaderCode(shader.graph, palette: palette)
         let setup = ShaderExport.Setup(name: m.name, prefix: exportPrefix(m), size: SIMD2(Float(m.width), Float(m.height)),
-                                       emissiveStrength: m.emissiveStrength)
+                                       emissiveStrength: m.emissiveStrength, smooth: m.smooth)
         return ExportedShader(id: m.id.uuidString, name: m.name, file: file, graph: shader.graph, palette: palette, code: code, setup: setup,
                               material: materials.firstIndex { $0 === m },
                               problem: (code.problems.first ?? shaders.problems[m.id]?.first)?.message)

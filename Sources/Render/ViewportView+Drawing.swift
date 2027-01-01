@@ -296,6 +296,12 @@ extension ViewportView: MTKViewDelegate {
         let started = CACurrentMediaTime()
         defer { Timing.add("3D view", CACurrentMediaTime() - started) }
         if !isPreview { doc.viewportSize = bounds.size }
+        if sampleCount != SmoothOutlines.samples {
+            // Its surfaces are made again, so it draws on the next frame.
+            sampleCount = SmoothOutlines.samples
+            DispatchQueue.main.async { [weak self] in self?.setNeedsDisplay() }
+            return
+        }
         updateCamera()
         if let editor {
             if let request = editor.focusRequest {
@@ -530,7 +536,7 @@ extension ViewportView: MTKViewDelegate {
         var u = UVUniforms(
             originSize: SIMD4(Float(s.origin.x), Float(s.origin.y), Float(s.size.width), Float(s.size.height)),
             viewSize: SIMD4(Float(bounds.width), Float(bounds.height), Float(opacity), Float(s.rotation)),
-            fill: .zero)
+            fill: SIMD4(doc.activeMaterialObject.smooth ? 1 : 0, 0, 0, 0))
         enc.setRenderPipelineState(stencilPipeline)
         enc.setDepthStencilState(overlayDepth)
         enc.setVertexBytes(&u, length: MemoryLayout<UVUniforms>.stride, index: 0)

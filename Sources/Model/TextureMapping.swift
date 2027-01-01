@@ -137,17 +137,38 @@ struct TextureMapping: Codable, Equatable {
         }
     }
 
+    /// About how many of a picture's pixels lie behind one of the texture's. `unit`: a texture pixel on the model,
+    /// against its largest dimension.
+    func density(_ picture: SIMD2<Int>, texture: SIMD2<Int>, unit: Float) -> Float {
+        let side = SIMD2<Float>(picture) * simd_abs(SIMD2(tileU, tileV))
+        if projection == .uv { return max(side.x / Float(texture.x), side.y / Float(texture.y)) }
+        // Around a cylinder the picture is as wide as the way around it.
+        let round: Float = projection == .cylinder || projection == .sphere ? 1 / .pi : 1
+        return max(side.x * round, side.y) * unit / simd_reduce_min(stretch)
+    }
+
+    /// `smooth`: blends between the picture's pixels, and averages the ones that become one.
     func render(_ source: [Channel: PixelImage], width w: Int, height h: Int,
-                map: PositionMap?, center: SIMD3<Float>, extent: Float) -> [Channel: PixelImage] {
+                map: PositionMap?, center: SIMD3<Float>, extent: Float, smooth: Bool = false) -> [Channel: PixelImage] {
         let radians = angle * .pi / 180
         let c = cos(radians), s = sin(radians)
         let tiles = SIMD2(tileU, tileV), offset = SIMD2(offsetU, offsetV)
         let placed = position != nil || turn != nil || size != nil
         let back = rotation.inverse, place = place, stretch = stretch
-        return source.mapValues { image in
+        return source.mapValues { picture in
+            var image = picture
+            if smooth {
+                let many = density(SIMD2(picture.width, picture.height), texture: SIMD2(w, h),
+                                   unit: map.map { $0.texelWorldSize / max(extent, 0.000001) } ?? 0)
+                if many > 1 {
+                    image = picture.resizedSmooth(width: max(1, Int((Float(picture.width) / many).rounded())),
+                                                  height: max(1, Int((Float(picture.height) / many).rounded())))
+                }
+            }
             func sample(_ pos: SIMD2<Float>) -> SIMD4<UInt8> {
                 let v = pos - offset
                 let uv = SIMD2(c * v.x + s * v.y, c * v.y - s * v.x) * tiles + 0.5
+                if smooth { return image.blended(uv, wrap: wrap) }
                 guard let u = wrapped(uv.x), let t = wrapped(uv.y) else { return .zero }
                 let x = min(image.width - 1, Int(u * Float(image.width)))
                 let y = min(image.height - 1, Int(t * Float(image.height)))
@@ -187,6 +208,38 @@ struct TextureMapping: Codable, Equatable {
     }
 }
 
+extension PixelImage {
+    /// The color at a place from 0 to 1, blended from the four pixels around it. Clear ones don't darken the others.
+    func blended(_ uv: SIMD2<Float>, wrap: TextureMapping.Wrap) -> SIMD4<UInt8> {
+        guard abs(uv.x) < 1e5, abs(uv.y) < 1e5 else { return .zero }
+        func place(_ i: Int, _ n: Int) -> Int? {
+            if i >= 0 && i < n { return i }
+            switch wrap {
+            case .tile: return ((i % n) + n) % n
+            case .mirror:
+                let k = ((i % (2 * n)) + 2 * n) % (2 * n)
+                return min(k, 2 * n - 1 - k)
+            case .clamp: return min(n - 1, max(0, i))
+            case .clip: return nil
+            }
+        }
+        let at = uv * SIMD2(Float(width), Float(height)) - 0.5
+        let low = at.rounded(.down), part = at - low
+        let x = Int(low.x), y = Int(low.y)
+        var sum = SIMD4<Float>.zero
+        for i in 0..<4 {
+            let right = i & 1, under = i >> 1
+            let weight = (right == 1 ? part.x : 1 - part.x) * (under == 1 ? part.y : 1 - part.y)
+            guard weight > 0, let px = place(x + right, width), let py = place(y + under, height) else { continue }
+            let p = SIMD4<Float>(get(px, py)), k = p.w * weight
+            sum += SIMD4(p.x * k, p.y * k, p.z * k, k)
+        }
+        guard sum.w > 0.001 else { return .zero }
+        let c = SIMD4(sum.x / sum.w, sum.y / sum.w, sum.z / sum.w, sum.w)
+        return SIMD4<UInt8>(clamping: SIMD4<Int32>(c.rounded(.toNearestOrAwayFromZero)))
+    }
+}
+
 /// Must match the struct in Projection.h.
 struct ImageProjection {
     var tile: SIMD4<Float>
@@ -195,12 +248,13 @@ struct ImageProjection {
     var size: SIMD4<Float>
     var turn: SIMD4<Float>
 
-    init(_ t: TextureMapping) {
+    /// `density`: 0 reads the nearest pixel. Otherwise pixels blend, this many of the picture's behind one of the texture's.
+    init(_ t: TextureMapping, density: Float = 0) {
         let r = t.angle * .pi / 180
         tile = SIMD4(t.tileU, t.tileV, t.offsetU, t.offsetV)
         spin = SIMD4(cos(r), sin(r), t.sharpness ?? 4, Float(TextureMapping.Wrap.allCases.firstIndex(of: t.wrap) ?? 0))
         place = SIMD4(t.place, Float(t.projection.index))
-        size = SIMD4(t.stretch, 0)
+        size = SIMD4(t.stretch, density)
         turn = t.rotation.inverse.vector
     }
 }
@@ -251,7 +305,7 @@ extension PaintDocument {
             }
             let box = projectionBox
             result = settings.render(source, width: m.width, height: m.height, map: map,
-                                     center: box.center, extent: box.extent)
+                                     center: box.center, extent: box.extent, smooth: m.smooth)
         }
         editLayers { m in
             m.layers.update(id) { node in

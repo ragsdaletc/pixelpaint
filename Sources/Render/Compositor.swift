@@ -38,7 +38,8 @@ final class Compositor {
     }
 
     /// Re-composites the material's dirty channels (and the normal map if height changed).
-    func encode(_ material: PaintMaterial, _ commands: MTLCommandBuffer) {
+    /// `surface`: where a smooth material is on the model.
+    func encode(_ material: PaintMaterial, _ commands: MTLCommandBuffer, surface: FinishedMaps.Surface? = nil) {
         let dirty = material.dirtyChannels
         for channel in Channel.allCases where dirty.contains(channel) {
             if material.layers.usesChannel(channel) || material.livePaint.values.contains(where: { $0.channels[channel] != nil }) {
@@ -48,7 +49,11 @@ final class Compositor {
                 material.dropComposite(channel)
             }
         }
-        if dirty.contains(.height) {
+        if material.smooth {
+            material.finished.encode(material.composites, changed: dirty, surface: surface, width: material.width, height: material.height,
+                                     heightFill: material.fillValue(.height).x, strength: material.normalStrength, commands)
+            material.normalTexture = material.finished.normal
+        } else if dirty.contains(.height) {
             encodeNormals(material, commands)
         }
         material.dirtyChannels = []
@@ -103,13 +108,14 @@ final class Compositor {
     }
 
     private func draw(_ enc: MTLRenderCommandEncoder?, layer: MTLTexture, mask: MTLTexture?, outerMask: MTLTexture?,
-                      opacity: Float, blend: BlendMode, premultiplied: Bool, isColor: Bool, adjustsStack: Bool = false, preview: MappingPreview? = nil) {
+                      opacity: Float, blend: BlendMode, premultiplied: Bool, isColor: Bool, adjustsStack: Bool = false, preview: MappingPreview? = nil,
+                      width: Int = 1, height: Int = 1) {
         guard let enc = enc else { return }
         var p = BlendParams(a: SIMD4(opacity, Float(blend.rawValue), premultiplied ? 1 : 0, mask != nil ? 1 : 0),
                             b: SIMD4(isColor ? 1 : 0, outerMask != nil ? 1 : 0, 0, 0))
         if let preview {
             p.b.z = preview.coordinates == nil ? 1 : 2
-            p.projection = ImageProjection(preview.settings)
+            p.projection = preview.projection(layer, width: width, height: height)
         }
         p.rotation.w = adjustsStack ? 1 : 0
         enc.setFragmentTexture(preview?.normals ?? white, index: 4)
@@ -179,7 +185,8 @@ final class Compositor {
                 let input = live == nil ? image : (node.sources[channel] ?? node.mappingSource?[channel] ?? image)
                 guard let texture = stroke?.channels[channel] ?? input?.gpuTexture() else { continue }
                 draw(enc, layer: texture, mask: stroke?.mask ?? node.resolvedMask?.gpuTexture(), outerMask: outerMask,
-                     opacity: opacity, blend: mode, premultiplied: false, isColor: channel.isColor, adjustsStack: node.adjustsStack, preview: live)
+                     opacity: opacity, blend: mode, premultiplied: false, isColor: channel.isColor, adjustsStack: node.adjustsStack, preview: live,
+                     width: target.width, height: target.height)
             }
         }
     }

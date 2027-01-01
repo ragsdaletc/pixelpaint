@@ -40,13 +40,23 @@ extension MTLCommandBuffer {
 /// Keeps one graph's shader compiled. While a new version compiles, or when it can't be, the last one that
 /// worked stays. A changed number doesn't need compiling.
 final class LiveShader {
-    private(set) var ready: ReadyShader?
+    /// The last version that worked.
+    private var built: ReadyShader?
+    /// That version, where it's made for the samples the 3D view draws with now.
+    var ready: ReadyShader? {
+        guard let built else { return nil }
+        if built.build.samples == SmoothOutlines.samples { return built }
+        if !compiling, let program, failed != Self.key(program, SmoothOutlines.samples) { follow() }
+        return self.built?.build.samples == SmoothOutlines.samples ? self.built : nil
+    }
     private(set) var problems: [ShaderCode.Problem] = []
     private var program: ShaderProgram?
     private var code: ShaderCode?
     private var images: [UUID: Data] = [:]
     private var passes: [ShaderBuild.Pass] = []
     private var compiling = false
+    /// The version that couldn't be compiled last.
+    private var failed: NSString?
     var isWorking: Bool { compiling }
     /// Programs that took too long to draw.
     private var stopped: Set<String> = []
@@ -72,11 +82,15 @@ final class LiveShader {
         follow()
     }
 
+    private static func key(_ program: ShaderProgram, _ samples: Int) -> NSString { "\(samples) \(program.key)" as NSString }
+
     private func follow() {
         guard let code, let program else { return }
+        let samples = SmoothOutlines.samples
         guard code.problems.isEmpty else { problems = code.problems; return }
         guard !stopped.contains(program.key) else { return }
-        let known = ready?.build.program.key == program.key ? ready?.build : Self.builds.object(forKey: program.key as NSString)
+        var known = Self.builds.object(forKey: Self.key(program, samples))
+        if let build = built?.build, build.program.key == program.key, build.samples == samples { known = build }
         if let known {
             use(known)
             if passes.allSatisfy({ known[$0] != nil }) { return }
@@ -86,28 +100,32 @@ final class LiveShader {
         // The same code can be drawn in another way now. What it could do before stays.
         let wanted = passes + (known?.passes ?? []).filter { !passes.contains($0) }
         Self.queue.async { [weak self] in
-            let result = Result { try ShaderBuild(program, passes: wanted) }
-            DispatchQueue.main.async { self?.compiled(program, result) }
+            let result = Result { try ShaderBuild(program, passes: wanted, samples: samples) }
+            DispatchQueue.main.async { self?.compiled(program, samples, result) }
         }
     }
 
     private func use(_ build: ShaderBuild) {
         guard let code else { return }
         problems = []
-        ready = ReadyShader(build: build, code: code, values: Self.buffer(code.values), pictures: Self.textures(code.pictures, images))
+        built = ReadyShader(build: build, code: code, values: Self.buffer(code.values), pictures: Self.textures(code.pictures, images))
     }
 
-    private func compiled(_ done: ShaderProgram, _ result: Result<ShaderBuild, Error>) {
+    private func compiled(_ done: ShaderProgram, _ samples: Int, _ result: Result<ShaderBuild, Error>) {
         compiling = false
-        if case .success(let build) = result { Self.builds.setObject(build, forKey: done.key as NSString) }
+        if case .success(let build) = result { Self.builds.setObject(build, forKey: Self.key(done, samples)) }
         let missing = (try? result.get()).map { build in passes.contains { build[$0] == nil } } ?? false
-        if program?.key != done.key || missing {
-            // The graph changed in the meantime, or it has to draw in more ways than it did then.
+        if program?.key != done.key || samples != SmoothOutlines.samples || missing {
+            // The graph or the view changed in the meantime, or it has to draw in more ways than it did then.
             follow()
         } else {
             switch result {
-            case .success(let build): use(build)
-            case .failure(let error): problems = done.problems((error as? ShaderBuild.Failure)?.report ?? "")
+            case .success(let build):
+                failed = nil
+                use(build)
+            case .failure(let error):
+                failed = Self.key(done, samples)
+                problems = done.problems((error as? ShaderBuild.Failure)?.report ?? "")
             }
         }
         finished()
@@ -115,9 +133,9 @@ final class LiveShader {
 
     /// Switches off what's being drawn until it changes.
     func stop(_ message: String) {
-        guard let key = ready?.build.program.key else { return }
+        guard let key = built?.build.program.key else { return }
         stopped.insert(key)
-        ready = nil
+        built = nil
         problems = [ShaderCode.Problem(node: nil, line: nil, message: message)]
     }
 
@@ -136,7 +154,7 @@ final class LiveShader {
     }()
 
     private static func texture(width: Int, height: Int) -> MTLTexture? {
-        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: width, height: height, mipmapped: false)
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: width, height: height, mipmapped: true)
         desc.storageMode = .shared
         desc.usage = .shaderRead
         return GPU.shared.device.makeTexture(descriptor: desc)
@@ -151,6 +169,12 @@ final class LiveShader {
             guard let picture = PixelImage.decodeRGBA(data), let made = texture(width: picture.width, height: picture.height) else { return GPU.transparent }
             made.replace(region: MTLRegionMake2D(0, 0, picture.width, picture.height), mipmapLevel: 0,
                          withBytes: picture.bytes, bytesPerRow: picture.width * 4)
+            // The Smooth style reads the smaller versions from further away.
+            if made.mipmapLevelCount > 1, let commands = GPU.shared.queue.makeCommandBuffer(), let blit = commands.makeBlitCommandEncoder() {
+                blit.generateMipmaps(for: made)
+                blit.endEncoding()
+                commands.commit()
+            }
             decoded.setObject(made, forKey: key)
             return made
         }

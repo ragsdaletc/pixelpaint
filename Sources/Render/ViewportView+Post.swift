@@ -34,13 +34,20 @@ extension ViewportView {
             return nil
         }
         let normals = doc.shaders.keepsNormals
-        if scenePicture?.fits(width: target.width, height: target.height, normals: normals) != true {
-            scenePicture = ScenePicture(width: target.width, height: target.height, normals: normals)
+        if scenePicture?.fits(width: target.width, height: target.height, normals: normals, samples: sampleCount) != true {
+            scenePicture = ScenePicture(width: target.width, height: target.height, normals: normals, samples: sampleCount)
         }
         scenePicture?.lens = ScenePicture.lens(projection())
-        guard let picture = scenePicture, let enc = commands.makeRenderCommandEncoder(descriptor: Self.pass(picture.color, picture.depth, clearColor)) else {
-            return nil
+        guard let picture = scenePicture else { return nil }
+        let pass = Self.pass(picture.samples?.color ?? picture.color, picture.samples?.depth ?? picture.depth, clearColor)
+        if picture.samples != nil {
+            pass.colorAttachments[0].resolveTexture = picture.color
+            pass.colorAttachments[0].storeAction = .multisampleResolve
+            pass.depthAttachment.resolveTexture = picture.depth
+            pass.depthAttachment.storeAction = .multisampleResolve
+            pass.depthAttachment.depthResolveFilter = .sample0
         }
+        guard let enc = commands.makeRenderCommandEncoder(descriptor: pass) else { return nil }
         if !isPreview || editor != nil { encodeBackdrop(enc) }
         encodeMesh(enc, pipeline: mainPipeline)
         encodeMesh(enc, pipeline: xrayPipeline, blended: true)
