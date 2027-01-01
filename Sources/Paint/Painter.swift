@@ -25,7 +25,7 @@ struct CameraBasis {
 
 enum ShapeKind: String { case line, rect, ellipse, triangle, polygon }
 
-/// Applies brush, eraser, fill and shape strokes to layer images. Whole texels only.
+/// Applies brush, eraser, fill and shape strokes to layer images. On Pixel materials in whole texels only.
 final class Painter {
     static func maskGray(_ c: SIMD4<UInt8>) -> UInt8 {
         byte(0.2126 * Float(c.x) + 0.7152 * Float(c.y) + 0.0722 * Float(c.z))
@@ -37,19 +37,12 @@ final class Painter {
 
     unowned let doc: PaintDocument
 
-    /// Per-texel stroke state for opacity mode.
+    /// Per-texel stroke state for opacity mode and Smooth materials, for each material.
     /// While the brush stays on a texel, its opacity rises to the strongest pressure seen
     /// (no runaway build-up from the many stamps per pass). When the brush leaves and comes
     /// back, that's a new pass, which adds on top of the earlier ones.
-    private struct TexelState {
-        var committed: Float
-        var pass: Float
-        var lastStamp: Int
-        /// The strength it was last painted with; painting that again would change nothing.
-        var written: Float = -1
-    }
-    private var strokeTexels: [Int: TexelState] = [:]
-    /// Pixel values from before the stroke, per target image (opacity mode and shapes).
+    private var strokeTiles: [StrokeTiles] = []
+    /// Pixel values from before the stroke, per target image (cloning, and shapes on Pixel materials).
     private var strokeOriginals: [Int: SIMD4<UInt8>] = [:]
     private var stampID = 0
     /// The settings a stroke is made with, taken once when it begins. They are needed for every
@@ -61,8 +54,21 @@ final class Painter {
         var stencilColors = false
         var palette: Palette?
         var strength: Float = 1
+        /// How much of its color each stamp adds.
+        var flow: Float = 1
     }
     private var ink = Ink()
+    /// The materials this stroke paints on smoothly: stamps fade at their edge, and move by parts of a texel.
+    private var smoothHere: [Bool] = []
+    private var smoothTip: TipPicture?
+    private var hardness: Float = 1
+    /// The stroke was last on a smooth material.
+    private var onSmooth = false
+    /// The opacity of the stamp being made, without its edge. Flow builds up to it.
+    private var ceiling: Float = 1
+    /// Where the last smooth stamp was. Without gaps between stamps, the next one is drawn from there.
+    private var lastPlace: (material: Int, texel: SIMD2<Float>)?
+    private var lastPoint: SIMD3<Float>?
     /// Texels this stroke has already given their final color, per material. Overlapping stamps
     /// of a large brush cover the same texels many times over; these are left alone.
     private var settled: [[Bool]] = []
@@ -80,7 +86,8 @@ final class Painter {
     /// The shape being drawn on the model, if any.
     private var sheet: ShapeSheet?
     /// Projects a world position onto the stencil; set by the 3D view while a stencil is on.
-    var stencilProject: ((SIMD3<Float>) -> SIMD4<UInt8>?)?
+    /// The second value asks for it to be read smoothly.
+    var stencilProject: ((SIMD3<Float>, Bool) -> SIMD4<UInt8>?)?
     /// Square-brush rotation in radians (Pencil barrel roll); 0 when off.
     var brushRotation: Float = 0
     /// While set, stamps report the texels they would paint here instead of painting.
@@ -167,6 +174,19 @@ final class Painter {
     var sampler = StrokeSampler()
     private var sequence = DabSequence(seed: 0)
     private func dab(_ point: SIMD2<Float>, pressure: Float) -> BrushDab {
+        var mark = wholeDab(point, pressure: pressure)
+        if doc.pressureMode == .size {
+            let size = brushParams(pressure: pressure).size
+            mark.width = exactSize(pressure: pressure) * Float(mark.size) / Float(size)
+        }
+        return mark
+    }
+
+    private func exactSize(pressure: Float) -> Float {
+        doc.pressureMode == .size ? Float(doc.brushSize) * doc.pressureCurve.evaluate(pressure) : Float(doc.brushSize)
+    }
+
+    private func wholeDab(_ point: SIMD2<Float>, pressure: Float) -> BrushDab {
         let (size, opacity) = brushParams(pressure: pressure)
         guard doc.tool == .brush || doc.tool == .eraser, let options = doc.dynamics.variation else {
             return BrushDab(size: size, opacity: opacity, angle: 0)
@@ -187,6 +207,15 @@ final class Painter {
             owesStamp = false
             return sampler.accepts(point, interval: Self.retouchStep(size) * unit)
         }
+        if onSmooth, doc.dynamics.spacing == 0 || !(doc.tool == .brush || doc.tool == .eraser) {
+            let accepted = sampler.accepts(point, interval: smoothStep(max(1, exactSize(pressure: pressure))) * unit)
+            owesStamp = !accepted
+            return accepted
+        }
+        if ink.flow < 1, doc.dynamics.spacing == 0 {
+            owesStamp = false
+            return sampler.accepts(point, interval: max(0.5, Float(size) / 16) * unit)
+        }
         guard doc.dynamics.spacing > 0, doc.tool == .brush || doc.tool == .eraser else {
             let smooth = doc.brushShape == .round && tip == nil && doc.dynamics.variation == nil
             let accepted = sampler.accepts(point, interval: Self.solidStep(size: size, round: smooth) * unit)
@@ -202,6 +231,16 @@ final class Painter {
     static func solidStep(size: Int, round: Bool) -> Float {
         guard size > 3 else { return 0 }
         return round ? (0.2 * Float(size)).squareRoot() : 0.5
+    }
+
+    /// Stamps that can be drawn as one line from the last one don't have to be close together.
+    private var joinsStamps: Bool {
+        guard doc.tool == .brush || doc.tool == .eraser else { return doc.tool == .clone }
+        return smoothTip == nil && ink.flow >= 1 && doc.dynamics.spacing == 0 && doc.dynamics.variation == nil
+    }
+
+    private func smoothStep(_ size: Float) -> Float {
+        joinsStamps ? max(1, size / 8) : max(0.5, size / (smoothTip == nil ? 16 : 24))
     }
 
     private static func retouchStep(_ size: Int) -> Float { max(1, Float(size) / 8) }
@@ -226,14 +265,19 @@ final class Painter {
         sequence = DabSequence(seed: UInt64.random(in: .min ... .max))
         doc.strokeBegan()
         doc.undo.begin()
-        strokeTexels.removeAll(keepingCapacity: true)
+        strokeTiles = doc.materials.map { StrokeTiles(width: $0.width, height: $0.height) }
         strokeOriginals.removeAll(keepingCapacity: true)
         stampID = 0
         owesStamp = false
-        let varied = (doc.tool == .brush || doc.tool == .eraser) && doc.dynamics.options.opacity > 0
-        ink = Ink(tool: doc.tool, dither: doc.dither, buildsUp: doc.pressureMode == .opacity || tip != nil || varied,
+        let painting = doc.tool == .brush || doc.tool == .eraser
+        let varied = painting && doc.dynamics.options.opacity > 0, flow = painting && doc.dither == .off ? Float(doc.dynamics.rate) / 100 : 1
+        ink = Ink(tool: doc.tool, dither: doc.dither, buildsUp: doc.pressureMode == .opacity || tip != nil || varied || flow < 1,
                   stencilColors: doc.stencilUseColor, palette: doc.restrictToPalette ? doc.activePalette : nil,
-                  strength: Float(doc.retouchStrength))
+                  strength: Float(doc.retouchStrength), flow: flow)
+        smoothHere = doc.materials.map { paintsSmoothly($0) }
+        takeEdge()
+        onSmooth = smoothHere[safe: doc.activeMaterial] ?? false
+        (lastPlace, lastPoint) = (nil, nil)
         gathered.removeAll(keepingCapacity: true)
         cloned.removeAll(keepingCapacity: true)
         (lastSpot, lastTexel) = (nil, nil)
@@ -255,6 +299,24 @@ final class Painter {
         mirrorSets = doc.paintCopies
     }
 
+    /// Dither, a palette and shading work in whole texels.
+    private func paintsSmoothly(_ m: PaintMaterial) -> Bool {
+        m.smooth && doc.tool != .shade && doc.dither == .off && !(doc.restrictToPalette && doc.activePalette != nil)
+    }
+
+    private func takeEdge() {
+        smoothTip = tip.map(TipPicture.init)
+        hardness = smoothTip != nil ? 1 : Float(doc.dynamics.edge) / 100
+    }
+
+    private func isSmooth(_ m: Int) -> Bool {
+        if previewSink != nil { return doc.materials[safe: m].map(paintsSmoothly) ?? false }
+        return smoothHere.indices.contains(m) && smoothHere[m]
+    }
+
+    /// The preview shows the whole brush, and none of its fading edge.
+    private func brushEdge(radius: Float) -> BrushEdge { BrushEdge(radius: radius, hardness: previewSink == nil ? hardness : 1) }
+
     private func takeLimit() {
         let now = doc.paintLimit
         limited = now?.material ?? -1
@@ -268,6 +330,7 @@ final class Painter {
         sheet = nil
         cloneNow = nil
         stencilProject = nil
+        strokeTiles = strokeSizes.map { StrokeTiles(width: $0.width, height: $0.height) }
         doc.undo.end()
         doc.strokeEnded()
     }
@@ -296,6 +359,13 @@ final class Painter {
         let center = texel + mark.offset
         beginRetouch(material: m, at: center)
         defer { finishRetouch() }
+        ceiling = mark.opacity
+        onSmooth = isSmooth(m)
+        if onSmooth {
+            passed.removeAll(keepingCapacity: true)
+            stampSmooth(material: m, at: center, mark)
+            return
+        }
         stampSquare(material: m, at: center, size: mark.size, opacity: mark.opacity)
         fillPassed(material: m, upTo: center, size: mark.size, opacity: mark.opacity)
         guard tip == nil, !mirrorSets.isEmpty, m < doc.materials.count else { return }
@@ -324,6 +394,96 @@ final class Painter {
                         round: true, camera: nil, normal: frame.direction(n, axes),
                         opacity: opacity, nearestOnly: size <= 1, mirror: (axes, frame))
         }
+    }
+
+    /// A stamp whose middle can be anywhere on a texel, and whose edge fades.
+    private func stampSmooth(material m: Int, at center: SIMD2<Float>, _ mark: BrushDab) {
+        guard let material = doc.materials[safe: m] else { return }
+        let size = takeSize(mark), radius = size / 2, opacity = ceiling
+        let back = joinsStamps && lastPlace?.material == m ? (lastPlace?.texel ?? center) - center : .zero
+        lastPlace = (m, center)
+        let edge = brushEdge(radius: radius), round = doc.brushShape == .round
+        let tip = smoothTip, level = tip?.level(size) ?? 0
+        let reach = round ? edge.outer : edge.outer * 1.4143
+        let low = center + simd_min(back, .zero) - reach, high = center + simd_max(back, .zero) + reach
+        let x0 = max(0, Int(low.x.rounded(.down))), x1 = min(material.width - 1, Int(high.x.rounded(.down)))
+        let y0 = max(0, Int(low.y.rounded(.down))), y1 = min(material.height - 1, Int(high.y.rounded(.down)))
+        let c = cos(brushRotation), s = sin(brushRotation)
+        func turned(_ p: SIMD2<Float>) -> SIMD2<Float> { SIMD2(c * p.x + s * p.y, c * p.y - s * p.x) }
+        let turnedBack = turned(back)
+        if x0 <= x1, y0 <= y1 {
+            for y in y0...y1 {
+                for x in x0...x1 {
+                    let p = SIMD2(Float(x) + 0.5, Float(y) + 0.5) - center
+                    var weight = edge.fade(round ? BrushEdge.distance(p, back) : BrushEdge.side(turned(p), turnedBack))
+                    guard weight > 0 else { continue }
+                    if previewSink != nil, weight < 0.5 { continue }
+                    if let tip { weight *= tip.sample(turned(p) / radius, level) }
+                    if weight > 0.002 { applyTexel(m, x, y, opacity: opacity * weight, stencilPos: nil) }
+                }
+            }
+        }
+        guard !mirrorSets.isEmpty, let here = surface(m, center) else { return }
+        // On the other side, the brush lies on the surface the way it does here.
+        let pm = doc.positionMap(for: m), unit = pm.texelWorldSize, frame = doc.mirrorFrame(here.owner)
+        var from: SIMD3<Float>?
+        if back != .zero, let last = surface(m, center + back)?.point {
+            let far = 4 * (simd_length(back) + 1) * unit
+            if simd_distance(last, here.point) < far { from = last }
+        }
+        var view: CameraBasis?
+        if !round || tip != nil, let u = here.u, let v = here.v, simd_length_squared(u) > 0 {
+            let right = simd_normalize(u), down = v - right * simd_dot(v, right)
+            if simd_length_squared(down) > 0 {
+                let facing = simd_length_squared(here.normal) > 0 ? simd_normalize(here.normal) : simd_normalize(simd_cross(right, down))
+                view = CameraBasis(eye: here.point + facing * (1000 * size * unit), right: right, up: -simd_normalize(down), forward: -facing)
+            }
+        }
+        var move = SIMD3<Float>.zero
+        if slid != .zero, let before = surface(m, center - SIMD2(Float(slid.x), Float(slid.y))), before.island == here.island {
+            move = here.point - before.point
+        }
+        let roll = brushRotation
+        defer { brushRotation = roll }
+        // The view from outside turns the other way.
+        if view != nil { brushRotation = -roll }
+        for axes in mirrorSets {
+            moved = frame.direction(move, axes)
+            stampSphere(center: frame.point(here.point, axes), radius: radius * unit, round: round || view == nil,
+                        camera: view?.mirrored(axes, frame), normal: view == nil ? frame.direction(here.normal, axes) : nil,
+                        opacity: opacity, nearestOnly: false, mirror: (axes, frame), from: from.map { frame.point($0, axes) })
+        }
+    }
+
+    /// The size of a smooth stamp. Less than one texel wide, it gets fainter instead.
+    private func takeSize(_ mark: BrushDab) -> Float {
+        let size = mark.width ?? Float(mark.size)
+        ceiling = mark.opacity * min(1, max(0.02, size))
+        return max(1, size)
+    }
+
+    /// Where a place on the texture is on the model, and how far one texel goes along U and V there.
+    private func surface(_ m: Int, _ at: SIMD2<Float>) -> (point: SIMD3<Float>, normal: SIMD3<Float>, owner: Int, island: Int32,
+                                                          u: SIMD3<Float>?, v: SIMD3<Float>?)? {
+        let pm = doc.positionMap(for: m)
+        let x = Int(at.x.rounded(.down)), y = Int(at.y.rounded(.down))
+        guard x >= 0, y >= 0, x < pm.width, y < pm.height else { return nil }
+        let i = y * pm.width + x
+        guard pm.covered[i] else { return nil }
+        func step(_ dx: Int, _ dy: Int) -> SIMD3<Float>? {
+            for side in [1, -1] {
+                let nx = x + dx * side, ny = y + dy * side
+                guard nx >= 0, ny >= 0, nx < pm.width, ny < pm.height else { continue }
+                let k = ny * pm.width + nx
+                if pm.covered[k], pm.islands[k] == pm.islands[i] { return (pm.positions[k] - pm.positions[i]) * Float(side) }
+            }
+            return nil
+        }
+        let u = step(1, 0), v = step(0, 1)
+        var point = pm.positions[i]
+        if let u { point += u * (at.x - Float(x) - 0.5) }
+        if let v { point += v * (at.y - Float(y) - 0.5) }
+        return (point, pm.normals[i], Int(pm.owners[i]), pm.islands[i], u, v)
     }
 
     /// Paints what a round stamp at each passed place covers and the one at `texel` doesn't.
@@ -392,13 +552,17 @@ final class Painter {
 
     private func collectPreview(_ body: () -> Void) -> [Int: [SIMD2<Int>]] {
         var out: [Int: [SIMD2<Int>]] = [:]
-        let saved = (mirrorSets, stampID)
+        let saved = (mirrorSets, stampID), edge = (smoothTip, hardness, ceiling, onSmooth), last = (lastPlace, lastPoint)
         mirrorSets = doc.paintCopies
         takeLimit()
+        takeEdge()
+        (lastPlace, lastPoint) = (nil, nil)
         previewSink = { m, x, y in out[m, default: []].append(SIMD2(x, y)) }
         body()
         previewSink = nil
         (mirrorSets, stampID) = saved
+        (smoothTip, hardness, ceiling, onSmooth) = edge
+        (lastPlace, lastPoint) = last
         return out
     }
 
@@ -426,6 +590,31 @@ final class Painter {
         let hy = min(hitMat.height - 1, max(0, Int((hit.uv.y * Float(hitMat.height)).rounded(.down))))
         let spot = beginRetouch(hit, x: hx, y: hy, size: size)
         defer { finishRetouch() }
+        ceiling = opacity
+        onSmooth = isSmooth(hit.material)
+        if onSmooth {
+            let wide = takeSize(mark), unit = doc.positionMap(for: hit.material).texelWorldSize, round = doc.brushShape == .round
+            let close = max(4, 3 * smoothStep(wide)) * unit
+            let from = joinsStamps ? lastPoint.flatMap { simd_distance($0, hit.position) <= close ? $0 : nil } : nil
+            lastPoint = hit.position
+            let painted = stampSphere(center: hit.position, radius: wide / 2 * unit, round: round, camera: camera, normal: nil,
+                                      opacity: ceiling, nearestOnly: false, mirror: nil, from: from)
+            // Where texels are large, a small brush can fall between them.
+            if !painted {
+                let weight = smoothTip.map { $0.sample(.zero, $0.level(wide)) } ?? 1
+                applyTexel(hit.material, hx, hy, opacity: ceiling * weight, stencilPos: spot, place: spot)
+            }
+            doc.noteMirrorObject(hit.objectIndex)
+            guard !mirrorSets.isEmpty else { return }
+            let frame = doc.mirrorFrame(hit.objectIndex), move = moved
+            for axes in mirrorSets {
+                moved = frame.direction(move, axes)
+                stampSphere(center: frame.point(hit.position, axes), radius: wide / 2 * unit, round: round,
+                            camera: camera.mirrored(axes, frame), normal: nil, opacity: ceiling, nearestOnly: false,
+                            mirror: (axes, frame), from: from.map { frame.point($0, axes) })
+            }
+            return
+        }
         if tip == nil || size == 1 {
             let weight = tip?.sample(0, 0) ?? 1
             if weight > 0 { applyTexel(hit.material, hx, hy, opacity: opacity * weight, stencilPos: spot, place: spot) }
@@ -452,10 +641,12 @@ final class Painter {
     }
 
     /// Paints texels near a world point on every visible material, object and face. Facing is checked against
-    /// the camera when given, otherwise against a reference normal.
+    /// the camera when given, otherwise against a reference normal. `from`: where the last stamp was, to draw the line
+    /// between them too. Returns whether anything was near.
+    @discardableResult
     private func stampSphere(center: SIMD3<Float>, radius: Float, round: Bool, camera: CameraBasis?,
                              normal: SIMD3<Float>?, opacity: Float, nearestOnly: Bool,
-                             mirror: (copy: PaintCopy, frame: MirrorFrame)?) {
+                             mirror: (copy: PaintCopy, frame: MirrorFrame)?, from: SIMD3<Float>? = nil) -> Bool {
         // A rotated square reaches √2 further at its corners.
         let rotated = camera != nil && !round && brushRotation != 0
         let searchRadius = nearestOnly ? radius * 2 : (rotated ? radius * 1.4143 : radius)
@@ -464,11 +655,51 @@ final class Painter {
         let right = (camera?.right ?? .zero) * cosR + (camera?.up ?? .zero) * sinR
         let up = (camera?.up ?? .zero) * cosR - (camera?.right ?? .zero) * sinR
         var best: (mi: Int, idx: Int, d: Float, p: SIMD3<Float>)?
+        var painted = false
+        // The line back to the last stamp.
+        let back = from.map { $0 - center } ?? .zero, backSquared = simd_length_squared(back)
+        func fromLine(_ d: SIMD3<Float>) -> SIMD3<Float> {
+            backSquared > 0 ? d - back * min(1, max(0, simd_dot(d, back) / backSquared)) : d
+        }
+        let flatBack = SIMD2(simd_dot(back, right), simd_dot(back, up)), deep = abs(simd_dot(back, camera?.forward ?? .zero))
         for mi in doc.materials.indices {
             if !nearestOnly, previewSink == nil, strokeTargets.indices.contains(mi), strokeTargets[mi].isEmpty { continue }
             let pm = doc.paintMap(for: mi)
-            pm.forEachPlace(near: center, radius: searchRadius) { idx, p, n in
-                let d = p - center
+            if !nearestOnly, isSmooth(mi) {
+                let unit = max(pm.texelWorldSize, 1e-9), edge = brushEdge(radius: radius / unit), flat = camera != nil && !round
+                let wide = smoothTip, level = wide?.level(2 * radius / unit) ?? 0
+                let reach = edge.outer * unit * (flat ? 1.7321 : 1) + backSquared.squareRoot() / 2
+                pm.forEachPlace(near: center + back / 2, radius: reach) { idx, p, n in
+                    let d = p - center
+                    var weight: Float
+                    if flat, let cam = camera {
+                        if abs(simd_dot(d, cam.forward)) > radius + unit + deep { return }
+                        weight = edge.fade(BrushEdge.side(SIMD2(simd_dot(d, right), simd_dot(d, up)), flatBack) / unit)
+                    } else {
+                        weight = edge.fade(simd_length(fromLine(d)) / unit)
+                    }
+                    guard weight > 0 else { return }
+                    if simd_length_squared(n) > 0 {
+                        if let cam = camera {
+                            if simd_dot(n, cam.eye - p) <= 0 { return }
+                        } else if let ref = normal, simd_dot(n, ref) < 0.3 {
+                            return
+                        }
+                    }
+                    if previewSink != nil, weight < 0.5 { return }
+                    if let wide, let cam = camera {
+                        let dx = simd_dot(d, cam.right) / radius, dy = -simd_dot(d, cam.up) / radius
+                        weight *= wide.sample(SIMD2(dx * cosR - dy * sinR, dy * cosR + dx * sinR), level)
+                    }
+                    painted = true
+                    guard weight > 0.002 else { return }
+                    let sp = mirror.map { $0.frame.source(p, $0.copy) } ?? p
+                    applyTexel(mi, idx % pm.width, idx / pm.width, opacity: opacity * weight, stencilPos: sp, place: p)
+                }
+                continue
+            }
+            pm.forEachPlace(near: center + back / 2, radius: searchRadius + backSquared.squareRoot() / 2) { idx, p, n in
+                let d = fromLine(p - center)
                 let d2 = simd_length_squared(d)
                 if let cam = camera, !round && !nearestOnly {
                     if abs(simd_dot(d, right)) > radius || abs(simd_dot(d, up)) > radius
@@ -495,6 +726,7 @@ final class Painter {
                     weight = alpha.sample(dx*cosR - dy*sinR, dy*cosR + dx*sinR)
                 }
                 if weight > 0 {
+                    painted = true
                     applyTexel(mi, idx % pm.width, idx / pm.width, opacity: opacity * weight, stencilPos: sp, place: p)
                 }
             }
@@ -504,12 +736,15 @@ final class Painter {
             let sp = mirror.map { $0.frame.source(b.p, $0.copy) } ?? b.p
             let weight = camera == nil ? 1 : (alpha?.sample(0, 0) ?? 1)
             if weight > 0 { applyTexel(b.mi, b.idx % pm.width, b.idx / pm.width, opacity: opacity * weight, stencilPos: sp, place: b.p) }
+            painted = true
         }
+        return painted
     }
 
     /// Paints one texel at full strength, sampling the stencil at world point `p`.
     func projectTexel(material m: Int, x: Int, y: Int, at p: SIMD3<Float>) {
         stampID += 2
+        ink.flow = 1
         applyTexel(m, x, y, opacity: 1, stencilPos: p)
     }
 
@@ -519,7 +754,7 @@ final class Painter {
     /// or just the active one), within the tolerance. Returns false if nothing was filled.
     @discardableResult
     func fill(material m: Int, x: Int, y: Int, hit: PickHit? = nil) -> Bool {
-        fillMirrored(m, x, y, hit, region: fillRegion)
+        fillMirrored(m, x, y, hit, soft: doc.fillSoftness, region: fillRegion)
     }
 
     /// Fills the whole UV island under a texel. Returns false if the texel is on no island.
@@ -531,7 +766,7 @@ final class Painter {
     /// Fills the region at a texel, and the one at each place it mirrors to. `hit` is where the 3D
     /// view was touched, which settles texels that several faces share. Every region is found
     /// before anything is painted, so one fill can't change what the next one matches.
-    private func fillMirrored(_ m: Int, _ x: Int, _ y: Int, _ hit: PickHit?,
+    private func fillMirrored(_ m: Int, _ x: Int, _ y: Int, _ hit: PickHit?, soft: Int = 0,
                               region: (Int, Int, Int) -> [Int]) -> Bool {
         if let hit { doc.noteMirrorObject(hit.objectIndex) }
         var regions = [(material: m, texels: region(m, x, y))]
@@ -541,7 +776,7 @@ final class Painter {
             if regions.contains(where: { $0.material == seed.material && $0.texels.contains(i) }) { continue }
             regions.append((seed.material, region(seed.material, seed.x, seed.y)))
         }
-        for r in regions { _ = paintList(material: r.material, r.texels, width: doc.materials[r.material].width) }
+        for r in regions { _ = paintList(material: r.material, r.texels, width: doc.materials[r.material].width, soft: soft) }
         return true
     }
 
@@ -660,9 +895,20 @@ final class Painter {
         return painted
     }
 
-    private func paintList(material m: Int, _ list: [Int], width w: Int) -> Bool {
+    private func paintList(material m: Int, _ list: [Int], width w: Int, soft: Int = 0) -> Bool {
         guard !list.isEmpty else { return false }
         stampID += 2
+        if soft > 0, isSmooth(m) {
+            // It fades on its own islands. Where they end there's no edge to soften.
+            let islands = doc.positionMap(for: m).islands
+            var own = Set<Int32>()
+            for i in list where islands[i] >= 0 { own.insert(islands[i]) }
+            if own.isEmpty { own = [-1] }
+            for (i, weight) in SoftEdge.spread(list, width: w, height: doc.materials[m].height, soft: soft, counts: { own.contains(islands[$0]) }) {
+                applyTexel(m, i % w, i / w, opacity: weight, stencilPos: nil)
+            }
+            return true
+        }
         let opacity: Float = 1
         for i in list { applyTexel(m, i % w, i / w, opacity: opacity, stencilPos: nil) }
         return true
@@ -681,9 +927,33 @@ final class Painter {
         let size = doc.brushSize
         let (a, b) = shapeEnds(kind, a, b)
         heading = kind == .line ? Self.heading(b &- a) : nil
+        if isSmooth(m) {
+            stampID += 2
+            cover(kind, a, b, filled: filled, clip: SIMD2(doc.materials[m].width, doc.materials[m].height))
+                .forEach { applyTexel(m, $0, $1, opacity: $2, stencilPos: nil) }
+            return
+        }
         drawShape(kind, a, b, filled: filled,
                   stroke: { stampShapePoint(m, $0, size) },
                   fill: { applyTexel(m, $0, $1, opacity: 1, stencilPos: nil) })
+    }
+
+    /// The same shape as `drawShape`, with smooth edges.
+    private func cover(_ kind: ShapeKind, _ a: SIMD2<Int>, _ b: SIMD2<Int>, filled: Bool, clip: SIMD2<Int>?) -> ShapeCover {
+        let from = SIMD2(Float(a.x), Float(a.y)), to = SIMD2(Float(b.x), Float(b.y))
+        let corner = Float(doc.cornerRadius)
+        if filled, kind != .line {
+            let low = simd_min(from, to), high = simd_max(from, to) + 1
+            return ShapeCover(inside: ShapeCover.corners(kind, middle: (low + high) / 2, half: (high - low) / 2, sides: doc.polygonSides,
+                                                         corner: corner), clip: clip)
+        }
+        // Brushes of an even size have their middle between two texels.
+        let shift: Float = doc.brushSize % 2 == 0 ? 1 : 0.5
+        let middle = (from + to) / 2 + shift
+        let path = kind == .line ? [from + shift, to + shift]
+            : ShapeCover.corners(kind, middle: middle, half: simd_abs(to - from) / 2, sides: doc.polygonSides, corner: corner)
+        return ShapeCover(path: path, closed: kind != .line, edge: brushEdge(radius: Float(doc.brushSize) / 2),
+                          round: doc.brushShape == .round, clip: clip)
     }
 
     /// Which of the eight 45° directions the line being drawn is exactly on, if any.
@@ -778,8 +1048,8 @@ final class Painter {
                         n = frame.sourceDirection(n, mirrorSets[k])
                     }
                     guard simd_length_squared(n) == 0 || simd_dot(n, view.ray(to: p)) < 0,
-                          let cell = plane.cell(p, view), sees(p, pm.texelWorldSize * 3) else { continue }
-                    spots.append(ShapeSheet.Spot(material: Int32(mi), index: Int32(i), x: Int32(cell.x), y: Int32(cell.y)))
+                          let place = plane.place(p, view), sees(p, pm.texelWorldSize * 3) else { continue }
+                    spots.append(ShapeSheet.Spot(material: Int32(mi), index: Int32(i), place: place))
                 }
             }
         }
@@ -817,8 +1087,15 @@ final class Painter {
             let x = Int((Float(p.x) + 1 - half).rounded(.down)), y = Int((Float(p.y) + 1 - half).rounded(.down))
             for o in tip { mark(x + o.x, y + o.y) }
         }, fill: mark)
+        stampID += 2
+        let smooth = smoothHere.contains(true) ? cover(kind, a, b, filled: filled, clip: nil) : nil
         for s in sheet.spots {
-            let x = Int(s.x) - low.x, y = Int(s.y) - low.y
+            if let smooth, smoothHere[Int(s.material)] {
+                let w = doc.materials[Int(s.material)].width, weight = smooth.value(at: s.place)
+                if weight > 0.002 { applyTexel(Int(s.material), Int(s.index) % w, Int(s.index) / w, opacity: weight, stencilPos: nil) }
+                continue
+            }
+            let x = Int(s.place.x.rounded(.down)) - low.x, y = Int(s.place.y.rounded(.down)) - low.y
             guard x >= 0, y >= 0, x < wide, y < high, marked[y * wide + x] else { continue }
             let w = doc.materials[Int(s.material)].width
             applyTexel(Int(s.material), Int(s.index) % w, Int(s.index) / w, opacity: 1, stencilPos: nil)
@@ -828,6 +1105,8 @@ final class Painter {
         for p in path {
             let middle = SIMD2(Float(p.x) + 0.5, Float(p.y) + 0.5)
             guard let hit = pick(sheet.plane.point(middle)), doc.materials.indices.contains(hit.material) else { continue }
+            // A smooth edge needs no help, unless the texels here are a lot larger.
+            if smoothHere[hit.material], doc.positionMap(for: hit.material).texelWorldSize < 1.5 * doc.positionMap(for: sheet.material).texelWorldSize { continue }
             let m = doc.materials[hit.material]
             let at = hit.uv * SIMD2(Float(m.width), Float(m.height)), off = simd_abs(at - middle)
             if hit.material == sheet.material, max(off.x, off.y) < 1.5 { continue }
@@ -893,7 +1172,15 @@ final class Painter {
             markChanged(m, target)
         }
         strokeOriginals.removeAll(keepingCapacity: true)
-        strokeTexels.removeAll(keepingCapacity: true)
+        for (m, tiles) in strokeTiles.enumerated() {
+            tiles.forEach { tile in
+                for (t, target) in strokeTargets[m].enumerated() where !tile.before[t].isEmpty {
+                    tile.putBack(t, target.image)
+                    markChanged(m, target)
+                }
+                tile.texels = [StrokeTiles.Texel](repeating: StrokeTiles.Texel(), count: tile.texels.count)
+            }
+        }
     }
 
     static func linePoints(_ a: SIMD2<Int>, _ b: SIMD2<Int>) -> [SIMD2<Int>] {
@@ -972,14 +1259,23 @@ final class Painter {
         // Dither decides per texel, in texture space, before anything else.
         let dither = ink.dither
         guard dither.covers(x, y, amount: opacity) else { return }
-        var opacity = dither.usesFullOpacity ? 1 : opacity
+        var opacity = dither.usesFullOpacity ? 1 : opacity, most = ceiling
+        let smooth = smoothHere[m]
+        if m == limited, let limit, limit.fade != nil {
+            let weight = limit.weight(x, y)
+            if smooth {
+                opacity *= weight
+                most *= weight
+            } else if weight < 0.5 { return }
+        }
 
         // Stencil: texels outside the image (or on transparent pixels) get nothing.
         var stencilColor: SIMD4<UInt8>?
         if let project = stencilProject, ink.tool != .eraser {
-            guard let p = stencilPos, let s = project(p) else { return }
+            guard let p = stencilPos, let s = project(p, smooth) else { return }
             stencilColor = s
             opacity *= Float(s.w) / 255
+            most *= Float(s.w) / 255
         }
 
         let texelKey = (m << 44) | (y << 22) | x
@@ -1003,21 +1299,33 @@ final class Painter {
 
         // Effective opacity for this texel (shared by every channel the brush writes).
         var amount = opacity
-        let opacityMode = ink.buildsUp && !recordingShape
+        let opacityMode = smooth || (ink.buildsUp && !recordingShape)
+        var tile: StrokeTiles.Tile?
+        let slot = StrokeTiles.slot(x, y)
         if opacityMode {
-            var s = strokeTexels[texelKey] ?? TexelState(committed: 0, pass: 0, lastStamp: -10)
-            if s.lastStamp >= stampID - 1 {
-                s.pass = max(s.pass, opacity)                    // still on this texel
+            let block = strokeTiles[m].tile(x, y, targets: strokeTargets[m].count)
+            var s = block.texels[slot]
+            if ink.flow < 1 {
+                let weight = min(1, opacity / max(most, 0.001))  // each stamp adds a part of what's missing
+                s.committed = max(s.committed, s.committed + ink.flow * weight * (most - s.committed))
+                amount = s.committed
             } else {
-                s.committed += s.pass * (1 - s.committed)        // came back: new pass
-                s.pass = opacity
+                if s.lastStamp >= stampID - 1 {
+                    s.pass = max(s.pass, opacity)                // still on this texel
+                } else {
+                    s.committed += s.pass * (1 - s.committed)    // came back: new pass
+                    s.pass = opacity
+                }
+                s.lastStamp = stampID
+                amount = s.committed + s.pass * (1 - s.committed)
             }
-            s.lastStamp = stampID
-            amount = s.committed + s.pass * (1 - s.committed)
-            let same = s.written == amount && stencilColor == nil
-            s.written = amount
-            strokeTexels[texelKey] = s
+            // A change too small to see waits for more.
+            let waits = (smooth || ink.flow < 1) && amount < 1 && amount > s.written && amount - s.written < 0.0015
+            let same = (s.written == amount || waits) && stencilColor == nil
+            if !same { s.written = amount }
+            block.texels[slot] = s
             if same { return }
+            if !cloning { tile = block }
         }
 
         for (t, target) in strokeTargets[m].enumerated() {
@@ -1025,10 +1333,16 @@ final class Painter {
             guard image.contains(x, y) else { continue }
             let current = image.get(x, y)
             if target.lockAlpha && (current.w == 0 || ink.tool == .eraser) { continue }
-            if !cloning { doc.undo.willModify(image: image, x: x, y: y) }
+            if !cloning, tile == nil { doc.undo.willModify(image: image, x: x, y: y) }
 
             var base = current
-            if opacityMode || recordingShape || cloning {
+            if let tile {
+                if tile.before[t].isEmpty {
+                    doc.undo.willModify(image: image, x: x, y: y)
+                    tile.remember(t, image)
+                }
+                base = tile.before[t][slot]
+            } else if recordingShape || cloning {
                 let origKey = texelKey | (t << 58)
                 if let o = strokeOriginals[origKey] { base = o } else { strokeOriginals[origKey] = current }
                 if recordingShape { base = current }

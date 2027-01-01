@@ -141,9 +141,13 @@ struct BrushMenu: View {
                 Segments("Shade direction", selection: $doc.shadeDirection,
                          [(ShadeDirection.lighten, "Lighten"), (ShadeDirection.darken, "Darken")])
             }
-            BrushSample(setup: doc.brushSetup)
+            BrushSample(setup: doc.brushSetup, smooth: doc.activeMaterialObject.smooth)
                 .aspectRatio(8.0 / 3.0, contentMode: .fit)
                 .clipShape(Stepped(.small))
+            if doc.activeMaterialObject.smooth, doc.dynamics.tip == nil {
+                Bar("Hardness", $doc.dynamics.edge, 0...100, unit: "%")
+            }
+            Bar("Flow", $doc.dynamics.rate, 1...100, unit: "%")
             section("Brush & eraser", $showStroke) { BrushStrokeControls(doc: doc) }
             Divider()
             section("Pressure curve (\(doc.pressureMode.label))", $showCurve) {

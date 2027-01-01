@@ -6,6 +6,8 @@ import simd
 /// What a node layer's graph can read. Independent of PaintDocument; the layer manager
 /// (Task 9) fills it in. Textures must come from `NodeGPU.shared`'s device.
 struct NodeInputs {
+    /// The material's texture style is Smooth: pictures are read between their pixels.
+    var smooth = false
     var projectionFrame = SIMD4<Float>(0, 0, 0, 1)
     var paint: [Channel: MTLTexture] = [:]
     var paintMask: MTLTexture?
@@ -353,6 +355,11 @@ final class NodeEvaluator {
                 ins[1] = t
                 mask |= 1 << 1
             }
+            if inputs.smooth {
+                let many = TextureMapping(node).density(SIMD2(ins[1].width, ins[1].height), texture: SIMD2(width, height),
+                                                        unit: 1 / max(inputs.projectionFrame.w, 1e-6))
+                params.f[8].w = max(1, min(4096, many))
+            }
         }
         if node.kind == .warp { params.setInt(2, graph.warpsByValue(node) ? 1 : 0) }
         // A place on the model has no texture edge where a pattern should meet.
@@ -360,6 +367,7 @@ final class NodeEvaluator {
         if node.kind == .noise, onModel { params.setInt(3, 0) }
         if node.kind == .bricks { params.setInt(2, onModel ? 0 : 1) }
         if Self.coordsAreTexels(node, graph: graph, texelNodes: texelNodes) { mask |= Self.texelCoordsBit }
+        if inputs.smooth { mask |= Self.smoothBit }
         params.info.z = mask
         let scene = node.isSurfaceInput && node.kind.requiresAnalysis ? inputs.analysis : nil
         if scene != nil { params.f[15].x = inputs.maps?.unit ?? 1 }
@@ -432,6 +440,7 @@ final class NodeEvaluator {
 
     /// Bit of `info.z` set when the node's Coords input carries texel units (NodeCommon.h).
     static let texelCoordsBit: UInt32 = 1 << 8
+    static let smoothBit: UInt32 = 1 << 9
 
     /// Nodes of the graph being evaluated whose vector output carries texel coordinates.
     private var texelNodes = Set<UUID>()

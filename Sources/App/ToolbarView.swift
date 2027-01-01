@@ -5,6 +5,14 @@ enum WorkspaceMode { case model, uv, paint }
 /// How much of Paint's controls the bar has room for. What doesn't fit moves into a More button.
 enum PaintBarFit { case full, compact, small, tool, minimal }
 
+/// Where a brush size is on its slider, from 0 to 1.
+enum BrushScale {
+    static func place(_ size: Int) -> Double { log(Double(max(1, size))) / log(Double(PaintDocument.largestBrush)) }
+    static func size(_ place: Double) -> Int {
+        min(PaintDocument.largestBrush, max(1, Int(pow(Double(PaintDocument.largestBrush), place).rounded())))
+    }
+}
+
 /// A row of choices, or a menu where there's no room for one.
 struct BarChoice<Value: Hashable>: View {
     let label: String
@@ -210,13 +218,13 @@ struct ToolbarView: View {
 
     private func brushSize(slider: CGFloat) -> some View {
         HStack(spacing: 6) {
-            Slider(value: Binding(get: { Double(doc.brushSize) },
-                                  set: { doc.brushSize = Int($0.rounded()) }),
-                   in: 1...64, step: 1)
+            // Each step to the right makes it a little larger than it is, so small sizes get most of the room.
+            Slider(value: Binding(get: { BrushScale.place(doc.brushSize) },
+                                  set: { doc.brushSize = BrushScale.size($0) }), in: 0...1)
                 .frame(width: slider)
             Text("\(doc.brushSize)")
                 .font(.item.monospacedDigit())
-                .frame(width: 24, alignment: .leading)
+                .frame(width: 30, alignment: .leading)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Brush size \(doc.brushSize)")
@@ -335,6 +343,12 @@ struct ToolbarView: View {
                 doc.pixelSelectionOp = doc.pixelSelectionOp == .subtract ? .replace : .subtract
             }
             if doc.selectMethod == .color { colorMatching("Same color options") }
+            if doc.activeMaterialObject.smooth {
+                Menu {
+                    softEdge(Binding(get: { doc.selectionSoftness }, set: { doc.setSelectionSoftness($0) }))
+                } label: { BarIcon("blur", on: doc.selectionSoftness > 0) }
+                .accessibilityLabel("Soft edge")
+            }
         case .line, .rect, .ellipse, .triangle, .polygon:
             let shapes = [RadialAction.line, .rect, .ellipse, .triangle, .polygon]
             if compact {
@@ -381,10 +395,18 @@ struct ToolbarView: View {
                 ForEach(Self.tolerances(including: doc.fillTolerance), id: \.self) { Text("\($0)").tag($0) }
             }
             .pickerStyle(.menu)
+            if doc.tool == .fill, doc.activeMaterialObject.smooth { softEdge($doc.fillSoftness) }
         } label: {
             BarIcon("sliders", on: false)
         }
         .accessibilityLabel(label)
+    }
+
+    private func softEdge(_ value: Binding<Int>) -> some View {
+        Picker("Soft edge: \(value.wrappedValue) px", selection: value) {
+            ForEach(SoftEdge.choices, id: \.self) { Text($0 == 0 ? "None" : "\($0) px").tag($0) }
+        }
+        .pickerStyle(.menu)
     }
 
     /// The color a gradient ends in, next to the brush color it starts with.

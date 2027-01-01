@@ -62,7 +62,7 @@ For the order, doing 4096 first was considered. Filtering and soft brushes don't
 - **Brush tips** are kept at up to 256 × 256 and read smoothly.
 - **Lines, shapes and curves** get smooth edges. The color fill and the selection get a soft edge option.
 - **Stencil, projection and picture layers** read smoothly.
-- **Transform, Warp and UV mapping nodes** move by parts of a pixel, and the Image node reads smoothly. The exported shaders do the same.
+- **Transform, Warp and UV mapping nodes** move by parts of a pixel, and the Image node reads smoothly. Exported materials do the same. A post process keeps moving by whole dots of the screen, because it isn't part of a material.
 - Dither, snap to palette and the shading brush stay available on both, and keep working on whole pixels.
 
 ## Build 124: detail and baking

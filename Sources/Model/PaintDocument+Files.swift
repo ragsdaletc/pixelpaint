@@ -58,8 +58,8 @@ extension PaintDocument {
         load(mesh: d.mesh, name: d.modelName, width: 64, height: 64, materials: d.materials)
         let st = d.settings
         brush = st.brush
-        paintSize = max(1, min(64, st.brushSize))
-        eraserSize = max(1, min(64, st.eraserSize ?? st.brushSize))
+        paintSize = max(1, min(Self.largestBrush, st.brushSize))
+        eraserSize = max(1, min(Self.largestBrush, st.eraserSize ?? st.brushSize))
         dynamics = st.dynamics ?? BrushDynamics()
         brushShape = st.roundBrush ? .round : .square
         pressureMode = PressureMode(rawValue: st.pressureMode) ?? .size

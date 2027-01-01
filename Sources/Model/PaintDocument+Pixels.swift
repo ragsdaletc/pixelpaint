@@ -20,10 +20,22 @@ extension PaintDocument {
     func selectPixels(_ area: PixelArea?, _ op: SelectionOp = .replace, on material: Int) {
         guard let m = materials[safe: material] else { return }
         let old = paintLimit.flatMap { $0.material == material ? $0.area : nil }
-        let next = PixelArea.combine(old, area, op, width: m.width, height: m.height)
+        let next = PixelArea.combine(old, area, op, width: m.width, height: m.height)?
+            .softened(m.smooth ? selectionSoftness : 0, width: m.width, height: m.height)
         guard next != nil || pixelSelection != nil, next != old else { return }
         undo.push(selection: pixelSelection)
         pixelSelection = next.map { PixelSelection(m, $0) }
+        refreshUndoState(edited: false)
+    }
+
+    /// Gives the selection a softer or harder edge, also the one that's there.
+    func setSelectionSoftness(_ soft: Int) {
+        selectionSoftness = soft
+        guard let limit = paintLimit, let m = materials[safe: limit.material], m.smooth else { return }
+        let next = limit.area.softened(soft, width: m.width, height: m.height)
+        guard next != limit.area else { return }
+        undo.push(selection: pixelSelection)
+        pixelSelection = PixelSelection(m, next)
         refreshUndoState(edited: false)
     }
 
@@ -100,7 +112,7 @@ extension PaintDocument {
         guard let selection = pixelSelection, let area = selectedPixels else { return nil }
         let targets = pixelTargets()
         if let lift = pixelLift, lift.fits(selection, targets) { return lift }
-        let lift = PixelLift(area: area, targets: targets, pixels: targets.map { PixelLift.read($0.image, area) })
+        let lift = PixelLift(area: area, targets: targets, pixels: targets.map { PixelLift.read($0.image, area, faded: true) })
         lift.cut(undo)
         pixelLift = lift
         return lift
@@ -155,7 +167,7 @@ extension PaintDocument {
         let targets = pixelTargets(), lift = pixelLift.flatMap { $0.fits(selection, targets) ? $0 : nil }
         guard !targets.isEmpty else { flash("Select a layer to copy from."); return }
         pixelClip = PixelClip(area: area, width: selection.width, height: selection.height, pieces: targets.enumerated().map { k, target in
-            (target.channel, target.inverted, lift?.pixels[k] ?? PixelLift.read(target.image, area))
+            (target.channel, target.inverted, lift?.pixels[k] ?? PixelLift.read(target.image, area, faded: true))
         })
         flash("Copied.")
     }

@@ -11,10 +11,41 @@ struct PixelArea: Equatable {
     private(set) var width: Int
     private(set) var height: Int
     private(set) var on: [Bool]
+    /// How strongly each pixel counts, from 0 to 255, where the area has a soft edge.
+    private(set) var fade: [UInt8]?
 
     @inline(__always) func contains(_ px: Int, _ py: Int) -> Bool {
         let i = px - x, j = py - y
         return i >= 0 && j >= 0 && i < width && j < height && on[j * width + i]
+    }
+
+    @inline(__always) func weight(_ px: Int, _ py: Int) -> Float {
+        guard contains(px, py) else { return 0 }
+        guard let fade else { return 1 }
+        return Float(fade[(py - y) * width + px - x]) / 255
+    }
+
+    /// The same pixels, fading toward the edge over this many. The edge of the texture doesn't count as one.
+    func softened(_ soft: Int, width w: Int, height h: Int) -> PixelArea {
+        var area = self
+        area.fade = nil
+        guard soft > 0 else { return area }
+        // One more pixel on each side, so the box itself has an edge.
+        let bw = width + 2, bh = height + 2
+        var all = [Bool](repeating: false, count: bw * bh)
+        for j in 0..<bh {
+            for i in 0..<bw {
+                let px = x + i - 1, py = y + j - 1
+                all[j * bw + i] = px < 0 || py < 0 || px >= w || py >= h || contains(px, py)
+            }
+        }
+        let depth = SoftEdge.distances(all, width: bw, height: bh)
+        area.fade = on.indices.map { k in
+            guard on[k] else { return 0 }
+            let d = depth[(k / width + 1) * bw + k % width + 1]
+            return UInt8((SoftEdge.smooth(d / Float(soft + 1)) * 255).rounded())
+        }
+        return area
     }
 
     /// The pixels that are on in a whole `w` by `h` texture; nil if there are none.
@@ -102,6 +133,7 @@ struct PixelArea: Equatable {
     func turned(_ turn: PixelTurn) -> PixelArea {
         var area = self
         area.on = Self.turned(on, width: width, height: height, turn)
+        area.fade = fade.map { Self.turned($0, width: width, height: height, turn) }
         if turn == .clockwise {
             (area.width, area.height) = (height, width)
             area.x += (width - height) / 2
@@ -175,12 +207,15 @@ final class PixelLift {
             && zip(now, targets).allSatisfy { $0.image === $1.image } && targets.map(\.image.revision) == revisions
     }
 
-    /// The area's pixels, without those past the texture's edge or outside the selection.
-    static func read(_ image: PixelImage, _ area: PixelArea) -> [SIMD4<UInt8>] {
+    /// The area's pixels, without those past the texture's edge or outside the selection. `faded`: a soft edge takes
+    /// only part of them along.
+    static func read(_ image: PixelImage, _ area: PixelArea, faded: Bool = false) -> [SIMD4<UInt8>] {
         var out = [SIMD4<UInt8>](repeating: .zero, count: area.width * area.height)
         for i in out.indices where area.on[i] {
             let x = area.x + i % area.width, y = area.y + i / area.width
-            if image.contains(x, y) { out[i] = image.get(x, y) }
+            guard image.contains(x, y) else { continue }
+            out[i] = image.get(x, y)
+            if faded, let fade = area.fade { out[i].w = UInt8((Int(out[i].w) * Int(fade[i]) + 127) / 255) }
         }
         return out
     }
@@ -214,7 +249,15 @@ final class PixelLift {
                 let v = UInt8(counts.indices.max { counts[$0] < counts[$1] } ?? 255)
                 fill = SIMD4(v, v, v, 255)
             }
-            Self.rewrite(target.image, area, undo) { _, _ in fill }
+            let fade = area.fade
+            Self.rewrite(target.image, area, undo) { i, old in
+                guard let part = fade?[i], part < 255 else { return fill }
+                let share = Float(part) / 255
+                // An empty pixel has no color of its own, so only the amount goes down.
+                if fill.w == 0 { return SIMD4(old.x, old.y, old.z, Painter.byte(Float(old.w) * (1 - share))) }
+                let v = Painter.maskTexel(current: old.x, goal: fill.x, amount: share)
+                return SIMD4(v, v, v, 255)
+            }
         }
     }
 

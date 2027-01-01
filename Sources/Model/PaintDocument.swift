@@ -104,11 +104,14 @@ final class PaintDocument {
     var pixelSelectionOp = SelectionOp.replace
     var selectMethod = SelectMethod.box
     var pixelClip: PixelClip?
+    /// How many pixels a selection fades over, on Smooth materials.
+    var selectionSoftness = 0
     @ObservationIgnored var pixelLift: PixelLift?
     @ObservationIgnored var pixelsBefore: PixelSelection?
     @ObservationIgnored private var outlinedSelection: UUID?
     @ObservationIgnored private var selectionMask = HoverPreview()
     var dynamics = BrushDynamics()
+    static let largestBrush = 256
     /// The size of the tool in use. The eraser has its own, and every other brush shares one.
     var brushSize = 1
     /// The one that isn't in use: the eraser's while painting, the brush's while erasing.
@@ -156,6 +159,8 @@ final class PaintDocument {
     var fillContiguous = true
     var fillAllLayers = true
     var fillTolerance = 0
+    /// How many pixels a color fill fades over at its edge, on Smooth materials.
+    var fillSoftness = 0
     var polygonSides = 6
     var cornerRadius = 0
     var fromCenter = false
@@ -598,7 +603,7 @@ final class PaintDocument {
     func applyPreset(_ preset: BrushMaterial) {
         if let setup = preset.setup {
             dynamics = setup.dynamics
-            paintSize = max(1, min(64, setup.size))
+            paintSize = max(1, min(Self.largestBrush, setup.size))
             brushShape = setup.round ? .round : .square
             pressureMode = PressureMode(rawValue: setup.pressure) ?? .size
             pressureCurve = setup.curve
@@ -943,6 +948,9 @@ final class PaintDocument {
         let m = activeMaterialObject
         guard m.smooth != on, !strokeInProgress else { return }
         m.smooth = on
+        if let limit = paintLimit, limit.material == activeMaterial {
+            pixelSelection = PixelSelection(m, limit.area.softened(on ? selectionSoftness : 0, width: m.width, height: m.height))
+        }
         // Pictures on layers that can't be painted, and nodes, are made again in the new style.
         for var node in m.layers.allPaintLayers where node.requiresFlatten {
             if !node.sources.isEmpty {

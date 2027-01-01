@@ -316,11 +316,12 @@ fragment float4 wire3d_fragment(LineOut in [[stage_in]], constant float4 &tint [
     return tint;
 }
 
-// Stencil image drawn over the 3D view; uv_quad_vertex places it (viewSize.z = opacity).
+// Stencil image drawn over the 3D view; uv_quad_vertex places it (viewSize.z = opacity, fill.x = 1 for a smooth texture).
 fragment float4 stencil_fragment(UVOut in [[stage_in]],
                                  texture2d<float> tex [[texture(0)]],
                                  constant UVUniforms& u [[buffer(0)]]) {
-    float4 t = tex.sample(pixelSampler, in.uv);
+    constexpr sampler blend(filter::linear, address::clamp_to_edge);
+    float4 t = u.fill.x > 0.5 ? tex.sample(blend, in.uv) : tex.sample(pixelSampler, in.uv);
     return float4(t.rgb, t.a * u.viewSize.z);
 }
 

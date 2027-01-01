@@ -4,6 +4,8 @@ import simd
 struct BrushTip: Codable, Equatable {
     static let side = 64
     var pixels: Data
+    /// The same at a higher resolution, for Smooth materials.
+    var detail: Data?
 
     init(rgba: [UInt8], width: Int, height: Int) {
         let n = Self.side
@@ -20,6 +22,25 @@ struct BrushTip: Codable, Equatable {
             }
         }
         pixels = data
+        detail = Self.detail(rgba, width, height, usesAlpha)
+    }
+
+    /// 64, 128 or 256 pixels a side, whichever holds the whole image.
+    private static func detail(_ rgba: [UInt8], _ width: Int, _ height: Int, _ usesAlpha: Bool) -> Data? {
+        let side = max(width, height)
+        guard side > 0, rgba.count >= width * height * 4 else { return nil }
+        let square = PixelImage(width: side, height: side, fill: SIMD4(0, 0, 0, 255))
+        let left = (side - width) / 2, top = (side - height) / 2
+        for y in 0..<height {
+            for x in 0..<width {
+                let i = (y * width + x) * 4
+                let v = usesAlpha ? rgba[i + 3] : Painter.maskGray(SIMD4(rgba[i], rgba[i + 1], rgba[i + 2], 255))
+                square.set(x + left, y + top, SIMD4(v, v, v, 255))
+            }
+        }
+        let n = side <= 64 ? 64 : side <= 128 ? 128 : 256
+        let fitted = square.resizedSmooth(width: n, height: n)
+        return Data((0..<n * n).map { fitted.pixels[$0 * 4] })
     }
 
     /// Coordinates are centered and normalized to the brush radius.
@@ -35,6 +56,18 @@ struct BrushDynamics: Codable, Equatable {
     var spacing = 0
     var stabilization = 0
     var variation: StampOptions?
+    /// In percent. Nil for 100, and only on Smooth materials.
+    var hardness: Int?
+    /// How much of its color each stamp adds, in percent. Nil for 100.
+    var flow: Int?
+    var edge: Int {
+        get { hardness ?? 100 }
+        set { hardness = newValue >= 100 ? nil : max(0, newValue) }
+    }
+    var rate: Int {
+        get { flow ?? 100 }
+        set { flow = newValue >= 100 ? nil : max(1, newValue) }
+    }
     var options: StampOptions {
         get { variation ?? StampOptions() }
         set { variation = newValue == StampOptions() ? nil : newValue }
@@ -86,6 +119,8 @@ struct BrushDab: Equatable {
     var opacity: Float
     var angle: Float
     var offset: SIMD2<Float> = .zero
+    /// The size before it's rounded, for Smooth materials.
+    var width: Float?
 }
 
 /// One random draw sequence per accepted stamp, shared across channels and mirrors.
