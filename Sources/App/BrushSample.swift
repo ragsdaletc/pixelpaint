@@ -1,4 +1,5 @@
 import SwiftUI
+import simd
 
 /// Fixed-seed pressure sweep. The example never opens a stroke on the document.
 struct BrushSample: View {
