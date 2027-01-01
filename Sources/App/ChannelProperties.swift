@@ -42,6 +42,7 @@ private struct ChannelControls: View {
                 .accessibilityValue(enabled ? "On" : "Off")
                 Spacer(minLength: 0)
                 if !layer.isAdjustment { blendMenu.disabled(!enabled) }
+                else if channel == .normal { Text("No effect").font(.note).foregroundStyle(Theme.dim) }
             }
             .lineLimit(1)
             .minimumScaleFactor(0.75)
@@ -56,30 +57,41 @@ private struct ChannelControls: View {
         }
     }
 
+    /// Any blend mode lays a normal on the ones below, unless it takes their place.
+    private var mode: BlendMode {
+        channel == .normal && !BlendMode.forNormals.contains(current.mode) ? .normal : current.mode
+    }
+
+    @ViewBuilder private func choices(_ modes: [BlendMode]) -> some View {
+        ForEach(modes.filter { $0 != .passthrough || layer.isGroup }) { one in
+            Button {
+                doc.beginLayerPropertyEdit()
+                var b = current
+                b.mode = one
+                doc.setChannelBlend(channel, b)
+            } label: {
+                if one == mode { Label(one.label(on: channel), icon: "check") } else { Text(one.label(on: channel)) }
+            }
+        }
+    }
+
     private var blendMenu: some View {
         Menu {
-            ForEach(BlendMode.groups, id: \.title) { group in
-                Section(group.title) {
-                    ForEach(group.modes.filter { $0 != .passthrough || layer.isGroup }) { mode in
-                        Button {
-                            doc.beginLayerPropertyEdit()
-                            var b = current
-                            b.mode = mode
-                            doc.setChannelBlend(channel, b)
-                        } label: {
-                            if mode == current.mode { Label(mode.label, icon: "check") } else { Text(mode.label) }
-                        }
-                    }
+            if channel == .normal {
+                choices(BlendMode.forNormals)
+            } else {
+                ForEach(BlendMode.groups, id: \.title) { group in
+                    Section(group.title) { choices(group.modes) }
                 }
             }
         } label: {
             HStack(spacing: 4) {
-                Text(current.mode.label).font(.item)
+                Text(mode.label(on: channel)).font(.item)
                 Icon("down", size: 16)
             }
             .frame(minHeight: 44)
         }
         .accessibilityLabel("\(channel.label) blend mode")
-        .accessibilityValue(current.mode.label)
+        .accessibilityValue(mode.label(on: channel))
     }
 }

@@ -29,6 +29,7 @@ struct BrushMaterial: Codable, Equatable, Identifiable {
         case .opacity: return gray(opacity)
         case .height: return gray(height)
         case .ao: return gray(ao)
+        case .normal: return NormalMath.flat
         }
     }
 
@@ -43,6 +44,7 @@ struct BrushMaterial: Codable, Equatable, Identifiable {
         case .opacity: opacity = v.x
         case .height: height = v.x
         case .ao: ao = v.x
+        case .normal: break
         }
     }
 
@@ -111,13 +113,8 @@ enum ViewMode: Int, CaseIterable, Identifiable {
     /// The channel layer thumbnails show in this view.
     var thumbnailChannel: Channel {
         switch self {
-        case .lit, .baseColor, .normal: return .baseColor
-        case .roughness: return .roughness
-        case .metallic: return .metallic
-        case .opacity: return .opacity
-        case .height: return .height
-        case .emissive: return .emissive
-        case .ao: return .ao
+        case .lit: return .baseColor
+        default: return channel
         }
     }
     var label: String {
@@ -136,11 +133,12 @@ enum ViewMode: Int, CaseIterable, Identifiable {
     /// The channel shown in the UV view (normal is special-cased).
     var channel: Channel {
         switch self {
-        case .lit, .baseColor, .normal: return .baseColor
+        case .lit, .baseColor: return .baseColor
         case .roughness: return .roughness
         case .metallic: return .metallic
         case .opacity: return .opacity
         case .height: return .height
+        case .normal: return .normal
         case .emissive: return .emissive
         case .ao: return .ao
         }

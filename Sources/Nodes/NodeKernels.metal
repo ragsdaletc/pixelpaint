@@ -75,7 +75,7 @@ kernel void node_islandID(NODE_ARGS) {
 /// Layer channel socket s from a straight-alpha rgba8 layer texture: socket 0 is the color,
 /// the rest are scalar channels stored in r.
 static float4 layerSocket(int s, float4 t) {
-    if (s == 0 || s == 5) { return t; }
+    if (s == 0 || s == 5 || s == 7) { return t; }
     return nodeValueOut(t.r);
 }
 
@@ -102,11 +102,12 @@ kernel void node_unpremultiply(NODE_ARGS) {
     nodeWrite(out0, gid, float4(clamp(rgb, 0.0, 1.0), c.a));
 }
 
-/// Coverage of a layer = the largest alpha of its channels. Run in two passes: the second
-/// pass binds the first pass's result as in3 (it stores coverage in every component).
+/// Coverage of a layer = the largest alpha of its channels. Run in two passes of five textures, the fifth in the
+/// place of the position map: the second pass binds the first pass's result as in3 (it stores coverage in every component).
 kernel void node_layer_coverage(NODE_ARGS) {
     NODE_GUARD
     float c = max(max(nodeIn(in0, gid).a, nodeIn(in1, gid).a), max(nodeIn(in2, gid).a, nodeIn(in3, gid).a));
+    c = max(c, nodeIn(position, gid).a);
     nodeWrite(out0, gid, float4(c));
 }
 
@@ -252,20 +253,22 @@ kernel void node_output_pack(texture2d<float, access::read> in0 [[texture(0)]],
                              texture2d<float, access::read> in5 [[texture(5)]],
                              texture2d<float, access::read> in6 [[texture(6)]],
                              texture2d<float, access::read> in7 [[texture(7)]],
-                             texture2d<float, access::read> scalar [[texture(8)]],
-                             texture2d<float, access::write> c0 [[texture(9)]],
-                             texture2d<float, access::write> c1 [[texture(10)]],
-                             texture2d<float, access::write> c2 [[texture(11)]],
-                             texture2d<float, access::write> c3 [[texture(12)]],
-                             texture2d<float, access::write> c4 [[texture(13)]],
-                             texture2d<float, access::write> c5 [[texture(14)]],
-                             texture2d<float, access::write> c6 [[texture(15)]],
-                             texture2d<float, access::write> cov [[texture(16)]],
+                             texture2d<float, access::read> in8 [[texture(8)]],
+                             texture2d<float, access::read> scalar [[texture(9)]],
+                             texture2d<float, access::write> c0 [[texture(10)]],
+                             texture2d<float, access::write> c1 [[texture(11)]],
+                             texture2d<float, access::write> c2 [[texture(12)]],
+                             texture2d<float, access::write> c3 [[texture(13)]],
+                             texture2d<float, access::write> c4 [[texture(14)]],
+                             texture2d<float, access::write> c5 [[texture(15)]],
+                             texture2d<float, access::write> c6 [[texture(16)]],
+                             texture2d<float, access::write> c7 [[texture(17)]],
+                             texture2d<float, access::write> cov [[texture(18)]],
                              constant NodeParams& p [[buffer(0)]],
                              uint2 gid [[thread_position_in_grid]]) {
     NODE_GUARD
     float covered = nodeCovered(scalar, gid) ? 1.0 : 0.0;
-    float mask = nodeConnected(p, 7) ? clamp(nodeInValue(in7, gid), 0.0, 1.0) : 1.0;
+    float mask = nodeConnected(p, 8) ? clamp(nodeInValue(in8, gid), 0.0, 1.0) : 1.0;
     float alpha = mask * covered;
     nodeWrite(cov, gid, float4(alpha));
     // Paint graphs composite the mask separately, exactly once.
@@ -283,6 +286,10 @@ kernel void node_output_pack(texture2d<float, access::read> in0 [[texture(0)]],
         nodeWrite(c5, gid, float4(c.rgb, alpha * c.a));
     }
     if (nodeConnected(p, 6)) { nodeWrite(c6, gid, float4(float3(clamp(nodeInValue(in6, gid), 0.0, 1.0)), alpha)); }
+    if (nodeConnected(p, 7)) {
+        float4 c = clamp(nodeIn(in7, gid), 0.0, 1.0);
+        nodeWrite(c7, gid, float4(c.rgb, alpha * c.a));
+    }
 }
 
 // MARK: - Thumbnail

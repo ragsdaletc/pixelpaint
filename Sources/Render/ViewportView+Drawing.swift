@@ -397,6 +397,11 @@ extension ViewportView: MTKViewDelegate {
         shownNode = isPreview && doc.display3D == .material ? doc.nodeInspect.flatMap { doc.shaders.nodes.shown($0) } : nil
         if !isPreview {
             overrideMaterial = doc.activeMaterial
+            if let found = doc.bakeViewTexture(material: overrideMaterial) {
+                overrideTexture = found
+                overrideType = SocketType.color.gpuIndex
+                return
+            }
             overrideTexture = doc.maskViewTexture(material: overrideMaterial)
             overrideType = SocketType.value.gpuIndex
             return

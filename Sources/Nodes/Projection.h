@@ -33,6 +33,18 @@ static inline float2 projectionPlane(int kind, float3 q, float3 n) {
     return float2(q.x, -q.y);
 }
 
+/// The ways the picture's right and down point at a place, before its own angle.
+static inline float2x3 projectionAxes(int kind, float3 q, float3 n) {
+    n = abs(n);
+    if (kind == 4) { kind = n.z >= max(n.x, n.y) ? 1 : (n.x >= n.y ? 2 : 3); }
+    if (kind == 6 && n.y > 0.85) { kind = 3; }
+    if (kind == 2) { return float2x3(float3(0, 0, 1), float3(0, -1, 0)); }
+    if (kind == 3) { return float2x3(float3(1, 0, 0), float3(0, 0, 1)); }
+    if (kind == 6) { return float2x3(float3(q.z, 0, -q.x), float3(0, -1, 0)); }
+    if (kind == 7) { return float2x3(float3(q.z, 0, -q.x), float3(q.x * q.y, -(q.x * q.x + q.z * q.z), q.z * q.y)); }
+    return float2x3(float3(1, 0, 0), float3(0, -1, 0));
+}
+
 /// One pixel of `picture`, also beyond its edges. Its color is multiplied by how much of it there is.
 template <typename T>
 static inline float4 projectionPixel(T picture, int2 at, int wrap) {
@@ -88,4 +100,58 @@ static inline float4 projectionSample(T picture, float3 point, float3 normal, Im
     return w.x * projectionRead(picture, float2(q.z, -q.y), p)
          + w.y * projectionRead(picture, q.xz, p)
          + w.z * projectionRead(picture, float2(q.x, -q.y), p);
+}
+
+// MARK: Normal maps. TextureMapping.swift and NormalMath.swift do the same.
+
+static inline float3 projectionAlong(float3 v, float3 normal) {
+    v -= normal * dot(normal, v);
+    float size = length(v);
+    return size > 1e-5 ? v / size : float3(0.0);
+}
+
+static inline float3 projectionUnit(float3 n) { float size = length(n); return size > 1e-6 ? n / size : float3(0.0, 0.0, 1.0); }
+
+/// The direction a pixel holds.
+static inline float3 projectionNormal(float4 c, bool flip) {
+    float3 n = float3((c.xy - 128.0 / 255.0) * 2.0, c.z * 2.0 - 1.0);
+    if (flip) { n.y = -n.y; }
+    return projectionUnit(n);
+}
+
+static inline float4 projectionPacked(float3 n, float alpha) {
+    return float4(n.xy * 0.5 + 128.0 / 255.0, n.z * 0.5 + 0.5, alpha);
+}
+
+/// One side's part of projectionNormals: where the normal points in the world, and how much of it there is.
+template <typename T>
+static inline float4 projectionSide(T picture, int kind, float3 q, float3 n, float3 normal, bool flip, ImageProjection p) {
+    float4 c = projectionRead(picture, projectionPlane(kind, q, n), p);
+    if (c.a <= 0.0) { return float4(0.0); }
+    float2x3 axes = projectionAxes(kind, q, n);
+    float4 back = float4(-p.turn.xyz, p.turn.w);
+    float3 right = projectionTurn(back, (axes[0] * p.spin.x + axes[1] * p.spin.y) * p.size.xyz);
+    float3 down = projectionTurn(back, (axes[1] * p.spin.x - axes[0] * p.spin.y) * p.size.xyz);
+    float3 t = projectionNormal(c, flip);
+    return float4(projectionUnit(projectionAlong(right, normal) * t.x + projectionAlong(down, normal) * t.y + normal * t.z), c.a);
+}
+
+/// projectionSample for a normal map. `right` and `down`: how the texture runs along the model there.
+template <typename T>
+static inline float4 projectionNormals(T picture, float3 point, float3 normal, float3 right, float3 down, bool flip, ImageProjection p) {
+    float3 q = projectionTurn(p.turn, point - p.place.xyz) / max(p.size.xyz, 1e-6);
+    float3 n = projectionTurn(p.turn, normal);
+    int kind = int(p.place.w + 0.5);
+    float4 sum = float4(0.0);
+    if (kind != 5) {
+        sum = projectionSide(picture, kind, q, n, normal, flip, p);
+    } else {
+        float3 w = pow(abs(n), float3(clamp(p.spin.z, 0.1, 64.0)));
+        w /= max(w.x + w.y + w.z, 1e-10);
+        sum = w.x * projectionSide(picture, 2, q, n, normal, flip, p)
+            + w.y * projectionSide(picture, 3, q, n, normal, flip, p)
+            + w.z * projectionSide(picture, 1, q, n, normal, flip, p);
+    }
+    if (sum.a <= 0.0) { return float4(0.0); }
+    return projectionPacked(projectionUnit(float3(dot(sum.xyz, right), dot(sum.xyz, down), dot(sum.xyz, normal))), sum.a);
 }

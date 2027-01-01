@@ -500,7 +500,7 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
             ? (m.normalTexture ?? comp.flatNormal)
             : (m.existingComposite(channel) ?? comp.transparent)
         let f = m.fillValue(channel)
-        let fill = channel.isColor ? f : SIMD4<Float>(f.x, f.x, f.x, 1)
+        let fill = !channel.isGray ? f : SIMD4<Float>(f.x, f.x, f.x, 1)
 
         var u = UVUniforms(
             originSize: SIMD4(Float(origin.x), Float(origin.y),
@@ -603,6 +603,7 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
     /// The preview shows the inspected node when it belongs to the material on screen.
     private func inspectedTexture(material: Int) -> (texture: MTLTexture, type: Int32)? {
         if !isPreview {
+            if let found = doc.bakeViewTexture(material: material) { return (found, SocketType.color.gpuIndex) }
             guard let mask = doc.maskViewTexture(material: material) else { return nil }
             return (mask, SocketType.value.gpuIndex)
         }

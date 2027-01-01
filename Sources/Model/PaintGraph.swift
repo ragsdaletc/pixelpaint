@@ -73,6 +73,14 @@ extension LayerNode {
         if nodeGraph?.nodes[o].hiddenInputs != off { nodeGraph?.nodes[o].hiddenInputs = off }
     }
 
+    /// For layers from before there was a Normal channel.
+    mutating func addNormalChannel() {
+        if !isNodeLayer, !isAdjustment, Set(Channel.allCases).subtracting(enabledChannels) == [.normal] { enabledChannels.insert(.normal) }
+        guard let paint = nodeGraph?.paintID, let output = nodeGraph?.outputNode?.id,
+              nodeGraph?.link(into: output, socket: "Normal") == nil else { return }
+        nodeGraph?.links.append(NodeLink(from: paint, fromSocket: "Normal", to: output, toSocket: "Normal"))
+    }
+
     func displayImage(_ channel: Channel) -> PixelImage? {
         guard let graph = nodeGraph, let paint = graph.paintID else { return images[channel] }
         guard let output = graph.outputNode?.id,

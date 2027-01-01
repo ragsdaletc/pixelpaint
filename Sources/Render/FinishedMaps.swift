@@ -58,7 +58,7 @@ final class FinishedMaps {
             stages.dispatch(enc, stage, width, height)
             fresh.append(to)
         }
-        for channel in Channel.allCases where changed.contains(channel) {
+        for channel in Channel.allCases where changed.contains(channel) && channel != .normal {
             guard let from = painted[channel] else { channels[channel] = nil; continue }
             // Height has more than 256 steps.
             let format: MTLPixelFormat = channel == .height ? .rgba16Float : .rgba8Unorm
@@ -66,12 +66,13 @@ final class FinishedMaps {
             channels[channel] = to
             run(stages.channel, from, to)
         }
-        if changed.contains(.height) {
-            if let from = painted[.height], let to = Self.target(normal, width, height, .rgba8Unorm) {
+        if changed.contains(.height) || changed.contains(.normal) {
+            if painted[.height] != nil || painted[.normal] != nil, let to = Self.target(normal, width, height, .rgba8Unorm) {
                 normal = to
                 var params = SIMD4<Float>(heightFill, strength, 0, 0)
                 enc.setBytes(&params, length: 16, index: 1)
-                run(stages.normal, from, to)
+                enc.setTexture(painted[.normal] ?? GPU.transparent, index: 3)
+                run(stages.normal, painted[.height] ?? GPU.transparent, to)
             } else { normal = nil }
         }
         enc.endEncoding()

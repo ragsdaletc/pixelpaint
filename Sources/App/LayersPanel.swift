@@ -89,6 +89,7 @@ struct LayersPanel: View {
                         Menu("Image as layer", icon: "photo") {
                             ForEach(Channel.allCases) { ch in Button(ch.label) { addImage(ch) } }
                         }
+                        Button("Bake maps", icon: "occlusion") { doc.addBakedMaps() }
                     } label: { action("library") }.accessibilityLabel("Add from a library or an image")
                     Button { doc.deleteActive() } label: { action("trash") }
                         .disabled(m.activeLayer == nil || m.baseSelected
@@ -105,6 +106,7 @@ struct LayersPanel: View {
                 .onChange(of: g.frame(in: .global)) { _, f in panelFrame = f }
         })
         .onChange(of: rows.map(\.node.id)) { _, _ in openRowID = nil }
+        .task(id: [doc.geometryRevision, doc.meshRevision, doc.activeMaterial, m.width, m.height]) { await doc.checkBakes() }
     }
 
     private func action(_ icon: String) -> some View {
@@ -419,6 +421,10 @@ private struct LayerRow: View {
                     .foregroundStyle(Theme.dim).accessibilityHidden(false)
                     .accessibilityLabel("Transparent pixels locked")
             }
+            if doc.outdatedBakes.contains(node.id) {
+                Icon("warning", size: 16).foregroundStyle(Theme.accent).accessibilityHidden(false)
+                    .accessibilityLabel("The model changed since this was baked")
+            }
             if node.locked {
                 Icon("lock", size: 16).accessibilityHidden(false)
                     .accessibilityLabel("Locked")
@@ -599,6 +605,10 @@ struct LayerSettings: View {
 
     private var settings: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if layer.bake != nil {
+                BakeControls(doc: doc, layer: layer)
+                Divider()
+            }
             if layer.procedural != nil {
                 Text("Procedural mask").font(.section)
                 Text("Output → Mask controls coverage. Paint black to hide or white to reveal. Clear corrections to follow the graph again.")

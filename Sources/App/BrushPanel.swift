@@ -106,6 +106,9 @@ struct BrushMenu: View {
                 ColorWell("", doc.brushColorBinding.rgba)
             } else if ch == .emissive {
                 ColorWell("", emissive.rgba)
+            } else if ch == .normal {
+                Text(doc.stencil != nil && doc.stencilUse == .normals ? "Stencil" : "Flat")
+                    .font(.note).foregroundStyle(Theme.dim).frame(width: 92)
             } else {
                 NumberField(value: scalar(ch), range: 0...1, clamp: true, width: 92)
                     .disabled(!on).opacity(on ? 1 : 0.4)

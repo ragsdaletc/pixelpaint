@@ -15,10 +15,14 @@ extension PaintDocument {
         }
     }
 
-    static func sourceImage(_ decoded: (width: Int, height: Int, bytes: [UInt8]), channel: Channel) -> PixelImage {
+    /// `greenUp`: how a normal map was made. The app's own have green down.
+    static func sourceImage(_ decoded: (width: Int, height: Int, bytes: [UInt8]), channel: Channel, greenUp: Bool = false) -> PixelImage {
         let result = PixelImage(width: decoded.width, height: decoded.height)
         var bytes = decoded.bytes
-        if !channel.isColor {
+        if channel == .normal, greenUp {
+            for i in stride(from: 1, to: bytes.count, by: 4) { bytes[i] = NormalMath.flippedGreen(bytes[i]) }
+        }
+        if channel.isGray {
             for i in stride(from: 0, to: bytes.count, by: 4) {
                 let v = Painter.maskGray(SIMD4(bytes[i], bytes[i + 1], bytes[i + 2], 255))
                 bytes[i] = v
@@ -63,6 +67,13 @@ extension PaintDocument {
                 ? PixelImage(width: m.width, height: m.height, fill: fill.sourceColor(channel)) : nil
         } else { return }
         editLayers { m in m.layers.update(id) { $0 = node } }
+    }
+
+    /// For a normal map that was made the other way around.
+    func flipNormalSource(layer id: UUID) {
+        guard let image = activeMaterialObject.activeLayer?.sources[.normal] else { return }
+        assignSource(Self.sourceImage((image.width, image.height, image.pixels), channel: .normal, greenUp: true),
+                     channel: .normal, layer: id)
     }
 
     func linkSource(_ channel: Channel, layer id: UUID) {

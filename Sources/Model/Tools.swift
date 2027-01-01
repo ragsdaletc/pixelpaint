@@ -197,6 +197,9 @@ enum PaletteParser {
 
 // MARK: - Stencil
 
+/// What a stencil's picture is for.
+enum StencilUse: String, CaseIterable { case colors, normals, mask }
+
 /// An image laid over the 3D view. Brush strokes on the model take their color (and
 /// coverage) from the stencil pixel under each texel; "Project" stamps the whole image.
 final class Stencil {
@@ -269,6 +272,12 @@ final class Stencil {
         }
         guard sum.w >= 0.5 else { return nil }
         return SIMD4(Painter.byte(sum.x / sum.w), Painter.byte(sum.y / sum.w), Painter.byte(sum.z / sum.w), Painter.byte(sum.w))
+    }
+
+    /// The ways the picture's right and down point in the world.
+    func directions(_ camera: CameraBasis) -> (right: SIMD3<Float>, down: SIMD3<Float>) {
+        let c = Float(cos(rotation)), s = Float(sin(rotation))
+        return (camera.right * c - camera.up * s, -camera.up * c - camera.right * s)
     }
 
     func contains(_ point: CGPoint) -> Bool {

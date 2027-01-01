@@ -91,8 +91,8 @@ static void addLiveLayers(MeshOut in, constant float4 *surfaceFrame, device cons
                           array<texture2d<float>,16> surfaceImages, device const float4 *surfaceScene,
                           constant MaterialUniforms& mat, thread PaintedLayers& p) {
     if (surfaceFrame[0].x <= 0) { return; }
-    float4 channel[7];
-    for (int k=0;k<7;++k) channel[k] = float4(-1);
+    float4 channel[8];
+    for (int k=0;k<8;++k) channel[k] = float4(-1);
     evalSurface(in,surfaceFrame,surfaceCode,surfaceImages,surfaceScene,channel);
     if (channel[0].a >= 0) p.base = channel[0].rgb+mat.baseFill.rgb*(1-channel[0].a);
     if (channel[1].a >= 0) p.rough = channel[1].r+mat.scalars.x*(1-channel[1].a);

@@ -1,4 +1,5 @@
 #include <metal_stdlib>
+#include "BlendCommon.h"
 using namespace metal;
 
 // What the Smooth texture style needs before a texture can be filtered: every pixel beside a UV island gets the
@@ -55,23 +56,28 @@ kernel void finish_channel(texture2d<float, access::read> painted [[texture(0)]]
 }
 
 /// The normal map from Height, in the same form as height_to_normal_fragment's, out of eight neighbors instead of four.
+/// `over`: what the layers' Normal channel adds up to.
 /// params: x = height fill, y = strength.
 kernel void finish_normal(texture2d<float, access::read> height [[texture(0)]],
                           texture2d<float, access::write> finished [[texture(1)]],
                           texture2d<ushort, access::read> nearest [[texture(2)]],
+                          texture2d<float, access::read> over [[texture(3)]],
                           constant uint& padded [[buffer(0)]], constant float4& params [[buffer(1)]],
                           uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= finished.get_width() || gid.y >= finished.get_height()) { return; }
+    // One that isn't there is a single clear pixel.
     int2 end = int2(height.get_width(), height.get_height()) - 1;
-    if (any(int2(gid) > end)) { return; }
     int2 at = int2(source(nearest, gid, padded));
     float h[9];
     for (int i = 0; i < 9; ++i) {
-        int2 p = clamp(at + int2(i % 3 - 1, i / 3 - 1), int2(0), end);
-        float4 t = height.read(source(nearest, uint2(p), padded));
+        int2 p = clamp(at + int2(i % 3 - 1, i / 3 - 1), int2(0), int2(finished.get_width(), finished.get_height()) - 1);
+        float4 t = height.read(uint2(min(int2(source(nearest, uint2(p), padded)), end)));
         h[i] = params.x * (1.0 - t.a) + t.r;
     }
     float dx = (h[2] + 2.0 * h[5] + h[8] - h[0] - 2.0 * h[3] - h[6]) * 0.25;
     float dy = (h[6] + 2.0 * h[7] + h[8] - h[0] - 2.0 * h[1] - h[2]) * 0.25;
     float3 n = normalize(float3(-dx * params.y, -dy * params.y, 1.0));
+    float4 c = over.read(uint2(min(at, int2(over.get_width(), over.get_height()) - 1)));
+    if (c.a > 0.0) { n = combineNormals(n, decodeNormal(c.rgb + flatNormalColor() * (1.0 - c.a))); }
     finished.write(float4(n * 0.5 + 0.5, 1.0), gid);
 }

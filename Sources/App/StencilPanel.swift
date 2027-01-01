@@ -19,7 +19,11 @@ struct StencilPanel: View {
                 if doc.stencil != nil {
                     Toggle("Show stencil", isOn: $doc.stencilVisible)
                     Toggle("Move and resize with fingers", isOn: $doc.stencilEditing)
-                    Toggle("Paint the stencil's colors", isOn: $doc.stencilUseColor)
+                    Segments("What the stencil paints", selection: use,
+                             [(StencilUse.colors, "Colors"), (.normals, "Normals"), (.mask, "Mask")])
+                    if doc.stencilUse == .normals {
+                        Segments("Which way its green points", selection: $doc.normalsGreenUp, [(true, "Green up"), (false, "Green down")])
+                    }
                     Bar(percent: "Overlay opacity", $doc.stencilOverlayOpacity, from: 0.1)
                     Button("Project whole stencil now", icon: "import") {
                         doc.projectStencilAction?()
@@ -32,7 +36,8 @@ struct StencilPanel: View {
             } header: {
                 Text("Stencil / decal")
             } footer: {
-                Text("The brush paints the image wherever you stroke the model. With colors off, it masks the brush instead. "
+                Text("The brush paints the image wherever you stroke the model. As Normals, a normal map goes on the Normal channel. "
+                     + "As a Mask, it only decides where the brush paints. "
                      + "While moving, one finger drags and a pinch resizes; turn it off to orbit again. "
                      + "With Roll on, rolling the Pencil while hovering rotates it.")
             }
@@ -56,6 +61,14 @@ struct StencilPanel: View {
             defer { if access { url.stopAccessingSecurityScopedResource() } }
             if let data = try? Data(contentsOf: url) { setStencil(data) }
         }
+    }
+
+    /// Normals need the brush to paint that channel, and usually nothing else.
+    private var use: Binding<StencilUse> {
+        Binding(get: { doc.stencilUse }, set: { now in
+            if now == .normals { doc.brush.channels.insert(.normal) }
+            doc.stencilUse = now
+        })
     }
 
     private func setStencil(_ data: Data) {

@@ -45,6 +45,14 @@ enum BlendMode: Int, CaseIterable, Identifiable, Hashable, Codable {
         }
     }
 
+    /// Normals can only be laid on top of each other, or take each other's place.
+    static let forNormals: [BlendMode] = [.normal, .replace, .passthrough]
+
+    func label(on channel: Channel) -> String {
+        guard channel == .normal else { return label }
+        return self == .replace || self == .passthrough ? label : "Combine"
+    }
+
     /// Short tag shown under a channel chip.
     var shortLabel: String {
         switch self {

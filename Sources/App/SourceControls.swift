@@ -29,6 +29,9 @@ struct SourceControls: View {
                             }
                             Menu {
                                 Button("Replace image") { target = ch; importing = true }
+                                if ch == .normal {
+                                    Button("Flip green") { doc.flipNormalSource(layer: layer.id) }
+                                }
                                 if layer.isFill {
                                     Button("Remove image", role: .destructive) {
                                         doc.assignSource(nil, channel: ch, layer: layer.id)
@@ -39,7 +42,9 @@ struct SourceControls: View {
                                     .frame(width: 38, height: 36)
                             }.accessibilityLabel("Edit \(ch.label) source")
                         } else {
-                            Button { editing = ch } label: {
+                            if ch == .normal {
+                                Text("None").foregroundStyle(Theme.dim)
+                            } else { Button { editing = ch } label: {
                                 if let fill = layer.fillMaterial, fill.channels.contains(ch) {
                                     if ch.isColor {
                                         let c = fill.sourceColor(ch)
@@ -50,7 +55,7 @@ struct SourceControls: View {
                                     }
                                 } else { Text("Value") }
                             }
-                            .accessibilityLabel("Set \(ch.label) value")
+                            .accessibilityLabel("Set \(ch.label) value") }
                             Button { target = ch; importing = true } label: {
                                 Icon("photo").frame(width: 38, height: 36)
                             }.accessibilityLabel("Add \(ch.label) image")
@@ -77,7 +82,7 @@ struct SourceControls: View {
                     failure = "Choose an image up to 8192 pixels on each side."
                     return
                 }
-                doc.assignSource(PaintDocument.sourceImage(decoded, channel: ch), channel: ch, layer: layer.id)
+                doc.assignSource(PaintDocument.sourceImage(decoded, channel: ch, greenUp: doc.normalsGreenUp), channel: ch, layer: layer.id)
             } catch {
                 if (error as NSError).code != NSUserCancelledError { failure = error.localizedDescription }
             }

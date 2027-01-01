@@ -118,7 +118,7 @@ fragment float4 mesh_override_fragment(MeshOut in [[stage_in]],
                               array<texture2d<float>,16> surfaceImages [[texture(8)]],
                               constant FrameUniforms& frame [[buffer(1)]]) {
     if (surfaceFrame[0].x > 0) {
-        float4 channel[7];
+        float4 channel[8];
         return evalSurface(in,surfaceFrame,surfaceCode,surfaceImages,surfaceScene,channel);
     }
     return float4(inspectColor(tex, in.uv, int(frame.params.x + 0.5)), 1.0);
@@ -220,7 +220,7 @@ vertex FSOut fullscreen_vertex(uint vid [[vertex_id]]) {
 
 struct BlendParams {
     float4 a; // opacity, blend mode, source premultiplied, has mask
-    float4 b; // is color channel, has outer mask, preview mode, wrap
+    float4 b; // 1 = color channel, 2 = normals; has outer mask, preview mode, wrap
     float4 rotation; // w: adjusts the stack below
     ImageProjection projection;
 };
@@ -264,6 +264,10 @@ fragment float4 layer_blend_fragment(FSOut in [[stage_in]],
     }
 
     float a = sa * k;
+    if (p.b.x > 1.5) {
+        if (p.rotation.w > 0.5) { return float4(mix(dst.rgb, cs * dst.a, a), dst.a); }
+        return layerNormals(dst, cs, a);
+    }
     float ab = dst.a;
     float3 cb = ab > 0.0 ? dst.rgb / ab : float3(0.0);
     float3 b = blendColor(mode, cb, cs, p.b.x > 0.5);
@@ -285,14 +289,18 @@ static float heightAt(texture2d<float> h, int2 q, float fill) {
 
 // params: x = height fill, y = strength. Output is a tangent-space normal
 // (x along +u, y along +v / down the texture), encoded as n * 0.5 + 0.5.
+// `painted`: what the layers' Normal channel adds up to.
 fragment float4 height_to_normal_fragment(FSOut in [[stage_in]],
                                           texture2d<float> h [[texture(0)]],
+                                          texture2d<float> painted [[texture(1)]],
                                           constant float4& params [[buffer(0)]]) {
     int2 c = int2(in.position.xy);
     float fill = params.x;
     float dx = heightAt(h, c + int2(1, 0), fill) - heightAt(h, c - int2(1, 0), fill);
     float dy = heightAt(h, c + int2(0, 1), fill) - heightAt(h, c - int2(0, 1), fill);
     float3 n = normalize(float3(-dx * params.y, -dy * params.y, 1.0));
+    float4 over = painted.read(uint2(min(c, int2(painted.get_width(), painted.get_height()) - 1)));
+    if (over.a > 0.0) { n = combineNormals(n, decodeNormal(over.rgb + flatNormalColor() * (1.0 - over.a))); }
     return float4(n * 0.5 + 0.5, 1.0);
 }
 

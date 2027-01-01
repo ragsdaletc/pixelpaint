@@ -68,7 +68,7 @@ extension ViewportView {
             lastPoint = nil
             if doc.tool != .eyedropper {
                 doc.painter.beginStroke()
-                if doc.tool == .brush || doc.tool == .shade || doc.tool.retouches { doc.painter.stencilProject = makeStencilProjector() }
+                if doc.tool == .brush || doc.tool == .shade || doc.tool.retouches { setStencilProjector() }
             }
             process(touch, event)
         }
