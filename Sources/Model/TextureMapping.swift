@@ -200,14 +200,13 @@ struct TextureMapping: Codable, Equatable {
                 let n = frame.laid(NormalMath.vector(pixel), right: world(x * c + y * s), down: world(y * c - x * s))
                 return SIMD4(n, Float(pixel.w))
             }
-            let output = PixelImage(width: w, height: h)
-            for i in 0..<(w * h) {
-                let x = i % w, y = i / w
+            return PixelImage.make(width: w, height: h, gray: picture.gray) { x, y in
+                let i = y * w + x
                 let pixel: SIMD4<UInt8>
                 if let map {
-                    guard map.covered[i] else { continue }
-                    var p = (map.positions[i] - center) / max(extent, 0.000001)
-                    var n = map.normals[i]
+                    guard let here = map.spot(i) else { return .zero }
+                    var p = (here.position - center) / max(extent, 0.000001)
+                    var n = here.normal
                     if placed {
                         p = back.act(p - place) / stretch
                         n = back.act(n)
@@ -239,9 +238,8 @@ struct TextureMapping: Codable, Equatable {
                     let p = sample(uv - 0.5)
                     pixel = channel == .normal ? NormalMath.turned(p, c, s) : p
                 }
-                output.set(x, y, pixel)
+                return pixel
             }
-            return output
         }
         return Dictionary(uniqueKeysWithValues: source.map { ($0.key, drawn($0.key, $0.value)) })
     }
@@ -338,7 +336,7 @@ extension PaintDocument {
         if !reset && !flatten {
             let m = activeMaterialObject
             let map = settings.projection == .uv ? nil : positionMap(for: activeMaterial)
-            if let map, !map.covered.contains(true) {
+            if let map, map.isEmpty {
                 flash("Model projection requires UV coverage.")
                 return
             }

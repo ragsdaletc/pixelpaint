@@ -1,14 +1,66 @@
 import Foundation
+import simd
 
 struct TileKey: Hashable {
-    let surface: ObjectIdentifier
+    let image: UInt64
     let tx: Int
     let ty: Int
 }
 
 struct TileData {
     let image: PixelImage
-    let bytes: [UInt8]
+    let tile: TileBytes
+}
+
+/// What 32 × 32 pixels of an image looked like, the way the image stores them.
+final class TileBytes {
+    static let side = UndoStack.tileSize
+    static let pixels = side * side
+    let depth: Int
+    /// Nothing for a tile of one color, which is `color`.
+    let bytes: UnsafeMutableRawPointer?
+    let color: SIMD4<UInt8>
+
+    var size: Int { bytes == nil ? 64 : Self.pixels * depth }
+
+    init(_ store: BlockStore, _ tx: Int, _ ty: Int) {
+        depth = store.depth
+        color = store.blank
+        guard let block = store.block((ty >> 1) * store.across + (tx >> 1)) else {
+            bytes = nil
+            return
+        }
+        let row = Self.side * depth
+        let out = UnsafeMutableRawPointer.allocate(byteCount: Self.pixels * depth, alignment: 16)
+        for y in 0..<Self.side { memcpy(out + y * row, block + Self.place(tx, ty, y) * depth, row) }
+        bytes = out
+    }
+
+    deinit { bytes?.deallocate() }
+
+    /// Where a row of a tile begins in its block.
+    private static func place(_ tx: Int, _ ty: Int, _ y: Int) -> Int {
+        ((ty & 1) * side + y) * BlockStore.side + (tx & 1) * side
+    }
+
+    func paste(into store: BlockStore, _ tx: Int, _ ty: Int) {
+        let b = (ty >> 1) * store.across + (tx >> 1)
+        if bytes == nil, store.block(b) == nil, color == store.blank { return }
+        let block = store.open(b)
+        for y in 0..<Self.side {
+            let to = Self.place(tx, ty, y)
+            if let bytes { memcpy(block + to * depth, bytes + y * Self.side * depth, Self.side * depth) } else {
+                for x in 0..<Self.side { BlockStore.write(block, to + x, depth, color) }
+            }
+        }
+        if store.isBlank(b) { store.close(b) }
+    }
+
+    /// The pixel at a place in the tile, counted row by row.
+    @inline(__always) func get(_ slot: Int) -> SIMD4<UInt8> {
+        guard let bytes else { return color }
+        return BlockStore.read(bytes, slot, depth)
+    }
 }
 
 struct LayerSnapshot {
@@ -46,7 +98,7 @@ final class UndoStack {
         var seen = Set<ObjectIdentifier>()
         var bytes = 0
         func count(_ image: PixelImage) {
-            if seen.insert(ObjectIdentifier(image)).inserted { bytes += image.pixels.count }
+            if seen.insert(ObjectIdentifier(image.store)).inserted { bytes += image.store.bytes }
         }
         func visit(_ layers: [LayerNode]) {
             for layer in layers {
@@ -64,7 +116,7 @@ final class UndoStack {
             for i in records.indices.reversed() {
                 switch records[i] {
                 case .pixels(let tiles), .picked(_, let tiles):
-                    for tile in tiles.values { bytes += tile.bytes.count; count(tile.image) }
+                    for tile in tiles.values { bytes += tile.tile.size; count(tile.image) }
                 case .structure(let snap): visit(snap.layers)
                 case .scene(let state, _, let selection):
                     bytes += selection?.estimatedBytes ?? 0
@@ -111,12 +163,19 @@ final class UndoStack {
 
     func willModify(image: PixelImage, x: Int, y: Int) {
         guard current != nil else { return }
-        let key = TileKey(surface: ObjectIdentifier(image), tx: x / Self.tileSize, ty: y / Self.tileSize)
+        let key = TileKey(image: image.id, tx: x / Self.tileSize, ty: y / Self.tileSize)
         if key == lastKey { return }
         lastKey = key
         if current![key] == nil {
-            current![key] = TileData(image: image, bytes: Self.copyTile(image, key))
+            current![key] = TileData(image: image, tile: TileBytes(image.store, key.tx, key.ty))
         }
+    }
+
+    /// The same for who has copied the tile already.
+    func remember(_ tile: TileBytes, of image: PixelImage, tx: Int, ty: Int) {
+        let key = TileKey(image: image.id, tx: tx, ty: ty)
+        guard current != nil, current![key] == nil else { return }
+        current![key] = TileData(image: image, tile: tile)
     }
 
     func end() {
@@ -293,37 +352,14 @@ final class UndoStack {
     private func swapTiles(_ tiles: [TileKey: TileData]) -> [TileKey: TileData] {
         var opposite: [TileKey: TileData] = [:]
         for (key, data) in tiles {
-            opposite[key] = TileData(image: data.image, bytes: Self.copyTile(data.image, key))
-            Self.pasteTile(data.bytes, into: data.image, key)
+            let image = data.image
+            opposite[key] = TileData(image: image, tile: TileBytes(image.store, key.tx, key.ty))
+            image.own()
+            data.tile.paste(into: image.store, key.tx, key.ty)
+            let x = key.tx * Self.tileSize, y = key.ty * Self.tileSize
+            image.markDirtyRect(x, y, min(image.width, x + Self.tileSize) - 1, min(image.height, y + Self.tileSize) - 1)
         }
         return opposite
-    }
-
-    private static func tileRect(_ image: PixelImage, _ key: TileKey) -> (x0: Int, y0: Int, w: Int, h: Int) {
-        let x0 = key.tx * tileSize, y0 = key.ty * tileSize
-        return (x0, y0, max(0, min(tileSize, image.width - x0)), max(0, min(tileSize, image.height - y0)))
-    }
-
-    private static func copyTile(_ image: PixelImage, _ key: TileKey) -> [UInt8] {
-        let r = tileRect(image, key)
-        var out = [UInt8]()
-        out.reserveCapacity(r.w * r.h * 4)
-        for y in r.y0..<(r.y0 + r.h) {
-            let start = (y * image.width + r.x0) * 4
-            out.append(contentsOf: image.pixels[start..<(start + r.w * 4)])
-        }
-        return out
-    }
-
-    private static func pasteTile(_ bytes: [UInt8], into image: PixelImage, _ key: TileKey) {
-        let r = tileRect(image, key)
-        guard bytes.count == r.w * r.h * 4, r.w > 0, r.h > 0 else { return }
-        for row in 0..<r.h {
-            let dst = ((r.y0 + row) * image.width + r.x0) * 4
-            let src = row * r.w * 4
-            image.pixels.replaceSubrange(dst..<(dst + r.w * 4), with: bytes[src..<(src + r.w * 4)])
-        }
-        image.markDirtyRect(r.x0, r.y0, r.x0 + r.w - 1, r.y0 + r.h - 1)
     }
 }
 

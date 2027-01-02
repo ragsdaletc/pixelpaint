@@ -34,14 +34,10 @@ extension PaintDocument {
     }
 
     /// Model maps (position in texels, normal, curvature, AO, island, coverage) for node
-    /// inputs. Cached per material; the completion runs on the main thread. Concurrent
+    /// inputs. The completion runs on the main thread. Concurrent
     /// requests for one material share a single bake.
     func modelMaps(for index: Int, completion: @escaping (ModelMapData) -> Void) {
         guard let m = materials[safe: index] else { return }
-        if let cached = m.modelMaps {
-            completion(cached)
-            return
-        }
         m.modelMapWaiters.append(completion)
         startModelMapBake(m, index: index)
     }
@@ -63,7 +59,7 @@ extension PaintDocument {
                     }
                     return
                 }
-                m.modelMaps = data
+                // Who asked keeps what it needs on the graphics chip. All of this would take up too much as well.
                 let waiters = m.modelMapWaiters
                 m.modelMapWaiters = []
                 for w in waiters { w(data) }

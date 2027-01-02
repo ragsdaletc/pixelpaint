@@ -45,18 +45,27 @@ final class MaskCache {
             && stamps[1] == key[1] && stamps[2].id == key[2].id && inverted == data.inverted
         let w = base.width, h = base.height
         let bounds = (partial ? dirty : nil) ?? (0, 0, w - 1, h - 1)
-        let result = image ?? PixelImage(width: w, height: h)
-        for y in bounds.1...bounds.3 {
-            for x in bounds.0...bounds.2 {
-                let i = (y * w + x) * 4
-                let start = (Int(base.pixels[i]) * Int(g.pixels[i]) + 127) / 255
-                let alpha = Int(c.pixels[i + 3])
-                let value = (start * (255 - alpha) + Int(c.pixels[i]) * alpha + 127) / 255
-                let v = UInt8(data.inverted ? 255 - value : value)
-                result.set(x, y, SIMD4(v, v, v, 255))
-            }
+        let inverts = data.inverted
+        func mixed(_ x: Int, _ y: Int) -> SIMD4<UInt8> {
+            let over = c.get(x, y), alpha = Int(over.w)
+            let start = (Int(base.get(x, y).x) * Int(g.get(x, y).x) + 127) / 255
+            let value = (start * (255 - alpha) + Int(over.x) * alpha + 127) / 255
+            let v = UInt8(inverts ? 255 - value : value)
+            return SIMD4(v, v, v, 255)
         }
-        result.markDirtyRect(bounds.0, bounds.1, bounds.2, bounds.3)
+        let result: PixelImage
+        if let image, partial {
+            result = image
+            for y in max(0, bounds.1)...min(h - 1, bounds.3) {
+                for x in max(0, bounds.0)...min(w - 1, bounds.2) { result.set(x, y, mixed(x, y)) }
+            }
+            result.markDirtyRect(bounds.0, bounds.1, bounds.2, bounds.3)
+        } else if let image {
+            result = image
+            _ = result.update(mixed)
+        } else {
+            result = PixelImage.make(width: w, height: h, gray: true, blank: SIMD4(255, 255, 255, 255), mixed)
+        }
         c.maskCache = self
         dirty = nil
         stamps = key
@@ -83,16 +92,14 @@ extension PaintDocument {
         guard !materials.isEmpty, !refusedByLock(id), let node = activeMaterialObject.layers.find(id),
               !node.isGroup, !node.isNodeLayer else { return }
         let m = activeMaterialObject
-        let white = PixelImage(width: m.width, height: m.height, fill: SIMD4(repeating: 255))
+        let white = PixelImage(width: m.width, height: m.height, fill: SIMD4(repeating: 255), gray: true)
         var candidate = m.layers
         candidate.update(id) { n in
             if n.procedural == nil {
                 // A fresh brush fill starts fully hidden. Give its generator a visible base.
-                if n.mask == nil || (n.isFill && n.mask?.pixels.enumerated().contains(where: {
-                    $0.offset % 4 == 0 && $0.element != 0
-                }) == false) { n.mask = white }
+                if n.mask == nil || (n.isFill && n.mask?.isBlack == true) { n.mask = white }
                 n.procedural = ProceduralMask(generated: white.copy(),
-                    corrections: PixelImage(width: m.width, height: m.height))
+                    corrections: PixelImage(width: m.width, height: m.height, gray: true))
             }
             n.nodeGraph = graph
         }
@@ -112,7 +119,7 @@ extension PaintDocument {
     func clearMaskCorrections(_ id: UUID) {
         guard activeLayerIDForEdit == id, !refusedByLock(id), activeMaterialObject.activeLayer?.procedural != nil else { return }
         editLayers { m in
-            let clear = PixelImage(width: m.width, height: m.height)
+            let clear = PixelImage(width: m.width, height: m.height, gray: true)
             m.layers.update(id) { $0.procedural?.corrections = clear }
         }
     }
@@ -121,6 +128,7 @@ extension PaintDocument {
         guard activeLayerIDForEdit == id, !refusedByLock(id), let layer = activeMaterialObject.activeLayer,
               layer.procedural != nil, let pixels = layer.resolvedMask?.copy() else { return }
         guard !nodes.hasPendingWork else { flash("Wait for nodes to finish before flattening."); return }
+        guard !nodes.pending(material: activeMaterial).contains(id) else { flash("Show the layer first, so its nodes can finish."); return }
         editLayers { m in
             m.layers.update(id) { n in
                 n.mask = pixels

@@ -2,6 +2,7 @@
 using namespace metal;
 #include "../Nodes/Projection.h"
 #include "BlendCommon.h"
+#include "BlockRead.h"
 
 #include "MaterialShading.h"
 
@@ -218,26 +219,30 @@ vertex FSOut fullscreen_vertex(uint vid [[vertex_id]]) {
     return o;
 }
 
+// Where a picture comes from: 1 = a texture, 2 = the blocks of an image.
 struct BlendParams {
-    float4 a; // opacity, blend mode, source premultiplied, has mask
-    float4 b; // 1 = color channel, 2 = normals; has outer mask, preview mode, wrap
+    float4 a; // opacity, blend mode, source premultiplied, where the mask comes from or 0
+    float4 b; // 1 = color channel, 2 = normals; the same for the outer mask, preview mode, where the layer comes from
     float4 rotation; // w: adjusts the stack below
     ImageProjection projection;
+};
+
+// A layer, its mask and the mask of the group around it.
+struct BlendBlocks {
+    device const uint* table0; device const uchar* data0;
+    device const uint* table1; device const uchar* data1;
+    device const uint* table2; device const uchar* data2;
 };
 
 // Blends one layer onto the target, reading the target's current value directly
 // (Apple GPU programmable blending). Target is premultiplied; layer is straight alpha
 // unless it's a group result (premultiplied).
-fragment float4 layer_blend_fragment(FSOut in [[stage_in]],
-                                     float4 dst [[color(0)]],
-                                     texture2d<float> layer [[texture(0)]],
-                                     texture2d<float> mask [[texture(1)]],
-                                     texture2d<float> outerMask [[texture(2)]],
-                                     texture2d<float> coords [[texture(3)]],
-                                     texture2d<float> surfaceNormals [[texture(4)]],
-                                     constant BlendParams& p [[buffer(0)]]) {
+static float4 blendLayer(FSOut in, float4 dst, texture2d<float> layer, texture2d<float> mask, texture2d<float> outerMask,
+                         texture2d<float> coords, texture2d<float> surfaceNormals, constant BlendParams& p,
+                         constant BlockInfo* info, BlendBlocks blocks) {
     float4 s;
     float2 uv = in.uv;
+    uint2 at = uint2(in.position.xy);
     if (p.b.z > 0.5) {
         ImageProjection projection = p.projection;
         if (p.b.z < 1.5) {
@@ -247,14 +252,18 @@ fragment float4 layer_blend_fragment(FSOut in [[stage_in]],
             if (point.w < 0.5) return dst;
             s = projectionSample(layer, point.xyz, surfaceNormals.sample(pixelSampler, uv).xyz, projection);
         }
+    } else if (p.b.w > 1.5) {
+        s = blockRead(blocks.table0, blocks.data0, info[0], at);
     } else {
         s = layer.sample(pixelSampler, uv);
     }
     float sa = s.a;
     float3 cs = s.rgb;
     if (p.a.z > 0.5) { cs = sa > 0.0 ? s.rgb / sa : float3(0.0); }
-    float m = p.a.w > 0.5 ? mask.sample(pixelSampler, in.uv).r : 1.0;
-    if (p.b.y > 0.5) { m *= outerMask.sample(pixelSampler, in.uv).r; }
+    float m = p.a.w > 1.5 ? blockRead(blocks.table1, blocks.data1, info[1], at).r
+        : p.a.w > 0.5 ? mask.sample(pixelSampler, in.uv).r : 1.0;
+    if (p.b.y > 1.5) { m *= blockRead(blocks.table2, blocks.data2, info[2], at).r; }
+    else if (p.b.y > 0.5) { m *= outerMask.sample(pixelSampler, in.uv).r; }
     float k = p.a.x * m;
     int mode = int(p.a.y + 0.5);
 
@@ -276,6 +285,47 @@ fragment float4 layer_blend_fragment(FSOut in [[stage_in]],
     }
     float3 co = a * (1.0 - ab) * cs + a * ab * b + (1.0 - a) * dst.rgb;
     return float4(co, a + ab * (1.0 - a));
+}
+
+#define BLEND_INPUTS \
+    texture2d<float> layer [[texture(0)]], texture2d<float> mask [[texture(1)]], texture2d<float> outerMask [[texture(2)]], \
+    texture2d<float> coords [[texture(3)]], texture2d<float> surfaceNormals [[texture(4)]], \
+    constant BlendParams& p [[buffer(0)]], constant BlockInfo* info [[buffer(1)]], \
+    device const uint* table0 [[buffer(2)]], device const uchar* data0 [[buffer(3)]], \
+    device const uint* table1 [[buffer(4)]], device const uchar* data1 [[buffer(5)]], \
+    device const uint* table2 [[buffer(6)]], device const uchar* data2 [[buffer(7)]]
+
+fragment float4 layer_blend_fragment(FSOut in [[stage_in]], float4 dst [[color(0)]], BLEND_INPUTS) {
+    BlendBlocks blocks = { table0, data0, table1, data1, table2, data2 };
+    return blendLayer(in, dst, layer, mask, outerMask, coords, surfaceNormals, p, info, blocks);
+}
+
+// The same for a channel with one value. The target only has that and its alpha.
+fragment float2 layer_blend_gray_fragment(FSOut in [[stage_in]], float2 dst [[color(0)]], BLEND_INPUTS) {
+    BlendBlocks blocks = { table0, data0, table1, data1, table2, data2 };
+    float4 c = blendLayer(in, float4(dst.xxx, dst.y), layer, mask, outerMask, coords, surfaceNormals, p, info, blocks);
+    return float2(c.r, c.a);
+}
+
+// Empties the part of the target that's mixed again.
+fragment float4 layer_clear_fragment(FSOut in [[stage_in]]) { return float4(0.0); }
+fragment float2 layer_clear_gray_fragment(FSOut in [[stage_in]]) { return float2(0.0); }
+
+// An image as a texture.
+kernel void block_image(texture2d<float, access::write> out [[texture(0)]],
+                        constant BlockInfo& info [[buffer(0)]],
+                        device const uint* table [[buffer(1)]], device const uchar* data [[buffer(2)]],
+                        uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= out.get_width() || gid.y >= out.get_height()) { return; }
+    out.write(blockRead(table, data, info, gid), gid);
+}
+
+// Any texture with all four values in it, for what can't read one that only has two.
+kernel void plain_copy(texture2d<float, access::read> from [[texture(0)]],
+                       texture2d<float, access::write> to [[texture(1)]],
+                       uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= to.get_width() || gid.y >= to.get_height()) { return; }
+    to.write(from.read(gid), gid);
 }
 
 // MARK: - Height to normal
@@ -380,10 +430,8 @@ static float3 hsv2rgb(float3 hsv) {
 }
 
 // Changes what's already in the target (the layers below), shaped by mask and opacity.
-fragment float4 layer_adjust_fragment(FSOut in [[stage_in]],
-                                      float4 dst [[color(0)]],
-                                      texture2d<float> mask [[texture(1)]],
-                                      constant AdjustParams& p [[buffer(0)]]) {
+static float4 adjustLayer(FSOut in, float4 dst, texture2d<float> mask, constant AdjustParams& p,
+                          constant BlockInfo& info, device const uint* table, device const uchar* data) {
     if (dst.a <= 0.0) { return dst; }
     float3 c = dst.rgb / dst.a;
     float3 r;
@@ -400,9 +448,25 @@ fragment float4 layer_adjust_fragment(FSOut in [[stage_in]],
         t = pow(t, float3(1.0 / max(p.b.z, 0.01)));
         r = p.c.x + t * (p.c.y - p.c.x);
     }
-    float m = p.a.z > 0.5 ? mask.sample(pixelSampler, in.uv).r : 1.0;
+    float m = p.a.z > 1.5 ? blockRead(table, data, info, uint2(in.position.xy)).r
+        : p.a.z > 0.5 ? mask.sample(pixelSampler, in.uv).r : 1.0;
     float k = p.a.x * m;
     return float4(mix(c, r, k) * dst.a, dst.a);
+}
+
+fragment float4 layer_adjust_fragment(FSOut in [[stage_in]], float4 dst [[color(0)]],
+                                      texture2d<float> mask [[texture(1)]], constant AdjustParams& p [[buffer(0)]],
+                                      constant BlockInfo& info [[buffer(1)]], device const uint* table [[buffer(4)]],
+                                      device const uchar* data [[buffer(5)]]) {
+    return adjustLayer(in, dst, mask, p, info, table, data);
+}
+
+fragment float2 layer_adjust_gray_fragment(FSOut in [[stage_in]], float2 dst [[color(0)]],
+                                           texture2d<float> mask [[texture(1)]], constant AdjustParams& p [[buffer(0)]],
+                                           constant BlockInfo& info [[buffer(1)]], device const uint* table [[buffer(4)]],
+                                           device const uchar* data [[buffer(5)]]) {
+    float4 c = adjustLayer(in, float4(dst.xxx, dst.y), mask, p, info, table, data);
+    return float2(c.r, c.a);
 }
 
 // MARK: - Pencil hover preview

@@ -47,12 +47,26 @@ static uint2 source(texture2d<ushort, access::read> nearest, uint2 p, uint padde
     return q.x == kNone ? p : uint2(q);
 }
 
+// setup: x = whether `nearest` counts, y = whether only one value and the alpha are kept, zw = where the part to do begins.
 kernel void finish_channel(texture2d<float, access::read> painted [[texture(0)]],
                            texture2d<float, access::write> finished [[texture(1)]],
                            texture2d<ushort, access::read> nearest [[texture(2)]],
-                           constant uint& padded [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
+                           constant uint4& setup [[buffer(0)]], uint2 place [[thread_position_in_grid]]) {
+    uint2 gid = place + setup.zw;
     if (gid.x >= painted.get_width() || gid.y >= painted.get_height()) { return; }
-    finished.write(painted.read(source(nearest, gid, padded)), gid);
+    float4 c = painted.read(source(nearest, gid, setup.x));
+    finished.write(setup.y != 0 ? float4(c.r, c.a, 0.0, 0.0) : c, gid);
+}
+
+/// A part of the next smaller version of a texture.
+kernel void finish_smaller(texture2d<float, access::read> from [[texture(0)]],
+                           texture2d<float, access::write> to [[texture(1)]],
+                           constant uint2& start [[buffer(0)]], uint2 place [[thread_position_in_grid]]) {
+    uint2 gid = place + start;
+    if (gid.x >= to.get_width() || gid.y >= to.get_height()) { return; }
+    uint2 end = uint2(from.get_width(), from.get_height()) - 1;
+    uint2 a = min(gid * 2, end), b = min(gid * 2 + 1, end);
+    to.write((from.read(a) + from.read(uint2(b.x, a.y)) + from.read(uint2(a.x, b.y)) + from.read(b)) * 0.25, gid);
 }
 
 /// The normal map from Height, in the same form as height_to_normal_fragment's, out of eight neighbors instead of four.
@@ -62,8 +76,10 @@ kernel void finish_normal(texture2d<float, access::read> height [[texture(0)]],
                           texture2d<float, access::write> finished [[texture(1)]],
                           texture2d<ushort, access::read> nearest [[texture(2)]],
                           texture2d<float, access::read> over [[texture(3)]],
-                          constant uint& padded [[buffer(0)]], constant float4& params [[buffer(1)]],
-                          uint2 gid [[thread_position_in_grid]]) {
+                          constant uint4& setup [[buffer(0)]], constant float4& params [[buffer(1)]],
+                          uint2 place [[thread_position_in_grid]]) {
+    uint2 gid = place + setup.zw;
+    uint padded = setup.x;
     if (gid.x >= finished.get_width() || gid.y >= finished.get_height()) { return; }
     // One that isn't there is a single clear pixel.
     int2 end = int2(height.get_width(), height.get_height()) - 1;

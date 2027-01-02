@@ -438,7 +438,7 @@ extension NodeGPUTests {
         evaluator.wantsThumbnails = false
         var pixels = [UInt8](repeating: 255, count: 64*64*4)
         let buffer = try XCTUnwrap(gpu.device.makeBuffer(length: pixels.count, options: .storageModeShared))
-        func render(live: Bool, bounds: CGRect? = nil) throws {
+        func render(live: Bool, bounds: PixelBox? = nil) throws {
             var inputs = NodeInputs()
             inputs.paint[.baseColor] = pixels.withUnsafeBytes {
                 gpu.makeTexture(width: 64, height: 64, format: .rgba8Unorm, bytes: $0, bytesPerRow: 256)
@@ -461,7 +461,7 @@ extension NodeGPUTests {
         try render(live: true)
         let index = (63*64+61)*4
         pixels[index] = 0
-        try render(live: true, bounds: CGRect(x:61,y:63,width:1,height:1))
+        try render(live: true, bounds: PixelBox(x0: 61, y0: 63, x1: 61, y1: 63))
         let preview = Array(UnsafeBufferPointer(start: buffer.contents().assumingMemoryBound(to: UInt8.self), count: pixels.count))
         XCTAssertEqual(preview[index], 255)
         XCTAssertEqual(preview[0], 0)

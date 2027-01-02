@@ -8,7 +8,7 @@ extension PaintDocument {
             var fill = BrushMaterial(name: "Texture")
             fill.channels = []
             var node = LayerNode.fill(name: "Texture fill", material: fill, width: m.width, height: m.height)
-            node.mask = PixelImage(width: m.width, height: m.height, fill: SIMD4(repeating: 255))
+            node.mask = PixelImage(width: m.width, height: m.height, fill: SIMD4(repeating: 255), gray: true)
             m.insertAboveActive(node)
             m.activeLayerID = node.id
             m.editingMask = true
@@ -17,7 +17,7 @@ extension PaintDocument {
 
     /// `greenUp`: how a normal map was made. The app's own have green down.
     static func sourceImage(_ decoded: (width: Int, height: Int, bytes: [UInt8]), channel: Channel, greenUp: Bool = false) -> PixelImage {
-        let result = PixelImage(width: decoded.width, height: decoded.height)
+        let result = PixelImage(width: decoded.width, height: decoded.height, gray: channel.isGray)
         var bytes = decoded.bytes
         if channel == .normal, greenUp {
             for i in stride(from: 1, to: bytes.count, by: 4) { bytes[i] = NormalMath.flippedGreen(bytes[i]) }
@@ -42,7 +42,7 @@ extension PaintDocument {
             if !all && (channel != nil ? channel != ch : layer.overrides[ch] != nil) { continue }
             let settings = layer.overrides[ch] ?? layer.mapping
             let pm = settings.projection == .uv ? nil : positionMap(for: index)
-            if let pm, !pm.covered.contains(true) {
+            if let pm, pm.isEmpty {
                 flash("Model projection requires UV coverage.")
                 return false
             }
@@ -64,7 +64,7 @@ extension PaintDocument {
             node.overrides[channel] = nil
             let m = activeMaterialObject
             node.images[channel] = fill.channels.contains(channel)
-                ? PixelImage(width: m.width, height: m.height, fill: fill.sourceColor(channel)) : nil
+                ? PixelImage(width: m.width, height: m.height, fill: fill.sourceColor(channel), gray: channel.isGray) : nil
         } else { return }
         editLayers { m in m.layers.update(id) { $0 = node } }
     }
@@ -102,7 +102,7 @@ extension PaintDocument {
                 node.overrides[channel] = nil
                 if value != nil { node.enabledChannels.insert(channel) }
                 node.images[channel] = value == nil ? nil :
-                    PixelImage(width: m.width, height: m.height, fill: fill.sourceColor(channel))
+                    PixelImage(width: m.width, height: m.height, fill: fill.sourceColor(channel), gray: channel.isGray)
             }
         }
     }

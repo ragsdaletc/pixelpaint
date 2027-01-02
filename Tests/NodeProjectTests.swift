@@ -23,7 +23,7 @@ final class NodeProjectTests: XCTestCase {
         let back = try JSONDecoder().decode(ProjectFile.LayerRec.self, from: data)
         XCTAssertEqual(back.nodeGraph, g)
         XCTAssertEqual(back.images, ["baseColor": 3])
-        XCTAssertEqual(ProjectFile.version, 8)
+        XCTAssertEqual(ProjectFile.version, 9)
     }
 
     func testV2ProjectStillLoads() throws {

@@ -229,11 +229,11 @@ extension LayerNode {
         n.nodeGraph = graph
         if graph.paintID != nil {
             n.images = [.baseColor: PixelImage(width: width, height: height)]
-            if graph.maskID != nil { n.mask = PixelImage(width: width, height: height, fill: SIMD4(repeating: 255)) }
+            if graph.maskID != nil { n.mask = PixelImage(width: width, height: height, fill: SIMD4(repeating: 255), gray: true) }
             return n
         }
         for ch in Channel.allCases {
-            n.images[ch] = PixelImage(width: width, height: height)
+            n.images[ch] = PixelImage(width: width, height: height, gray: ch.isGray)
         }
         n.enabledChannels = wiredChannels(graph)
         return n

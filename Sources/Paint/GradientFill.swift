@@ -30,6 +30,7 @@ final class GradientFill {
     struct Area {
         let material: Int
         var texels: [Int32] = []
+        /// Without any, it's the texture itself and they lie at the middle of each texel.
         var points: [SIMD2<Float>] = []
         /// How strongly each one is filled, where the selection has a soft edge. Otherwise empty.
         var weights: [Float] = []
@@ -38,7 +39,9 @@ final class GradientFill {
         let area: Int
         let target: PaintTarget
         let end: SIMD4<UInt8>
-        let before: [UInt8]
+        /// Shares the blocks nothing was painted on.
+        let before: PixelImage
+        let blocks: [Int]
         let box: (x0: Int, y0: Int, x1: Int, y1: Int)
     }
     let areas: [Area]
@@ -55,14 +58,17 @@ final class GradientFill {
         var parts = [Part]()
         for (k, area) in areas.enumerated() where !area.texels.isEmpty {
             for (target, end) in targets[k] {
-                let w = target.image.width
+                let w = target.image.width, store = target.image.store
                 var box = (x0: Int.max, y0: Int.max, x1: 0, y1: 0)
+                var touched = [Bool](repeating: false, count: store.count)
                 for i in area.texels {
                     let x = Int(i) % w, y = Int(i) / w
                     box = (min(box.x0, x), min(box.y0, y), max(box.x1, x), max(box.y1, y))
+                    touched[store.place(x, y).block] = true
                     undo.willModify(image: target.image, x: x, y: y)
                 }
-                parts.append(Part(area: k, target: target, end: end, before: target.image.pixels, box: box))
+                parts.append(Part(area: k, target: target, end: end, before: target.image.copy(),
+                                  blocks: touched.indices.filter { touched[$0] }, box: box))
             }
         }
         self.parts = parts
@@ -73,45 +79,51 @@ final class GradientFill {
         guard length > 0 else { restore(); return }
         let options = self.options, palette = self.palette
         for part in parts {
-            let area = areas[part.area], target = part.target, w = target.image.width
-            let count = area.texels.count, chunk = max(4096, count / 32 + 1)
-            let from = SIMD4<Float>(target.color), to = SIMD4<Float>(part.end)
-            part.before.withUnsafeBufferPointer { before in
-                area.texels.withUnsafeBufferPointer { texels in
-                    area.points.withUnsafeBufferPointer { points in
-                        target.image.pixels.withUnsafeMutableBufferPointer { buffer in
-                            let old = before.baseAddress!, out = buffer.baseAddress!
-                            // Each texel is in the list once, so the pieces never write the same one.
-                            DispatchQueue.concurrentPerform(iterations: (count + chunk - 1) / chunk) { piece in
-                                for k in piece * chunk..<min(count, (piece + 1) * chunk) {
-                                    let i = Int(texels[k]), p = points[k] - a
-                                    let t = options.radial ? (simd_length_squared(p) / length).squareRoot() : simd_dot(p, along) / length
-                                    let level = options.level(t, x: i % w, y: i / w)
-                                    let base = SIMD4(old[i * 4], old[i * 4 + 1], old[i * 4 + 2], old[i * 4 + 3])
-                                    var result = base
-                                    var amount: Float = options.fades ? 1 - level : 1
-                                    if !area.weights.isEmpty { amount *= area.weights[k] }
-                                    if amount > 0, !(target.lockAlpha && base.w == 0) {
-                                        let mix = options.fades ? from : from + (to - from) * level
-                                        let src = SIMD4(Painter.byte(mix.x), Painter.byte(mix.y), Painter.byte(mix.z), 255)
-                                        result = Painter.mixed(target, base: base, src: src, amount: amount, erasing: false, palette: palette)
-                                    }
-                                    (out[i * 4], out[i * 4 + 1], out[i * 4 + 2], out[i * 4 + 3]) = (result.x, result.y, result.z, result.w)
-                                }
-                            }
-                        }
-                    }
-                }
+            let area = areas[part.area], target = part.target
+            let from = SIMD4<Float>(target.color), to = SIMD4<Float>(part.end), way = target.way
+            fill(part) { k, x, y, base in
+                let p = (area.points.isEmpty ? SIMD2(Float(x) + 0.5, Float(y) + 0.5) : area.points[k]) - a
+                let t = options.radial ? (simd_length_squared(p) / length).squareRoot() : simd_dot(p, along) / length
+                let level = options.level(t, x: x, y: y)
+                var amount: Float = options.fades ? 1 - level : 1
+                if !area.weights.isEmpty { amount *= area.weights[k] }
+                guard amount > 0, !(way.lockAlpha && base.w == 0) else { return base }
+                let mix = options.fades ? from : from + (to - from) * level
+                let src = SIMD4(Painter.byte(mix.x), Painter.byte(mix.y), Painter.byte(mix.z), 255)
+                return Painter.mixed(way, base: base, src: src, amount: amount, erasing: false, palette: palette)
             }
-            target.image.markDirtyRect(part.box.x0, part.box.y0, part.box.x1, part.box.y1)
         }
     }
 
-    func restore() {
-        for part in parts {
-            part.target.image.pixels = part.before
-            part.target.image.markDirtyRect(part.box.x0, part.box.y0, part.box.x1, part.box.y1)
+    /// Gives every texel of a part the color `color` makes of the one from before.
+    private func fill(_ part: Part, _ color: (Int, Int, Int, SIMD4<UInt8>) -> SIMD4<UInt8>) {
+        let image = part.target.image, w = image.width, texels = areas[part.area].texels
+        image.own()
+        let store = image.store, old = part.before.store
+        store.reserve(part.blocks.reduce(0) { store.block($1) == nil ? $0 + 1 : $0 })
+        for b in part.blocks { _ = store.open(b) }
+        let count = texels.count, chunk = max(4096, count / 32 + 1)
+        texels.withUnsafeBufferPointer { texels in
+            // Each texel is in the list once, so the pieces never write the same one.
+            DispatchQueue.concurrentPerform(iterations: (count + chunk - 1) / chunk) { piece in
+                for k in piece * chunk..<min(count, (piece + 1) * chunk) {
+                    let x = Int(texels[k]) % w, y = Int(texels[k]) / w, (b, slot) = store.place(x, y)
+                    let base = old.block(b).map { BlockStore.read($0, slot, old.depth) } ?? old.blank
+                    if let place = store.block(b) { BlockStore.write(place, slot, store.depth, color(k, x, y, base)) }
+                }
+            }
         }
+        for b in part.blocks { image.changed(b % store.across * 64, b / store.across * 64, b % store.across * 64 + 63, b / store.across * 64 + 63, in: store) }
+    }
+
+    func restore() {
+        for part in parts { fill(part) { _, _, _, base in base } }
+        finish()
+    }
+
+    /// Gives back the memory of blocks that turned out empty.
+    func finish() {
+        for part in parts { part.target.image.dropBlank(Set(part.blocks)) }
     }
 }
 
@@ -120,22 +132,21 @@ extension Painter {
     func beginGradient(material m: Int, at start: SIMD2<Int>) -> Bool {
         guard let mat = doc.materials[safe: m] else { return false }
         let w = mat.width, h = mat.height, limit = doc.paintLimit.flatMap { $0.material == m ? $0.area : nil }
-        var islands: [Int32]?, island: Int32 = -1
+        var map: PositionMap?, island: Int32 = -1
         if doc.gradient.island {
             let pm = doc.positionMap(for: m)
             guard start.x >= 0, start.y >= 0, start.x < w, start.y < h else { return false }
-            island = pm.islands[start.y * w + start.x]
+            island = pm.island(start.y * w + start.x)
             guard island >= 0 else { return false }
-            islands = pm.islands
+            map = pm
         }
         var area = GradientFill.Area(material: m)
         for y in 0..<h {
             for x in 0..<w {
                 let i = y * w + x
-                if let islands, islands[i] != island { continue }
+                if let map, map.island(i) != island { continue }
                 if let limit, !limit.contains(x, y) { continue }
                 area.texels.append(Int32(i))
-                area.points.append(SIMD2(Float(x) + 0.5, Float(y) + 0.5))
                 if mat.smooth, let limit, limit.fade != nil { area.weights.append(limit.weight(x, y)) }
             }
         }
@@ -154,18 +165,23 @@ extension Painter {
                 guard mi == hit.material else { continue }
                 let x = min(pm.width - 1, max(0, Int(hit.uv.x * Float(pm.width))))
                 let y = min(pm.height - 1, max(0, Int(hit.uv.y * Float(pm.height))))
-                island = pm.islands[y * pm.width + x]
+                island = pm.island(y * pm.width + x)
             }
             var area = GradientFill.Area(material: mi)
             var seen = [Bool](repeating: false, count: pm.width * pm.height)
-            pm.forEachPlace { i, position, _, owner in
-                guard owner == hit.objectIndex, !seen[i] else { return }
-                if let island, pm.islands[i] != island { return }
+            let touched = hit.objectIndex
+            let found: [(texel: Int32, point: SIMD2<Float>)] = pm.collect { i, position, _, owner, out in
+                guard owner == touched else { return }
+                if let island, pm.island(i) != island { return }
                 if let limit, !limit.area.contains(i % pm.width, i / pm.width) { return }
-                seen[i] = true
-                area.texels.append(Int32(i))
-                area.points.append(plane(position))
-                if doc.materials[mi].smooth, let limit, limit.area.fade != nil { area.weights.append(limit.area.weight(i % pm.width, i / pm.width)) }
+                out.append((Int32(i), plane(position)))
+            }
+            let soft = doc.materials[mi].smooth && limit?.area.fade != nil
+            for (texel, point) in found where !seen[Int(texel)] {
+                seen[Int(texel)] = true
+                area.texels.append(texel)
+                area.points.append(point)
+                if soft, let limit { area.weights.append(limit.area.weight(Int(texel) % pm.width, Int(texel) / pm.width)) }
             }
             areas.append(area)
         }
@@ -201,7 +217,7 @@ extension Painter {
             gradient.restore()
             for part in gradient.parts { markChanged(gradient.areas[part.area].material, part.target) }
             doc.undo.drop()
-        }
+        } else { gradient.finish() }
         self.gradient = nil
         endStroke()
     }

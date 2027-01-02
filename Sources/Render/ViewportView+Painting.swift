@@ -87,11 +87,11 @@ extension ViewportView {
             count = w * h
         }
         let vp = viewProjection(), scale = contentScaleFactor, camera = basis, flat = usesParallelProjection
-        let pixel = 2 * tan(fovY * 0.5) / Float(h)
+        let pixel = 2 * tan(fovY * 0.5) / Float(h), size = bounds.size, away = distance
         let started = doc.painter.beginShape(on: hit, view: ShapeCamera(camera: camera, parallel: flat)) { point, slack in
-            guard let q = screenPoint(point, vp) else { return false }
+            guard let q = Self.screenPoint(point, vp, size) else { return false }
             let x = Int(q.x * scale), y = Int(q.y * scale)
-            let depth = flat ? distance : simd_dot(point - camera.eye, camera.forward)
+            let depth = flat ? away : simd_dot(point - camera.eye, camera.forward)
             let limit = max(slack, 3 * pixel * depth)
             for d in Self.nearbyPixels {
                 let i = x + d.x, j = y + d.y

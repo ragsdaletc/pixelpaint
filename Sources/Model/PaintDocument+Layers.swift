@@ -232,7 +232,7 @@ extension PaintDocument {
         editLayers { m in
             guard let id = m.activeLayerID else { return }
             let v: UInt8 = white ? 255 : 0
-            let mask = PixelImage(width: m.width, height: m.height, fill: SIMD4(v, v, v, 255))
+            let mask = PixelImage(width: m.width, height: m.height, fill: SIMD4(v, v, v, 255), gray: true)
             m.layers.update(id) { n in
                 n.mask = mask
                 if n.hasPaintSource { n.nodeGraph?.attachPaintMask() }
@@ -270,15 +270,12 @@ extension PaintDocument {
             return
         }
         // Layer snapshots share images. Replace the image so undo retains the original.
-        let mask = source.copy()
-        var bytes = source.pixels
-        for i in stride(from: 0, to: bytes.count, by: 4) {
-            let v = 255 - bytes[i]
-            bytes[i] = v
-            bytes[i + 1] = v
-            bytes[i + 2] = v
+        let blank = source.store.blank, other = 255 - blank.x
+        let mask = PixelImage.make(width: source.width, height: source.height, gray: true,
+                                   blank: SIMD4(other, other, other, blank.w)) { x, y in
+            let c = source.get(x, y), v = 255 - c.x
+            return SIMD4(v, v, v, c.w)
         }
-        mask.replacePixels(bytes)
         editLayers { m in m.layers.update(id) { $0.mask = mask } }
     }
 
@@ -298,9 +295,9 @@ extension PaintDocument {
             editLayers { m in
                 m.activeLayerID = id
                 m.layers.update(id) { n in
-                    n.mask = PixelImage(width: m.width, height: m.height, fill: SIMD4(repeating: 255))
-                    n.procedural = ProceduralMask(generated: n.processedMask ?? PixelImage(width: m.width, height: m.height),
-                                                  corrections: PixelImage(width: m.width, height: m.height))
+                    n.mask = PixelImage(width: m.width, height: m.height, fill: SIMD4(repeating: 255), gray: true)
+                    n.procedural = ProceduralMask(generated: n.processedMask ?? PixelImage(width: m.width, height: m.height, gray: true),
+                                                  corrections: PixelImage(width: m.width, height: m.height, gray: true))
                     n.nodeGraph?.attachPaintMask(corrections: true)
                 }
                 m.editingMask = true

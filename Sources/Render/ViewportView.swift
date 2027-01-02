@@ -447,8 +447,7 @@ final class ViewportView: MTKView, UIGestureRecognizerDelegate {
                 return
             }
             doc.painter.brushRotation = doc.brushShape == .square ? roll : 0
-            let texels = doc.painter.previewStampWorld(hit: hit, camera: basis)
-            doc.hoverPreview.set(texels) { [doc] m in
+            doc.hoverPreview.show({ doc.painter.previewStampWorld(hit: hit, camera: basis) }) { [doc] m in
                 m < doc.materials.count ? (doc.materials[m].width, doc.materials[m].height) : (0, 0)
             }
             doc.requestRedraw()

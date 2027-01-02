@@ -91,68 +91,6 @@ final class TipPicture {
     }
 }
 
-/// What a stroke remembers about the texels it has been on, block by block.
-final class StrokeTiles {
-    struct Texel {
-        var committed: Float = 0
-        var pass: Float = 0
-        var lastStamp = -10
-        /// The strength it was last painted with; painting that again would change nothing.
-        var written: Float = -1
-    }
-
-    final class Tile {
-        var texels = [Texel](repeating: Texel(), count: side * side)
-        /// Each target's pixels from before the stroke. Empty until the stroke paints there.
-        var before: [[SIMD4<UInt8>]]
-        let x: Int, y: Int
-
-        init(x: Int, y: Int, targets: Int) {
-            self.x = x
-            self.y = y
-            before = [[SIMD4<UInt8>]](repeating: [], count: targets)
-        }
-
-        func remember(_ t: Int, _ image: PixelImage) {
-            var out = [SIMD4<UInt8>](repeating: .zero, count: side * side)
-            for j in 0..<min(side, image.height - y) {
-                for i in 0..<min(side, image.width - x) { out[j * side + i] = image.get(x + i, y + j) }
-            }
-            before[t] = out
-        }
-
-        func putBack(_ t: Int, _ image: PixelImage) {
-            let w = min(side, image.width - x), h = min(side, image.height - y)
-            for j in 0..<h { for i in 0..<w { image.set(x + i, y + j, before[t][j * side + i]) } }
-            image.markDirtyRect(x, y, x + w - 1, y + h - 1)
-        }
-    }
-
-    /// The same blocks undo keeps.
-    static let side = UndoStack.tileSize
-    private let across: Int
-    private var tiles: [Tile?]
-
-    init(width: Int, height: Int) {
-        across = (width + Self.side - 1) / Self.side
-        tiles = [Tile?](repeating: nil, count: across * ((height + Self.side - 1) / Self.side))
-    }
-
-    func tile(_ x: Int, _ y: Int, targets: Int) -> Tile {
-        let i = (y / Self.side) * across + x / Self.side
-        if let known = tiles[i] { return known }
-        let made = Tile(x: x / Self.side * Self.side, y: y / Self.side * Self.side, targets: targets)
-        tiles[i] = made
-        return made
-    }
-
-    static func slot(_ x: Int, _ y: Int) -> Int { (y % side) * side + x % side }
-
-    func forEach(_ body: (Tile) -> Void) {
-        for tile in tiles { if let tile { body(tile) } }
-    }
-}
-
 /// How much of each texel a shape covers, on a Smooth material.
 struct ShapeCover {
     private(set) var low = SIMD2<Int>.zero
@@ -273,12 +211,13 @@ struct ShapeCover {
         }
     }
 
-    /// Calls `body` with every texel the shape touches and how much of it is covered.
-    func forEach(_ body: (Int, Int, Float) -> Void) {
-        for y in 0..<height {
-            for x in 0..<width {
-                let v = values[y * width + x]
-                if v > 0 { body(x + low.x, y + low.y, Float(v) / 255) }
+    /// Calls `body` with every texel in this part that the shape touches, and how much of it is covered.
+    func forEach(_ columns: Range<Int>, _ rows: Range<Int>, _ body: (Int, Int, Float) -> Void) {
+        let columns = columns.clamped(to: low.x..<low.x + width), rows = rows.clamped(to: low.y..<low.y + height)
+        for y in rows {
+            for x in columns {
+                let v = values[(y - low.y) * width + x - low.x]
+                if v > 0 { body(x, y, Float(v) / 255) }
             }
         }
     }

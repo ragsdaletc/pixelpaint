@@ -12,19 +12,57 @@ final class FinishedMaps {
         let ranges: [Range<Int>]
     }
 
-    private var channels: [Channel: MTLTexture] = [:]
-    private(set) var normal: MTLTexture?
+    private var channels: [Channel: Map] = [:]
+    private var normals: Map?
+    var normal: MTLTexture? { normals?.read }
+
+    /// One of the textures. A gray one holds one value and its alpha, and reads as if it had all four.
+    private final class Map {
+        let write: MTLTexture
+        let read: MTLTexture
+        let gray: Bool
+        /// Each of the smaller versions by itself.
+        lazy var levels: [MTLTexture] = (0..<write.mipmapLevelCount).compactMap {
+            write.makeTextureView(pixelFormat: write.pixelFormat, textureType: .type2D, levels: $0..<($0 + 1), slices: 0..<1)
+        }
+
+        init?(_ width: Int, _ height: Int, gray: Bool, half: Bool) {
+            func make(_ format: MTLPixelFormat) -> MTLTexture? {
+                let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: true)
+                desc.usage = [.shaderRead, .shaderWrite]
+                desc.storageMode = .private
+                return GPU.shared.device.makeTexture(descriptor: desc)
+            }
+            if gray, let two = make(half ? .rg16Float : .rg8Unorm),
+               let all = two.makeTextureView(pixelFormat: two.pixelFormat, textureType: .type2D, levels: 0..<two.mipmapLevelCount, slices: 0..<1,
+                                             swizzle: MTLTextureSwizzleChannels(red: .red, green: .red, blue: .red, alpha: .green)) {
+                write = two
+                read = all
+                self.gray = true
+                return
+            }
+            guard let four = make(half ? .rgba16Float : .rgba8Unorm) else { return nil }
+            write = four
+            read = four
+            self.gray = false
+        }
+    }
+
+    /// Channels that are only right where the last stroke went.
+    private var rough: Set<Channel> = []
+    var isRough: Bool { !rough.isEmpty }
     /// For every pixel, the nearest one that's on an island.
     private var nearest: MTLTexture?
     /// What `nearest` was made for.
     private var vertices: MTLBuffer?
     private var size = SIMD2(0, 0)
 
-    subscript(channel: Channel) -> MTLTexture? { channels[channel] }
+    subscript(channel: Channel) -> MTLTexture? { channels[channel]?.read }
 
     func clear() {
         channels = [:]
-        normal = nil
+        normals = nil
+        rough = []
         nearest = nil
         vertices = nil
         size = SIMD2(0, 0)
@@ -35,45 +73,72 @@ final class FinishedMaps {
         size != SIMD2(width, height) || vertices !== surface?.vertices
     }
 
-    /// Brings the changed channels up to date. `painted`: the composites there are.
-    func encode(_ painted: [Channel: MTLTexture], changed: Set<Channel>, surface: Surface?, width: Int, height: Int,
+    /// Brings the changed channels up to date. `painted`: the composites there are. `areas`: channels where only a part
+    /// changed. While painting only that and what's close to it is done, the rest follows after the stroke.
+    func encode(_ painted: [Channel: MTLTexture], changed: Set<Channel>, areas: [Channel: PixelBox] = [:], painting: Bool = false, surface: Surface?, width: Int, height: Int,
                 heightFill: Float, strength: Float, _ commands: MTLCommandBuffer) {
         guard let stages = Stages.shared else { return }
-        var changed = changed
+        var changed = changed, areas = areas
+        if !painting {
+            changed.formUnion(areas.keys)
+            changed.formUnion(rough)
+            areas = [:]
+            rough = []
+        }
         if isOutdated(surface, width: width, height: height) {
             changed = Set(Channel.allCases)
+            areas = [:]
+            rough = []
             size = SIMD2(width, height)
             vertices = surface?.vertices
             nearest = surface.flatMap { stages.spread($0, width: width, height: height, commands) }
         }
         var fresh: [MTLTexture] = []
         guard let enc = commands.makeComputeCommandEncoder() else { return }
-        func run(_ stage: MTLComputePipelineState, _ from: MTLTexture, _ to: MTLTexture) {
-            var padded: UInt32 = nearest == nil ? 0 : 1
+        func run(_ stage: MTLComputePipelineState, _ from: MTLTexture, _ to: Map, _ area: PixelBox?) {
+            // x: whether `nearest` counts. y: whether only two values are kept. z, w: where to begin.
+            let box = area ?? PixelBox.whole(width, height)
+            var setup = SIMD4<UInt32>(nearest == nil ? 0 : 1, to.gray ? 1 : 0, UInt32(box.x0), UInt32(box.y0))
             enc.setComputePipelineState(stage)
             enc.setTexture(from, index: 0)
-            enc.setTexture(to, index: 1)
+            enc.setTexture(to.write, index: 1)
             enc.setTexture(nearest ?? stages.nothing, index: 2)
-            enc.setBytes(&padded, length: 4, index: 0)
-            stages.dispatch(enc, stage, width, height)
-            fresh.append(to)
+            enc.setBytes(&setup, length: 16, index: 0)
+            stages.dispatch(enc, stage, box.width, box.height)
+            guard area != nil else { fresh.append(to.write); return }
+            enc.setComputePipelineState(stages.smaller)
+            for level in 1..<max(1, to.levels.count) {
+                let small = box.smaller(level)
+                var start = SIMD2<UInt32>(UInt32(small.x0), UInt32(small.y0))
+                enc.setTexture(to.levels[level - 1], index: 0)
+                enc.setTexture(to.levels[level], index: 1)
+                enc.setBytes(&start, length: 8, index: 0)
+                stages.dispatch(enc, stages.smaller, small.width, small.height)
+            }
         }
-        for channel in Channel.allCases where changed.contains(channel) && channel != .normal {
+        // Far enough that the smaller versions are right next to the stroke too.
+        areas = areas.compactMapValues { $0.grown(32, width, height) }
+        rough.formUnion(areas.keys)
+        for channel in Channel.allCases where channel != .normal && (changed.contains(channel) || areas[channel] != nil) {
             guard let from = painted[channel] else { channels[channel] = nil; continue }
+            let old = Self.fitting(channels[channel], width, height)
             // Height has more than 256 steps.
-            let format: MTLPixelFormat = channel == .height ? .rgba16Float : .rgba8Unorm
-            guard let to = Self.target(channels[channel], width, height, format) else { continue }
+            guard let to = old ?? Map(width, height, gray: channel.isGray, half: channel == .height) else { continue }
             channels[channel] = to
-            run(stages.channel, from, to)
+            run(stages.channel, from, to, old == nil ? nil : areas[channel])
         }
-        if changed.contains(.height) || changed.contains(.normal) {
-            if painted[.height] != nil || painted[.normal] != nil, let to = Self.target(normal, width, height, .rgba8Unorm) {
-                normal = to
+        let bumps = changed.contains(.height) || changed.contains(.normal)
+        if bumps || areas[.height] != nil || areas[.normal] != nil {
+            let old = Self.fitting(normals, width, height)
+            if painted[.height] != nil || painted[.normal] != nil, let to = old ?? Map(width, height, gray: false, half: false) {
+                normals = to
+                let both = areas[.height]?.union(areas[.normal]) ?? areas[.normal]
+                let area: PixelBox? = bumps || old == nil ? nil : both
                 var params = SIMD4<Float>(heightFill, strength, 0, 0)
                 enc.setBytes(&params, length: 16, index: 1)
                 enc.setTexture(painted[.normal] ?? GPU.transparent, index: 3)
-                run(stages.normal, painted[.height] ?? GPU.transparent, to)
-            } else { normal = nil }
+                run(stages.normal, painted[.height] ?? GPU.transparent, to, area)
+            } else { normals = nil }
         }
         enc.endEncoding()
         guard fresh.contains(where: { $0.mipmapLevelCount > 1 }), let blit = commands.makeBlitCommandEncoder() else { return }
@@ -81,12 +146,8 @@ final class FinishedMaps {
         blit.endEncoding()
     }
 
-    private static func target(_ old: MTLTexture?, _ width: Int, _ height: Int, _ format: MTLPixelFormat) -> MTLTexture? {
-        if let old, old.width == width, old.height == height { return old }
-        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: true)
-        desc.usage = [.shaderRead, .shaderWrite]
-        desc.storageMode = .private
-        return GPU.shared.device.makeTexture(descriptor: desc)
+    private static func fitting(_ old: Map?, _ width: Int, _ height: Int) -> Map? {
+        old.flatMap { $0.write.width == width && $0.write.height == height ? $0 : nil }
     }
 
     /// The pipelines, made the first time a material is smooth.
@@ -95,6 +156,7 @@ final class FinishedMaps {
 
         let channel: MTLComputePipelineState
         let normal: MTLComputePipelineState
+        let smaller: MTLComputePipelineState
         private let jump: MTLComputePipelineState
         private let cover: MTLRenderPipelineState
         /// Stands in where there's nothing to look up.
@@ -106,9 +168,10 @@ final class FinishedMaps {
                 gpu.library.makeFunction(name: name).flatMap { try? gpu.device.makeComputePipelineState(function: $0) }
             }
             guard let channel = stage("finish_channel"), let normal = stage("finish_normal"), let jump = stage("finish_spread"),
-                  let nothing = Self.lookup(1, 1) else { return nil }
+                  let smaller = stage("finish_smaller"), let nothing = Self.lookup(1, 1) else { return nil }
             self.channel = channel
             self.normal = normal
+            self.smaller = smaller
             self.jump = jump
             self.nothing = nothing
             cover = gpu.makePipeline(vertex: "cover_vertex", fragment: "cover_fragment", colorFormats: [.rg16Uint])

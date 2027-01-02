@@ -35,7 +35,7 @@ enum ImportedTextures {
         if let t = decoded[.baseColor] {
             let factor = f.hasValues ? srgb(SIMD3(f.baseColor.x, f.baseColor.y, f.baseColor.z)) : SIMD3(repeating: 1)
             let color = PixelImage(width: t.width, height: t.height)
-            let opacity = PixelImage(width: t.width, height: t.height)
+            let opacity = PixelImage(width: t.width, height: t.height, gray: true)
             var anyAlpha = false
             resample(t, t.width, t.height) { x, y, p in
                 color.set(x, y, SIMD4(scale(p.x, factor.x), scale(p.y, factor.y), scale(p.z, factor.z), 255))
@@ -47,8 +47,8 @@ enum ImportedTextures {
             if anyAlpha { images[.opacity] = opacity }
         }
         if let t = decoded[.metallicRoughness] {
-            let rough = PixelImage(width: t.width, height: t.height)
-            let metal = PixelImage(width: t.width, height: t.height)
+            let rough = PixelImage(width: t.width, height: t.height, gray: true)
+            let metal = PixelImage(width: t.width, height: t.height, gray: true)
             resample(t, t.width, t.height) { x, y, p in
                 let r = scale(p.y, f.hasValues ? f.roughness : 1)
                 let mt = scale(p.z, f.hasValues ? f.metallic : 1)
@@ -59,7 +59,7 @@ enum ImportedTextures {
             images[.metallic] = metal
         }
         if let t = decoded[.occlusion] {
-            let ao = PixelImage(width: t.width, height: t.height)
+            let ao = PixelImage(width: t.width, height: t.height, gray: true)
             resample(t, t.width, t.height) { x, y, p in ao.set(x, y, SIMD4(p.x, p.x, p.x, 255)) }
             images[.ao] = ao
         }
@@ -103,7 +103,7 @@ enum ImportedTextures {
         return count == 0 || sum.z > max(sum.x, sum.y) + 20 * count
     }
 
-    static func clampSize(_ v: Int) -> Int { max(16, min(2048, v)) }
+    static func clampSize(_ v: Int) -> Int { max(16, min(4096, v)) }
 
     /// Calls `body` for every target texel with the nearest source pixel.
     static func resample(_ src: (width: Int, height: Int, bytes: [UInt8]), _ w: Int, _ h: Int,

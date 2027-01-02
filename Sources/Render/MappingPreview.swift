@@ -47,12 +47,15 @@ extension PaintDocument {
                     return tex
                 }
                 var points = [SIMD4<Float>](repeating: .zero, count: m.width * m.height)
-                for i in points.indices where pm.covered[i] {
-                    points[i] = SIMD4((pm.positions[i] - box.center) / box.extent, 1)
+                var ways = [SIMD3<Float>](repeating: .zero, count: m.width * m.height)
+                for i in points.indices {
+                    guard let here = pm.spot(i) else { continue }
+                    points[i] = SIMD4((here.position - box.center) / box.extent, 1)
+                    ways[i] = here.normal
                 }
                 unit = pm.texelWorldSize / box.extent
                 coordinates = upload(points)
-                normals = upload(pm.normals)
+                normals = upload(ways)
                 guard coordinates != nil, normals != nil else { return }
             }
             m.mappingPreview = MappingPreview(layer: id, settings: settings, coordinates: coordinates, normals: normals, channel: channel,

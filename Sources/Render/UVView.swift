@@ -385,8 +385,8 @@ final class UVView: MTKView, MTKViewDelegate, UIGestureRecognizerDelegate {
             var roll: Float = 0
             if #available(iOS 17.5, *), doc.barrelRoll { roll = Float(g.rollAngle) }
             doc.painter.brushRotation = doc.brushShape == .square ? roll : 0
-            let texels = doc.painter.previewStampUV(material: activeIndex, at: texelPoint(g.location(in: self)))
-            doc.hoverPreview.set(texels) { [doc] m in
+            let at = texelPoint(g.location(in: self))
+            doc.hoverPreview.show({ doc.painter.previewStampUV(material: activeIndex, at: at) }) { [doc] m in
                 m < doc.materials.count ? (doc.materials[m].width, doc.materials[m].height) : (0, 0)
             }
             doc.requestRedraw()

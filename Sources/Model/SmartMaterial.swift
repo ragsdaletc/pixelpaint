@@ -65,7 +65,7 @@ extension PaintDocument {
                 guard refreshSources(&layer, all: true) else { throw SmartMaterialError.projection }
             } else if let originals = layer.mappingSource {
                 let map = layer.mapping.projection == .uv ? nil : positionMap(for: activeMaterial)
-                if let map, !map.covered.contains(true) { throw SmartMaterialError.projection }
+                if let map, map.isEmpty { throw SmartMaterialError.projection }
                 let bounds = mesh.bounds()
                 let size = bounds.max - bounds.min
                 layer.images = layer.mapping.render(originals, width: m.width, height: m.height,

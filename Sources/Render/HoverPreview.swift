@@ -1,4 +1,5 @@
 import Metal
+import QuartzCore
 
 /// Texels the Pencil would paint if it touched down now, one r8 mask per material.
 final class HoverPreview {
@@ -57,6 +58,17 @@ final class HoverPreview {
             guard w > 0, h > 0, let mask = mask(m, w, h) else { continue }
             mask.show(list)
         }
+    }
+
+    private var next: CFTimeInterval = 0
+
+    /// Finds the texels and shows them. With a large brush that takes a while, so it then rests for twice as long.
+    func show(_ texels: () -> [Int: [SIMD2<Int>]], sizes: (Int) -> (Int, Int)) {
+        let start = CACurrentMediaTime()
+        guard start >= next else { return }
+        set(texels(), sizes: sizes)
+        let end = CACurrentMediaTime()
+        next = end + (end - start) * 2
     }
 
     func clear() {

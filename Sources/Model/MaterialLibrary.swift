@@ -60,13 +60,13 @@ extension SmartMaterial {
                 brush.roughness = rough
                 brush.metallic = metal
                 var n = LayerNode.fill(name: title, material: brush, width: size, height: size)
-                n.mask = PixelImage(width: size, height: size, fill: SIMD4(repeating: 255))
+                n.mask = PixelImage(width: size, height: size, fill: SIMD4(repeating: 255), gray: true)
                 return n
             }
             let bottom = fill("Surface", base, index == 0 ? 0.26 : 0.8, 0)
             var top = fill(preset.name, accent, index == 3 ? 0.18 : 0.6, index == 0 ? 1 : 0)
             // Representative mask until the graph runs against the destination model.
-            let mask = PixelImage(width: size, height: size)
+            let mask = PixelImage(width: size, height: size, gray: true)
             for y in 0..<size {
                 for x in 0..<size {
                     let noise = (x * 79 + y * 31 + x * y * 17) % 41
@@ -80,7 +80,7 @@ extension SmartMaterial {
                     mask.set(x, y, SIMD4(repeating: on ? 255 : 0))
                 }
             }
-            top.procedural = ProceduralMask(generated: mask, corrections: PixelImage(width: size, height: size))
+            top.procedural = ProceduralMask(generated: mask, corrections: PixelImage(width: size, height: size, gray: true))
             top.nodeGraph = preset.maskGraph()
             let group = LayerNode.group(name: name, children: [top, bottom])
             let snapshot = ProjectFile.snapshot(doc, preset: group, presetSize: size)
