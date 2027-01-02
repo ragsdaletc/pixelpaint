@@ -16,8 +16,8 @@ static float4 blockRead(device const uint* table, device const uchar* data, Bloc
     if (place == 0) { return unpack_unorm4x8_to_float(info.blank); }
     uint i = ((place - 1) << 12) | ((p.y & 63) << 6) | (p.x & 63);
     if (info.depth == 2) {
-        float2 c = unpack_unorm2x8_to_float(((device const ushort*)data)[i]);
-        return float4(c.xxx, c.y);
+        uint two = ((device const ushort*)data)[i];
+        return float4(float3(two & 255), two >> 8) / 255.0;
     }
     return unpack_unorm4x8_to_float(((device const uint*)data)[i]);
 }
