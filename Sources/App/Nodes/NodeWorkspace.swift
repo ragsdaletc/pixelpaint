@@ -207,10 +207,10 @@ final class NodeWorkspaceModel: ObservableObject {
     var pencilPoint: CGPoint? { doc?.lastPencilPoint }
     var activePaletteID: UUID? { doc?.activePaletteID }
 
-    /// Largest side an imported picture keeps: the material's texture size, at most 2048.
+    /// Largest side an imported picture keeps: the material's texture size, at most 4096.
     var maxImageSide: Int {
-        guard let m = material else { return 2048 }
-        return min(2048, max(1, max(m.width, m.height)))
+        guard let m = material else { return 4096 }
+        return min(4096, max(1, max(m.width, m.height)))
     }
 
     func flash(_ message: String) { doc?.flash(message) }

@@ -178,11 +178,6 @@ final class UndoStack {
         current![key] = TileData(image: image, tile: tile)
     }
 
-    /// What a tile looked like when the stroke began, if it has changed since.
-    func before(_ image: PixelImage, tx: Int, ty: Int) -> TileBytes? {
-        current?[TileKey(image: image.id, tx: tx, ty: ty)]?.tile
-    }
-
     func end() {
         defer { current = nil; lastKey = nil }
         guard let record = current, !record.isEmpty else { return }

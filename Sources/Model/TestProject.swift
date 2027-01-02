@@ -3,7 +3,7 @@ import simd
 
 /// A project that's hard work for the app: always the same one, so timings can be compared.
 enum TestProject {
-    static let sizes = [2048]
+    static let sizes = [2048, 4096]
     static let channels: [Channel] = [.baseColor, .roughness, .height]
 
     /// Five painted layers with three channels each. Each covers about half of the texture in large patches.

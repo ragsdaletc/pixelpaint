@@ -128,6 +128,7 @@ extension PaintDocument {
         guard activeLayerIDForEdit == id, !refusedByLock(id), let layer = activeMaterialObject.activeLayer,
               layer.procedural != nil, let pixels = layer.resolvedMask?.copy() else { return }
         guard !nodes.hasPendingWork else { flash("Wait for nodes to finish before flattening."); return }
+        guard !nodes.pending(material: activeMaterial).contains(id) else { flash("Show the layer first, so its nodes can finish."); return }
         editLayers { m in
             m.layers.update(id) { n in
                 n.mask = pixels

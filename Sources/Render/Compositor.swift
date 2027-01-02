@@ -83,7 +83,7 @@ final class Compositor {
         var dirty = material.dirtyChannels
         // Where only a part changed, only that is mixed again.
         var areas = material.paintedAreas.filter { !dirty.contains($0.key) }
-        if material.mappingPreview != nil || !material.livePaint.isEmpty {
+        if material.mappingPreview != nil {
             dirty.formUnion(areas.keys)
             areas = [:]
         }
@@ -329,7 +329,7 @@ final class Compositor {
     /// One target per (layer, channel, kind), so several inputs encoded into one command
     /// buffer don't overwrite each other.
     private var inputTargets: [InputKey: MTLTexture] = [:]
-    /// Most node-input targets kept (each can be 2048² half-float).
+    /// Most node-input targets kept (each can be 4096² half-float).
     static let inputTargetLimit = 16
 
     /// Memory warning: the targets are remade on next use.

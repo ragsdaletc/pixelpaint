@@ -109,7 +109,7 @@ final class NodeEvaluator {
     private var lastSplits: [OutputRef: UUID] = [:]
     private var dummyOut: MTLTexture?
 
-    private var region: CGRect?
+    private var region: PixelBox?
     private var live = false
     private(set) var preview: LivePaint?
 
@@ -119,6 +119,39 @@ final class NodeEvaluator {
         let names = Set(LayerNode.socketChannels.filter { changed.contains($0.1) }.map { $0.0 })
         let starts = graph.links.filter { $0.from == paint && names.contains($0.fromSocket) }
         return graph.affectedNodes(Set(starts.map { $0.to })).union([paint])
+    }
+
+    /// How many texels away a node looks, and whether it looks past the edge at the other side. Nil if that's not known beforehand.
+    static func reach(_ node: GraphNode) -> (texels: Int, wraps: Bool)? {
+        if pointwise(node.kind) { return (0, false) }
+        let p = NodeParams.pack(node)
+        switch node.kind {
+        case .blur, .edgeDetect: return (max(1, min(64, Int(p.f[0].x + 0.5))), p.i[0].x != 0)
+        case .growShrink: return (min(64, abs(Int(p.i[0].x))), p.i[0].y != 0)
+        default: return nil
+        }
+    }
+
+    /// The kernels work in groups of up to this many texels a side, so the passes before the last one do that much more.
+    private static let passMargin = 64
+
+    /// Where each of these nodes gives something else after the paint changed in `box`. Nil if it could be anywhere.
+    static func areas(_ nodes: [UUID], in graph: NodeGraph, painted box: PixelBox, width: Int, height: Int) -> [UUID: PixelBox]? {
+        var out: [UUID: PixelBox] = [:]
+        for id in nodes {
+            guard let node = graph.node(id), let reach = reach(node) else { return nil }
+            var area: PixelBox?
+            for link in graph.incomingLinks(id) { if let a = out[link.from] { area = a.union(area) } }
+            var b = area ?? box
+            if reach.texels > 0 {
+                let far = reach.texels + ((firstPasses(node.kind)?.count ?? 0) * (reach.texels + passMargin))
+                if reach.wraps, b.x0 < far || b.y0 < far || b.x1 + far >= width || b.y1 + far >= height { return nil }
+                guard let grown = b.grown(reach.texels, width, height) else { return nil }
+                b = grown
+            }
+            out[id] = b
+        }
+        return out
     }
 
     static func pointwise(_ kind: NodeKind) -> Bool {
@@ -159,8 +192,10 @@ final class NodeEvaluator {
     /// Runs on `graph.expandedForEvaluation()`: split pins become hidden split/combine nodes,
     /// which are dirty whenever their owner is (and get no thumbnails).
     func evaluate(graph source: NodeGraph, inputs: NodeInputs, dirty: Set<UUID>, commands: MTLCommandBuffer,
-                  live: Bool = false, bounds: CGRect? = nil, changedPaint: Set<Channel>? = nil) -> Bool {
+                  live: Bool = false, bounds: PixelBox? = nil, changedPaint: Set<Channel>? = nil,
+                  sharing: Bool = false) -> Bool {
         ran = []
+        shared = nil
         guard let gpu else { return false }
         let expanded = source.expandedForEvaluation()
         var graph = expanded.graph
@@ -175,7 +210,13 @@ final class NodeEvaluator {
         var toRun = Set<UUID>()
         if structureChanged {
             structure = shape
-            allocate(graph: graph, order: order, preview: previewSocket.flatMap { expanded.resolve($0) }, kept: kept, gpu: gpu)
+            let shown = previewSocket.flatMap { expanded.resolve($0) }
+            if sharing {
+                pool = [:]
+                filterScratch = []
+                shared = Shared(Self.socketsToAllocate(graph: graph, order: order, preview: shown, kept: kept),
+                                graph: graph, order: order, kept: kept)
+            } else { allocate(graph: graph, order: order, preview: shown, kept: kept, gpu: gpu) }
             results.removeAll()
             converted.removeAll()
             toRun = Set(order)
@@ -215,16 +256,29 @@ final class NodeEvaluator {
         ran = Set(runList)
         if runList.isEmpty { return !hasOutput && structureChanged }
 
-        // Nonlocal filters can change pixels outside the dab (including wrapped edges).
-        if reuse, let bounds, !bounds.isEmpty,
-           runList.allSatisfy({ graph.node($0).map { Self.pointwise($0.kind) } == true }) {
-            region = bounds
+        let areas = reuse ? bounds.flatMap { Self.areas(runList, in: graph, painted: $0, width: width, height: height) } : nil
+        defer {
+            region = nil
+            if shared != nil {
+                // The steps are gone, so the next run does all of them.
+                shared = nil
+                structure = nil
+                converted = [:]
+                filterScratch = []
+            }
         }
-        defer { region = nil }
         texelNodes = Self.texelNodes(in: graph)
         modelNodes = Self.texelNodes(in: graph, onModel: true)
         for id in runList {
             guard let node = graph.node(id) else { continue }
+            region = areas?[id]
+            if let shared {
+                for s in node.spec.outputs.indices {
+                    let key = SocketKey(node: id, socket: s)
+                    if let format = shared.needs[key] { pool[key] = texture(format, gpu: gpu) }
+                }
+            }
+            defer { passOn(after: id) }
             if node.kind == .output {
                 encodeOutputPack(node, graph: graph, inputs: inputs, gpu: gpu, commands: commands)
             } else {
@@ -234,6 +288,7 @@ final class NodeEvaluator {
         }
 
         preview?.affected = affected
+        preview?.area = graph.outputNode.flatMap { areas?[$0.id] }
         pending += 1
         // Strong on purpose (one-shot): a dropped evaluator still answers its waiters.
         commands.addCompletedHandler { _ in
@@ -260,6 +315,50 @@ final class NodeEvaluator {
             }
         }
         return needed
+    }
+
+    /// Textures that go from node to node in one run: each is free again after the last one that reads it.
+    private struct Shared {
+        let needs: [SocketKey: MTLPixelFormat]
+        /// What nobody needs any more once a node is done.
+        var done: [UUID: [SocketKey]] = [:]
+        var free: [MTLTexture] = []
+        var lent: [MTLTexture] = []
+
+        init(_ needs: [SocketKey: MTLPixelFormat], graph: NodeGraph, order: [UUID], kept: [(node: UUID, index: Int)]) {
+            self.needs = needs
+            var last: [SocketKey: UUID] = [:]
+            for key in needs.keys { last[key] = key.node }
+            for id in order {
+                for link in graph.incomingLinks(id) {
+                    guard let s = graph.node(link.from)?.spec.outputs.firstIndex(where: { $0.name == link.fromSocket }) else { continue }
+                    let key = SocketKey(node: link.from, socket: s)
+                    if needs[key] != nil { last[key] = id }
+                }
+            }
+            for k in kept { last[SocketKey(node: k.node, socket: k.index)] = nil }
+            for (key, id) in last { done[id, default: []].append(key) }
+        }
+    }
+    private var shared: Shared?
+    /// The most textures a sharing run had at once, for tests.
+    private(set) var texturesMade = 0
+
+    private func texture(_ format: MTLPixelFormat, gpu: NodeGPU) -> MTLTexture? {
+        if let i = shared?.free.firstIndex(where: { $0.pixelFormat == format }) { return shared?.free.remove(at: i) }
+        texturesMade += 1
+        return gpu.makeTexture(width: width, height: height, format: format)
+    }
+
+    private func passOn(after id: UUID) {
+        guard var s = shared else { return }
+        for key in s.done[id] ?? [] {
+            if let t = pool.removeValue(forKey: key) { s.free.append(t) }
+            results[key] = nil
+        }
+        s.free += s.lent
+        s.lent = []
+        shared = s
     }
 
     private func allocate(graph: NodeGraph, order: [UUID], preview: (node: UUID, index: Int)?,
@@ -378,8 +477,11 @@ final class NodeEvaluator {
                 guard let t = gpu.makeTexture(width: width, height: height, format: .rgba16Float) else { return }
                 filterScratch.append(t)
             }
+            let area = region, reach = Self.reach(node)?.texels ?? 0
+            defer { region = area }
             for (k, name) in passes.enumerated() {
                 guard let first = gpu.pipeline(named: name) else { return }
+                region = area?.grown((reach + Self.passMargin) * (passes.count - k), width, height)
                 if node.kind == .growShrink {
                     dispatch(first, textures: ins + filterScratch + maps, params: params, extra: extra, commands: commands)
                     ins[1] = filterScratch[0]
@@ -390,6 +492,7 @@ final class NodeEvaluator {
                     ins[0] = filterScratch[k]
                 }
             }
+            region = area
         }
         let isLayer = node.kind == .layerInput || node.kind == .everythingBelow
         let channels = isLayer ? layerChannels(node, inputs: inputs) : [:]
@@ -545,7 +648,10 @@ final class NodeEvaluator {
                          commands: MTLCommandBuffer) -> MTLTexture? {
         if fromType == type { return tex }
         let format: MTLPixelFormat = type == .vector ? .rgba32Float : .rgba16Float
-        if converted[key]?.pixelFormat != format {
+        if shared != nil {
+            converted[key] = texture(format, gpu: gpu)
+            if let t = converted[key] { shared?.lent.append(t) }
+        } else if converted[key]?.pixelFormat != format {
             converted[key] = gpu.makeTexture(width: width, height: height, format: format)
         }
         guard let dst = converted[key], let pipe = gpu.pipeline(named: "node_convert"),
@@ -620,8 +726,8 @@ final class NodeEvaluator {
         for (i, t) in textures.enumerated() { enc.setTexture(t, index: i) }
         var p = params
         if let r = region {
-            p.i[3].x = Int32(r.minX)
-            p.i[3].y = Int32(r.minY)
+            p.i[3].x = Int32(r.x0)
+            p.i[3].y = Int32(r.y0)
         }
         let bytes = p.bytes
         bytes.withUnsafeBytes { enc.setBytes($0.baseAddress!, length: $0.count, index: 0) }
@@ -634,8 +740,8 @@ final class NodeEvaluator {
                 } else { enc.setBytes($0.baseAddress!, length: $0.count, index: 1) }
             }
         }
-        let gw = grid?.0 ?? region.map { Int($0.width) } ?? width
-        let gh = grid?.1 ?? region.map { Int($0.height) } ?? height
+        let gw = grid?.0 ?? region?.width ?? width
+        let gh = grid?.1 ?? region?.height ?? height
         let tw = max(1, pipe.threadExecutionWidth)
         let th = max(1, pipe.maxTotalThreadsPerThreadgroup / tw)
         let groups = MTLSize(width: (gw + tw - 1) / tw, height: (gh + th - 1) / th, depth: 1)

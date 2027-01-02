@@ -79,7 +79,7 @@ struct ToolbarView: View {
     @State private var showMirror = false
     @State private var showMore = false
 
-    static let textureSizes = [16, 32, 64, 128, 256, 512, 1024, 2048]
+    static let textureSizes = [16, 32, 64, 128, 256, 512, 1024, 2048, 4096]
 
     /// Fill tolerance presets, plus the current value if it's not one of them.
     static func tolerances(including v: Int) -> [Int] {

@@ -306,10 +306,10 @@ final class BlockBrush {
             return
         default: break
         }
-        var source = 0
+        var from = 0
         if cloning {
             guard let found = source(x, y, slot, spot, state) else { return }
-            source = found
+            from = found
             if finding {
                 for t in 0..<count { keep(t, StrokeBlock.quarter(slot), state) }
                 return
@@ -358,7 +358,7 @@ final class BlockBrush {
 
             var src = part.color, amount = amount
             if cloning {
-                guard let pixel = job.clone?.pixel(source, t) else { continue }
+                guard let pixel = job.clone?.pixel(from, t) else { continue }
                 src = pixel
                 if !way.isMask { amount *= Float(pixel.w) / 255 }
                 if amount <= 0 { continue }

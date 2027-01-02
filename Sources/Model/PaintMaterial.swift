@@ -19,8 +19,10 @@ struct LivePaint {
     let mask: MTLTexture?
     var sources: [Channel: NodeSchedule.ImageStamp] = [:]
     var affected: Set<Channel>?
+    /// Where it's different from the one before, if that's known.
+    var area: PixelBox?
 
-    func changedBounds(_ images: [Channel: PixelImage]) -> CGRect? {
+    func changedBounds(_ images: [Channel: PixelImage]) -> PixelBox? {
         guard images.count == sources.count else { return nil }
         var rect = CGRect.null
         for (channel, image) in images {
@@ -29,7 +31,8 @@ struct LivePaint {
             guard let bounds = image.pendingBounds(since: prior.revision) else { return nil }
             rect = rect.union(bounds)
         }
-        return rect.isEmpty ? nil : rect
+        if rect.isEmpty { return nil }
+        return PixelBox(x0: Int(rect.minX), y0: Int(rect.minY), x1: Int(rect.maxX) - 1, y1: Int(rect.maxY) - 1)
     }
 }
 

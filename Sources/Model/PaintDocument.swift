@@ -111,7 +111,7 @@ final class PaintDocument {
     @ObservationIgnored private var outlinedSelection: UUID?
     @ObservationIgnored private var selectionMask = HoverPreview()
     var dynamics = BrushDynamics()
-    static let largestBrush = 256
+    static let largestBrush = 1024
     /// The size of the tool in use. The eraser has its own, and every other brush shares one.
     var brushSize = 1
     /// The one that isn't in use: the eraser's while painting, the brush's while erasing.
