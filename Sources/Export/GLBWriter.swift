@@ -17,8 +17,9 @@ enum GLBWriter {
         var smooth = false
     }
 
-    static func write(mesh: MeshData, materials: [MaterialImages]) throws -> Data {
+    static func write(mesh: MeshData, materials: [MaterialImages], preserveParts: Bool = false) throws -> Data {
         // Split only where an additional UV set needs a distinct vertex.
+        let sourcePositions = mesh.vertices
         var mesh = mesh
         var extra = [[Float]]()
         if !mesh.objects.isEmpty {
@@ -74,31 +75,6 @@ enum GLBWriter {
         }
         func floatData(_ f: [Float]) -> Data { f.withUnsafeBytes { Data($0) } }
 
-        // Shared vertex attributes for the whole mesh; one primitive per material.
-        var pos: [Float] = [], nor: [Float] = [], uv: [Float] = []
-        var lo = SIMD3<Float>(repeating: .greatestFiniteMagnitude), hi = -lo
-        for v in mesh.vertices {
-            pos += [v.position.x, v.position.y, v.position.z]
-            let n = simd_length_squared(v.normal) > 0 ? simd_normalize(v.normal) : SIMD3<Float>(0, 1, 0)
-            nor += [n.x, n.y, n.z]
-            uv += [v.uv.x, v.uv.y]
-            lo = simd_min(lo, v.position)
-            hi = simd_max(hi, v.position)
-        }
-        let count = mesh.vertices.count
-        accessors.append(["bufferView": addView(floatData(pos), target: 34962), "componentType": 5126, "count": count,
-                          "type": "VEC3", "min": [lo.x, lo.y, lo.z], "max": [hi.x, hi.y, hi.z]])
-        accessors.append(["bufferView": addView(floatData(nor), target: 34962), "componentType": 5126, "count": count,
-                          "type": "VEC3"])
-        accessors.append(["bufferView": addView(floatData(uv), target: 34962), "componentType": 5126, "count": count,
-                          "type": "VEC2"])
-
-        var attributes = ["POSITION":0,"NORMAL":1,"TEXCOORD_0":2]
-        for j in extra.indices {
-            attributes["TEXCOORD_\(j+1)"] = accessors.count
-            accessors.append(["bufferView":addView(floatData(extra[j]),target:34962),
-                              "componentType":5126,"count":count,"type":"VEC2"])
-        }
         var images: [[String: Any]] = []
         var textures: [[String: Any]] = []
         func addTexture(_ png: Data?, smooth: Bool) -> Int? {
@@ -109,7 +85,6 @@ enum GLBWriter {
         }
 
         var gltfMaterials: [[String: Any]] = []
-        var primitives: [[String: Any]] = []
         for (mi, m) in materials.enumerated() {
             var pbr: [String: Any] = ["metallicFactor": 1, "roughnessFactor": 1]
             var mat: [String: Any] = ["name": m.name]
@@ -136,27 +111,110 @@ enum GLBWriter {
             mat["doubleSided"] = true
             gltfMaterials.append(mat)
 
-            // Indices of every submesh that uses this material.
-            var idx: [UInt32] = []
-            for sub in mesh.submeshes where sub.materialIndex == mi {
-                idx.append(contentsOf: mesh.indices[sub.indexStart..<(sub.indexStart + sub.indexCount)])
+        }
+
+        // Vertices in the document already have world transforms baked in.
+        // Recover a rigid local frame for every pivot, including empty parents.
+        let parts = preserveParts && !mesh.objects.isEmpty
+        var grouped = [Int:[Submesh]]()
+        var included = Set<Int>()
+        for sub in mesh.submeshes where sub.indexCount > 0 {
+            let key = parts ? mesh.owner(sub) ?? -1 : -1
+            grouped[key, default: []].append(sub)
+            included.insert(key)
+            if key >= 0 { included.formUnion(mesh.ancestors(key)) }
+        }
+        let order = included.sorted()
+        let index = Dictionary(uniqueKeysWithValues:order.enumerated().map { ($1,$0) })
+        var roots = [Int](), children = [Int:[Int]]()
+        var nodes = [[String:Any]](), meshes = [[String:Any]]()
+        var origins = [Int:SIMD3<Float>]()
+        for i in order where i >= 0 {
+            if let pivot = mesh.objects[i].origin { origins[i] = pivot; continue }
+            let branch = mesh.branch([i])
+            var positions = Set<SIMD3<Float>>()
+            for j in branch {
+                for v in mesh.objects[j].vertices { positions.insert(sourcePositions[v].position) }
             }
-            guard !idx.isEmpty else { continue }
-            accessors.append(["bufferView": addView(idx.withUnsafeBytes { Data($0) }, target: 34963),
-                              "componentType": 5125, "count": idx.count, "type": "SCALAR"])
-            primitives.append(["attributes": attributes,
-                               "indices": accessors.count - 1, "material": mi])
+            origins[i] = positions.reduce(.zero,+) / Float(max(1,positions.count))
         }
-        // glTF primitives with no material use the viewer's default surface.
-        var bare = [UInt32]()
-        for sub in mesh.submeshes where sub.materialIndex == Submesh.unassigned {
-            bare.append(contentsOf:mesh.indices[sub.indexStart..<(sub.indexStart+sub.indexCount)])
+        let identity = simd_quatf(real:1,imag:.zero)
+        for (number,i) in order.enumerated() {
+            let item: SceneItem? = i >= 0 ? mesh.objects[i] : nil
+            let pivot = origins[i] ?? .zero
+            let rotation = item?.rotation ?? identity
+            let inverse = rotation.inverse
+            let name = item?.name ?? "Model"
+            var node: [String:Any] = ["name":name]
+            var offset = pivot, local = rotation
+            if i >= 0, let parent = mesh.ancestors(i).first, let n = index[parent] {
+                children[n,default:[]].append(number)
+                let back = mesh.objects[parent].rotation.inverse
+                offset = back.act(pivot - (origins[parent] ?? .zero))
+                local = back * rotation
+            } else { roots.append(number) }
+            if parts {
+                let q = local.normalized.vector
+                node["translation"] = [offset.x,offset.y,offset.z]
+                node["rotation"] = [q.x,q.y,q.z,q.w]
+            }
+            guard let subs = grouped[i] else { nodes.append(node); continue }
+            var ids = [UInt32](), remap = [UInt32:UInt32]()
+            var byMaterial = [Int:[UInt32]]()
+            for sub in subs {
+                for id in mesh.indices[sub.indexStart..<(sub.indexStart+sub.indexCount)] {
+                    if remap[id] == nil { remap[id] = UInt32(ids.count); ids.append(id) }
+                    byMaterial[sub.materialIndex,default:[]].append(remap[id]!)
+                }
+            }
+            // Shared vertex attributes for the whole mesh; one primitive per material.
+            var pos: [Float] = [], nor: [Float] = [], uv: [Float] = []
+            var lo = SIMD3<Float>(repeating: .greatestFiniteMagnitude), hi = -lo
+            for id in ids {
+                var v = mesh.vertices[Int(id)]
+                v.position = inverse.act(v.position - pivot)
+                v.normal = inverse.act(v.normal)
+                pos += [v.position.x, v.position.y, v.position.z]
+                let n = simd_length_squared(v.normal) > 0 ? simd_normalize(v.normal) : SIMD3<Float>(0, 1, 0)
+                nor += [n.x, n.y, n.z]
+                uv += [v.uv.x, v.uv.y]
+                lo = simd_min(lo, v.position)
+                hi = simd_max(hi, v.position)
+            }
+            let count = ids.count
+            let base = accessors.count
+            accessors.append(["bufferView": addView(floatData(pos), target: 34962), "componentType": 5126, "count": count,
+                              "type": "VEC3", "min": [lo.x, lo.y, lo.z], "max": [hi.x, hi.y, hi.z]])
+            accessors.append(["bufferView": addView(floatData(nor), target: 34962), "componentType": 5126, "count": count,
+                              "type": "VEC3"])
+            accessors.append(["bufferView": addView(floatData(uv), target: 34962), "componentType": 5126, "count": count,
+                              "type": "VEC2"])
+
+            var attributes = ["POSITION":base,"NORMAL":base+1,"TEXCOORD_0":base+2]
+            for j in extra.indices {
+                attributes["TEXCOORD_\(j+1)"] = accessors.count
+                accessors.append(["bufferView":addView(floatData(ids.flatMap { id -> [Float] in
+                    let k = Int(id)*2
+                    return [extra[j][k], extra[j][k+1]]
+                }),target:34962),
+                                  "componentType":5126,"count":count,"type":"VEC2"])
+            }
+
+            var primitives = [[String:Any]]()
+            for mi in byMaterial.keys.sorted() {
+                guard let idx = byMaterial[mi] else { continue }
+                let view = addView(idx.withUnsafeBytes { Data($0) },target:34963)
+                accessors.append(["bufferView":view,"componentType":5125,"count":idx.count,"type":"SCALAR"])
+                var prim: [String:Any] = ["attributes":attributes,"indices":accessors.count-1]
+                if materials.indices.contains(mi) { prim["material"] = mi }
+                primitives.append(prim)
+            }
+            node["mesh"] = meshes.count
+            nodes.append(node)
+            meshes.append(["name":name,"primitives":primitives])
         }
-        if !bare.isEmpty {
-            accessors.append(["bufferView":addView(bare.withUnsafeBytes { Data($0) },target:34963),
-                              "componentType":5125,"count":bare.count,"type":"SCALAR"])
-            primitives.append(["attributes":attributes,"indices":accessors.count-1])
-        }
+        for (n,list) in children { nodes[n]["children"] = list }
+        guard !meshes.isEmpty else { throw ModelingError.invalid("Include a mesh in export.") }
         align4()
 
         // 9728 = NEAREST, 9729 = LINEAR, 9987 = LINEAR_MIPMAP_LINEAR, 10497 = REPEAT.
@@ -165,9 +223,9 @@ enum GLBWriter {
         var root: [String: Any] = [
             "asset": ["version": "2.0", "generator": "PixelPaint"],
             "scene": 0,
-            "scenes": [["nodes": [0]]],
-            "nodes": [["mesh": 0, "name": "Model"]],
-            "meshes": [["primitives": primitives]],
+            "scenes": [["nodes": roots]],
+            "nodes": nodes,
+            "meshes": meshes,
             "accessors": accessors,
             "bufferViews": bufferViews,
             "buffers": [["byteLength": bin.count]],

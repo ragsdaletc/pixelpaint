@@ -322,6 +322,7 @@ enum Exporter {
         var preset: ExportPreset
         var scale: Int
         var includeGLB: Bool
+        var preserveParts = true
         /// The shaders to add, by ExportedShader's id, and how.
         var shaders: Set<String> = []
         var form = ShaderForm.hlsl
@@ -430,7 +431,7 @@ enum Exporter {
                     }
                 }
                 if options.includeGLB {
-                    let glb = try GLBWriter.write(mesh: mesh.evaluated(exporting: true), materials: glbMaterials)
+                    let glb = try GLBWriter.write(mesh: mesh.evaluated(exporting: true), materials: glbMaterials, preserveParts: options.preserveParts)
                     add("\(model).glb", glb)
                 }
                 let folder = FileWrapper(directoryWithFileWrappers: files)

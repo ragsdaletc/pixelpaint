@@ -85,6 +85,7 @@ struct GLTFPBR: Decodable {
 struct GLTFScene: Decodable { var nodes: [Int]? }
 
 struct GLTFNode: Decodable {
+    var name: String?
     var children: [Int]?
     var mesh: Int?
     var matrix: [Float]?
@@ -141,7 +142,10 @@ private final class GLTFReader {
     private var bufferCache: [Int: Data] = [:]
 
     private var vertices: [Vertex] = []
-    private var perMaterial: [[UInt32]] = []
+    private var objects = [SceneItem]()
+    private var indices = [UInt32]()
+    private var subs = [Submesh]()
+    private var visited = Set<Int>()
     private var names: [String] = []
     private var imported: [ImportedMaterial] = []
     private var slotForMaterial: [Int: Int] = [:]
@@ -168,12 +172,22 @@ private final class GLTFReader {
             }
             for r in roots { try visit(r, matrix_identity_float4x4, depth: 0) }
         }
-        var mesh = MeshData.assemble(vertices:vertices,perMaterial:perMaterial,names:names,hasUVs:anyUV,imported:imported)
-        if !extraUV.isEmpty && !mesh.indices.isEmpty {
+        var mesh = MeshData()
+        mesh.vertices = vertices
+        mesh.indices = indices
+        mesh.objects = objects
+        mesh.materialNames = names
+        mesh.imported = imported
+        mesh.submeshes = subs
+        mesh.hasUVs = anyUV
+        if !extraUV.isEmpty {
             mesh.ensureScene("Model")
-            mesh.objects[0].otherUVs = extraUV.indices.map { j in
-                let points = mesh.indices.map { extraUV[j][Int($0)] }
-                return StoredUV(name:"UVMap \(j+2)",coordinates:points,marks:nil)
+            for i in mesh.objects.indices where !mesh.objects[i].group {
+                let range = mesh.objects[i].indices
+                mesh.objects[i].otherUVs = extraUV.indices.map { j in
+                    let points = indices[range].map { extraUV[j][Int($0)] }
+                    return StoredUV(name:"UVMap \(j+2)",coordinates:points,marks:nil)
+                }
             }
         }
         return mesh
@@ -231,12 +245,32 @@ private final class GLTFReader {
         return nil
     }
 
-    private func visit(_ index: Int, _ parent: simd_float4x4, depth: Int) throws {
+    private func visit(_ index: Int, _ parent: simd_float4x4, depth: Int, parentID: UUID? = nil) throws {
         guard depth < 64, let nodes = root.nodes, index >= 0, index < nodes.count else { return }
         let node = nodes[index]
         let world = parent * localMatrix(node)
+        guard visited.insert(index).inserted else { throw ImportError.invalid("Repeated scene node.") }
+        let start = vertices.count, first = indices.count
         if let mesh = node.mesh { try appendMesh(mesh, world) }
-        for child in node.children ?? [] { try visit(child, world, depth: depth + 1) }
+        if first == indices.count && start < vertices.count {
+            vertices.removeSubrange(start...)
+            for j in extraUV.indices { extraUV[j].removeSubrange(start...) }
+        }
+        let origin = world.columns.3
+        var item = SceneItem(name:node.name ?? "Part \(index+1)",parent:parentID,
+                             vertices:start..<vertices.count, indices:first..<indices.count)
+        item.origin = SIMD3(origin.x,origin.y,origin.z)
+        let x = SIMD3(world.columns.0.x,world.columns.0.y,world.columns.0.z)
+        let y = SIMD3(world.columns.1.x,world.columns.1.y,world.columns.1.z)
+        let z = simd_cross(x,y)
+        if simd_length_squared(z) > 1e-15 {
+            let a = simd_normalize(x), c = simd_normalize(z)
+            let basis = simd_float3x3(columns:(a,simd_cross(c,a),c))
+            item.orientation = simd_quatf(basis).vector
+            item.transform = ObjectTransform(basis,item.origin ?? .zero)
+        }
+        objects.append(item)
+        for child in node.children ?? [] { try visit(child, world, depth: depth + 1, parentID:item.id) }
     }
 
     private func localMatrix(_ node: GLTFNode) -> simd_float4x4 {
@@ -267,7 +301,6 @@ private final class GLTFReader {
         }
         names.append(name)
         imported.append(importedMaterial(material))
-        perMaterial.append([])
         slotForMaterial[key] = names.count - 1
         return names.count - 1
     }
@@ -317,15 +350,19 @@ private final class GLTFReader {
                 extraUV[missing].append(contentsOf:vertices.suffix(count).map(\.uv))
             }
             let s = slot(for: prim.material)
+            let first = indices.count
             if let ia = prim.indices {
                 let idx = try uints(ia)
                 for i in idx where i >= UInt32(count) {
                     throw ImportError.invalid("A glTF index (\(i)) is out of range.")
                 }
-                perMaterial[s].append(contentsOf: idx.map { $0 + base })
+                indices.append(contentsOf: idx.map { $0 + base })
             } else {
-                perMaterial[s].append(contentsOf: (0..<UInt32(count)).map { $0 + base })
+                indices.append(contentsOf: (0..<UInt32(count)).map { $0 + base })
             }
+            let countAdded = indices.count - first
+            guard countAdded % 3 == 0 else { throw ImportError.invalid("Incomplete triangle.") }
+            if countAdded > 0 { subs.append(Submesh(indexStart:first,indexCount:countAdded,materialIndex:s)) }
         }
     }
 

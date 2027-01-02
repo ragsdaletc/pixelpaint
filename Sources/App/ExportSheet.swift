@@ -7,6 +7,7 @@ struct ExportSheet: View {
     @AppStorage("export.preset") private var presetRaw = ExportPreset.gltf.rawValue
     @AppStorage("export.scale") private var scale = 1
     @AppStorage("export.glb") private var includeGLB = true
+    @AppStorage("export.parts") private var preserveParts = true
     @AppStorage("export.shaders") private var formRaw = ShaderForm.hlsl.rawValue
     /// Every shader that changes something, and the ones that are switched off.
     @State private var shaders: [ExportedShader] = []
@@ -50,6 +51,7 @@ struct ExportSheet: View {
 
                 Section {
                     Toggle("Include model (.glb)", isOn: $includeGLB)
+                    if includeGLB { Segments("Structure", selection: $preserveParts, [(true,"Preserve parts"),(false,"Combine")]) }
                 } footer: {
                     Text("A binary glTF with your textures applied and their filtering set to match their style, at 1× scale. "
                          + "Opens in Blender, Godot, Unity (with glTFast), Unreal and most viewers.")
@@ -146,7 +148,7 @@ struct ExportSheet: View {
     private func startExport() {
         working = true
         let wanted = preset == .unreal ? Set(shaders.map(\.id)).subtracting(skipped) : []
-        let options = Exporter.Options(preset: preset, scale: scale, includeGLB: includeGLB, shaders: wanted, form: form)
+        let options = Exporter.Options(preset: preset, scale: scale, includeGLB: includeGLB, preserveParts: preserveParts, shaders: wanted, form: form)
         Exporter.export(doc, options: options) { result in
             working = false
             switch result {
