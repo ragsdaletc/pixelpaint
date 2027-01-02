@@ -89,7 +89,10 @@ struct MaterialProperties:View {
                         setupButton
                         ShaderSettings(doc:doc,material:doc.activeMaterialObject)
                         if let paint {
-                            Button("Edit in Paint",action:paint).buttonStyle(.main)
+                            Button("Edit in Paint") {
+                                if let i = owner { doc.paintObject = doc.mesh.objects[i].id }
+                                paint()
+                            }.buttonStyle(.main)
                                 .disabled(doc.mesh.indices.isEmpty)
                         }
                     }

@@ -30,13 +30,27 @@ struct UVProperties:View {
                         Text("\(edit.chart.groups.count) islands · \(edit.chart.pinned.count) pinned corners").foregroundStyle(Theme.dim)
                         if let i = object, doc.mesh.objects.indices.contains(i) {
                             let item = doc.mesh.objects[i]
-                            Text(item.uvName ?? "UVMap").font(.section)
+                            Menu {
+                                let maps = item.otherUVs ?? []
+                                ForEach(maps.indices,id:\.self) { k in
+                                    Button(maps[k].name) { activateMap(i,k) }
+                                }
+                                if maps.isEmpty { Text("Add maps in Data") }
+                            } label: { Label(item.uvName ?? "UVMap",icon:"uv") }
+                            .disabled(edit.processing || edit.projection != nil)
                             Segments("Map purpose",selection:Binding(get:{ item.sharedUV == true },set:{ shared in
                                 edit.model.changeData { $0.mesh.objects[i].sharedUV = shared }
                             }),[(true,"Shared"),(false,"Unique")])
                             Text(item.sharedUV == true ? "Overlap is allowed for shared paint." : "Check for overlapping faces before baking.").font(.note)
                             Button("Inspect overlap") { edit.inspection = .overlap }
-                            Text("Switch or duplicate maps in Data.").font(.note).foregroundStyle(Theme.dim)
+                            if doc.inspectExportUV {
+                                Button("Return to checks") {
+                                    doc.inspectExportUV = false
+                                    doc.resumeExport = true
+                                    doc.deliveryOpen = true
+                                }.buttonStyle(.main)
+                            }
+                            Text("Create and duplicate maps in Data.").font(.note).foregroundStyle(Theme.dim)
                         }
                         Bar("Margin",$edit.margin,0...128,unit:" px")
                         Toggle("Same texel density for every island",isOn:$edit.equalDensity)
@@ -55,6 +69,17 @@ struct UVProperties:View {
                 }
             }
         }
+    }
+
+    private func activateMap(_ i:Int,_ k:Int) {
+        guard !edit.processing, edit.projection == nil else { return }
+        do {
+            edit.model.releaseIdle()
+            var mesh = doc.mesh
+            try mesh.activateUV(i,map:k)
+            doc.changeScene { $0.mesh = mesh }
+            edit.reload()
+        } catch { doc.errorMessage = "Could not switch UVs. Check the mesh and its seams." }
     }
 
     private var hierarchy:some View {

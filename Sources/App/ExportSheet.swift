@@ -3,7 +3,7 @@ import SwiftUI
 /// Picks an engine preset and options, builds the files, then asks where to save the folder.
 struct ExportSheet: View {
     @Bindable var doc: PaintDocument
-    @Environment(\.dismiss) private var dismiss
+    private func dismiss() { doc.deliveryOpen = false }
     @AppStorage("export.preset") private var presetRaw = ExportPreset.gltf.rawValue
     @AppStorage("export.scale") private var scale = 1
     @AppStorage("export.glb") private var includeGLB = true
@@ -56,8 +56,12 @@ struct ExportSheet: View {
             .sheetStyle()
             .onAppear {
                 shaders = doc.exportedShaders()
+                reduced = doc.deliveryReduced && doc.mesh.hasDetailPreview
+                skipped = doc.deliverySkipped
                 if doc.resumeExport { page = "Checks"; doc.resumeExport = false }
             }
+            .onChange(of:reduced) { _,value in doc.deliveryReduced = value }
+            .onChange(of:skipped) { _,value in doc.deliverySkipped = value }
             .task(id:reduced) {
                 report = nil
                 let source = doc.mesh, detail = reduced
@@ -67,14 +71,14 @@ struct ExportSheet: View {
                 if !Task.isCancelled { report = result }
             }
             .scrollBounceBehavior(.basedOnSize)
-            .interactiveDismissDisabled(working)
+            .disabled(working)
             .alert("Export failed", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
                 Button("OK") { failure = nil }
             } message: { Text(failure ?? "") }
             .navigationTitle("Export")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(working) }
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(working).disabled(working) }
             }
             .fileExporter(isPresented: $saving, document: folder, contentType: .folder,
                           defaultFilename: folder?.wrapper.preferredFilename) { result in

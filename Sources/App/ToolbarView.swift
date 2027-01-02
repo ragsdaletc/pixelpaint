@@ -73,7 +73,6 @@ struct ToolbarView: View {
         bar.drawing = active
         return bar
     }
-    @State private var showExport = false
     @State private var showPalette = false
     @State private var showColor = false
     @State private var showMirror = false
@@ -104,12 +103,15 @@ struct ToolbarView: View {
                 history("Redo", redo: true)
             }
             Button {
-                showExport = true
-            } label: { Icon("export").frame(width:44,height:44) }
-            .accessibilityLabel("Export asset").disabled(drawing || doc.strokeInProgress)
-            if doc.inspectExportUV && modeling == .uv {
-                Button("Checks") { doc.resumeExport = true; doc.inspectExportUV = false; showExport = true }
+                if doc.inspectExportUV && modeling == .uv {
+                    doc.inspectExportUV = false
+                    doc.resumeExport = true
+                }
+                doc.deliveryOpen = true
+            } label: {
+                Icon(doc.inspectExportUV && modeling == .uv ? "check":"export").frame(width:44,height:44)
             }
+            .accessibilityLabel("Export asset").disabled(drawing || doc.strokeInProgress)
             BarDivider()
             if modeling == .paint {
                 Segments("Paint layout",selection:$doc.layout,icons:ViewLayout.allCases.map { ($0,$0.label,$0.icon) })
@@ -491,7 +493,7 @@ struct ToolbarView: View {
                 Button("Save As…",icon: "duplicate") { onSaveProject(true) }.keyboardShortcut("s",modifiers:[.command,.shift])
             }
             Section {
-                Button("Export textures and model…", icon: "export") { showExport = true }
+                Button("Export textures and model…", icon: "export") { doc.deliveryOpen = true }
             }
         } label: {
             Text("File").font(.item).foregroundStyle(Theme.ink).frame(width: 48, height: 44).contentShape(Rectangle())
@@ -510,18 +512,7 @@ struct ToolbarView: View {
             Button("Cancel",role:.cancel) {}
             Button("Continue",role:.destructive) { importMode = mode }
         } message: { _ in Text("Save your project first to keep your changes.") }
-        .sheet(isPresented: $showExport) {
-            ExportSheet(doc: doc,inspect:{
-                doc.inspectExportUV = true
-                UserDefaults.standard.set(true,forKey:"properties.uv.open")
-                UserDefaults.standard.set(PropertyTab.uv.rawValue,forKey:"properties.uv.tab")
-                modeling = .uv
-            })
-        }
     }
-
-
-
 }
 
 /// An icon in the bar, lit while on.

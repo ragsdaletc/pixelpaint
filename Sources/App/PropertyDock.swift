@@ -3,6 +3,17 @@ import SwiftUI
 enum PropertyTab:String, CaseIterable {
     case object = "Object Properties", modifiers = "Modifiers", data = "Data", material = "Material"
     case uv = "UV Properties", layer = "Layer Properties", brush = "Brush Properties", projection = "Projection"
+    var tint:Color {
+        switch self {
+        case .object: return Theme.warning
+        case .modifiers,.projection: return Theme.accent
+        case .data,.uv: return Color.mint
+        case .material: return Color.pink
+        case .layer: return Color.purple
+        case .brush: return Color.cyan
+        }
+    }
+
     var icon:String {
         switch self {
         case .object: return "cube"
@@ -63,13 +74,22 @@ struct PropertyDock<Upper:View,Lower:View>:View {
                 }
                 if let m = material, doc.materials.indices.contains(m) {
                     let mat = doc.materials[m]
+                    if let i = valid, let slot = doc.mesh.objectSlots(i).first(where:{ $0.material == m }), slot.name != mat.name {
+                        Button(slot.name) { focus = 0; tab = PropertyTab.material.rawValue }
+                        Icon("right",size:16).foregroundStyle(Theme.dim)
+                    }
                     Button(mat.name) { focus = 0; doc.activeMaterial = m; tab = PropertyTab.material.rawValue }
                     if let layer = mat.activeLayer, !mat.baseSelected {
                         Icon("right",size:16).foregroundStyle(Theme.dim)
-                        Button(layer.name) {
+                        Button(doc.paintingMask && tabs.contains(.layer) ? layer.name + " • Mask" : layer.name) {
                             doc.activeMaterial = m
                             focus = 0
-                            if let paint { doc.showLayers = true; paint() }
+                            if let paint {
+                                if let i = valid { doc.paintObject = doc.mesh.objects[i].id }
+                                doc.showLayers = true
+                                UserDefaults.standard.set(PropertyTab.layer.rawValue,forKey:"properties.paint.tab")
+                                paint()
+                            }
                             else { tab = PropertyTab.layer.rawValue }
                         }.disabled(doc.strokeInProgress)
                     }
@@ -111,9 +131,9 @@ struct PropertyDock<Upper:View,Lower:View>:View {
                                 VStack(spacing:2) {
                                     ForEach(tabs,id:\.self) { item in
                                         Button { tab = item.rawValue } label: {
-                                            Icon(item.icon).foregroundStyle(current == item ? Theme.onAccent : Theme.ink)
+                                            Icon(item.icon).foregroundStyle(current == item ? Theme.ink : item.tint)
                                                 .frame(width:44,height:44)
-                                                .background(current == item ? Theme.accent : Color.clear,in:Stepped(.small))
+                                                .background(current == item ? item.tint.opacity(0.34) : Color.clear,in:Stepped(.small))
                                                 .contentShape(Rectangle())
                                         }.buttonStyle(.plain).accessibilityLabel(item.rawValue)
                                             .accessibilityAddTraits(current == item ? .isSelected : [])

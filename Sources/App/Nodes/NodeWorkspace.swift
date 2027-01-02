@@ -146,7 +146,8 @@ final class NodeWorkspaceModel: ObservableObject {
         if use == .material { return (material?.name ?? "Material") + " \u{203A} Shader" }
         if use == .post { return "Post process" }
         guard let layer = material?.layers.find(layerID) else { return "Node layer" }
-        return layer.procedural == nil || layer.hasPaintSource ? layer.name : layer.name + " • Mask"
+        let target = layer.procedural == nil || layer.hasPaintSource ? "Layer" : "Mask"
+        return (material?.name ?? "Material") + " › " + layer.name + " · " + target
     }
 
     /// Layer inputs and images that point at nothing, or inputs that read this layer back

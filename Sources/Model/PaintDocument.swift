@@ -349,6 +349,9 @@ final class PaintDocument {
     var referenceShown = false
     @ObservationIgnored var editSerial = 0
     var unsaved = false
+    var deliveryOpen = false
+    var deliveryReduced = false
+    var deliverySkipped = Set<String>()
     var inspectExportUV = false
     var resumeExport = false
     var inspectorModelRequest = false
@@ -488,6 +491,11 @@ final class PaintDocument {
     func load(mesh incoming: MeshData, name: String, width: Int, height: Int, materials prebuilt: [PaintMaterial]? = nil) {
         var mesh = incoming
         mesh.ensureScene(name)
+        inspectExportUV = false
+        resumeExport = false
+        deliveryReduced = false
+        deliverySkipped = []
+        deliveryOpen = false
         if mesh.indices.isEmpty { showGrid = true }
         mesh.computeTangents()
         stopBaking()

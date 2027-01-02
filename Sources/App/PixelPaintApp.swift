@@ -97,6 +97,25 @@ struct ContentView: View {
         .onChange(of:doc.mesh.indices.isEmpty,initial:true) { _,empty in
             if empty { modeling = .model }
         }
+        .disabled(doc.deliveryOpen)
+        .overlay(alignment:.trailing) {
+            if doc.deliveryOpen {
+                GeometryReader { frame in
+                    ZStack(alignment:.trailing) {
+                        Color.black.opacity(0.14).contentShape(Rectangle()).onTapGesture {}
+                        ExportSheet(doc:doc,inspect:{
+                            doc.currentEditor?.saveWorkspace()
+                            doc.inspectExportUV = true
+                            UserDefaults.standard.set(true,forKey:"properties.uv.open")
+                            UserDefaults.standard.set(PropertyTab.uv.rawValue,forKey:"properties.uv.tab")
+                            modeling = .uv
+                        })
+                        .frame(width:min(460,frame.size.width))
+                        .shadow(radius:18)
+                    }
+                }
+            }
+        }
         .background(EndEditingOnTap())
         .background(PencilWatch(doc: doc))
         .background { if modeling == .paint && !doc.showStart { KeyboardShortcuts(doc: doc) } }
@@ -172,11 +191,19 @@ struct ContentView: View {
         .onChange(of:doc.inspectorModelRequest) { _,requested in
             if requested {
                 doc.inspectorModelRequest = false
+                if let id = doc.paintObject {
+                    doc.session.objects = [id]
+                    doc.session.scope = nil
+                }
                 doc.hierarchyOpen = true
                 modeling = .model
             }
         }
-        .onChange(of:modeling) { _,_ in doc.paintObject = nil; doc.closeRadial() }
+        .onChange(of:modeling) { _,mode in
+            if mode != .paint { doc.paintObject = nil }
+            if mode != .uv { doc.inspectExportUV = false }
+            doc.closeRadial()
+        }
         .onChange(of:doc.editingNodes) { _,_ in doc.closeRadial() }
         .overlay {
             if let target = doc.editingNodes {

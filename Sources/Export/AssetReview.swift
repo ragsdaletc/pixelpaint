@@ -39,6 +39,12 @@ struct AssetReview {
     var skipped = false
     var failure: String?
 
+    private static func outOfRange(_ vertex:Vertex) -> Bool {
+        let uv: SIMD2<Float> = vertex.uv
+        let range: ClosedRange<Float> = 0...1
+        return !range.contains(uv.x) || !range.contains(uv.y)
+    }
+
     init(_ source: MeshData, reduced: Bool) {
         do {
             let mesh = try source.deliveryMesh(reduced:reduced)
@@ -59,7 +65,7 @@ struct AssetReview {
                     let c = mesh.vertices[Int(mesh.indices[k+2])]
                     if simd_length_squared(simd_cross(b.position-a.position,c.position-a.position)) < 1e-20 { degenerate += 1 }
                     if [a,b,c].contains(where:{ simd_length_squared($0.normal) < 1e-10 }) { missingNormals += 1 }
-                    if [a,b,c].contains(where:{ $0.uv.x < 0 || $0.uv.y < 0 || $0.uv.x > 1 || $0.uv.y > 1 }) { outside += 1 }
+                    if Self.outOfRange(a) || Self.outOfRange(b) || Self.outOfRange(c) { outside += 1 }
                 }
             }
             for i in mesh.hierarchyOrder(collapsed:[]) where live.contains(i) {

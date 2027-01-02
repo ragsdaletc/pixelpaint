@@ -85,7 +85,7 @@ enum GLBWriter {
         }
 
         var gltfMaterials: [[String: Any]] = []
-        for (mi, m) in materials.enumerated() {
+        for m in materials {
             var pbr: [String: Any] = ["metallicFactor": 1, "roughnessFactor": 1]
             var mat: [String: Any] = ["name": m.name]
             if let t = addTexture(m.baseColor, smooth: m.smooth) { pbr["baseColorTexture"] = ["index": t] }
@@ -110,7 +110,6 @@ enum GLBWriter {
             }
             mat["doubleSided"] = true
             gltfMaterials.append(mat)
-
         }
 
         // Vertices in the document already have world transforms baked in.
@@ -131,12 +130,15 @@ enum GLBWriter {
         var origins = [Int:SIMD3<Float>]()
         for i in order where i >= 0 {
             if let pivot = mesh.objects[i].origin { origins[i] = pivot; continue }
-            let branch = mesh.branch([i])
             var positions = Set<SIMD3<Float>>()
-            for j in branch {
-                for v in mesh.objects[j].vertices { positions.insert(sourcePositions[v].position) }
+            var sum = SIMD3<Float>.zero
+            for j in mesh.branch([i]).sorted() {
+                for v in mesh.objects[j].vertices {
+                    let point = sourcePositions[v].position
+                    if positions.insert(point).inserted { sum += point }
+                }
             }
-            origins[i] = positions.reduce(.zero,+) / Float(max(1,positions.count))
+            origins[i] = sum / Float(max(1,positions.count))
         }
         let identity = simd_quatf(real:1,imag:.zero)
         for (number,i) in order.enumerated() {
