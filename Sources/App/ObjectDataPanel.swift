@@ -12,7 +12,7 @@ struct UVProperties:View {
     private var object:Int? { edit.model.propertyObject ?? edit.shownObjects.last }
     var body:some View {
         let _ = doc.changes
-        PropertyDock("uv",tabs:[.uv,.data,.material]) {
+        PropertyDock("uv",tabs:[.uv,.data,.material],doc:doc,object:object,paint:paint) {
             hierarchy.padding(.horizontal,10)
         } lower: { tab in
             switch tab {
@@ -28,6 +28,16 @@ struct UVProperties:View {
                 ScrollView {
                     VStack(alignment:.leading,spacing:12) {
                         Text("\(edit.chart.groups.count) islands · \(edit.chart.pinned.count) pinned corners").foregroundStyle(Theme.dim)
+                        if let i = object, doc.mesh.objects.indices.contains(i) {
+                            let item = doc.mesh.objects[i]
+                            Text(item.uvName ?? "UVMap").font(.section)
+                            Segments("Map purpose",selection:Binding(get:{ item.sharedUV == true },set:{ shared in
+                                edit.model.changeData { $0.mesh.objects[i].sharedUV = shared }
+                            }),[(true,"Shared"),(false,"Unique")])
+                            Text(item.sharedUV == true ? "Overlap is allowed for shared paint." : "Check for overlapping faces before baking.").font(.note)
+                            Button("Inspect overlap") { edit.inspection = .overlap }
+                            Text("Switch or duplicate maps in Data.").font(.note).foregroundStyle(Theme.dim)
+                        }
                         Bar("Margin",$edit.margin,0...128,unit:" px")
                         Toggle("Same texel density for every island",isOn:$edit.equalDensity)
                         Text("Both are used when you unwrap or pack.").font(.note).foregroundStyle(Theme.dim)
@@ -132,6 +142,25 @@ private struct MeshProperties:View {
     var body:some View {
         let _ = doc.changes
         VStack(alignment:.leading,spacing:12) {
+            DisclosureGroup("Game settings") {
+                Toggle("Export box collision",isOn:Binding(get:{ item.collisionBox == true },set:{ value in
+                    update { $0.collisionBox = value }
+                }))
+                Toggle("Attachment at origin",isOn:Binding(get:{ item.attachmentName != nil },set:{ value in
+                    update { $0.attachmentName = value ? "Socket_" + item.name : nil }
+                }))
+                Text("Box bounds and attachment names are GLB node extras. Read them in your engine importer.").font(.note)
+                Button("Add LOD 1 preview") {
+                    edit.changeModifiers(index) { stack in
+                        var m = MeshModifier(kind:.decimate)
+                        m.remainingPercent = 50
+                        m.detailPreview = true
+                        m.exportEnabled = false
+                        stack.append(m)
+                    }
+                }.disabled(edit.mode != .object || edit.busy || edit.uvEditor != nil || item.modifiers?.contains(where:{ $0.detailPreview == true }) == true)
+                Text("Adds a 50% Decimate modifier. Adjust in Modifiers and choose the level in Export.").font(.note)
+            }
             DisclosureGroup("Geometry") { statistics }
             DisclosureGroup("UV maps",isExpanded:$mapsOpen) { mapList }
             DisclosureGroup("Vertex groups",isExpanded:$groupsOpen) { groupList }

@@ -19,6 +19,9 @@ enum PropertyTab:String, CaseIterable {
 
 struct PropertyDock<Upper:View,Lower:View>:View {
     let tabs:[PropertyTab]
+    let doc:PaintDocument
+    let object:Int?
+    let paint:(()->Void)?
     let upper:Upper
     let lower:(PropertyTab)->Lower
     @AppStorage private var tab:String
@@ -28,8 +31,11 @@ struct PropertyDock<Upper:View,Lower:View>:View {
     @GestureState private var dx:CGFloat = 0
     @GestureState private var dy:CGFloat = 0
 
-    init(_ workspace:String, tabs:[PropertyTab], @ViewBuilder upper:()->Upper,
+    init(_ workspace:String, tabs:[PropertyTab], doc:PaintDocument, object:Int?, paint:(()->Void)? = nil, @ViewBuilder upper:()->Upper,
          @ViewBuilder lower:@escaping (PropertyTab)->Lower) {
+        self.doc = doc
+        self.object = object
+        self.paint = paint
         self.tabs = tabs
         self.upper = upper()
         self.lower = lower
@@ -42,6 +48,38 @@ struct PropertyDock<Upper:View,Lower:View>:View {
     private var current:PropertyTab { tabs.first { $0.rawValue == tab } ?? tabs[0] }
     private func size(_ drag:CGFloat)->CGFloat { min(510,max(342,CGFloat(width)-drag)) }
 
+    private var trail:some View {
+        let valid = object.flatMap { doc.mesh.objects.indices.contains($0) ? $0 : nil }
+        let slots = valid.map { doc.mesh.slots($0) } ?? []
+        let material = slots.contains(doc.activeMaterial) || tabs.contains(.layer) ? doc.activeMaterial : slots.first
+        return ScrollView(.horizontal,showsIndicators:false) {
+            HStack(spacing:8) {
+                if let i = valid {
+                    Button(doc.mesh.objects[i].name) {
+                        if tabs.contains(.layer) { doc.inspectorModelRequest = true }
+                        else { focus = 0; tab = tabs[0].rawValue }
+                    }
+                    Icon("right",size:16).foregroundStyle(Theme.dim)
+                }
+                if let m = material, doc.materials.indices.contains(m) {
+                    let mat = doc.materials[m]
+                    Button(mat.name) { focus = 0; doc.activeMaterial = m; tab = PropertyTab.material.rawValue }
+                    if let layer = mat.activeLayer, !mat.baseSelected {
+                        Icon("right",size:16).foregroundStyle(Theme.dim)
+                        Button(layer.name) {
+                            doc.activeMaterial = m
+                            focus = 0
+                            if let paint { doc.showLayers = true; paint() }
+                            else { tab = PropertyTab.layer.rawValue }
+                        }.disabled(doc.strokeInProgress)
+                    }
+                } else {
+                    Button("Material") { tab = PropertyTab.material.rawValue; focus = 0 }
+                }
+            }.font(.item).foregroundStyle(Theme.accent).padding(.horizontal,10).frame(height:42)
+        }.frame(height:42).background(Theme.bar)
+    }
+
     var body:some View {
         HStack(spacing:0) {
             Stepped(.small).fill(Theme.dim).frame(width:4,height:48)
@@ -50,9 +88,10 @@ struct PropertyDock<Upper:View,Lower:View>:View {
                     .onEnded { width = Double(size($0.translation.width)) })
                 .accessibilityLabel("Panel width")
             GeometryReader { geo in
-                let h = max(1,geo.size.height-44)
+                let h = max(1,geo.size.height-86)
                 let top = min(h*0.76,max(h*0.24,h*CGFloat(split)+dy))
                 VStack(spacing:0) {
+                    trail
                     if focus != 2 { upper.frame(height:focus == 1 ? h : top).clipped() }
                     HStack(spacing:8) {
                         maximize(1,"Maximize upper panel or restore")
@@ -107,7 +146,7 @@ struct PaintProperties:View {
     let addImage:(Channel)->Void
     var body:some View {
         let _ = doc.changes
-        PropertyDock("paint",tabs:[.layer,.projection,.material,.brush]) {
+        PropertyDock("paint",tabs:[.layer,.projection,.material,.brush],doc:doc,object:doc.mesh.objects.firstIndex { $0.id == doc.paintObject }) {
             LayersPanel(doc:doc,addImage:addImage)
         } lower: { tab in
             switch tab {

@@ -169,6 +169,13 @@ struct ContentView: View {
         .overlay { ReferenceOverlay(doc: doc) }
         .overlay { FloatingPanelOverlay(doc: doc) }
         .overlay { if modeling == .paint { RadialMenuOverlay(doc: doc) } }
+        .onChange(of:doc.inspectorModelRequest) { _,requested in
+            if requested {
+                doc.inspectorModelRequest = false
+                doc.hierarchyOpen = true
+                modeling = .model
+            }
+        }
         .onChange(of:modeling) { _,_ in doc.paintObject = nil; doc.closeRadial() }
         .onChange(of:doc.editingNodes) { _,_ in doc.closeRadial() }
         .overlay {
@@ -309,6 +316,7 @@ struct CanvasArea: View {
             ToolBadge(doc: doc, icon: tool.icon, title: tool.label, detail: doc.paintingMask ? "Mask" : nil,
                       swatch: [.eraser, .shade, .select].contains(doc.tool) || doc.tool.retouches ? nil : doc.displayedBrushColor,
                       warning: doc.tool == .eraser)
+                .paintSearch(doc)
         }
         .ignoresSafeArea(edges: .bottom)
     }

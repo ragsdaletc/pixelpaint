@@ -349,6 +349,9 @@ final class PaintDocument {
     var referenceShown = false
     @ObservationIgnored var editSerial = 0
     var unsaved = false
+    var inspectExportUV = false
+    var resumeExport = false
+    var inspectorModelRequest = false
     var paintObject:UUID? {
         didSet {
             if let paintObject { mirrorObject = paintObject }

@@ -147,6 +147,7 @@ struct UVWorkspace: View {
                     ToolBadge(doc:doc,icon:edit.transformTool.icon,
                               title:edit.transformTool == .select ? "Select" : transforming ? edit.transformTool.rawValue : edit.transformTool.title + " select",
                               detail:selectedText)
+                        .toolSearch(ringPage,enabled:ringEnabled,perform:ringPerform)
                         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomTrailing)
                     if showsPrecision {
                         UVPrecision(edit:edit,close:{ card = nil }).id(edit.transformTool)
@@ -191,6 +192,9 @@ struct UVWorkspace: View {
             edit.select(kept)
         }
         .onChange(of:doc.activeMaterial) { _,m in if m != edit.chart.material, edit.usesMaterial(m) { edit.reload(preferred:m) } }
+        .onChange(of:doc.inspectExportUV,initial:true) { _,on in
+            if on { panel = true; edit.inspection = .overlap }
+        }
         .onChange(of:doc.viewMode) { _,_ in edit.inspection = .texture }
         .onChange(of:doc.meshRevision) { _,_ in edit.reload() }
         .onChange(of:doc.geometryRevision) { _,revision in

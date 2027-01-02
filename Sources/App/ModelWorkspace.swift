@@ -170,6 +170,7 @@ struct ModelWorkspace: View {
                             if edit.drawing == nil {
                                 ToolBadge(doc: doc, icon: badge.icon, title: badge.title, detail: count(edit.selection.count),
                                           enabled: !edit.busy)
+                                .toolSearch(ringPage,enabled:ringEnabled,perform:ringPerform)
                             }
                         }
                     if let draft = edit.drawing {

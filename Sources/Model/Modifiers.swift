@@ -19,6 +19,7 @@ struct MeshModifier: Codable, Identifiable, Equatable {
     var resolution: Int?
     var smoothingPasses: Int?
     var remainingPercent: Float?
+    var detailPreview: Bool?
     var lockBorder: Bool?
     var hideTool: Bool?
     var id = UUID()

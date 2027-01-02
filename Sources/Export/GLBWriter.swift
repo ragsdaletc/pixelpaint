@@ -200,6 +200,17 @@ enum GLBWriter {
                                   "componentType":5126,"count":count,"type":"VEC2"])
             }
 
+            if let item {
+                var metadata = [String:Any]()
+                if item.collisionBox == true {
+                    metadata["collisionBox"] = ["min":[lo.x,lo.y,lo.z],"max":[hi.x,hi.y,hi.z]]
+                }
+                if let socket = item.attachmentName { metadata["attachment"] = socket }
+                if let shared = item.sharedUV { metadata["sharedUV"] = shared }
+                metadata["uvNames"] = [item.uvName ?? "UVMap"] + (item.otherUVs ?? []).map(\.name)
+                metadata["sharedMaps"] = (item.otherUVs ?? []).map { $0.shared == true }
+                node["extras"] = metadata
+            }
             var primitives = [[String:Any]]()
             for mi in byMaterial.keys.sorted() {
                 guard let idx = byMaterial[mi] else { continue }

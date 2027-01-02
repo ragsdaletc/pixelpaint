@@ -103,6 +103,13 @@ struct ToolbarView: View {
                 history("Undo", redo: false)
                 history("Redo", redo: true)
             }
+            Button {
+                showExport = true
+            } label: { Icon("export").frame(width:44,height:44) }
+            .accessibilityLabel("Export asset").disabled(drawing || doc.strokeInProgress)
+            if doc.inspectExportUV && modeling == .uv {
+                Button("Checks") { doc.resumeExport = true; doc.inspectExportUV = false; showExport = true }
+            }
             BarDivider()
             if modeling == .paint {
                 Segments("Paint layout",selection:$doc.layout,icons:ViewLayout.allCases.map { ($0,$0.label,$0.icon) })
@@ -504,7 +511,12 @@ struct ToolbarView: View {
             Button("Continue",role:.destructive) { importMode = mode }
         } message: { _ in Text("Save your project first to keep your changes.") }
         .sheet(isPresented: $showExport) {
-            ExportSheet(doc: doc)
+            ExportSheet(doc: doc,inspect:{
+                doc.inspectExportUV = true
+                UserDefaults.standard.set(true,forKey:"properties.uv.open")
+                UserDefaults.standard.set(PropertyTab.uv.rawValue,forKey:"properties.uv.tab")
+                modeling = .uv
+            })
         }
     }
 

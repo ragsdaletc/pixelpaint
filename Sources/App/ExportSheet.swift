@@ -17,6 +17,11 @@ struct ExportSheet: View {
     @State private var folder: FolderDocument?
     @State private var saving = false
 
+    @State private var page = "Target"
+    @State private var report: AssetReview?
+    @State private var reduced = false
+    var inspect: (() -> Void)? = nil
+
     private var preset: ExportPreset { ExportPreset(rawValue: presetRaw) ?? .gltf }
     private var form: ShaderForm { ShaderForm(rawValue: formRaw) ?? .hlsl }
 
@@ -25,6 +30,67 @@ struct ExportSheet: View {
         NavigationStack {
             Form {
                 Group {
+                Section {
+                    Segments("Export",selection:$page,["Target","Parts","Checks","Files"].map { ($0,$0) })
+                }
+                if page == "Target" { target }
+                if page == "Parts" { parts }
+                if page == "Checks" { checks }
+                if page == "Files" { files }
+                Section {
+                    Button {
+                        startExport()
+                    } label: {
+                        HStack {
+                            Text(working ? "Preparing…" : "Export…")
+                            if working { Spacer(); ProgressView() }
+                        }
+                    }
+                    .disabled(working)
+                } footer: {
+                    Text("Saves a folder named \"\(Exporter.safeName(doc.modelName.isEmpty ? "Model" : doc.modelName)) textures\" "
+                         + "wherever you choose in Files (iCloud Drive, On My iPad, OneDrive…).")
+                }
+                }.listRowBackground(Theme.well)
+            }
+            .sheetStyle()
+            .onAppear {
+                shaders = doc.exportedShaders()
+                if doc.resumeExport { page = "Checks"; doc.resumeExport = false }
+            }
+            .task(id:reduced) {
+                report = nil
+                let source = doc.mesh, detail = reduced
+                let result = await Task.detached(priority:.userInitiated) {
+                    AssetReview(source,reduced:detail)
+                }.value
+                if !Task.isCancelled { report = result }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .interactiveDismissDisabled(working)
+            .alert("Export failed", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+                Button("OK") { failure = nil }
+            } message: { Text(failure ?? "") }
+            .navigationTitle("Export")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(working) }
+            }
+            .fileExporter(isPresented: $saving, document: folder, contentType: .folder,
+                          defaultFilename: folder?.wrapper.preferredFilename) { result in
+                switch result {
+                case .success:
+                    doc.flash("Export saved.")
+                    dismiss()
+                case .failure(let error):
+                    failure = error.localizedDescription
+                }
+                folder = nil
+            }
+        }
+    }
+
+    @ViewBuilder private var target:some View {
                 Section {
                     Picker("Preset", selection: $presetRaw) {
                         ForEach(ExportPreset.allCases) { Text($0.label).tag($0.rawValue) }
@@ -51,51 +117,94 @@ struct ExportSheet: View {
 
                 Section {
                     Toggle("Include model (.glb)", isOn: $includeGLB)
-                    if includeGLB { Segments("Structure", selection: $preserveParts, [(true,"Preserve parts"),(false,"Combine")]) }
                 } footer: {
                     Text("A binary glTF with your textures applied and their filtering set to match their style, at 1× scale. "
                          + "Opens in Blender, Godot, Unity (with glTFast), Unreal and most viewers.")
                 }
 
-                Section {
-                    Button {
-                        startExport()
-                    } label: {
-                        HStack {
-                            Text(working ? "Preparing…" : "Export…")
-                            if working { Spacer(); ProgressView() }
+    }
+
+    @ViewBuilder private var parts:some View {
+        Section {
+            Toggle("Include model (.glb)",isOn:$includeGLB)
+            if includeGLB {
+                Segments("Structure",selection:$preserveParts,[(true,"Preserve parts"),(false,"Combine")])
+                if doc.mesh.hasDetailPreview {
+                    Segments("Detail",selection:$reduced,[(false,"LOD 0"),(true,"LOD 1")])
+                }
+            }
+        }
+        if includeGLB {
+            Section {
+                if let report {
+                    if let error = report.failure { Text(error).foregroundStyle(Theme.warning) }
+                    else if preserveParts {
+                        ForEach(report.parts) { part in
+                            HStack {
+                                Icon(part.triangles == 0 ? "folder":"cube")
+                                Text(part.name)
+                                Spacer()
+                                if part.collider { Icon("box") }
+                                Text(String(part.triangles)).foregroundStyle(Theme.dim)
+                            }.padding(.leading,CGFloat(min(8,part.depth))*14)
                         }
+                    } else { Text("Model · \(report.triangles) triangles") }
+                } else { ProgressView() }
+            } header: { Text("GLB preview") } footer: {
+                Text(preserveParts ? "Retains names, parents, pivots and orientation. Scale is baked into geometry." : "One static mesh. Independent pivots and attachment metadata will be lost.")
+            }
+        }
+    }
+
+    @ViewBuilder private var checks:some View {
+        if let info = report {
+            if let message = info.failure { Text(message).foregroundStyle(Theme.warning) }
+            else {
+                Section("Evaluated geometry") {
+                    LabeledContent("Triangles",value:String(info.triangles))
+                    LabeledContent("Materials in use",value:String(info.materials))
+                    LabeledContent("Degenerate triangles",value:String(info.degenerate))
+                    LabeledContent("Triangles missing normals",value:String(info.missingNormals))
+                    if includeGLB && !preserveParts { Text("Combined export drops part pivots.").foregroundStyle(Theme.warning) }
+                }
+                Section("Active UVs") {
+                    LabeledContent("Outside 0–1",value:String(info.outside))
+                    if info.skipped { Text("Large mesh. Inspect overlap in UV by selection.") }
+                    else {
+                        LabeledContent("Overlapping triangles",value:String(info.overlaps))
+                        LabeledContent("Allowed on shared maps",value:String(info.shared))
                     }
-                    .disabled(working)
-                } footer: {
-                    Text("Saves a folder named \"\(Exporter.safeName(doc.modelName.isEmpty ? "Model" : doc.modelName)) textures\" "
-                         + "wherever you choose in Files (iCloud Drive, On My iPad, OneDrive…).")
+                    if let inspect { Button("Inspect UVs") { dismiss(); inspect() } }
                 }
-                }.listRowBackground(Theme.well)
             }
-            .sheetStyle()
-            .onAppear { shaders = doc.exportedShaders() }
-            .scrollBounceBehavior(.basedOnSize)
-            .interactiveDismissDisabled(working)
-            .alert("Export failed", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
-                Button("OK") { failure = nil }
-            } message: { Text(failure ?? "") }
-            .navigationTitle("Export")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(working) }
+        } else { ProgressView("Checking asset…") }
+    }
+
+    private var outputNames:[String] {
+        let channels:[String]
+        switch preset {
+        case .separate: channels = ["BaseColor","Roughness","Metallic","Opacity","Height","Normal","Emissive","AO"]
+        case .gltf: channels = ["BaseColor","ORM","Normal","Emissive"]
+        case .unity: channels = ["Albedo","MetallicSmoothness","Normal","Occlusion","Emission","Height"]
+        case .unreal: channels = ["BaseColor","ORM","Normal","Emissive","Opacity"]
+        case .godot: channels = ["Albedo","ORM","Normal","Emission","Height"]
+        case .specGloss: channels = ["Diffuse","SpecularGlossiness","Normal","Emissive","AO"]
+        }
+        var result = Exporter.names(doc).flatMap { prefix in channels.map { prefix+"_"+$0+".png" } }
+        if includeGLB { result.insert(Exporter.safeName(doc.modelName.isEmpty ? "Model":doc.modelName)+".glb",at:0) }
+        if preset == .unreal {
+            for shader in shaders where !skipped.contains(shader.id) {
+                result += shader.names(form)
+                result += Array(shader.ownMaps)
+                result += shader.pictures.map { $0.name }
             }
-            .fileExporter(isPresented: $saving, document: folder, contentType: .folder,
-                          defaultFilename: folder?.wrapper.preferredFilename) { result in
-                switch result {
-                case .success:
-                    doc.flash("Export saved.")
-                    dismiss()
-                case .failure(let error):
-                    failure = error.localizedDescription
-                }
-                folder = nil
-            }
+        }
+        return Array(Set(result)).sorted()
+    }
+
+    private var files:some View {
+        Section("Output files") {
+            ForEach(outputNames,id:\.self) { name in Text(name) }
         }
     }
 
@@ -148,7 +257,7 @@ struct ExportSheet: View {
     private func startExport() {
         working = true
         let wanted = preset == .unreal ? Set(shaders.map(\.id)).subtracting(skipped) : []
-        let options = Exporter.Options(preset: preset, scale: scale, includeGLB: includeGLB, preserveParts: preserveParts, shaders: wanted, form: form)
+        let options = Exporter.Options(preset: preset, scale: scale, includeGLB: includeGLB, preserveParts: preserveParts, reducedDetail: reduced, shaders: wanted, form: form)
         Exporter.export(doc, options: options) { result in
             working = false
             switch result {

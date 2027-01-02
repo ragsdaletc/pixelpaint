@@ -36,7 +36,7 @@ struct ScenePanel: View {
 
     var body: some View {
         let _ = doc.changes
-        PropertyDock("model",tabs:[.object,.modifiers,.data,.material]) {
+        PropertyDock("model",tabs:[.object,.modifiers,.data,.material],doc:doc,object:inspected,paint:paint) {
             hierarchy.padding(.horizontal,10)
         } lower: { tab in
             switch tab {

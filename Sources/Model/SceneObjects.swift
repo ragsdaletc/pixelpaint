@@ -12,6 +12,9 @@ struct SceneItem: Codable, Identifiable, Equatable {
     var components: ComponentMemory?
     var uvMarks: UVMarks?
     var uvName: String?
+    var sharedUV: Bool?
+    var collisionBox: Bool?
+    var attachmentName: String?
     var otherUVs: [StoredUV]?
     var vertexGroups: [PointGroup]?
     var materialSlots: [Int]?

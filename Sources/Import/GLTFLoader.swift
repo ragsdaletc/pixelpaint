@@ -85,6 +85,14 @@ struct GLTFPBR: Decodable {
 struct GLTFScene: Decodable { var nodes: [Int]? }
 
 struct GLTFNode: Decodable {
+    struct Metadata:Decodable {
+        var attachment:String?
+        var sharedUV:Bool?
+        var uvNames:[String]?
+        var sharedMaps:[Bool]?
+        var collisionBox:[String:[Float]]?
+    }
+    var extras:Metadata?
     var name: String?
     var children: [Int]?
     var mesh: Int?
@@ -145,6 +153,7 @@ private final class GLTFReader {
     private var objects = [SceneItem]()
     private var indices = [UInt32]()
     private var subs = [Submesh]()
+    private var metadata = [UUID:GLTFNode.Metadata]()
     private var visited = Set<Int>()
     private var names: [String] = []
     private var imported: [ImportedMaterial] = []
@@ -184,9 +193,11 @@ private final class GLTFReader {
             mesh.ensureScene("Model")
             for i in mesh.objects.indices where !mesh.objects[i].group {
                 let range = mesh.objects[i].indices
+                let info = metadata[mesh.objects[i].id]
                 mesh.objects[i].otherUVs = extraUV.indices.map { j in
                     let points = indices[range].map { extraUV[j][Int($0)] }
-                    return StoredUV(name:"UVMap \(j+2)",coordinates:points,marks:nil)
+                    let title = info?.uvNames?.dropFirst(j+1).first ?? "UVMap \(j+2)"
+                    return StoredUV(name:title,coordinates:points,marks:nil,shared:info?.sharedMaps?.dropFirst(j).first)
                 }
             }
         }
@@ -268,6 +279,13 @@ private final class GLTFReader {
             let basis = simd_float3x3(columns:(a,simd_cross(c,a),c))
             item.orientation = simd_quatf(basis).vector
             item.transform = ObjectTransform(basis,item.origin ?? .zero)
+        }
+        if let info = node.extras {
+            metadata[item.id] = info
+            item.sharedUV = info.sharedUV
+            item.uvName = info.uvNames?.first
+            item.collisionBox = info.collisionBox != nil
+            item.attachmentName = info.attachment
         }
         objects.append(item)
         for child in node.children ?? [] { try visit(child, world, depth: depth + 1, parentID:item.id) }

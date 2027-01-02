@@ -6,6 +6,7 @@ struct StoredUV: Codable, Equatable {
     var name: String
     var coordinates: [UVPoint]
     var marks: UVMarks?
+    var shared: Bool?
 }
 
 struct PointGroup: Codable, Equatable {
@@ -66,7 +67,7 @@ extension MeshData {
 
     func currentUV(_ i:Int) -> StoredUV {
         let item = objects[i]
-        return StoredUV(name:item.uvName ?? "UVMap",coordinates:item.indices.map { vertices[Int(indices[$0])].uv },marks:item.uvMarks)
+        return StoredUV(name:item.uvName ?? "UVMap",coordinates:item.indices.map { vertices[Int(indices[$0])].uv },marks:item.uvMarks,shared:item.sharedUV)
     }
 
     mutating func activateUV(_ i:Int, map:Int, discardCurrent:Bool = false) throws {
@@ -87,6 +88,7 @@ extension MeshData {
         objects[i].otherUVs = maps
         objects[i].uvName = next.name
         objects[i].uvMarks = next.marks
+        objects[i].sharedUV = next.shared
     }
 }
 
@@ -256,7 +258,7 @@ extension SceneItem {
             for k in old.coordinates.indices {
                 if let dest = remap(k) { values[dest] = old.coordinates[k] }
             }
-            return StoredUV(name:old.name,coordinates:values,marks:marks(old.marks))
+            return StoredUV(name:old.name,coordinates:values,marks:marks(old.marks),shared:old.shared)
         }
     }
 
