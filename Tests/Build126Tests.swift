@@ -431,7 +431,7 @@ final class Build126Tests: XCTestCase {
             Exporter.pack(maps, preset: preset, prefix: "M").first { $0.name.contains(name) }?.deep
         }
         XCTAssertEqual(deep(.separate, "Height"), [2313, 2400])
-        XCTAssertEqual(deep(.separate, "Normal"), [32768, 65535 - 25700, 65000, 32768, 32767, 65535])
+        XCTAssertEqual(deep(.separate, "Normal"), [32768, 39835, 65000, 32768, 32767, 65535])
         XCTAssertEqual(deep(.unreal, "Normal"), maps.deepNormal, "Green points down there")
         XCTAssertNil(deep(.separate, "Roughness"))
     }
@@ -441,7 +441,7 @@ final class Build126Tests: XCTestCase {
         let bytes = withUnsafeBytes(of: c) { Array($0) }
         let down = PaintDocument.sourceImage((1, 1, bytes), channel: .normal), up = PaintDocument.sourceImage((1, 1, bytes), channel: .normal, greenUp: true)
         XCTAssertEqual(down.getDeep(0, 0), Deep(32896, 20128, 60000, 65535))
-        XCTAssertEqual(up.getDeep(0, 0), Deep(32896, 65792 - 20128, 60000, 65535))
+        XCTAssertEqual(up.getDeep(0, 0), Deep(32896, 45664, 60000, 65535))
         XCTAssertEqual(PaintDocument.sourceImage((1, 1, bytes), channel: .height).getDeep(0, 0).x,
                        UInt16.near(0.2126 * 32768 + 0.7152 * 20000 + 0.0722 * 60000))
     }
