@@ -1,4 +1,5 @@
 import Foundation
+import QuartzCore
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -469,6 +470,8 @@ final class AutosaveStore {
             self.writing = true
             while let next = self.pending {
                 self.pending = nil
+                let started = CACurrentMediaTime()
+                defer { Timing.add("Autosave, in the background", CACurrentMediaTime() - started) }
                 if let data = try? ProjectFile.encode(next) {
                     try? data.write(to: self.url, options: .atomic)
                 }

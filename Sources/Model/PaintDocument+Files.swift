@@ -1,5 +1,6 @@
 import Foundation
 import Metal
+import QuartzCore
 import SwiftUI
 import simd
 
@@ -20,6 +21,8 @@ extension PaintDocument {
         autosaveWork?.cancel()
         autosaveWork = nil
         guard !materials.isEmpty else { return }
+        let started = CACurrentMediaTime()
+        defer { Timing.add("Autosave, holding up", CACurrentMediaTime() - started) }
         var snapshot = ProjectFile.snapshot(self)
         snapshot.manifest.session = ProjectFile.SessionRec(project: projectID, unsaved: unsaved)
         AutosaveStore.shared.save(snapshot)

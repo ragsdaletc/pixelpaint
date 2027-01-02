@@ -22,6 +22,7 @@ struct WorkspaceViewMenu: View {
     let workspace: WorkspaceMode
     @State private var open = false
     @State private var radial = false
+    @State private var testing = false
     @State private var outlines = SmoothOutlines.isOn
     @AppStorage("view.menu.page") private var page = Page.display
     @AppStorage(Timing.key) private var timing = false
@@ -123,6 +124,20 @@ struct WorkspaceViewMenu: View {
                 radial = true
             }.frame(minHeight:44)
             Toggle("Timing readout",isOn:Binding(get:{ timing },set:{ timing = $0; Timing.on = $0 })).frame(height:44)
+            if timing {
+                Button("Open a heavy test project") { testing = true }.frame(minHeight:44)
+                    .alert("Open a heavy test project?",isPresented:$testing) {
+                        Button("Cancel",role:.cancel) {}
+                        ForEach(TestProject.sizes,id:\.self) { size in
+                            Button("\(String(size)) × \(String(size))",role:.destructive) {
+                                open = false
+                                doc.openTestProject(size:size)
+                            }
+                        }
+                    } message: {
+                        Text("A sphere with five painted layers, to measure with. It replaces what's open, so save your project first.")
+                    }
+            }
         }
     }
 }
