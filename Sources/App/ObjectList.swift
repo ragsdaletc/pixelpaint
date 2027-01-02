@@ -46,7 +46,7 @@ struct ObjectList<Row: View>: View {
             LazyVStack(spacing: 0) {
                 ForEach(order.map { items[$0] }) { item in
                     if let i = items.firstIndex(where: { $0.id == item.id }) {
-                        swipeRow(i, item)
+                        swipeRow(item)
                             .opacity(moving.contains(i) ? 0.3 : 1)
                             .overlay { mark(item.id) }
                     }
@@ -65,11 +65,15 @@ struct ObjectList<Row: View>: View {
         .onChange(of: items.map(\.id)) { _, _ in openRow = nil }
     }
 
-    private func swipeRow(_ i: Int, _ item: SceneItem) -> some View {
+    // SwiftUI can retain a swipe row while a deletion or reorder is animating.
+    // Resolve its identity when content or actions run, never when they are captured.
+    func swipeRow(_ item: SceneItem) -> LayerSwipeRow<Row?> {
         LayerSwipeRow(isOpen: openRow == item.id, anyOpen: openRow != nil, ownLock: item.selectionLocked == true,
                       swipeEnabled: edit.mode == .object, setOpen: { openRow = $0 ? item.id : nil },
-                      onLock: { lock(item.id) }, onDuplicate: { duplicate(i) }, onDelete: { delete(item.id) }) {
-            row(i)
+                      onLock: { lock(item.id) }, onDuplicate: {
+                          if let i = items.firstIndex(where: { $0.id == item.id }) { duplicate(i) }
+                      }, onDelete: { delete(item.id) }) {
+            if let i = items.firstIndex(where: { $0.id == item.id }) { row(i) }
         }
     }
 

@@ -124,7 +124,7 @@ struct ScenePanel: View {
                items.indices.contains(i) {
                 let target = items[i]
                 let values = edit.objectDetails(i)
-                Text(items[i].name).lineLimit(1).foregroundStyle(Theme.dim)
+                Text(target.name).lineLimit(1).foregroundStyle(Theme.dim)
                 Grid(horizontalSpacing: 5, verticalSpacing: 12) {
                     GridRow {
                         Color.clear.frame(width: 74, height: 1)
@@ -132,9 +132,9 @@ struct ScenePanel: View {
                         Text("Y").foregroundStyle(Theme.color(0x8fdd7f))
                         Text("Z").foregroundStyle(Theme.color(0x8fb0ff))
                     }.bold()
-                    components(items[i].id, .move, "Position", values.position, doc.unit.suffix)
-                    components(items[i].id, .rotate, "Rotation", values.degrees, "°")
-                    components(items[i].id, .scale, "Scale", values.scale, "")
+                    components(target.id, .move, "Position", values.position, doc.unit.suffix)
+                    components(target.id, .rotate, "Rotation", values.degrees, "°")
+                    components(target.id, .scale, "Scale", values.scale, "")
                 }.font(.note.monospacedDigit())
                 transformButtons
                 DisclosureGroup("Axis locks") {
@@ -162,14 +162,14 @@ struct ScenePanel: View {
                     }
                 }
                 Divider().padding(.top, 6)
-                if !items[i].group {
-                    ObjectDimensions(edit:edit,doc:doc,index:i,objectID:target.id).id(items[i].id)
+                if !target.group {
+                    ObjectDimensions(edit:edit,doc:doc,index:i,objectID:target.id).id(target.id)
                     Button("Set origin…") { origin = true }.frame(minHeight:44)
                         .popover(isPresented:$origin) { OriginPanel(edit:edit) { origin = false }.popoverStyle() }
                 }
                 DisclosureGroup("Relations") {
-                    Menu("Parent · " + (items.first(where:{ $0.id == items[i].parent })?.name ?? "None")) {
-                        parentOptions(i)
+                    Menu("Parent · " + (items.first(where:{ $0.id == target.parent })?.name ?? "None")) {
+                        parentOptions(target.id)
                     }.frame(minHeight:44)
                 }
                 DisclosureGroup("Visibility") {
@@ -261,8 +261,13 @@ struct ScenePanel: View {
                             canSelect:edit.mode == .object && edit.visible(i) && item.selectionLocked != true,
                             canHide:edit.isolated == nil,showsActions:edit.mode == .object,
                             collapse:{ doc.toggleCollapsed(item.id) },
-                            select:{ edit.selectHierarchyItem(i) },focus:{ edit.focusObject(i) },
-                            hide:{ edit.toggleVisibility(i) }) { actions(i,item) }
+                            select:{ withItem(item.id, edit.selectHierarchyItem) },
+                            focus:{ withItem(item.id, edit.focusObject) },
+                            hide:{ withItem(item.id, edit.toggleVisibility) }) { actions(item) }
+    }
+
+    private func withItem(_ id: UUID, _ perform: (Int) -> Void) {
+        if let i = items.firstIndex(where: { $0.id == id }) { perform(i) }
     }
 
     private func duplicate(_ i:Int) {
@@ -272,24 +277,29 @@ struct ScenePanel: View {
         if items.indices.contains(old+index) { edit.selection = [old+index] }
     }
 
-    @ViewBuilder private func parentOptions(_ i:Int) -> some View {
-        Button("None") { doc.changeScene { $0.parent(i,to:nil) } }
-        ForEach(items.indices.filter { !doc.mesh.branch([i]).contains($0) }.map { items[$0] }) { candidate in
-            Button(candidate.name) {
-                if let j = items.firstIndex(where:{ $0.id == candidate.id }), items.indices.contains(i) {
-                    doc.changeScene { $0.parent(i,to:j) }
+    @ViewBuilder private func parentOptions(_ id: UUID) -> some View {
+        if let i = items.firstIndex(where: { $0.id == id }) {
+            let branch = doc.mesh.branch([i])
+            Button("None") { withItem(id) { index in doc.changeScene { $0.parent(index,to:nil) } } }
+            ForEach(items.indices.filter { !branch.contains($0) }.map { items[$0] }) { candidate in
+                Button(candidate.name) {
+                    withItem(id) { child in
+                        withItem(candidate.id) { parent in
+                            doc.changeScene { $0.parent(child,to:parent) }
+                        }
+                    }
                 }
             }
         }
     }
 
     /// Lock, Duplicate and Delete are behind the row: swipe it left.
-    @ViewBuilder private func actions(_ i: Int, _ item: SceneItem) -> some View {
+    @ViewBuilder private func actions(_ item: SceneItem) -> some View {
         Button("Rename", icon: "pencil") { title = item.name; rename = item.id }
         Button("Isolate", icon: "isolate") {
-            edit.isolate(edit.selection.contains(i) ? edit.selection : [i])
+            withItem(item.id) { i in edit.isolate(edit.selection.contains(i) ? edit.selection : [i]) }
         }
-        Menu("Parent") { parentOptions(i) }
+        Menu("Parent") { parentOptions(item.id) }
     }
 }
 

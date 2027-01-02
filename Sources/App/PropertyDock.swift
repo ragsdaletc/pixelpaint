@@ -31,7 +31,7 @@ enum PropertyTab:String, CaseIterable {
 struct PropertyDock<Upper:View,Lower:View>:View {
     let tabs:[PropertyTab]
     let doc:PaintDocument
-    let object:Int?
+    let objectID:UUID?
     let paint:(()->Void)?
     let upper:Upper
     let lower:(PropertyTab)->Lower
@@ -45,7 +45,7 @@ struct PropertyDock<Upper:View,Lower:View>:View {
     init(_ workspace:String, tabs:[PropertyTab], doc:PaintDocument, object:Int?, paint:(()->Void)? = nil, @ViewBuilder upper:()->Upper,
          @ViewBuilder lower:@escaping (PropertyTab)->Lower) {
         self.doc = doc
-        self.object = object
+        self.objectID = object.flatMap { doc.mesh.objects.indices.contains($0) ? doc.mesh.objects[$0].id : nil }
         self.paint = paint
         self.tabs = tabs
         self.upper = upper()
@@ -60,13 +60,14 @@ struct PropertyDock<Upper:View,Lower:View>:View {
     private func size(_ drag:CGFloat)->CGFloat { min(510,max(342,CGFloat(width)-drag)) }
 
     private var trail:some View {
-        let valid = object.flatMap { doc.mesh.objects.indices.contains($0) ? $0 : nil }
-        let slots = valid.map { doc.mesh.slots($0) } ?? []
+        let mesh = doc.mesh
+        let valid = mesh.objects.firstIndex { $0.id == objectID }
+        let slots = valid.map { mesh.slots($0) } ?? []
         let material = slots.contains(doc.activeMaterial) || tabs.contains(.layer) ? doc.activeMaterial : slots.first
         return ScrollView(.horizontal,showsIndicators:false) {
             HStack(spacing:8) {
                 if let i = valid {
-                    Button(doc.mesh.objects[i].name) {
+                    Button(mesh.objects[i].name) {
                         if tabs.contains(.layer) { doc.inspectorModelRequest = true }
                         else { focus = 0; tab = tabs[0].rawValue }
                     }
@@ -74,7 +75,7 @@ struct PropertyDock<Upper:View,Lower:View>:View {
                 }
                 if let m = material, doc.materials.indices.contains(m) {
                     let mat = doc.materials[m]
-                    if let i = valid, let slot = doc.mesh.objectSlots(i).first(where:{ $0.material == m }), slot.name != mat.name {
+                    if let i = valid, let slot = mesh.objectSlots(i).first(where:{ $0.material == m }), slot.name != mat.name {
                         Button(slot.name) { focus = 0; tab = PropertyTab.material.rawValue }
                         Icon("right",size:16).foregroundStyle(Theme.dim)
                     }
@@ -85,7 +86,7 @@ struct PropertyDock<Upper:View,Lower:View>:View {
                             doc.activeMaterial = m
                             focus = 0
                             if let paint {
-                                if let i = valid { doc.paintObject = doc.mesh.objects[i].id }
+                                if let objectID, doc.mesh.objects.contains(where: { $0.id == objectID }) { doc.paintObject = objectID }
                                 doc.showLayers = true
                                 UserDefaults.standard.set(PropertyTab.layer.rawValue,forKey:"properties.paint.tab")
                                 paint()
