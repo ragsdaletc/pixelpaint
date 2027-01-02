@@ -407,9 +407,10 @@ final class PixelImage {
         return deep ? averaged(newW, newH, UInt16.self) : averaged(newW, newH, UInt8.self)
     }
 
+    /// Which old pixels a new one is made of, along one side.
+    private struct Mix { var first: Int; var weights: [Float] }
+
     private func averaged<N: PixelNumber>(_ newW: Int, _ newH: Int, _: N.Type) -> PixelImage {
-        // Which old pixels a new one is made of, along one side.
-        struct Mix { var first: Int; var weights: [Float] }
         func mixes(_ old: Int, _ new: Int) -> [Mix] {
             let scale = Float(old) / Float(new)
             return (0..<new).map { i in

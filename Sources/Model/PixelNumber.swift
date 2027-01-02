@@ -23,7 +23,7 @@ struct PixelKind: Equatable {
 
 /// One of a pixel's four numbers. Everything that changes pixels is written once and works with both: an image with
 /// 8 bits is worked on with UInt8, and one with 16 bits with UInt16.
-protocol PixelNumber: FixedWidthInteger & UnsignedInteger & SIMDScalar {
+protocol PixelNumber: FixedWidthInteger & UnsignedInteger & SIMDScalar & Codable {
     /// What 1 is.
     static var top: Float { get }
     static var isDeep: Bool { get }
@@ -56,7 +56,7 @@ protocol PixelNumber: FixedWidthInteger & UnsignedInteger & SIMDScalar {
 extension UInt8: PixelNumber {
     static let top: Float = 255
     static let isDeep = false
-    @inline(__always) static func near(_ v: Float) -> UInt8 { UInt8(max(0, min(255, v.rounded()))) }
+    @inline(__always) static func near(_ v: Float) -> UInt8 { UInt8(Swift.max(0, Swift.min(255, v.rounded()))) }
     @inline(__always) var float: Float { Float(self) }
 
     @inline(__always) static func deep(_ c: SIMD4<UInt8>) -> SIMD4<UInt16> { deepened(c) }
@@ -78,7 +78,7 @@ extension UInt8: PixelNumber {
 extension UInt16: PixelNumber {
     static let top: Float = 65535
     static let isDeep = true
-    @inline(__always) static func near(_ v: Float) -> UInt16 { UInt16(max(0, min(65535, v.rounded()))) }
+    @inline(__always) static func near(_ v: Float) -> UInt16 { UInt16(Swift.max(0, Swift.min(65535, v.rounded()))) }
     @inline(__always) var float: Float { Float(self) }
 
     @inline(__always) static func deep(_ c: SIMD4<UInt16>) -> SIMD4<UInt16> { c }
