@@ -78,7 +78,7 @@ struct SourceControls: View {
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 let data = try Data(contentsOf: url)
-                guard let decoded = PixelImage.decodeRGBA(data) else {
+                guard let decoded = PixelImage.decode(data, for: ch) else {
                     failure = "Choose an image up to 8192 pixels on each side."
                     return
                 }

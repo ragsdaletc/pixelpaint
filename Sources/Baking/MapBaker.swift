@@ -16,12 +16,16 @@ final class MapBaker {
         var settings: BakeSettings
         /// Only finds out where there is something, and how it's turned.
         var preview = false
+        /// Height and Normal come out with 16 bits.
+        var deep = false
+
+        func size(_ map: BakedMap) -> Int { deep && map.channel.canBeDeep ? 8 : 4 }
     }
 
     struct Result {
         let width: Int
         let height: Int
-        /// RGBA bytes.
+        /// RGBA, one byte for each, or two in Height and Normal with 16 bits.
         var maps: [BakedMap: [UInt8]] = [:]
         /// The dense model as a picture, with red where there is none.
         var preview: [UInt8]?
@@ -207,10 +211,10 @@ final class MapBaker {
         let wanted = job.preview ? [] : job.settings.made
         var result = Result(width: w, height: h)
         result.covered = covered
-        let empty = [UInt8](repeating: 0, count: n * 4)
         // One block for each map, and the preview's after them.
         let order = BakedMap.allCases.filter(wanted.contains)
-        var blocks = [[UInt8]](repeating: empty, count: order.count + (job.preview ? 1 : 0))
+        let sizes = order.map(job.size) + (job.preview ? [4] : [])
+        var blocks = sizes.map { [UInt8](repeating: 0, count: n * $0) }
         var misses = [Int](repeating: 0, count: h)
         withPointers(&blocks) { out in
             onto.withUnsafeBufferPointer { onto in
@@ -224,7 +228,7 @@ final class MapBaker {
                                 let i = y * w + x
                                 guard onto[i] >= 0 else { continue }
                                 let look = list[Int(looks[i])]
-                                if !self.pixel(x, y, Int(onto[i]), look, size, extent, order, out, i * 4) { missed += 1 }
+                                if !self.pixel(x, y, Int(onto[i]), look, size, extent, order, out, i) { missed += 1 }
                             }
                             misses[y] = missed
                             self.finishedRow(of: h)
@@ -235,7 +239,7 @@ final class MapBaker {
         }
         if isStopped { return nil }
         result.missed = misses.reduce(0, +)
-        for k in blocks.indices { Self.grow(&blocks[k], onto, w, h) }
+        for k in blocks.indices { Self.grow(&blocks[k], sizes[k], onto, w, h) }
         for (k, map) in order.enumerated() { result.maps[map] = blocks[k] }
         if job.preview { result.preview = blocks.last }
         return result
@@ -264,7 +268,7 @@ final class MapBaker {
     }
 
     /// Pixels at the edge of an island that no triangle has the middle of show too, so they get a neighbor's.
-    private static func grow(_ block: inout [UInt8], _ onto: [Int32], _ w: Int, _ h: Int) {
+    private static func grow(_ block: inout [UInt8], _ size: Int, _ onto: [Int32], _ w: Int, _ h: Int) {
         let from = block
         for y in 0..<h {
             for x in 0..<w where onto[y * w + x] < 0 {
@@ -273,8 +277,9 @@ final class MapBaker {
                         let nx = x + dx, ny = y + dy
                         guard nx >= 0, ny >= 0, nx < w, ny < h else { continue }
                         let k = ny * w + nx
-                        guard onto[k] >= 0, from[k * 4 + 3] > 0 else { continue }
-                        for c in 0..<4 { block[(y * w + x) * 4 + c] = from[k * 4 + c] }
+                        // Alpha is last, and all of it or nothing.
+                        guard onto[k] >= 0, from[k * size + size - 1] > 0 else { continue }
+                        for c in 0..<size { block[(y * w + x) * size + c] = from[k * size + c] }
                         break search
                     }
                 }
@@ -348,7 +353,7 @@ final class MapBaker {
 
     /// Writes one pixel. False if nothing was found there.
     private func pixel(_ x: Int, _ y: Int, _ t: Int, _ target: Target, _ size: SIMD2<Float>, _ extent: Float,
-                       _ maps: [BakedMap], _ out: [UnsafeMutablePointer<UInt8>], _ offset: Int) -> Bool {
+                       _ maps: [BakedMap], _ out: [UnsafeMutablePointer<UInt8>], _ index: Int) -> Bool {
         let s = job.settings, itself = s.source == .itself
         guard let uv = triangle(t, size) else { return false }
         let across = job.preview ? 1 : max(1, s.detail)
@@ -382,7 +387,10 @@ final class MapBaker {
             }
         }
         func write(_ block: Int, _ c: SIMD4<UInt8>) {
-            for i in 0..<4 { out[block][offset + i] = c[i] }
+            for i in 0..<4 { out[block][index * 4 + i] = c[i] }
+        }
+        func writeDeep(_ block: Int, _ c: SIMD4<UInt16>) {
+            UnsafeMutableRawPointer(out[block]).storeBytes(of: c, toByteOffset: index * 8, as: SIMD4<UInt16>.self)
         }
         func gray(_ v: Float) -> SIMD4<UInt8> {
             let b = Painter.byte(v * 255)
@@ -397,12 +405,19 @@ final class MapBaker {
         guard count > 0 else { return false }
         for (block, map) in maps.enumerated() {
             switch map {
-            case .normal: write(block, NormalMath.pixel(NormalMath.unit(normal)))
+            case .normal:
+                let n = NormalMath.unit(normal)
+                if job.deep { writeDeep(block, UInt16.normal(n, alpha: 65535)) } else { write(block, NormalMath.pixel(n)) }
             case .ao:
                 var v = ao / count
                 if s.steps > 1 { v = (v * Float(s.steps - 1)).rounded() / Float(s.steps - 1) }
                 write(block, gray(v))
-            case .height: write(block, gray(0.5 + 0.5 * height / count))
+            case .height:
+                let v: Float = 0.5 + 0.5 * height / count
+                if job.deep {
+                    let b = UInt16.near(v * 65535)
+                    writeDeep(block, SIMD4(b, b, b, 65535))
+                } else { write(block, gray(v)) }
             case .curvature: write(block, gray(bend / count))
             case .colors: write(block, Self.color(Int(material ?? 0)))
             }

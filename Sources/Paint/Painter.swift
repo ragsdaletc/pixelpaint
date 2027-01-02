@@ -31,9 +31,7 @@ final class Painter {
         byte(0.2126 * Float(c.x) + 0.7152 * Float(c.y) + 0.0722 * Float(c.z))
     }
 
-    static func maskTexel(current: UInt8, goal: UInt8, amount: Float) -> UInt8 {
-        byte(Float(current) + (Float(goal) - Float(current)) * amount)
-    }
+    static func maskTexel(current: UInt8, goal: UInt8, amount: Float) -> UInt8 { PixelMath.toward(current, goal, amount) }
 
     unowned let doc: PaintDocument
 
@@ -149,7 +147,7 @@ final class Painter {
         for ch in Channel.allCases where brush.channels.contains(ch) && layer.enabledChannels.contains(ch) {
             guard let image = m.ensureImage(layerID: id, channel: ch) else { continue }
             out.append(PaintTarget(image: image, isMask: false, lockAlpha: layer.lockAlpha,
-                                   channel: ch, color: brush.sourceColor(ch)))
+                                   channel: ch, color: brush.sourceColor(ch), deepColor: brush.deepColor(ch)))
         }
         return out
     }
@@ -1471,25 +1469,7 @@ final class Painter {
     /// What a target's pixel becomes when `src` is put over `base`.
     static func mixed(_ target: PaintWay, base: SIMD4<UInt8>, src: SIMD4<UInt8>, amount: Float, erasing: Bool,
                       palette: Palette?) -> SIMD4<UInt8> {
-        var result: SIMD4<UInt8>
-        if target.isMask {
-            let goal = erasing ? 255 : src.x
-            if target.correction {
-                let v = target.inverted ? 255 - goal : goal
-                result = blend(src: SIMD4(v, v, v, 255), opacity: amount, dst: base)
-            } else {
-                let v = maskTexel(current: base.x, goal: goal, amount: amount)
-                result = SIMD4(v, v, v, 255)
-            }
-        } else if erasing {
-            result = SIMD4(base.x, base.y, base.z, byte(Float(base.w) * (1 - amount)))
-        } else if target.lockAlpha {
-            // Recolor existing pixels only; keep their alpha.
-            func mixc(_ s: UInt8, _ d: UInt8) -> UInt8 { byte(Float(d) + (Float(s) - Float(d)) * amount) }
-            result = SIMD4(mixc(src.x, base.x), mixc(src.y, base.y), mixc(src.z, base.z), base.w)
-        } else {
-            result = blend(src: src, opacity: amount, dst: base)
-        }
+        var result = PixelMath.painted(target, base: base, src: src, amount: amount, erasing: erasing)
         if let palette, target.channel == .baseColor, !erasing, result.w > 0 {
             let snapped = palette.nearest(to: RGB8(result))
             result = SIMD4(snapped.r, snapped.g, snapped.b, result.w)
@@ -1569,7 +1549,7 @@ final class Painter {
         guard !gathered.isEmpty else { return }
         let groups = gathered, finder = self.finder(), blurs = ink.tool == .blur, slid = self.slid, palette = ink.palette
         gathered.removeAll(keepingCapacity: true)
-        struct Change { var t: Int, x: Int, y: Int, pixel: SIMD4<UInt8> }
+        struct Change { var t: Int, x: Int, y: Int, pixel: SIMD4<UInt16> }
         let targets = strokeTargets
         let maps = targets.indices.map { mi -> PositionMap? in targets[mi].isEmpty ? nil : doc.positionMap(for: mi) }
         func changes(_ m: Int, _ texels: [GatheredTexel]) -> [Change] {
@@ -1579,6 +1559,19 @@ final class Painter {
                 let from = blurs ? Self.around(g, m, pm) : Self.dragged(g, m, pm, finder, slid)
                 guard !from.isEmpty else { continue }
                 for (t, target) in targets[m].enumerated() where target.image.contains(g.x, g.y) {
+                    if target.image.deep {
+                        let current = target.image.getDeep(g.x, g.y)
+                        if target.lockAlpha && current.w == 0 { continue }
+                        let pixels = from.compactMap { p -> SIMD4<UInt16>? in
+                            guard p.m != m else { return target.image.getDeep(p.x, p.y) }
+                            return targets[p.m].first { $0.channel == target.channel && $0.isMask == target.isMask }?.image.getDeep(p.x, p.y)
+                        }
+                        guard !pixels.isEmpty else { continue }
+                        let result = PixelMath.mix(current, pixels.count == 1 ? pixels[0] : PixelMath.average(pixels),
+                                                   min(1, g.opacity), keepAlpha: target.lockAlpha)
+                        if result != current { out.append(Change(t: t, x: g.x, y: g.y, pixel: result)) }
+                        continue
+                    }
                     let current = target.image.get(g.x, g.y)
                     if target.lockAlpha && current.w == 0 { continue }
                     let pixels = from.compactMap { p -> SIMD4<UInt8>? in
@@ -1586,13 +1579,13 @@ final class Painter {
                         return targets[p.m].first { $0.channel == target.channel && $0.isMask == target.isMask }?.image.get(p.x, p.y)
                     }
                     guard !pixels.isEmpty else { continue }
-                    var result = Retouch.mix(current, pixels.count == 1 ? pixels[0] : Retouch.average(pixels),
-                                             min(1, g.opacity), keepAlpha: target.lockAlpha)
+                    var result = PixelMath.mix(current, pixels.count == 1 ? pixels[0] : PixelMath.average(pixels),
+                                               min(1, g.opacity), keepAlpha: target.lockAlpha)
                     if let palette, target.channel == .baseColor, result.w > 0 {
                         let near = palette.nearest(to: RGB8(result))
                         result = SIMD4(near.r, near.g, near.b, result.w)
                     }
-                    if result != current { out.append(Change(t: t, x: g.x, y: g.y, pixel: result)) }
+                    if result != current { out.append(Change(t: t, x: g.x, y: g.y, pixel: deepened(result))) }
                 }
             }
             return out
@@ -1649,14 +1642,6 @@ final class Painter {
 
     /// Straight-alpha "over".
     static func blend(src: SIMD4<UInt8>, opacity: Float, dst: SIMD4<UInt8>) -> SIMD4<UInt8> {
-        if opacity >= 1 { return SIMD4(src.x, src.y, src.z, 255) }
-        let sa = opacity
-        let da = Float(dst.w) / 255
-        let outA = sa + da * (1 - sa)
-        guard outA > 0 else { return .zero }
-        func ch(_ s: UInt8, _ d: UInt8) -> UInt8 {
-            byte((Float(s) * sa + Float(d) * da * (1 - sa)) / outA)
-        }
-        return SIMD4(ch(src.x, dst.x), ch(src.y, dst.y), ch(src.z, dst.z), byte(outA * 255))
+        PixelMath.blend(src, opacity: opacity, over: dst)
     }
 }

@@ -73,8 +73,8 @@ final class StrokeBlock {
     }
 
     /// A pixel from before the stroke, if its tile was kept.
-    func original(_ t: Int, _ slot: Int) -> SIMD4<UInt8>? {
-        before[t * 4 + Self.quarter(slot)]?.get(Self.inner(slot))
+    func original(_ t: Int, _ slot: Int) -> SIMD4<UInt16>? {
+        before[t * 4 + Self.quarter(slot)]?.getDeep(Self.inner(slot))
     }
 
     /// Which of the block's four tiles a pixel is in, and where in that.
@@ -183,9 +183,11 @@ final class BlockBrush {
     private struct Part {
         let way: PaintWay
         let color: SIMD4<UInt8>
+        let deepColor: SIMD4<UInt16>
         let width: Int, height: Int
-        let depth: Int
+        let kind: PixelKind
         let blank: SIMD4<UInt8>
+        let deepBlank: SIMD4<UInt16>
         var place: UnsafeMutableRawPointer?
     }
 
@@ -242,9 +244,9 @@ final class BlockBrush {
         parts = .allocate(capacity: max(1, stores.count))
         for (t, store) in stores.enumerated() {
             let target = targets[t]
-            (parts + t).initialize(to: Part(way: target.way, color: target.color, width: target.image.width,
-                                            height: target.image.height, depth: store.depth, blank: store.blank,
-                                            place: store.block(index)))
+            (parts + t).initialize(to: Part(way: target.way, color: target.color, deepColor: UInt16.color(target),
+                                            width: target.image.width, height: target.image.height, kind: store.kind,
+                                            blank: store.blank, deepBlank: store.deepBlank, place: store.block(index)))
         }
     }
 
@@ -348,19 +350,23 @@ final class BlockBrush {
         for t in 0..<count {
             let part = parts[t], way = part.way
             guard x < part.width, y < part.height else { continue }
-            let current = part.place.map { BlockStore.read($0, slot, part.depth) } ?? part.blank
+            if part.kind.isDeep {
+                applyDeep(t, x, y, slot, quarter, inner, amount, from, tint, state)
+                continue
+            }
+            let current = part.place.map { BlockStore.read($0, slot, part.kind) } ?? part.blank
             if way.lockAlpha && (current.w == 0 || erasing) { continue }
             keep(t, quarter, state)
             var base = current
             if builds || cloning {
-                base = state.old[t * 4 + quarter].map { BlockStore.read($0, inner, part.depth) } ?? part.blank
+                base = state.old[t * 4 + quarter].map { BlockStore.read($0, inner, part.kind) } ?? part.blank
             }
 
             var src = part.color, amount = amount
             if cloning {
                 guard let pixel = job.clone?.pixel(from, t) else { continue }
-                src = pixel
-                if !way.isMask { amount *= Float(pixel.w) / 255 }
+                src = flattened(pixel)
+                if !way.isMask { amount *= Float(src.w) / 255 }
                 if amount <= 0 { continue }
             } else if let tint, job.stencilColors, way.channel == .baseColor {
                 src = SIMD4(tint.x, tint.y, tint.z, 255)
@@ -373,8 +379,31 @@ final class BlockBrush {
         if amount >= 1, tint == nil, !job.recording { settle(slot, state) }
     }
 
+    /// The same for a target with 16 bits. It has no palette, and no mask is one.
+    private func applyDeep(_ t: Int, _ x: Int, _ y: Int, _ slot: Int, _ quarter: Int, _ inner: Int, _ amount: Float,
+                           _ from: Int, _ tint: SIMD4<UInt8>?, _ state: StrokeBlock) {
+        let part = parts[t], way = part.way
+        let current = part.place.map { BlockStore.readDeep($0, slot, part.kind) } ?? part.deepBlank
+        if way.lockAlpha && (current.w == 0 || erasing) { return }
+        keep(t, quarter, state)
+        var base = current
+        if builds || cloning {
+            base = state.old[t * 4 + quarter].map { BlockStore.readDeep($0, inner, part.kind) } ?? part.deepBlank
+        }
+        var src = part.deepColor, amount = amount
+        if cloning {
+            guard let pixel = job.clone?.pixel(from, t) else { return }
+            src = pixel
+            amount *= Float(pixel.w) / 65535
+            if amount <= 0 { return }
+        } else if let tint, way.channel == .normal, let ways = job.ways {
+            src = deepNormal(tint, ways, y * width + x)
+        }
+        write(t, x, y, slot, PixelMath.painted(way, base: base, src: src, amount: amount, erasing: erasing), state)
+    }
+
     /// Gives one target's texel this color.
-    func put(_ t: Int, _ x: Int, _ y: Int, _ color: SIMD4<UInt8>) {
+    func put<N: PixelNumber>(_ t: Int, _ x: Int, _ y: Int, _ color: SIMD4<N>) {
         guard let state else { return }
         let slot = Self.slot(x, y)
         keep(t, StrokeBlock.quarter(slot), state)
@@ -395,12 +424,12 @@ final class BlockBrush {
     }
 
     @inline(__always)
-    private func write(_ t: Int, _ x: Int, _ y: Int, _ slot: Int, _ color: SIMD4<UInt8>, _ state: StrokeBlock) {
-        let depth = parts[t].depth
-        if let place = parts[t].place { BlockStore.write(place, slot, depth, color) } else if stores[t].kept(color) != parts[t].blank {
+    private func write<N: PixelNumber>(_ t: Int, _ x: Int, _ y: Int, _ slot: Int, _ color: SIMD4<N>, _ state: StrokeBlock) {
+        let kind = parts[t].kind
+        if let place = parts[t].place { N.write(place, slot, kind, color) } else if stores[t].kept(color) != parts[t].deepBlank {
             let place = stores[t].open(index)
             parts[t].place = place
-            BlockStore.write(place, slot, depth, color)
+            N.write(place, slot, kind, color)
         }
         state.changed |= 1 << UInt64(t * 4 + StrokeBlock.quarter(slot))
         touched |= 1 << UInt32(t)
@@ -438,6 +467,13 @@ final class BlockBrush {
         return NormalMath.pixel(frame.laid(NormalMath.vector(SIMD4(s.x, green, s.z, 255)), right: ways.right, down: ways.down))
     }
 
+    private func deepNormal(_ s: SIMD4<UInt8>, _ ways: (right: SIMD3<Float>, down: SIMD3<Float>), _ texel: Int) -> SIMD4<UInt16> {
+        guard let frame = job.map?.frame(texel) else { return deepened(NormalMath.flat) }
+        let green = job.greenUp ? NormalMath.flippedGreen(s.y) : s.y
+        let n = frame.laid(NormalMath.vector(SIMD4(s.x, green, s.z, 255)), right: ways.right, down: ways.down)
+        return UInt16.normal(n, alpha: 65535)
+    }
+
     /// Steps one texel along the palette ramp, once per stroke. Opacity and lock alpha don't
     /// apply (alpha is always kept); dither and the stencil have already gated coverage.
     private func shade(_ x: Int, _ y: Int, _ slot: Int, _ state: StrokeBlock) {
@@ -446,7 +482,7 @@ final class BlockBrush {
         if shaded[slot] { return }
         shaded[slot] = true
         for t in 0..<count where x < parts[t].width && y < parts[t].height {
-            let current = parts[t].place.map { BlockStore.read($0, slot, parts[t].depth) } ?? parts[t].blank
+            let current = parts[t].place.map { BlockStore.read($0, slot, parts[t].kind) } ?? parts[t].blank
             guard let result = ShadeStep.next(current, ramp: job.ramp, direction: job.direction), result != current else { continue }
             put(t, x, y, result)
         }
@@ -546,11 +582,11 @@ struct CloneReader {
         }
     }
 
-    func pixel(_ source: Int, _ t: Int) -> SIMD4<UInt8>? {
+    func pixel(_ source: Int, _ t: Int) -> SIMD4<UInt16>? {
         let (m, x, y) = SpotFinder.texel(source)
         guard pictures.indices.contains(m), let from = pictures[m][t], x < from.width, y < from.height else { return nil }
         let (b, slot) = from.store.place(x, y)
-        return canvases[m].blocks[b]?.original(from.target, slot) ?? from.store.get(x, y)
+        return canvases[m].blocks[b]?.original(from.target, slot) ?? from.store.getDeep(x, y)
     }
 }
 

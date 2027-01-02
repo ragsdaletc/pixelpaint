@@ -38,6 +38,7 @@ extension PaintMaterial {
         copy.emissiveStrength = emissiveStrength
         copy.shader = shader
         copy.smooth = smooth
+        copy.deep = deep
         copy.layerCounter = layerCounter
         copy.groupCounter = groupCounter
         copy.editingMask = editingMask
@@ -94,7 +95,10 @@ extension SceneState {
         let base = materials[active]
         let m = copying.map { materials[$0].independentCopy(title) } ??
             PaintMaterial(name:title,width:base.width,height:base.height)
-        if copying == nil { m.smooth = base.smooth }
+        if copying == nil {
+            m.smooth = base.smooth
+            m.deep = base.deep
+        }
         active = materials.count
         materials.append(m)
         mesh.materialNames = materials.map(\.name)

@@ -15,8 +15,9 @@ extension PaintDocument {
         }
     }
 
-    /// `greenUp`: how a normal map was made. The app's own have green down.
+    /// `greenUp`: how a normal map was made. The app's own have green down. The bytes can have 8 or 16 bits for each number.
     static func sourceImage(_ decoded: (width: Int, height: Int, bytes: [UInt8]), channel: Channel, greenUp: Bool = false) -> PixelImage {
+        if decoded.bytes.count == decoded.width * decoded.height * 8 { return deepSource(decoded, channel: channel, greenUp: greenUp) }
         let result = PixelImage(width: decoded.width, height: decoded.height, gray: channel.isGray)
         var bytes = decoded.bytes
         if channel == .normal, greenUp {
@@ -34,6 +35,26 @@ extension PaintDocument {
         return result
     }
 
+    private static func deepSource(_ decoded: (width: Int, height: Int, bytes: [UInt8]), channel: Channel, greenUp: Bool) -> PixelImage {
+        let w = decoded.width
+        return decoded.bytes.withUnsafeBytes { raw in
+            PixelImage.make(width: w, height: decoded.height, gray: channel.isGray, deep: true, blank: nil) { x, y -> SIMD4<UInt16> in
+                var c = raw.loadUnaligned(fromByteOffset: (y * w + x) * 8, as: SIMD4<UInt16>.self)
+                if channel == .normal {
+                    c.x = NormalMath.fromFile(c.x)
+                    c.y = NormalMath.fromFile(c.y)
+                    if greenUp { c.y = NormalMath.flippedGreen(c.y) }
+                } else if channel.isGray {
+                    if c.x != c.y || c.x != c.z {
+                        c.x = UInt16.near(0.2126 * Float(c.x) + 0.7152 * Float(c.y) + 0.0722 * Float(c.z))
+                    }
+                    c = SIMD4(c.x, c.x, c.x, c.w)
+                }
+                return c
+            }
+        }
+    }
+
     func refreshSources(_ layer: inout LayerNode, channel: Channel? = nil, all: Bool = false, material: Int? = nil) -> Bool {
         let index = material ?? activeMaterial
         let m = materials[index]
@@ -47,7 +68,7 @@ extension PaintDocument {
                 return false
             }
             layer.images[ch] = settings.render([ch: source], width: m.width, height: m.height, map: pm,
-                                               center: box.center, extent: box.extent, smooth: m.smooth)[ch]
+                                               center: box.center, extent: box.extent, smooth: m.smooth, deep: m.deep)[ch]
         }
         return true
     }
@@ -72,8 +93,11 @@ extension PaintDocument {
     /// For a normal map that was made the other way around.
     func flipNormalSource(layer id: UUID) {
         guard let image = activeMaterialObject.activeLayer?.sources[.normal] else { return }
-        assignSource(Self.sourceImage((image.width, image.height, image.pixels), channel: .normal, greenUp: true),
-                     channel: .normal, layer: id)
+        let turned = PixelImage.make(width: image.width, height: image.height, gray: false, deep: image.deep, blank: nil) { x, y -> SIMD4<UInt16> in
+            let c = image.getDeep(x, y)
+            return SIMD4(c.x, NormalMath.flippedGreen(c.y), c.z, c.w)
+        }
+        assignSource(turned, channel: .normal, layer: id)
     }
 
     func linkSource(_ channel: Channel, layer id: UUID) {

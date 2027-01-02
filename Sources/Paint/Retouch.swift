@@ -28,28 +28,6 @@ struct CloneStart {
     }
 }
 
-/// The math of the smudge and blur brushes. Transparent pixels never add their color.
-enum Retouch {
-    static func average(_ pixels: [SIMD4<UInt8>]) -> SIMD4<UInt8> {
-        var color = SIMD3<Float>.zero, alpha: Float = 0
-        for p in pixels {
-            let a = Float(p.w)
-            color += SIMD3(Float(p.x), Float(p.y), Float(p.z)) * a
-            alpha += a
-        }
-        guard alpha > 0 else { return .zero }
-        color /= alpha
-        return SIMD4(Painter.byte(color.x), Painter.byte(color.y), Painter.byte(color.z), Painter.byte(alpha / Float(pixels.count)))
-    }
-
-    static func mix(_ a: SIMD4<UInt8>, _ b: SIMD4<UInt8>, _ t: Float, keepAlpha: Bool) -> SIMD4<UInt8> {
-        let from = Float(a.w) * (1 - t), to = Float(b.w) * t
-        guard from + to > 0 else { return a }
-        func channel(_ x: UInt8, _ y: UInt8) -> UInt8 { Painter.byte((Float(x) * from + Float(y) * to) / (from + to)) }
-        return SIMD4(channel(a.x, b.x), channel(a.y, b.y), channel(a.z, b.z), keepAlpha ? a.w : Painter.byte(from + to))
-    }
-}
-
 extension PaintDocument {
     /// The next touch says where to copy from.
     var needsCloneSource: Bool { tool == .clone && (pickingClone || cloneSource == nil) }

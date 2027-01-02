@@ -16,7 +16,7 @@ final class Compositor {
     struct Target {
         let render: MTLTexture
         let read: MTLTexture
-        var isGray: Bool { render.pixelFormat == .rg16Float }
+        var isGray: Bool { [.rg16Float, .rg16Unorm].contains(render.pixelFormat) }
 
         init(_ texture: MTLTexture, read: MTLTexture? = nil) {
             render = texture
@@ -24,22 +24,29 @@ final class Compositor {
         }
 
         /// A gray one only holds one value and its alpha, and reads as if it had all four.
-        static func make(width: Int, height: Int, gray: Bool) -> Target {
+        /// `deep`: even steps of 16 bits. Half floats only have about 11 of them close to 1. What's mixed of normals goes
+        /// below 0 where they're half clear, so those have a sign.
+        static func make(width: Int, height: Int, gray: Bool, deep: Bool = false) -> Target {
+            make(width: width, height: height, format: gray ? (deep ? .rg16Unorm : .rg16Float) : (deep ? .rgba16Snorm : .rgba16Float))
+        }
+
+        static func make(width: Int, height: Int, format: MTLPixelFormat) -> Target {
+            let gray = format == .rg16Float || format == .rg16Unorm
             if gray {
-                let two = Compositor.makeTarget(width: width, height: height, format: .rg16Float)
+                let two = Compositor.makeTarget(width: width, height: height, format: format)
                 let swizzle = MTLTextureSwizzleChannels(red: .red, green: .red, blue: .red, alpha: .green)
-                if let all = two.makeTextureView(pixelFormat: .rg16Float, textureType: .type2D, levels: 0..<1, slices: 0..<1,
+                if let all = two.makeTextureView(pixelFormat: format, textureType: .type2D, levels: 0..<1, slices: 0..<1,
                                                  swizzle: swizzle) {
                     return Target(two, read: all)
                 }
             }
-            return Target(Compositor.makeTarget(width: width, height: height))
+            return Target(Compositor.makeTarget(width: width, height: height, format: format))
         }
     }
 
-    private let color: Stages
-    private let gray: Stages
-    private let normalPipeline: MTLRenderPipelineState
+    /// One for each kind of target. The ones for 16 bits are made when something needs them.
+    private var stages: [MTLPixelFormat: Stages] = [:]
+    private var normalPipelines: [MTLPixelFormat: MTLRenderPipelineState] = [:]
     private var copyPipeline: MTLComputePipelineState?
     private var temps: [Int: Target] = [:]
     /// Bound where a shader has no image to read.
@@ -51,21 +58,31 @@ final class Compositor {
     let flatNormal: MTLTexture
 
     private init() {
-        func stages(_ name: String, _ format: MTLPixelFormat) -> Stages {
-            func stage(_ what: String) -> MTLRenderPipelineState {
-                GPU.shared.makePipeline(vertex: "fullscreen_vertex", fragment: "layer_\(what)\(name)_fragment", colorFormats: [format])
-            }
-            return Stages(blend: stage("blend"), adjust: stage("adjust"), clear: stage("clear"))
-        }
-        color = stages("", .rgba16Float)
-        gray = stages("_gray", .rg16Float)
         guard let nothing = GPU.shared.device.makeBuffer(length: 256, options: .storageModeShared) else { fatalError("Out of memory") }
         self.nothing = nothing
-        normalPipeline = GPU.shared.makePipeline(vertex: "fullscreen_vertex", fragment: "height_to_normal_fragment",
-                                                 colorFormats: [.rgba8Unorm])
         white = GPU.solid([255, 255, 255, 255])
         transparent = GPU.transparent
         flatNormal = GPU.flatNormal
+        for format in [MTLPixelFormat.rgba16Float, .rg16Float] { _ = pipelines(format) }
+        _ = normalPipeline(.rgba8Unorm)
+    }
+
+    private func pipelines(_ format: MTLPixelFormat) -> Stages {
+        if let made = stages[format] { return made }
+        let name = format == .rg16Float || format == .rg16Unorm ? "_gray" : ""
+        func stage(_ what: String) -> MTLRenderPipelineState {
+            GPU.shared.makePipeline(vertex: "fullscreen_vertex", fragment: "layer_\(what)\(name)_fragment", colorFormats: [format])
+        }
+        let made = Stages(blend: stage("blend"), adjust: stage("adjust"), clear: stage("clear"))
+        stages[format] = made
+        return made
+    }
+
+    private func normalPipeline(_ format: MTLPixelFormat) -> MTLRenderPipelineState {
+        if let made = normalPipelines[format] { return made }
+        let made = GPU.shared.makePipeline(vertex: "fullscreen_vertex", fragment: "height_to_normal_fragment", colorFormats: [format])
+        normalPipelines[format] = made
+        return made
     }
 
     static func makeTarget(width: Int, height: Int, format: MTLPixelFormat = .rgba16Float) -> MTLTexture {
@@ -105,7 +122,7 @@ final class Compositor {
         if material.smooth {
             material.finished.encode(material.composites, changed: dirty, areas: areas, painting: painting, surface: surface,
                                      width: material.width, height: material.height,
-                                     heightFill: material.fillValue(.height).x, strength: material.normalStrength, commands)
+                                     heightFill: material.fillValue(.height).x, strength: material.normalStrength, deep: material.deep, commands)
             material.normalTexture = material.finished.normal
         } else if dirty.contains(.height) || dirty.contains(.normal) {
             encodeNormals(material, commands)
@@ -123,10 +140,11 @@ final class Compositor {
             return
         }
         var box = box
-        if material.normalTexture == nil || material.normalTexture?.width != material.width
+        let format: MTLPixelFormat = material.deep ? .rgba16Unorm : .rgba8Unorm
+        if material.normalTexture?.pixelFormat != format || material.normalTexture?.width != material.width
             || material.normalTexture?.height != material.height {
             box = nil
-            material.normalTexture = Self.makeTarget(width: material.width, height: material.height, format: .rgba8Unorm)
+            material.normalTexture = Self.makeTarget(width: material.width, height: material.height, format: format)
         }
         guard let target = material.normalTexture else { return }
         let pass = MTLRenderPassDescriptor()
@@ -136,7 +154,7 @@ final class Compositor {
         guard let enc = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
         if let box { enc.setScissorRect(box.scissor) }
         var params = SIMD4<Float>(material.fillValue(.height).x, material.normalStrength, 0, 0)
-        enc.setRenderPipelineState(normalPipeline)
+        enc.setRenderPipelineState(normalPipeline(format))
         enc.setFragmentTexture(height ?? transparent, index: 0)
         enc.setFragmentTexture(painted ?? transparent, index: 1)
         enc.setFragmentBytes(&params, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
@@ -145,16 +163,16 @@ final class Compositor {
     }
 
     private func temp(depth: Int, like target: Target) -> Target {
-        let key = depth * 2 + (target.isGray ? 1 : 0), width = target.render.width, height = target.render.height
+        let format = target.render.pixelFormat, key = depth * 1000 + Int(format.rawValue), width = target.render.width, height = target.render.height
         if let t = temps[key], t.render.width == width, t.render.height == height { return t }
-        let t = Target.make(width: width, height: height, gray: target.isGray)
+        let t = Target.make(width: width, height: height, format: format)
         temps[key] = t
         return t
     }
 
     /// `box`: the only part that's drawn to. What's beside it stays.
     private func beginPass(_ target: Target, clear: Bool, box: PixelBox?, _ commands: MTLCommandBuffer) -> MTLRenderCommandEncoder? {
-        let pass = MTLRenderPassDescriptor(), stages = target.isGray ? gray : color
+        let pass = MTLRenderPassDescriptor(), stages = pipelines(target.render.pixelFormat)
         pass.colorAttachments[0].texture = target.render
         pass.colorAttachments[0].loadAction = clear && box == nil ? .clear : .load
         pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
@@ -203,8 +221,8 @@ final class Compositor {
             copyPipeline = GPU.shared.library.makeFunction(name: "plain_copy")
                 .flatMap { try? GPU.shared.device.makeComputePipelineState(function: $0) }
         }
-        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: texture.width, height: texture.height,
-                                                            mipmapped: false)
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: texture.pixelFormat == .rg16Unorm ? .rgba16Unorm : .rgba16Float,
+                                                            width: texture.width, height: texture.height, mipmapped: false)
         desc.usage = [.shaderRead, .shaderWrite]
         desc.storageMode = .private
         guard let pipe = copyPipeline, let out = GPU.shared.device.makeTexture(descriptor: desc),
@@ -288,7 +306,7 @@ final class Compositor {
                     b: adj.kind == .hueSaturation ? SIMD4(adj.hue, adj.saturation, adj.lightness, 0)
                                                   : SIMD4(adj.inBlack, adj.inWhite, adj.gamma, 0),
                     c: SIMD4(adj.outBlack, adj.outWhite, 0, 0))
-                let stages = target.isGray ? gray : color
+                let stages = pipelines(target.render.pixelFormat)
                 e.setRenderPipelineState(stages.adjust)
                 var info = [BlockStore.Layout](repeating: .none, count: 3)
                 bind(e, node.resolvedMask.map { .image($0) }, slot: 1, &info)
@@ -411,8 +429,7 @@ final class Compositor {
                 dst = blendPixel(dst: dst, src: inner, srcPremultiplied: true, opacity: opacity, mode: cb.mode,
                                  isColor: channel.isColor, normals: channel == .normal)
             } else if node.enabledChannels.contains(channel), let image = node.displayImage(channel), image.contains(x, y) {
-                let c = image.get(x, y)
-                let src = SIMD4<Float>(Float(c.x), Float(c.y), Float(c.z), Float(c.w)) / 255
+                let src = image.value(x, y)
                 let mode: BlendMode = cb.mode == .passthrough ? .normal : cb.mode
                 dst = blendPixel(dst: dst, src: src, srcPremultiplied: false, opacity: opacity, mode: mode,
                                  isColor: channel.isColor, adjustsStack: node.adjustsStack, normals: channel == .normal)

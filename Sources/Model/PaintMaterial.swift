@@ -10,6 +10,8 @@ struct PaintTarget {
     let color: SIMD4<UInt8>
     var correction = false
     var inverted = false
+    /// The color with 16 bits, when that says more than `color`.
+    var deepColor: SIMD4<UInt16>? = nil
 }
 
 /// Transient textures encoded before the composite on the same Metal queue.
@@ -75,6 +77,23 @@ final class PaintMaterial {
             compositeDirty = true
         }
     }
+    /// Height and Normal have 16 bits instead of 8. The other channels never do.
+    var deep = false {
+        didSet {
+            guard deep != oldValue else { return }
+            for channel in Channel.allCases where channel.canBeDeep { dropComposite(channel) }
+            finished.clear()
+            normalTexture = nil
+            compositeDirty = true
+        }
+    }
+    func isDeep(_ channel: Channel) -> Bool { deep && channel.canBeDeep }
+
+    /// Gives the layers the bits the material has. The ones that have them keep their images.
+    func fitBits() {
+        if layers.contains(where: { !$0.fits(deep: deep) }) { layers = layers.map { $0.with(deep: deep) } }
+    }
+
     /// How the painted layers are turned into a surface. Without one they're shown as they are.
     var shader: ShaderGraph? { didSet { shaderRevision += 1 } }
     private(set) var shaderRevision = 0
@@ -149,7 +168,7 @@ final class PaintMaterial {
     func ensureImage(layerID: UUID, channel: Channel) -> PixelImage? {
         guard let layer = layers.find(layerID), !layer.isGroup else { return nil }
         if let existing = layer.images[channel] { return existing }
-        let image = PixelImage(width: width, height: height, gray: channel.isGray)
+        let image = PixelImage(width: width, height: height, gray: channel.isGray, deep: isDeep(channel))
         layers.update(layerID) { n in n.images[channel] = image }
         return image
     }
@@ -177,7 +196,7 @@ final class PaintMaterial {
 
     func compositeTarget(for channel: Channel) -> Compositor.Target {
         if let t = targets[channel], t.render.width == width, t.render.height == height { return t }
-        let t = Compositor.Target.make(width: width, height: height, gray: channel.isGray)
+        let t = Compositor.Target.make(width: width, height: height, gray: channel.isGray, deep: isDeep(channel))
         targets[channel] = t
         composites[channel] = t.read
         return t

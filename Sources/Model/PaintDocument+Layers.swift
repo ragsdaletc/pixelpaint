@@ -23,6 +23,8 @@ extension PaintDocument {
             flash(NodeDependencies.selfReadMessage)
             return
         }
+        // Layers from elsewhere get the bits this material has.
+        m.fitBits()
         if undoable { undo.push(before) }
         m.compositeDirty = true
         refreshUndoState()

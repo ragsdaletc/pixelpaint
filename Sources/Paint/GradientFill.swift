@@ -38,7 +38,8 @@ final class GradientFill {
     struct Part {
         let area: Int
         let target: PaintTarget
-        let end: SIMD4<UInt8>
+        /// Like `target`, with the color the gradient ends in.
+        let end: PaintTarget
         /// Shares the blocks nothing was painted on.
         let before: PixelImage
         let blocks: [Int]
@@ -50,7 +51,7 @@ final class GradientFill {
     let palette: Palette?
 
     /// `targets` are each area's pictures with the color the gradient ends in.
-    init(areas: [Area], targets: [[(target: PaintTarget, end: SIMD4<UInt8>)]], options: GradientOptions,
+    init(areas: [Area], targets: [[(target: PaintTarget, end: PaintTarget)]], options: GradientOptions,
          palette: Palette?, undo: UndoStack) {
         self.areas = areas
         self.options = options
@@ -77,26 +78,34 @@ final class GradientFill {
     func update(from a: SIMD2<Float>, to b: SIMD2<Float>) {
         let along = b - a, length = simd_length_squared(along)
         guard length > 0 else { restore(); return }
-        let options = self.options, palette = self.palette
         for part in parts {
-            let area = areas[part.area], target = part.target
-            let from = SIMD4<Float>(target.color), to = SIMD4<Float>(part.end), way = target.way
-            fill(part) { k, x, y, base in
-                let p = (area.points.isEmpty ? SIMD2(Float(x) + 0.5, Float(y) + 0.5) : area.points[k]) - a
-                let t = options.radial ? (simd_length_squared(p) / length).squareRoot() : simd_dot(p, along) / length
-                let level = options.level(t, x: x, y: y)
-                var amount: Float = options.fades ? 1 - level : 1
-                if !area.weights.isEmpty { amount *= area.weights[k] }
-                guard amount > 0, !(way.lockAlpha && base.w == 0) else { return base }
-                let mix = options.fades ? from : from + (to - from) * level
-                let src = SIMD4(Painter.byte(mix.x), Painter.byte(mix.y), Painter.byte(mix.z), 255)
-                return Painter.mixed(way, base: base, src: src, amount: amount, erasing: false, palette: palette)
+            if part.target.image.deep { update(part, a, along, length, UInt16.self) } else { update(part, a, along, length, UInt8.self) }
+        }
+    }
+
+    private func update<N: PixelNumber>(_ part: Part, _ a: SIMD2<Float>, _ along: SIMD2<Float>, _ length: Float, _: N.Type) {
+        let options = self.options, palette = N.isDeep ? nil : self.palette
+        let area = areas[part.area], target = part.target
+        let from = SIMD4<Float>(N.color(target)), to = SIMD4<Float>(N.color(part.end)), way = target.way
+        fill(part) { (k: Int, x: Int, y: Int, base: SIMD4<N>) -> SIMD4<N> in
+            let p = (area.points.isEmpty ? SIMD2(Float(x) + 0.5, Float(y) + 0.5) : area.points[k]) - a
+            let t = options.radial ? (simd_length_squared(p) / length).squareRoot() : simd_dot(p, along) / length
+            let level = options.level(t, x: x, y: y)
+            var amount: Float = options.fades ? 1 - level : 1
+            if !area.weights.isEmpty { amount *= area.weights[k] }
+            guard amount > 0, !(way.lockAlpha && base.w == 0) else { return base }
+            let mix = options.fades ? from : from + (to - from) * level
+            let src = SIMD4(N.near(mix.x), N.near(mix.y), N.near(mix.z), N.max)
+            if let palette {
+                let mixed = Painter.mixed(way, base: N.bytes(base), src: N.bytes(src), amount: amount, erasing: false, palette: palette)
+                return N.from(mixed)
             }
+            return PixelMath.painted(way, base: base, src: src, amount: amount, erasing: false)
         }
     }
 
     /// Gives every texel of a part the color `color` makes of the one from before.
-    private func fill(_ part: Part, _ color: (Int, Int, Int, SIMD4<UInt8>) -> SIMD4<UInt8>) {
+    private func fill<N: PixelNumber>(_ part: Part, _ color: (Int, Int, Int, SIMD4<N>) -> SIMD4<N>) {
         let image = part.target.image, w = image.width, texels = areas[part.area].texels
         image.own()
         let store = image.store, old = part.before.store
@@ -108,8 +117,8 @@ final class GradientFill {
             DispatchQueue.concurrentPerform(iterations: (count + chunk - 1) / chunk) { piece in
                 for k in piece * chunk..<min(count, (piece + 1) * chunk) {
                     let x = Int(texels[k]) % w, y = Int(texels[k]) / w, (b, slot) = store.place(x, y)
-                    let base = old.block(b).map { BlockStore.read($0, slot, old.depth) } ?? old.blank
-                    if let place = store.block(b) { BlockStore.write(place, slot, store.depth, color(k, x, y, base)) }
+                    let base = old.block(b).map { N.read($0, slot, old.kind) } ?? N.blank(old)
+                    if let place = store.block(b) { N.write(place, slot, store.kind, color(k, x, y, base)) }
                 }
             }
         }
@@ -117,7 +126,7 @@ final class GradientFill {
     }
 
     func restore() {
-        for part in parts { fill(part) { _, _, _, base in base } }
+        for part in parts { fill(part) { (_: Int, _: Int, _: Int, base: SIMD4<UInt16>) in base } }
         finish()
     }
 
@@ -193,11 +202,11 @@ extension Painter {
         beginStroke()
         var last = doc.gradientEnd
         last.channels = doc.brush.channels
-        let targets = areas.map { area -> [(target: PaintTarget, end: SIMD4<UInt8>)] in
+        let targets = areas.map { area -> [(target: PaintTarget, end: PaintTarget)] in
             let from = strokeTargets[area.material]
             let to = area.texels.isEmpty || from.isEmpty ? []
                 : Self.targets(for: doc.materials[area.material], brush: last, erasing: false)
-            return zip(from, to).map { ($0, $1.color) }
+            return zip(from, to).map { ($0, $1) }
         }
         gradient = GradientFill(areas: areas, targets: targets, options: doc.gradient,
                                 palette: doc.restrictToPalette ? doc.activePalette : nil, undo: doc.undo)

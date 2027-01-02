@@ -24,6 +24,14 @@ struct TextureSetupSheet: View {
                 }
 
                 Section {
+                    TextureDepth(doc: doc)
+                } header: {
+                    Text(TextureDepth.title)
+                } footer: {
+                    Text(TextureDepth.note)
+                }
+
+                Section {
                     HStack {
                         Picker("Width", selection: $width) {
                             ForEach(ToolbarView.textureSizes, id: \.self) { Text("\($0)").tag($0) }

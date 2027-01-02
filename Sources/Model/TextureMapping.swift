@@ -165,31 +165,32 @@ struct TextureMapping: Codable, Equatable {
     }
 
     /// `smooth`: blends between the picture's pixels, and averages the ones that become one.
+    /// `deep`: Height and Normal come out with 16 bits.
     func render(_ source: [Channel: PixelImage], width w: Int, height h: Int,
-                map: PositionMap?, center: SIMD3<Float>, extent: Float, smooth: Bool = false) -> [Channel: PixelImage] {
+                map: PositionMap?, center: SIMD3<Float>, extent: Float, smooth: Bool = false, deep: Bool = false) -> [Channel: PixelImage] {
         let radians = angle * .pi / 180
         let c = cos(radians), s = sin(radians)
         let tiles = SIMD2(tileU, tileV), offset = SIMD2(offsetU, offsetV)
         let placed = position != nil || turn != nil || size != nil
         let back = rotation.inverse, place = place, stretch = stretch
-        func drawn(_ channel: Channel, _ picture: PixelImage) -> PixelImage {
+        func drawn<N: PixelNumber>(_ channel: Channel, _ picture: PixelImage, _: N.Type) -> PixelImage {
             var image = picture
             if smooth {
                 let many = density(SIMD2(picture.width, picture.height), texture: SIMD2(w, h),
                                    unit: map.map { $0.texelWorldSize / max(extent, 0.000001) } ?? 0)
                 if many > 1 {
-                    image = picture.resizedSmooth(width: max(1, Int((Float(picture.width) / many).rounded())),
-                                                  height: max(1, Int((Float(picture.height) / many).rounded())))
+                    image = (N.isDeep ? picture.with(deep: true) : picture).resizedSmooth(width: max(1, Int((Float(picture.width) / many).rounded())),
+                                                                                           height: max(1, Int((Float(picture.height) / many).rounded())))
                 }
             }
-            func sample(_ pos: SIMD2<Float>) -> SIMD4<UInt8> {
+            func sample(_ pos: SIMD2<Float>) -> SIMD4<N> {
                 let v = pos - offset
                 let uv = SIMD2(c * v.x + s * v.y, c * v.y - s * v.x) * tiles + 0.5
                 if smooth { return image.blended(uv, wrap: wrap) }
                 guard let u = wrapped(uv.x), let t = wrapped(uv.y) else { return .zero }
                 let x = min(image.width - 1, Int(u * Float(image.width)))
                 let y = min(image.height - 1, Int(t * Float(image.height)))
-                return image.get(x, y)
+                return image.pixel(x, y, N.self)
             }
             /// A normal map's pixel as the texture has it. `p` and `n` are the projection's.
             func normal(_ pos: SIMD2<Float>, _ plane: Projection, _ p: SIMD3<Float>, _ frame: TexelFrame) -> SIMD4<Float> {
@@ -197,12 +198,12 @@ struct TextureMapping: Codable, Equatable {
                 guard pixel.w > 0 else { return .zero }
                 let (x, y) = axes(plane, p)
                 func world(_ v: SIMD3<Float>) -> SIMD3<Float> { back.inverse.act(v * stretch) }
-                let n = frame.laid(NormalMath.vector(pixel), right: world(x * c + y * s), down: world(y * c - x * s))
-                return SIMD4(n, Float(pixel.w))
+                let n = frame.laid(N.vector(pixel), right: world(x * c + y * s), down: world(y * c - x * s))
+                return SIMD4(n, pixel.w.float)
             }
-            return PixelImage.make(width: w, height: h, gray: picture.gray) { x, y in
+            return PixelImage.make(width: w, height: h, gray: picture.gray, deep: N.isDeep, blank: SIMD4<N>.zero) { x, y -> SIMD4<N> in
                 let i = y * w + x
-                let pixel: SIMD4<UInt8>
+                let pixel: SIMD4<N>
                 if let map {
                     guard let here = map.spot(i) else { return .zero }
                     var p = (here.position - center) / max(extent, 0.000001)
@@ -223,13 +224,13 @@ struct TextureMapping: Codable, Equatable {
                         } else {
                             mix = normal(projected(p, normal: n), plane(n), p, frame)
                         }
-                        pixel = mix.w > 0 ? NormalMath.pixel(NormalMath.unit(SIMD3(mix.x, mix.y, mix.z)), alpha: Painter.byte(mix.w)) : .zero
+                        pixel = mix.w > 0 ? N.normal(NormalMath.unit(SIMD3(mix.x, mix.y, mix.z)), alpha: N.near(mix.w)) : .zero
                     } else if projection == .triplanar {
                         let a = SIMD4<Float>(sample(SIMD2(p.z, -p.y))) * weights.x
                         let b = SIMD4<Float>(sample(SIMD2(p.x, p.z))) * weights.y
                         let d = SIMD4<Float>(sample(SIMD2(p.x, -p.y))) * weights.z
                         let mix = (a + b + d) / max(1e-10, weights.x + weights.y + weights.z)
-                        pixel = SIMD4<UInt8>(mix.rounded(.toNearestOrAwayFromZero))
+                        pixel = SIMD4(N.near(mix.x), N.near(mix.y), N.near(mix.z), N.near(mix.w))
                     } else {
                         pixel = sample(projected(p, normal: n))
                     }
@@ -241,13 +242,15 @@ struct TextureMapping: Codable, Equatable {
                 return pixel
             }
         }
-        return Dictionary(uniqueKeysWithValues: source.map { ($0.key, drawn($0.key, $0.value)) })
+        return Dictionary(uniqueKeysWithValues: source.map { channel, picture in
+            (channel, deep && channel.canBeDeep ? drawn(channel, picture, UInt16.self) : drawn(channel, picture, UInt8.self))
+        })
     }
 }
 
 extension PixelImage {
     /// The color at a place from 0 to 1, blended from the four pixels around it. Clear ones don't darken the others.
-    func blended(_ uv: SIMD2<Float>, wrap: TextureMapping.Wrap) -> SIMD4<UInt8> {
+    func blended<N: PixelNumber>(_ uv: SIMD2<Float>, wrap: TextureMapping.Wrap) -> SIMD4<N> {
         guard abs(uv.x) < 1e5, abs(uv.y) < 1e5 else { return .zero }
         func place(_ i: Int, _ n: Int) -> Int? {
             if i >= 0 && i < n { return i }
@@ -268,12 +271,11 @@ extension PixelImage {
             let right = i & 1, under = i >> 1
             let weight = (right == 1 ? part.x : 1 - part.x) * (under == 1 ? part.y : 1 - part.y)
             guard weight > 0, let px = place(x + right, width), let py = place(y + under, height) else { continue }
-            let p = SIMD4<Float>(get(px, py)), k = p.w * weight
+            let c = pixel(px, py, N.self), k = c.w.float * weight, p = SIMD3(c.x.float, c.y.float, c.z.float)
             sum += SIMD4(p.x * k, p.y * k, p.z * k, k)
         }
         guard sum.w > 0.001 else { return .zero }
-        let c = SIMD4(sum.x / sum.w, sum.y / sum.w, sum.z / sum.w, sum.w)
-        return SIMD4<UInt8>(clamping: SIMD4<Int32>(c.rounded(.toNearestOrAwayFromZero)))
+        return SIMD4(N.near(sum.x / sum.w), N.near(sum.y / sum.w), N.near(sum.z / sum.w), N.near(sum.w))
     }
 }
 
@@ -342,7 +344,7 @@ extension PaintDocument {
             }
             let box = projectionBox
             result = settings.render(source, width: m.width, height: m.height, map: map,
-                                     center: box.center, extent: box.extent, smooth: m.smooth)
+                                     center: box.center, extent: box.extent, smooth: m.smooth, deep: m.deep)
         }
         editLayers { m in
             m.layers.update(id) { node in

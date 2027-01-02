@@ -26,14 +26,14 @@ final class FinishedMaps {
             write.makeTextureView(pixelFormat: write.pixelFormat, textureType: .type2D, levels: $0..<($0 + 1), slices: 0..<1)
         }
 
-        init?(_ width: Int, _ height: Int, gray: Bool, half: Bool) {
+        init?(_ width: Int, _ height: Int, _ format: MTLPixelFormat) {
             func make(_ format: MTLPixelFormat) -> MTLTexture? {
                 let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: true)
                 desc.usage = [.shaderRead, .shaderWrite]
                 desc.storageMode = .private
                 return GPU.shared.device.makeTexture(descriptor: desc)
             }
-            if gray, let two = make(half ? .rg16Float : .rg8Unorm),
+            if [.rg8Unorm, .rg16Float, .rg16Unorm].contains(format), let two = make(format),
                let all = two.makeTextureView(pixelFormat: two.pixelFormat, textureType: .type2D, levels: 0..<two.mipmapLevelCount, slices: 0..<1,
                                              swizzle: MTLTextureSwizzleChannels(red: .red, green: .red, blue: .red, alpha: .green)) {
                 write = two
@@ -41,7 +41,7 @@ final class FinishedMaps {
                 self.gray = true
                 return
             }
-            guard let four = make(half ? .rgba16Float : .rgba8Unorm) else { return nil }
+            guard let four = make(format) else { return nil }
             write = four
             read = four
             self.gray = false
@@ -75,8 +75,9 @@ final class FinishedMaps {
 
     /// Brings the changed channels up to date. `painted`: the composites there are. `areas`: channels where only a part
     /// changed. While painting only that and what's close to it is done, the rest follows after the stroke.
+    /// `deep`: Height and Normal have 16 bits.
     func encode(_ painted: [Channel: MTLTexture], changed: Set<Channel>, areas: [Channel: PixelBox] = [:], painting: Bool = false, surface: Surface?, width: Int, height: Int,
-                heightFill: Float, strength: Float, _ commands: MTLCommandBuffer) {
+                heightFill: Float, strength: Float, deep: Bool = false, _ commands: MTLCommandBuffer) {
         guard let stages = Stages.shared else { return }
         var changed = changed, areas = areas
         if !painting {
@@ -123,14 +124,15 @@ final class FinishedMaps {
             guard let from = painted[channel] else { channels[channel] = nil; continue }
             let old = Self.fitting(channels[channel], width, height)
             // Height has more than 256 steps.
-            guard let to = old ?? Map(width, height, gray: channel.isGray, half: channel == .height) else { continue }
+            let bumpy: MTLPixelFormat = deep ? .rg16Unorm : .rg16Float
+            guard let to = old ?? Map(width, height, channel == .height ? bumpy : channel.isGray ? .rg8Unorm : .rgba8Unorm) else { continue }
             channels[channel] = to
             run(stages.channel, from, to, old == nil ? nil : areas[channel])
         }
         let bumps = changed.contains(.height) || changed.contains(.normal)
         if bumps || areas[.height] != nil || areas[.normal] != nil {
             let old = Self.fitting(normals, width, height)
-            if painted[.height] != nil || painted[.normal] != nil, let to = old ?? Map(width, height, gray: false, half: false) {
+            if painted[.height] != nil || painted[.normal] != nil, let to = old ?? Map(width, height, deep ? .rgba16Unorm : .rgba8Unorm) {
                 normals = to
                 let both = areas[.height]?.union(areas[.normal]) ?? areas[.normal]
                 let area: PixelBox? = bumps || old == nil ? nil : both

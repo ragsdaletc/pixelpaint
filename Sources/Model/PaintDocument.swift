@@ -961,19 +961,42 @@ final class PaintDocument {
         if let limit = paintLimit, limit.material == activeMaterial {
             pixelSelection = PixelSelection(m, limit.area.softened(on ? selectionSoftness : 0, width: m.width, height: m.height))
         }
-        // Pictures on layers that can't be painted, and nodes, are made again in the new style.
+        remakeMapped(m)
+        nodes.sizeChanged(material: activeMaterial)
+        materialChanged()
+    }
+
+    /// Gives Height and Normal 16 bits, or 8 again. Going back rounds them, so it can be undone.
+    func setDeep(_ on: Bool) {
+        let m = activeMaterialObject
+        guard m.deep != on, !strokeInProgress else { return }
+        let before = LayerSnapshot(material: activeMaterial, layers: m.layers, activeLayerID: m.activeLayerID,
+                                   editingMask: m.editingMask, deep: m.deep)
+        // The step an open node workspace adds when it closes goes back to before this.
+        if let open = nodeOpenSnapshot, open.material == activeMaterial, open.deep == nil { nodeOpenSnapshot?.deep = m.deep }
+        pixelLift = nil
+        m.deep = on
+        m.fitBits()
+        remakeMapped(m)
+        undo.push(before)
+        refreshUndoState()
+        nodes.sizeChanged(material: activeMaterial)
+        materialChanged()
+        requestRedraw()
+    }
+
+    /// Pictures on layers that can't be painted are made again after their material changed.
+    private func remakeMapped(_ m: PaintMaterial) {
         for var node in m.layers.allPaintLayers where node.requiresFlatten {
             if !node.sources.isEmpty {
                 if refreshSources(&node, all: true) { m.layers.update(node.id) { $0 = node } }
             } else if let originals = node.mappingSource {
                 let map = node.mapping.projection == .uv ? nil : positionMap(for: activeMaterial), box = projectionBox
                 let images = node.mapping.render(originals, width: m.width, height: m.height, map: map,
-                                                 center: box.center, extent: box.extent, smooth: on)
+                                                 center: box.center, extent: box.extent, smooth: m.smooth, deep: m.deep)
                 m.layers.update(node.id) { $0.images = images }
             }
         }
-        nodes.sizeChanged(material: activeMaterial)
-        materialChanged()
     }
 
     func fillBinding(_ channel: Channel) -> Binding<Double> {

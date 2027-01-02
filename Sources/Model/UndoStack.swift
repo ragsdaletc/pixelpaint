@@ -16,21 +16,21 @@ struct TileData {
 final class TileBytes {
     static let side = UndoStack.tileSize
     static let pixels = side * side
-    let depth: Int
+    let kind: PixelKind
     /// Nothing for a tile of one color, which is `color`.
     let bytes: UnsafeMutableRawPointer?
-    let color: SIMD4<UInt8>
+    let color: SIMD4<UInt16>
 
-    var size: Int { bytes == nil ? 64 : Self.pixels * depth }
+    var size: Int { bytes == nil ? 64 : Self.pixels * kind.bytes }
 
     init(_ store: BlockStore, _ tx: Int, _ ty: Int) {
-        depth = store.depth
-        color = store.blank
+        kind = store.kind
+        color = store.deepBlank
         guard let block = store.block((ty >> 1) * store.across + (tx >> 1)) else {
             bytes = nil
             return
         }
-        let row = Self.side * depth
+        let depth = kind.bytes, row = Self.side * depth
         let out = UnsafeMutableRawPointer.allocate(byteCount: Self.pixels * depth, alignment: 16)
         for y in 0..<Self.side { memcpy(out + y * row, block + Self.place(tx, ty, y) * depth, row) }
         bytes = out
@@ -45,12 +45,12 @@ final class TileBytes {
 
     func paste(into store: BlockStore, _ tx: Int, _ ty: Int) {
         let b = (ty >> 1) * store.across + (tx >> 1)
-        if bytes == nil, store.block(b) == nil, color == store.blank { return }
-        let block = store.open(b)
+        if bytes == nil, store.block(b) == nil, color == store.deepBlank { return }
+        let block = store.open(b), depth = kind.bytes
         for y in 0..<Self.side {
             let to = Self.place(tx, ty, y)
-            if let bytes { memcpy(block + to * depth, bytes + y * Self.side * depth, Self.side * depth) } else {
-                for x in 0..<Self.side { BlockStore.write(block, to + x, depth, color) }
+            if let bytes, kind == store.kind { memcpy(block + to * depth, bytes + y * Self.side * depth, Self.side * depth) } else {
+                for x in 0..<Self.side { BlockStore.writeDeep(block, to + x, store.kind, getDeep(y * Self.side + x)) }
             }
         }
         if store.isBlank(b) { store.close(b) }
@@ -58,8 +58,11 @@ final class TileBytes {
 
     /// The pixel at a place in the tile, counted row by row.
     @inline(__always) func get(_ slot: Int) -> SIMD4<UInt8> {
-        guard let bytes else { return color }
-        return BlockStore.read(bytes, slot, depth)
+        bytes.map { BlockStore.read($0, slot, kind) } ?? flattened(color)
+    }
+
+    @inline(__always) func getDeep(_ slot: Int) -> SIMD4<UInt16> {
+        bytes.map { BlockStore.readDeep($0, slot, kind) } ?? color
     }
 }
 
@@ -68,6 +71,8 @@ struct LayerSnapshot {
     let layers: [LayerNode]
     let activeLayerID: UUID?
     let editingMask: Bool
+    /// Only for a step that changed it.
+    var deep: Bool? = nil
 }
 
 enum UndoRecord {
@@ -339,8 +344,13 @@ final class UndoStack {
             guard snap.material < materials.count else { return record }
             let m = materials[snap.material]
             let opposite = LayerSnapshot(material: snap.material, layers: m.layers,
-                                         activeLayerID: m.activeLayerID, editingMask: m.editingMask)
+                                         activeLayerID: m.activeLayerID, editingMask: m.editingMask,
+                                         deep: snap.deep.map { _ in m.deep })
             m.layers = snap.layers
+            if let deep = snap.deep, deep != m.deep {
+                m.deep = deep
+                doc.nodes.sizeChanged(material: snap.material)
+            }
             m.activeLayerID = snap.activeLayerID
             m.editingMask = snap.editingMask
             return .structure(opposite)

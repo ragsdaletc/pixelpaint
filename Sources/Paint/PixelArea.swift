@@ -4,8 +4,10 @@ import simd
 enum PixelTurn {
     case flipAcross, flipDown, clockwise
 
+    func normal(_ p: SIMD4<UInt8>) -> SIMD4<UInt8> { flattened(normal(deepened(p))) }
+
     /// A normal map's pixel turned along with its place.
-    func normal(_ p: SIMD4<UInt8>) -> SIMD4<UInt8> {
+    func normal(_ p: SIMD4<UInt16>) -> SIMD4<UInt16> {
         switch self {
         case .flipAcross: return SIMD4(NormalMath.flippedGreen(p.x), p.y, p.z, p.w)
         case .flipDown: return SIMD4(p.x, NormalMath.flippedGreen(p.y), p.z, p.w)
@@ -192,7 +194,7 @@ enum SelectMethod: String, CaseIterable {
 struct PixelClip {
     let area: PixelArea
     let width: Int, height: Int
-    let pieces: [(channel: Channel?, inverted: Bool, pixels: [SIMD4<UInt8>])]
+    let pieces: [(channel: Channel?, inverted: Bool, pixels: [SIMD4<UInt16>])]
 }
 
 /// Selected pixels lifted off a layer. They stay lifted until something else paints there, so
@@ -201,12 +203,13 @@ final class PixelLift {
     var id: UUID?
     var area: PixelArea
     let targets: [PaintTarget]
-    var pixels: [[SIMD4<UInt8>]]
+    /// With 16 bits, whatever the layer has.
+    var pixels: [[SIMD4<UInt16>]]
     /// What the layer has under the lifted pixels, while they show.
-    var under: [[SIMD4<UInt8>]]?
+    var under: [[SIMD4<UInt16>]]?
     private var revisions: [Int] = []
 
-    init(area: PixelArea, targets: [PaintTarget], pixels: [[SIMD4<UInt8>]]) {
+    init(area: PixelArea, targets: [PaintTarget], pixels: [[SIMD4<UInt16>]]) {
         self.area = area
         self.targets = targets
         self.pixels = pixels
@@ -220,19 +223,26 @@ final class PixelLift {
 
     /// The area's pixels, without those past the texture's edge or outside the selection. `faded`: a soft edge takes
     /// only part of them along.
-    static func read(_ image: PixelImage, _ area: PixelArea, faded: Bool = false) -> [SIMD4<UInt8>] {
-        var out = [SIMD4<UInt8>](repeating: .zero, count: area.width * area.height)
+    static func read(_ image: PixelImage, _ area: PixelArea, faded: Bool = false) -> [SIMD4<UInt16>] {
+        var out = [SIMD4<UInt16>](repeating: .zero, count: area.width * area.height)
         for i in out.indices where area.on[i] {
             let x = area.x + i % area.width, y = area.y + i / area.width
             guard image.contains(x, y) else { continue }
-            out[i] = image.get(x, y)
-            if faded, let fade = area.fade { out[i].w = UInt8((Int(out[i].w) * Int(fade[i]) + 127) / 255) }
+            guard faded, let fade = area.fade else { out[i] = image.getDeep(x, y); continue }
+            if image.deep {
+                out[i] = image.getDeep(x, y)
+                out[i].w = UInt16((Int(out[i].w) * Int(fade[i]) + 127) / 255)
+            } else {
+                var c = image.get(x, y)
+                c.w = UInt8((Int(c.w) * Int(fade[i]) + 127) / 255)
+                out[i] = deepened(c)
+            }
         }
         return out
     }
 
     private static func rewrite(_ image: PixelImage, _ area: PixelArea, _ undo: UndoStack,
-                                _ change: (Int, SIMD4<UInt8>) -> SIMD4<UInt8>) {
+                                _ change: (Int, SIMD4<UInt16>) -> SIMD4<UInt16>) {
         let x0 = max(0, area.x), x1 = min(image.width, area.x + area.width)
         let y0 = max(0, area.y), y1 = min(image.height, area.y + area.height)
         guard x0 < x1, y0 < y1 else { return }
@@ -243,7 +253,7 @@ final class PixelLift {
         for y in y0..<y1 {
             for x in x0..<x1 {
                 let i = (y - area.y) * area.width + x - area.x
-                if area.on[i] { image.set(x, y, change(i, image.get(x, y))) }
+                if area.on[i] { image.setDeep(x, y, change(i, image.getDeep(x, y))) }
             }
         }
         image.markDirtyRect(x0, y0, x1 - 1, y1 - 1)
@@ -261,13 +271,18 @@ final class PixelLift {
                 fill = SIMD4(v, v, v, 255)
             }
             let fade = area.fade
+            let deep = target.image.deep
             Self.rewrite(target.image, area, undo) { i, old in
-                guard let part = fade?[i], part < 255 else { return fill }
+                guard let part = fade?[i], part < 255 else { return deepened(fill) }
                 let share = Float(part) / 255
                 // An empty pixel has no color of its own, so only the amount goes down.
-                if fill.w == 0 { return SIMD4(old.x, old.y, old.z, Painter.byte(Float(old.w) * (1 - share))) }
-                let v = Painter.maskTexel(current: old.x, goal: fill.x, amount: share)
-                return SIMD4(v, v, v, 255)
+                if fill.w == 0 {
+                    if deep { return SIMD4(old.x, old.y, old.z, UInt16.near(Float(old.w) * (1 - share))) }
+                    let c = flattened(old)
+                    return deepened(SIMD4(c.x, c.y, c.z, Painter.byte(Float(c.w) * (1 - share))))
+                }
+                let v = Painter.maskTexel(current: flattened(old).x, goal: fill.x, amount: share)
+                return deepened(SIMD4(v, v, v, 255))
             }
         }
     }
@@ -284,10 +299,13 @@ final class PixelLift {
         area = place
         under = targets.map { Self.read($0.image, place) }
         for (k, target) in targets.enumerated() {
-            let piece = pixels[k]
+            let piece = pixels[k], deep = target.image.deep
             Self.rewrite(target.image, place, undo) { i, old in
                 let new = piece[i]
-                return new.w == 0 ? old : Painter.blend(src: new, opacity: Float(new.w) / 255, dst: old)
+                if new.w == 0 { return old }
+                if deep { return PixelMath.blend(new, opacity: Float(new.w) / 65535, over: old) }
+                let c = flattened(new)
+                return deepened(PixelMath.blend(c, opacity: Float(c.w) / 255, over: flattened(old)))
             }
         }
     }
