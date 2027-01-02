@@ -137,9 +137,9 @@ final class Build125Tests: XCTestCase {
         XCTAssertEqual(BlockCoding.encode(width: 4096, height: 4096, white.store).count, 16 + 4096 * 4)
     }
 
-    private func document(size: Int = 64) -> PaintDocument {
+    private func document(size: Int = 64, mesh: MeshData = .sampleCube()) -> PaintDocument {
         let doc = PaintDocument()
-        doc.load(mesh: .sampleCube(), name: "Cube", width: size, height: size)
+        doc.load(mesh: mesh, name: "Cube", width: size, height: size)
         doc.autosaveWork?.cancel()
         return doc
     }
@@ -296,8 +296,11 @@ final class Build125Tests: XCTestCase {
 
     /// The same stroke inside one block, and where four of them meet.
     func testStrokesDontMindTheEdgesOfBlocks() throws {
+        // Without a layout, or its edges would be at other places in the larger texture.
+        var mesh = MeshData.sampleCube()
+        for i in mesh.vertices.indices { mesh.vertices[i].uv = .zero }
         func stroke(_ size: Int, _ shift: Int, smooth: Bool, _ change: (PaintDocument) -> Void) throws -> [SIMD4<UInt8>] {
-            let doc = document(size: size), m = doc.activeMaterialObject, id = try XCTUnwrap(m.activeLayerID)
+            let doc = document(size: size, mesh: mesh), m = doc.activeMaterialObject, id = try XCTUnwrap(m.activeLayerID)
             m.smooth = smooth
             doc.brush = BrushMaterial(name: "Test")
             doc.brush.color = SIMD4(200, 90, 20, 255)
@@ -335,6 +338,44 @@ final class Build125Tests: XCTestCase {
                 let inside = try stroke(64, 0, smooth: smooth, change), across = try stroke(128, 32, smooth: smooth, change)
                 let wrong = inside.indices.filter { inside[$0] != across[$0] }
                 XCTAssertEqual(wrong.count, 0, "\(name), \(smooth): first at \(wrong.first ?? -1)")
+            }
+        }
+    }
+
+    func testASquareBrushHasAllItsCornersFromEveryAngle() throws {
+        let p = SIMD3<Float>(0.05, 0.1, 0.5)
+        for eye in [SIMD3<Float>(0, 0, 4), SIMD3(2, 1.5, 2.5), SIMD3(-1, 2.5, 2), SIMD3(2.5, -0.5, 1.5)] {
+            for turn in [Float(0), 0.5] {
+                let doc = document(), m = doc.activeMaterialObject, id = try XCTUnwrap(m.activeLayerID)
+                let image = try XCTUnwrap(m.ensureImage(layerID: id, channel: .baseColor))
+                doc.brush = BrushMaterial(name: "Test")
+                doc.brush.channels = [.baseColor]
+                doc.pressureMode = .off
+                doc.tool = .brush
+                doc.brushShape = .square
+                doc.brushSize = 9
+                doc.dynamics = BrushDynamics()
+                let forward = -simd_normalize(eye), side = simd_normalize(simd_cross(forward, SIMD3<Float>(0, 1, 0)))
+                let camera = CameraBasis(eye: eye, right: side, up: simd_cross(side, forward), forward: forward)
+                let painter = doc.painter, map = doc.positionMap(for: 0)
+                painter.beginStroke()
+                painter.brushRotation = turn
+                let uv = SIMD2((p.x + 0.5) / 4 + 0.25, (0.5 - p.y) / 4 + 0.25)
+                painter.stampWorld(hit: PickHit(objectIndex: 0, material: 0, uv: uv, position: p), pressure: 1, camera: camera)
+                painter.endStroke()
+                // Well inside of the square, so it doesn't matter exactly where the edge is.
+                let half = 4.5 * map.texelWorldSize * 0.9, c = cos(turn), s = sin(turn)
+                let right = camera.right * c + camera.up * s, up = camera.up * c - camera.right * s
+                var inside = 0, missing = 0
+                for i in 0..<4096 {
+                    guard let spot = map.spot(i), simd_dot(spot.normal, eye - spot.position) > 0 else { continue }
+                    let d = spot.position - p
+                    if max(abs(simd_dot(d, right)), abs(simd_dot(d, up)), abs(simd_dot(d, forward))) > half { continue }
+                    inside += 1
+                    if image.get(i % 64, i / 64).w == 0 { missing += 1 }
+                }
+                XCTAssertGreaterThan(inside, 20)
+                XCTAssertEqual(missing, 0, "\(eye), \(turn)")
             }
         }
     }

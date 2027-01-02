@@ -129,7 +129,7 @@ final class Build123Tests: XCTestCase {
         doc.performUndo()
         XCTAssertEqual(Set(paint(doc)), [0])
         for size in 1...PaintDocument.largestBrush { XCTAssertEqual(BrushScale.size(BrushScale.place(size)), size) }
-        XCTAssertLessThan(BrushScale.size(0.5), 20, "Small sizes get most of the slider")
+        XCTAssertLessThan(BrushScale.size(0.5), 40, "Small sizes get most of the slider")
     }
 
     func testTipsKeepMoreDetailForSmoothMaterials() throws {

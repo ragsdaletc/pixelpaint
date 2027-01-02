@@ -671,9 +671,7 @@ final class Painter {
                              mirror: (copy: PaintCopy, frame: MirrorFrame)?, from: SIMD3<Float>? = nil) -> Bool {
         copying = mirror
         defer { copying = nil }
-        // A rotated square reaches √2 further at its corners.
-        let rotated = camera != nil && !round && brushRotation != 0
-        let searchRadius = nearestOnly ? radius * 2 : (rotated ? radius * 1.4143 : radius)
+        let searchRadius = nearestOnly ? radius * 2 : radius
         let cosR = cos(brushRotation), sinR = sin(brushRotation)
         let alpha = tip
         let right = (camera?.right ?? .zero) * cosR + (camera?.up ?? .zero) * sinR
@@ -743,7 +741,8 @@ final class Painter {
                 if hit { painted = true }
                 continue
             }
-            let reach = searchRadius + backSquared.squareRoot() / 2
+            // A square is a box seen from the front, and its corners are √3 as far away.
+            let reach = radius * (camera != nil && !round ? 1.7321 : 1) + backSquared.squareRoot() / 2
             let hit = paint(mi, pm.blocks(near: middle, radius: reach), texels: Self.estimate(reach, pm.texelWorldSize)) { brush in
                 pm.forEachPlace(inBlock: brush.index, near: middle, radius: reach, skip: { x, y in
                     guard large, brush.isSettled(x, y) else { return false }
