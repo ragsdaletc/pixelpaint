@@ -493,9 +493,12 @@ final class Build126Tests: XCTestCase {
         var low = MeshData.sampleCube()
         low.ensureScene("Cube")
         low.computeTangents()
-        // A dense model that leans a little, so its height is another one at each pixel.
+        // A dense model that leans a little, so its height is another one at each pixel. Its normals lean too.
         var dense = low
-        for i in dense.vertices.indices { dense.vertices[i].position.z += 0.05 * dense.vertices[i].position.x }
+        for i in dense.vertices.indices {
+            dense.vertices[i].position.z += 0.05 * dense.vertices[i].position.x
+            dense.vertices[i].normal = simd_normalize(dense.vertices[i].normal + SIMD3<Float>(0.0613, 0.0371, 0.0227))
+        }
         var settings = BakeSettings()
         settings.source = .file("Dense")
         settings.reach = 20
