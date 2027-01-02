@@ -118,6 +118,8 @@ enum OBJLoader {
             case "map_kd": out[name]?.textures[.baseColor] = sidecars[file]
             case "map_ke": out[name]?.textures[.emissive] = sidecars[file]
             case "map_ao": out[name]?.textures[.occlusion] = sidecars[file]
+            case "norm", "map_kn", "map_bump", "bump":
+                if let picture = sidecars[file] { out[name]?.textures[.normal] = picture }
             default: break
             }
         }

@@ -145,6 +145,9 @@ extension PaintDocument {
             let old = lift.area
             lift.hide(undo)
             lift.pixels = lift.pixels.map { PixelArea.turned($0, width: old.width, height: old.height, turn) }
+            for (k, target) in lift.targets.enumerated() where target.channel == .normal {
+                lift.pixels[k] = lift.pixels[k].map { turn.normal($0) }
+            }
             drop(lift, at: old.turned(turn))
         }
     }

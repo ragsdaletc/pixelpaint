@@ -230,7 +230,16 @@ final class PaintDocument {
     var stencil: Stencil?
     var stencilVisible = true
     var stencilEditing = false
-    var stencilUseColor = true
+    var stencilUse = StencilUse.colors
+
+    /// Baking under way, if any (PaintDocument+Baking.swift).
+    var baking: BakeWork?
+    /// The dense model over the painted one, as the last preview found it.
+    var bakeView: BakeView?
+    /// A dense model that was opened for baking. It isn't saved.
+    var bakeFile: BakeFile?
+    /// Baked layers whose model or UVs have changed since.
+    var outdatedBakes: Set<UUID> = []
     var stencilOverlayOpacity: Double = 0.5
     /// Set by the 3D view: projects the whole stencil onto the model.
     @ObservationIgnored var projectStencilAction: (() -> Void)?
@@ -316,6 +325,10 @@ final class PaintDocument {
         sunChanged.send()
     }
     var importTextureSize = 256
+    /// How normal maps from elsewhere were made. Blender, Substance's OpenGL setting and glTF have green up; Unreal has it down.
+    var normalsGreenUp: Bool = UserDefaults.standard.object(forKey: "normals.greenUp") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(normalsGreenUp, forKey: "normals.greenUp") }
+    }
     var softSelection = SoftSelection()
     /// What a selection dragged in Model lands on.
     var snapTarget = SnapTarget(rawValue: UserDefaults.standard.string(forKey: "model.snap") ?? "") ?? .off {
@@ -474,6 +487,9 @@ final class PaintDocument {
         mesh.ensureScene(name)
         if mesh.indices.isEmpty { showGrid = true }
         mesh.computeTangents()
+        stopBaking()
+        bakeView = nil
+        outdatedBakes = []
         faceVisibility = FaceVisibility()
         isolated = nil
         collapsedObjects = []
@@ -484,27 +500,19 @@ final class PaintDocument {
         for item in mesh.objects { session.memory[item.id] = item.components }
         self.mesh = mesh
         var mats: [PaintMaterial]
-        var skippedNormal = false
         if let pre = prebuilt {
             mats = pre
         } else {
             // Textures that came with the model become each material's starting layer.
             mats = mesh.materialNames.enumerated().map { (i, matName) -> PaintMaterial in
                 let imp = i < mesh.imported.count ? mesh.imported[i] : ImportedMaterial()
-                let r = ImportedTextures.makeMaterial(name: matName, imported: imp, defaultSize: (width, height))
-                if r.skippedNormal { skippedNormal = true }
-                return r.material
+                return ImportedTextures.makeMaterial(name: matName, imported: imp, defaultSize: (width, height), greenUp: normalsGreenUp)
             }
             self.mesh.imported = [] // the encoded images aren't needed any more
         }
         if mats.isEmpty { mats = [PaintMaterial(name: "Default", width: width, height: height)] }
         while mats.count < mesh.materialNames.count {
             mats.append(PaintMaterial(name: mesh.materialNames[mats.count], width: width, height: height))
-        }
-        if skippedNormal {
-            DispatchQueue.main.async {
-                self.flash("Textures imported. Normal maps aren't (paint height instead).")
-            }
         }
         for material in mats {
             let protected = LayerNode.rawGraphInputs(in: material.layers)
@@ -1012,7 +1020,7 @@ final class PaintDocument {
             _ = (doc.generated == nil, doc.meshRevision, doc.geometryRevision, doc.layout, doc.showLayers)
             _ = (doc.wireColor, doc.wireOpacity, doc.paintObject, doc.editingNodes)
             _ = (doc.nodeInspect, doc.nodeThumbnailRevision, doc.projectionOpen, doc.pickedProjection)
-            _ = (doc.pixelSelection, doc.activePalette)
+            _ = (doc.pixelSelection, doc.activePalette, doc.bakeView == nil)
         }) { $0.requestRedraw() }
         Watch.follow(self, { doc in
             _ = (doc.display3D, doc.orthographic, doc.xrayOpacity, doc.showGrid, doc.gridOpacity, doc.show3DWire)

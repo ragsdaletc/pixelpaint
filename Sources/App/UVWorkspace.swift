@@ -632,7 +632,7 @@ final class UVSheetView: UIView, UIGestureRecognizerDelegate {
             let channel = edit.doc.viewMode.channel
             let fill = edit.doc.activeMaterialObject.fillValue(channel)
             let f: SIMD4<Float> = edit.doc.viewMode == .normal ? [0.5,0.5,1,1] :
-                (channel.isColor ? fill : SIMD4(fill.x,fill.x,fill.x,1))
+                (!channel.isGray ? fill : SIMD4(fill.x,fill.x,fill.x,1))
             UIColor(red:CGFloat(f.x),green:CGFloat(f.y),blue:CGFloat(f.z),alpha:1).setFill()
             UIRectFill(sheet)
             UIGraphicsGetCurrentContext()?.interpolationQuality = .none

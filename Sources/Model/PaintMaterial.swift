@@ -80,7 +80,7 @@ final class PaintMaterial {
     private(set) var composites: [Channel: MTLTexture] = [:]
     /// What a smooth material shows on the model, made from `composites`.
     let finished = FinishedMaps()
-    /// Tangent-space normal map generated from the height composite.
+    /// Tangent-space normal map: the normals from Height, with the painted ones laid over them.
     var normalTexture: MTLTexture?
     var dirtyChannels: Set<Channel> = Set(Channel.allCases)
     /// The layers panel's Base row is selected (base values, not a layer).
@@ -171,7 +171,6 @@ final class PaintMaterial {
 
     func dropComposite(_ channel: Channel) {
         composites[channel] = nil
-        if channel == .height { normalTexture = nil }
     }
 
     func existingComposite(_ channel: Channel) -> MTLTexture? {

@@ -14,7 +14,7 @@ struct BaseSettings: View {
                 .font(.note)
                 .foregroundStyle(Theme.dim)
 
-            ForEach(Channel.allCases) { ch in
+            ForEach(Channel.allCases.filter { $0 != .normal }) { ch in
                 if ch.isColor {
                     ColorWell(ch.label, doc.fillColorBinding(ch).rgba)
                 } else {

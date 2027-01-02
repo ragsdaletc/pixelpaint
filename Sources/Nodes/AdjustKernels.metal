@@ -348,6 +348,29 @@ kernel void node_edgeDetect(NODE_ARGS) {
 
 /// Slots follow the Image node's settings; packAdjust turns position (6), size (8) and the rotation (9)
 /// into the model's own axes. f[15] is the model's center and largest dimension, in texels.
+/// Which way the texture runs along the model at a texel, from the ones around it. PositionMap.frame does the same.
+static float2x3 imageFrame(texture2d<float, access::read> position, texture2d<float, access::read> normal,
+                           texture2d<float, access::read> scalar, uint2 gid, float3 n) {
+    int2 end = int2(position.get_width(), position.get_height());
+    float3 here = nodeIn(position, gid).xyz;
+    float island = nodeIn(scalar, gid).b;
+    float3 way[2] = { float3(0.0), float3(0.0) };
+    for (int k = 0; k < 4; ++k) {
+        int axis = k >> 1, side = (k & 1) == 0 ? 1 : -1;
+        if (any(way[axis] != 0.0)) { continue; }
+        int2 q = int2(gid) + (axis == 0 ? int2(side, 0) : int2(0, side));
+        if (any(q < 0) || any(q >= end)) { continue; }
+        float4 s = nodeInAt(scalar, q);
+        if (s.a < 0.5 || s.b != island) { continue; }
+        float3 v = (nodeInAt(position, q).xyz - here) * float(side);
+        v -= n * dot(n, v);
+        if (dot(v, v) > 1e-8) { way[axis] = normalize(v); }
+    }
+    if (all(way[0] == 0.0)) { way[0] = all(way[1] == 0.0) ? normalize(cross(n, abs(n.x) < 0.9 ? float3(1, 0, 0) : float3(0, 1, 0))) : cross(way[1], n); }
+    float3 down = cross(n, way[0]);
+    return float2x3(way[0], dot(down, way[1]) < 0.0 ? -down : down);
+}
+
 kernel void node_image(NODE_ARGS) {
     NODE_GUARD
     float4 c = float4(0.0);
@@ -368,9 +391,21 @@ kernel void node_image(NODE_ARGS) {
                 projection.size.w = clamp(max(many.x, many.y), 1.0, 4096.0);
             }
             c = projectionRead(in1, uv - 0.5, projection);
+            if (nodeInt(p, 2) != 0 && c.a > 0.0) {
+                float3 t = projectionNormal(c, nodeInt(p, 2) == 1);
+                float2 k = projection.spin.xy;
+                c = projectionPacked(float3(k.x * t.x - k.y * t.y, k.y * t.x + k.x * t.y, t.z), c.a);
+            }
         } else {
             float3 q = (nodeIn(position, gid).xyz - p.f[15].xyz) / max(p.f[15].w, 1e-6);
-            c = projectionSample(in1, q, nodeIn(normal, gid).xyz, projection);
+            float3 n = nodeIn(normal, gid).xyz;
+            if (nodeInt(p, 2) != 0 && dot(n, n) > 0.0) {
+                n = normalize(n);
+                float2x3 frame = imageFrame(position, normal, scalar, gid, n);
+                c = projectionNormals(in1, q, n, frame[0], frame[1], nodeInt(p, 2) == 1, projection);
+            } else {
+                c = projectionSample(in1, q, n, projection);
+            }
         }
     }
     nodeWrite(out0, gid, c);
@@ -397,6 +432,7 @@ kernel void map_picture(texture2d<float, access::read> picture [[texture(0)]],
 }
 
 static float4 fillChannel(int slot, constant NodeParams& p) {
+    if (slot == 7) { return float4(128.0 / 255.0, 128.0 / 255.0, 1.0, 1.0); }
     return slot == 0 || slot == 5 ? p.f[slot] : nodeValueOut(p.f[slot].x);
 }
 

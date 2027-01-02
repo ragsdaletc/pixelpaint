@@ -4,12 +4,8 @@ import simd
 /// Turns the textures and base values a model file brought along into a material's
 /// starting state: fill values, plus an "Imported textures" layer under an empty Layer 1.
 enum ImportedTextures {
-    struct Result {
-        let material: PaintMaterial
-        let skippedNormal: Bool
-    }
-
-    static func makeMaterial(name: String, imported: ImportedMaterial, defaultSize: (Int, Int)) -> Result {
+    /// `greenUp`: how the model's normal maps were made.
+    static func makeMaterial(name: String, imported: ImportedMaterial, defaultSize: (Int, Int), greenUp: Bool = true) -> PaintMaterial {
         var decoded: [TextureSlot: (width: Int, height: Int, bytes: [UInt8])] = [:]
         for (slot, data) in imported.textures {
             if let img = PixelImage.decodeRGBA(data) { decoded[slot] = img }
@@ -17,7 +13,7 @@ enum ImportedTextures {
 
         // Texture size: the base color texture's own size, so its pixels map 1:1.
         var size = defaultSize
-        if let ref = decoded[.baseColor] ?? decoded[.metallicRoughness] ?? decoded[.emissive] ?? decoded[.occlusion] {
+        if let ref = decoded[.baseColor] ?? decoded[.metallicRoughness] ?? decoded[.emissive] ?? decoded[.occlusion] ?? decoded[.normal] {
             size = (clampSize(ref.width), clampSize(ref.height))
         }
         let m = PaintMaterial(name: name, width: size.0, height: size.1)
@@ -78,6 +74,12 @@ enum ImportedTextures {
             images[.emissive] = em
         }
 
+        if let t = decoded[.normal] {
+            // An OBJ's bump map can also be a gray picture of the height.
+            let channel: Channel = looksLikeNormals(t.bytes) ? .normal : .height
+            images[channel] = PaintDocument.sourceImage(t, channel: channel, greenUp: greenUp)
+        }
+
         if !images.isEmpty {
             var node = LayerNode.paint(name: "Imported textures", width: w, height: h)
             node.sources = images
@@ -87,7 +89,18 @@ enum ImportedTextures {
             }
             m.layers.append(node) // below the empty Layer 1, which stays active
         }
-        return Result(material: m, skippedNormal: decoded[.normal] != nil)
+        return m
+    }
+
+    /// Normal maps are mostly blue.
+    static func looksLikeNormals(_ bytes: [UInt8]) -> Bool {
+        var sum = SIMD3<Int>.zero, count = 0
+        let step = max(1, bytes.count / 4 / 4096) * 4
+        for i in stride(from: 0, to: bytes.count - 3, by: step) where bytes[i + 3] > 0 {
+            sum &+= SIMD3(Int(bytes[i]), Int(bytes[i + 1]), Int(bytes[i + 2]))
+            count += 1
+        }
+        return count == 0 || sum.z > max(sum.x, sum.y) + 20 * count
     }
 
     static func clampSize(_ v: Int) -> Int { max(16, min(2048, v)) }

@@ -52,6 +52,7 @@ final class Painter {
         var dither = DitherPattern.off
         var buildsUp = false
         var stencilColors = false
+        var greenUp = false
         var palette: Palette?
         var strength: Float = 1
         /// How much of its color each stamp adds.
@@ -88,6 +89,10 @@ final class Painter {
     /// Projects a world position onto the stencil; set by the 3D view while a stencil is on.
     /// The second value asks for it to be read smoothly.
     var stencilProject: ((SIMD3<Float>, Bool) -> SIMD4<UInt8>?)?
+    /// The ways a normal map's right and down point, when the stencil is one.
+    var stencilWays: (right: SIMD3<Float>, down: SIMD3<Float>)?
+    /// The copy being painted now.
+    private var copying: (copy: PaintCopy, frame: MirrorFrame)?
     /// Square-brush rotation in radians (Pencil barrel roll); 0 when off.
     var brushRotation: Float = 0
     /// While set, stamps report the texels they would paint here instead of painting.
@@ -272,7 +277,7 @@ final class Painter {
         let painting = doc.tool == .brush || doc.tool == .eraser
         let varied = painting && doc.dynamics.options.opacity > 0, flow = painting && doc.dither == .off ? Float(doc.dynamics.rate) / 100 : 1
         ink = Ink(tool: doc.tool, dither: doc.dither, buildsUp: doc.pressureMode == .opacity || tip != nil || varied || flow < 1,
-                  stencilColors: doc.stencilUseColor, palette: doc.restrictToPalette ? doc.activePalette : nil,
+                  stencilColors: doc.stencilUse == .colors, greenUp: doc.normalsGreenUp, palette: doc.restrictToPalette ? doc.activePalette : nil,
                   strength: Float(doc.retouchStrength), flow: flow)
         smoothHere = doc.materials.map { paintsSmoothly($0) }
         takeEdge()
@@ -330,6 +335,7 @@ final class Painter {
         sheet = nil
         cloneNow = nil
         stencilProject = nil
+        stencilWays = nil
         strokeTiles = strokeSizes.map { StrokeTiles(width: $0.width, height: $0.height) }
         doc.undo.end()
         doc.strokeEnded()
@@ -647,6 +653,8 @@ final class Painter {
     private func stampSphere(center: SIMD3<Float>, radius: Float, round: Bool, camera: CameraBasis?,
                              normal: SIMD3<Float>?, opacity: Float, nearestOnly: Bool,
                              mirror: (copy: PaintCopy, frame: MirrorFrame)?, from: SIMD3<Float>? = nil) -> Bool {
+        copying = mirror
+        defer { copying = nil }
         // A rotated square reaches √2 further at its corners.
         let rotated = camera != nil && !round && brushRotation != 0
         let searchRadius = nearestOnly ? radius * 2 : (rotated ? radius * 1.4143 : radius)
@@ -1357,6 +1365,8 @@ final class Painter {
                 if amount <= 0 { continue }
             } else if let s = stencilColor, ink.stencilColors, target.channel == .baseColor {
                 src = SIMD4(s.x, s.y, s.z, 255)
+            } else if let s = stencilColor, target.channel == .normal, let ways = stencilWays {
+                src = stencilNormal(s, ways, m, place)
             }
 
             if cloning { doc.undo.willModify(image: image, x: x, y: y) }
@@ -1371,6 +1381,17 @@ final class Painter {
             }
             settled[m][place] = true
         }
+    }
+
+    /// The stencil's normal, turned to how the texture lies at a texel.
+    private func stencilNormal(_ s: SIMD4<UInt8>, _ ways: (right: SIMD3<Float>, down: SIMD3<Float>), _ m: Int, _ texel: Int) -> SIMD4<UInt8> {
+        guard let frame = doc.positionMap(for: m).frame(texel) else { return NormalMath.flat }
+        var ways = ways
+        if let copying {
+            ways = (copying.frame.direction(ways.right, copying.copy), copying.frame.direction(ways.down, copying.copy))
+        }
+        let green = ink.greenUp ? NormalMath.flippedGreen(s.y) : s.y
+        return NormalMath.pixel(frame.laid(NormalMath.vector(SIMD4(s.x, green, s.z, 255)), right: ways.right, down: ways.down))
     }
 
     /// What a target's pixel becomes when `src` is put over `base`.

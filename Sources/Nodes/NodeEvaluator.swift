@@ -399,9 +399,9 @@ final class NodeEvaluator {
         for base in stride(from: 0, to: max(count, 1), by: 2) {
             let k0 = SocketKey(node: node.id, socket: base)
             let k1 = SocketKey(node: node.id, socket: base + 1)
-            let o0 = pool[k0]
-            // The layers' Coverage socket (7) is computed separately below.
-            let o1 = (isLayer && base + 1 == 7) ? nil : pool[k1]
+            // The layers' Coverage socket (8) is computed separately below.
+            let o0 = (isLayer && base == 8) ? nil : pool[k0]
+            let o1 = pool[k1]
             if count > 2 && o0 == nil && o1 == nil { continue }
             var p = params
             p.setInt(NodeParams.pairBaseSlot, Int32(base))
@@ -409,12 +409,12 @@ final class NodeEvaluator {
             if isLayer {
                 guard let c0 = layerTexture(channels, base, gpu: gpu),
                       let c1 = layerTexture(channels, base + 1, gpu: gpu) else { return }
+                bound[0] = c0
                 if base == 8, node.kind == .layerInput, case .layer(let id?) = node.value("layer") {
-                    bound[0] = inputs.layerMask(id) ?? c0
+                    bound[1] = inputs.layerMask(id) ?? c1
                 } else {
-                    bound[0] = c0
+                    bound[1] = c1
                 }
-                bound[1] = c1
             }
             let textures = bound + [o0 ?? dummy, o1 ?? dummy] + maps
             dispatch(pipe, textures: textures, params: p, extra: extra, commands: commands, scene:scene)
@@ -422,10 +422,10 @@ final class NodeEvaluator {
             if let o1 { results[k1] = o1 }
         }
 
-        if isLayer, let cov = pool[SocketKey(node: node.id, socket: 7)] {
+        if isLayer, let cov = pool[SocketKey(node: node.id, socket: 8)] {
             if encodeCoverage(node.id, channels: channels, into: cov, gpu: gpu, maps: maps, dummy: dummy,
                               commands: commands) {
-                results[SocketKey(node: node.id, socket: 7)] = cov
+                results[SocketKey(node: node.id, socket: 8)] = cov
             }
         }
     }
@@ -567,30 +567,30 @@ final class NodeEvaluator {
         return inputs.layer(id) ?? [:]
     }
 
-    /// Channel texture for layer socket s (0...6), transparent black when missing.
+    /// Channel texture for layer socket s (0...7), transparent black when missing.
     private func layerTexture(_ channels: [Channel: MTLTexture], _ s: Int, gpu: NodeGPU) -> MTLTexture? {
         if s < Channel.allCases.count, let t = channels[Channel.allCases[s]] { return t }
         return gpu.constant(.zero)
     }
 
-    /// Coverage = max alpha over the layer's seven channels, in two passes.
+    /// Coverage = max alpha over the layer's channels, in two passes.
     private func encodeCoverage(_ id: UUID, channels: [Channel: MTLTexture], into out: MTLTexture, gpu: NodeGPU,
                                 maps: [MTLTexture], dummy: MTLTexture, commands: MTLCommandBuffer) -> Bool {
         guard let pipe = gpu.pipeline(named: "node_layer_coverage") else { return false }
         if coverageScratch[id] == nil {
             coverageScratch[id] = gpu.makeTexture(width: width, height: height, format: .rgba16Float)
         }
-        guard let scratch = coverageScratch[id] else { return false }
+        guard let scratch = coverageScratch[id], let none = gpu.constant(.zero) else { return false }
         var tex: [MTLTexture] = []
-        for s in 0..<7 {
+        for s in Channel.allCases.indices {
             guard let t = layerTexture(channels, s, gpu: gpu) else { return false }
             tex.append(t)
         }
         var p = NodeParams()
         p.info = SIMD4<UInt32>(UInt32(width), UInt32(height), 0, 0)
-        dispatch(pipe, textures: [tex[0], tex[1], tex[2], tex[3], scratch, dummy] + maps,
+        dispatch(pipe, textures: [tex[0], tex[1], tex[2], tex[3], scratch, dummy, none] + maps.dropFirst(),
                  params: p, extra: [], commands: commands)
-        dispatch(pipe, textures: [tex[4], tex[5], tex[6], scratch, out, dummy] + maps,
+        dispatch(pipe, textures: [tex[4], tex[5], tex[6], scratch, out, dummy, tex[7]] + maps.dropFirst(),
                  params: p, extra: [], commands: commands)
         return true
     }

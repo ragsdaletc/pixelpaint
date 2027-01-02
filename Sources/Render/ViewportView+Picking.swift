@@ -23,6 +23,11 @@ extension ViewportView {
         }
     }
 
+    func setStencilProjector() {
+        doc.painter.stencilProject = makeStencilProjector()
+        doc.painter.stencilWays = doc.stencilUse == .normals ? doc.stencil?.directions(basis) : nil
+    }
+
     /// Stamps the whole stencil onto every visible, camera-facing texel under it.
     func projectWholeStencil() {
         guard let s = doc.stencil, doc.stencilVisible else { doc.flash("Add a stencil image first."); return }
@@ -34,7 +39,7 @@ extension ViewportView {
         let e = eye
         let scale = contentScaleFactor
         doc.painter.beginStroke()
-        doc.painter.stencilProject = makeStencilProjector()
+        setStencilProjector()
         var count = 0
         for mi in doc.materials.indices {
             let pm = doc.paintMap(for: mi)

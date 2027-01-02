@@ -87,7 +87,7 @@ final class NodeGraphTests: XCTestCase {
             XCTAssertEqual(NodeKind(rawValue: k.rawValue), k)
         }
         XCTAssertEqual(NodeKind.output.spec.inputs.map(\.name),
-                       ["Color", "Roughness", "Metal", "Opacity", "Height", "Emissive", "AO", "Mask"])
+                       ["Color", "Roughness", "Metal", "Opacity", "Height", "Emissive", "AO", "Normal", "Mask"])
         XCTAssertEqual(NodeKind.allCases.count, 72)
     }
 

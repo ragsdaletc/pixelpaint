@@ -4,6 +4,30 @@
 #include <metal_stdlib>
 using namespace metal;
 
+// MARK: Normal maps. NormalMath.swift does the same.
+
+static float3 flatNormalColor() { return float3(128.0 / 255.0, 128.0 / 255.0, 1.0); }
+static float3 unitNormal(float3 n) { float size = length(n); return size > 1e-6 ? n / size : float3(0.0, 0.0, 1.0); }
+static float3 decodeNormal(float3 c) { return unitNormal(float3((c.xy - flatNormalColor().xy) * 2.0, c.z * 2.0 - 1.0)); }
+static float3 encodeNormal(float3 n) { return float3(n.xy * 0.5 + flatNormalColor().xy, n.z * 0.5 + 0.5); }
+
+/// Lays `detail` on a surface that is already bent by `base`.
+static float3 combineNormals(float3 base, float3 detail) {
+    float3 t = base + float3(0.0, 0.0, 1.0);
+    float3 u = detail * float3(-1.0, -1.0, 1.0);
+    return unitNormal(t * (dot(t, u) / max(t.z, 1e-4)) - u);
+}
+
+/// A layer's normal over the ones below it. `below` is multiplied by its alpha.
+static float4 layerNormals(float4 below, float3 color, float a) {
+    if (a <= 0.0) { return below; }
+    float3 none = flatNormalColor();
+    float3 under = decodeNormal(below.rgb + none * (1.0 - below.a));
+    float3 over = decodeNormal(mix(none, color, a));
+    float alpha = a + below.a * (1.0 - a);
+    return float4(encodeNormal(combineNormals(under, over)) - none * (1.0 - alpha), alpha);
+}
+
 static float colorBurnF(float b, float s) {
     if (b >= 1.0) { return 1.0; }
     if (s <= 0.0) { return 0.0; }

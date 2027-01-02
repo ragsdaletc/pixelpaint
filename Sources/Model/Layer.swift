@@ -2,9 +2,10 @@ import Foundation
 import simd
 
 /// Texture channels a layer can hold. Color channels store RGB; scalar channels store
-/// their value in R=G=B. Alpha is always coverage. Normals are generated from height.
+/// their value in R=G=B, and normals are stored as NormalMath says. Alpha is always coverage.
 enum Channel: String, CaseIterable, Identifiable, Hashable, Codable {
-    case baseColor, roughness, metallic, opacity, height, emissive, ao
+    /// The Output node and the shaders count on this order.
+    case baseColor, roughness, metallic, opacity, height, emissive, ao, normal
     var id: Self { self }
 
     var label: String {
@@ -16,10 +17,13 @@ enum Channel: String, CaseIterable, Identifiable, Hashable, Codable {
         case .height: return "Height"
         case .emissive: return "Emissive"
         case .ao: return "AO"
+        case .normal: return "Normal"
         }
     }
 
     var isColor: Bool { self == .baseColor || self == .emissive }
+    /// One number for each pixel.
+    var isGray: Bool { !isColor && self != .normal }
 
     /// Short label on the layers panel's channel chips.
     var chipLabel: String {
@@ -31,6 +35,7 @@ enum Channel: String, CaseIterable, Identifiable, Hashable, Codable {
         case .height: return "Height"
         case .emissive: return "Emis"
         case .ao: return "AO"
+        case .normal: return "Norm"
         }
     }
 
@@ -44,6 +49,7 @@ enum Channel: String, CaseIterable, Identifiable, Hashable, Codable {
         case .height: return SIMD4(repeating: 0.5)
         case .emissive: return SIMD4(0, 0, 0, 1)
         case .ao: return SIMD4(repeating: 1)
+        case .normal: return SIMD4(NormalMath.flatColor, 1)
         }
     }
 }
@@ -142,6 +148,9 @@ struct LayerNode: Identifiable {
     var sources: [Channel: PixelImage] = [:]
     var overrides: [Channel: TextureMapping] = [:]
     var mapping = TextureMapping()
+    /// Set for the group that holds baked maps, and for each layer in it that baking made.
+    var bake: BakeRecord?
+    var bakedMap: BakedMap?
     var mappingSource: [Channel: PixelImage]?
     var requiresFlatten: Bool { mappingSource != nil || (isPaintLayer && !sources.isEmpty) }
     var isPaintLayer: Bool { !isGroup && !isFill && !isAdjustment && !isNodeLayer }
@@ -213,6 +222,8 @@ struct LayerNode: Identifiable {
         c.fillMaterial = fillMaterial
         c.adjustment = adjustment
         c.nodeGraph = nodeGraph?.withFreshIDs()
+        c.bake = bake
+        c.bakedMap = bakedMap
         return c
     }
 

@@ -1,7 +1,18 @@
 import Foundation
 import simd
 
-enum PixelTurn { case flipAcross, flipDown, clockwise }
+enum PixelTurn {
+    case flipAcross, flipDown, clockwise
+
+    /// A normal map's pixel turned along with its place.
+    func normal(_ p: SIMD4<UInt8>) -> SIMD4<UInt8> {
+        switch self {
+        case .flipAcross: return SIMD4(NormalMath.flippedGreen(p.x), p.y, p.z, p.w)
+        case .flipDown: return SIMD4(p.x, NormalMath.flippedGreen(p.y), p.z, p.w)
+        case .clockwise: return SIMD4(NormalMath.flippedGreen(p.y), p.x, p.z, p.w)
+        }
+    }
+}
 
 /// Some pixels of a texture: a box, and which pixels in it count. After a move it can hang over
 /// the edge of the texture.

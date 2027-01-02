@@ -596,7 +596,8 @@ extension NodeAdjustTests {
             "roughness": .float(0.25), "metal": .float(1), "ao": .float(0.75)])
         for (name, _) in LayerNode.socketChannels { try b.wire(source, name, b.outputID, name) }
         let maps = try run(b.graph)
-        XCTAssertEqual(maps.count, 7)
+        XCTAssertEqual(maps.count, 8)
+        XCTAssertEqual(maps[.normal].map { Array($0.prefix(3)) }, [128, 128, 255], "A fill is flat")
         XCTAssertEqual(maps[.baseColor]?.first, 255)
         XCTAssertEqual(maps[.roughness]?.first, 64)
         XCTAssertEqual(maps[.metallic]?.first, 255)

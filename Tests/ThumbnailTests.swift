@@ -27,7 +27,7 @@ final class ThumbnailTests: XCTestCase {
 
     func testThumbnailChannelForLitIsBaseColor() {
         XCTAssertEqual(ViewMode.lit.thumbnailChannel, .baseColor)
-        XCTAssertEqual(ViewMode.normal.thumbnailChannel, .baseColor)
+        XCTAssertEqual(ViewMode.normal.thumbnailChannel, .normal)
         XCTAssertEqual(ViewMode.height.thumbnailChannel, .height)
     }
 }

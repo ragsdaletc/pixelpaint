@@ -77,7 +77,7 @@ enum Exporter {
         var channels: [Channel: [UInt8]] = [:]
         for ch in Channel.allCases {
             let fill = m.fillValue(ch)
-            let fc = ch.isColor ? SIMD3(fill.x, fill.y, fill.z) : SIMD3(repeating: fill.x)
+            let fc = !ch.isGray ? SIMD3(fill.x, fill.y, fill.z) : SIMD3(repeating: fill.x)
             var out = [UInt8](repeating: 255, count: w * h * 4)
             if let buf = buffers[ch], !inHalves.contains(ch) {
                 let src = buf.contents().bindMemory(to: UInt8.self, capacity: w * h * 4)

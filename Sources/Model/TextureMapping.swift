@@ -107,7 +107,7 @@ struct TextureMapping: Codable, Equatable {
     }
 
     // Box projection uses the dominant normal axis to preserve hard pixel edges.
-    func projected(_ p: SIMD3<Float>, normal n: SIMD3<Float>) -> SIMD2<Float> {
+    private func plane(_ n: SIMD3<Float>) -> Projection {
         var plane = projection
         if plane == .box {
             let a = SIMD3(abs(n.x), abs(n.y), abs(n.z))
@@ -115,6 +115,23 @@ struct TextureMapping: Codable, Equatable {
         }
         // The ends of a cylinder are flat.
         if plane == .cylinder, abs(n.y) > 0.85 { plane = .top }
+        return plane
+    }
+
+    /// The ways the picture's right and down point at a place, before its own angle.
+    private func axes(_ plane: Projection, _ p: SIMD3<Float>) -> (SIMD3<Float>, SIMD3<Float>) {
+        let around = SIMD3<Float>(p.z, 0, -p.x), flat: Float = p.x * p.x + p.z * p.z
+        switch plane {
+        case .side: return (SIMD3(0, 0, 1), SIMD3(0, -1, 0))
+        case .top: return (SIMD3(1, 0, 0), SIMD3(0, 0, 1))
+        case .cylinder: return (around, SIMD3(0, -1, 0))
+        case .sphere: return (around, SIMD3<Float>(p.x * p.y, -flat, p.z * p.y))
+        default: return (SIMD3(1, 0, 0), SIMD3(0, -1, 0))
+        }
+    }
+
+    func projected(_ p: SIMD3<Float>, normal n: SIMD3<Float>) -> SIMD2<Float> {
+        let plane = self.plane(n)
         switch plane {
         case .side: return SIMD2(p.z, -p.y)
         case .top: return SIMD2(p.x, p.z)
@@ -155,7 +172,7 @@ struct TextureMapping: Codable, Equatable {
         let tiles = SIMD2(tileU, tileV), offset = SIMD2(offsetU, offsetV)
         let placed = position != nil || turn != nil || size != nil
         let back = rotation.inverse, place = place, stretch = stretch
-        return source.mapValues { picture in
+        func drawn(_ channel: Channel, _ picture: PixelImage) -> PixelImage {
             var image = picture
             if smooth {
                 let many = density(SIMD2(picture.width, picture.height), texture: SIMD2(w, h),
@@ -174,6 +191,15 @@ struct TextureMapping: Codable, Equatable {
                 let y = min(image.height - 1, Int(t * Float(image.height)))
                 return image.get(x, y)
             }
+            /// A normal map's pixel as the texture has it. `p` and `n` are the projection's.
+            func normal(_ pos: SIMD2<Float>, _ plane: Projection, _ p: SIMD3<Float>, _ frame: TexelFrame) -> SIMD4<Float> {
+                let pixel = sample(pos)
+                guard pixel.w > 0 else { return .zero }
+                let (x, y) = axes(plane, p)
+                func world(_ v: SIMD3<Float>) -> SIMD3<Float> { back.inverse.act(v * stretch) }
+                let n = frame.laid(NormalMath.vector(pixel), right: world(x * c + y * s), down: world(y * c - x * s))
+                return SIMD4(n, Float(pixel.w))
+            }
             let output = PixelImage(width: w, height: h)
             for i in 0..<(w * h) {
                 let x = i % w, y = i / w
@@ -186,9 +212,20 @@ struct TextureMapping: Codable, Equatable {
                         p = back.act(p - place) / stretch
                         n = back.act(n)
                     }
-                    if projection == .triplanar {
-                        let k = sharpness ?? 4
-                        let weights = SIMD3(pow(abs(n.x), k), pow(abs(n.y), k), pow(abs(n.z), k))
+                    let k = sharpness ?? 4
+                    let weights = SIMD3(pow(abs(n.x), k), pow(abs(n.y), k), pow(abs(n.z), k))
+                    if channel == .normal, let frame = map.frame(i) {
+                        var mix = SIMD4<Float>.zero
+                        if projection == .triplanar {
+                            mix += normal(SIMD2(p.z, -p.y), .side, p, frame) * weights.x
+                            mix += normal(SIMD2(p.x, p.z), .top, p, frame) * weights.y
+                            mix += normal(SIMD2(p.x, -p.y), .front, p, frame) * weights.z
+                            mix /= max(1e-10, weights.x + weights.y + weights.z)
+                        } else {
+                            mix = normal(projected(p, normal: n), plane(n), p, frame)
+                        }
+                        pixel = mix.w > 0 ? NormalMath.pixel(NormalMath.unit(SIMD3(mix.x, mix.y, mix.z)), alpha: Painter.byte(mix.w)) : .zero
+                    } else if projection == .triplanar {
                         let a = SIMD4<Float>(sample(SIMD2(p.z, -p.y))) * weights.x
                         let b = SIMD4<Float>(sample(SIMD2(p.x, p.z))) * weights.y
                         let d = SIMD4<Float>(sample(SIMD2(p.x, -p.y))) * weights.z
@@ -199,12 +236,14 @@ struct TextureMapping: Codable, Equatable {
                     }
                 } else {
                     let uv = SIMD2((Float(x) + 0.5) / Float(w), (Float(y) + 0.5) / Float(h))
-                    pixel = sample(uv - 0.5)
+                    let p = sample(uv - 0.5)
+                    pixel = channel == .normal ? NormalMath.turned(p, c, s) : p
                 }
                 output.set(x, y, pixel)
             }
             return output
         }
+        return Dictionary(uniqueKeysWithValues: source.map { ($0.key, drawn($0.key, $0.value)) })
     }
 }
 

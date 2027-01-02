@@ -2,7 +2,7 @@ import Metal
 import simd
 
 /// Combines a material's layer tree into one premultiplied texture per channel on the GPU,
-/// then builds the normal map from height. Groups are composited into a temporary texture
+/// then builds the normal map from height and the painted normals. Groups are composited into a temporary texture
 /// first, then blended as one layer. `cpuSample` mirrors the shader math for the eyedropper.
 final class Compositor {
     static let shared = Compositor()
@@ -37,7 +37,7 @@ final class Compositor {
         return tex
     }
 
-    /// Re-composites the material's dirty channels (and the normal map if height changed).
+    /// Re-composites the material's dirty channels (and the normal map if height or the painted normals changed).
     /// `surface`: where a smooth material is on the model.
     func encode(_ material: PaintMaterial, _ commands: MTLCommandBuffer, surface: FinishedMaps.Surface? = nil) {
         let dirty = material.dirtyChannels
@@ -53,20 +53,21 @@ final class Compositor {
             material.finished.encode(material.composites, changed: dirty, surface: surface, width: material.width, height: material.height,
                                      heightFill: material.fillValue(.height).x, strength: material.normalStrength, commands)
             material.normalTexture = material.finished.normal
-        } else if dirty.contains(.height) {
+        } else if dirty.contains(.height) || dirty.contains(.normal) {
             encodeNormals(material, commands)
         }
         material.dirtyChannels = []
     }
 
     func encodeNormals(_ material: PaintMaterial, _ commands: MTLCommandBuffer) {
-        guard let height = material.existingComposite(.height) else {
+        let height = material.existingComposite(.height), painted = material.existingComposite(.normal)
+        guard height != nil || painted != nil else {
             material.normalTexture = nil
             return
         }
-        if material.normalTexture == nil || material.normalTexture?.width != height.width
-            || material.normalTexture?.height != height.height {
-            material.normalTexture = Self.makeTarget(width: height.width, height: height.height, format: .rgba8Unorm)
+        if material.normalTexture == nil || material.normalTexture?.width != material.width
+            || material.normalTexture?.height != material.height {
+            material.normalTexture = Self.makeTarget(width: material.width, height: material.height, format: .rgba8Unorm)
         }
         guard let target = material.normalTexture else { return }
         let pass = MTLRenderPassDescriptor()
@@ -76,7 +77,8 @@ final class Compositor {
         guard let enc = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
         var params = SIMD4<Float>(material.fillValue(.height).x, material.normalStrength, 0, 0)
         enc.setRenderPipelineState(normalPipeline)
-        enc.setFragmentTexture(height, index: 0)
+        enc.setFragmentTexture(height ?? transparent, index: 0)
+        enc.setFragmentTexture(painted ?? transparent, index: 1)
         enc.setFragmentBytes(&params, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         enc.endEncoding()
@@ -108,11 +110,11 @@ final class Compositor {
     }
 
     private func draw(_ enc: MTLRenderCommandEncoder?, layer: MTLTexture, mask: MTLTexture?, outerMask: MTLTexture?,
-                      opacity: Float, blend: BlendMode, premultiplied: Bool, isColor: Bool, adjustsStack: Bool = false, preview: MappingPreview? = nil,
+                      opacity: Float, blend: BlendMode, premultiplied: Bool, channel: Channel, adjustsStack: Bool = false, preview: MappingPreview? = nil,
                       width: Int = 1, height: Int = 1) {
         guard let enc = enc else { return }
         var p = BlendParams(a: SIMD4(opacity, Float(blend.rawValue), premultiplied ? 1 : 0, mask != nil ? 1 : 0),
-                            b: SIMD4(isColor ? 1 : 0, outerMask != nil ? 1 : 0, 0, 0))
+                            b: SIMD4(channel == .normal ? 2 : channel.isColor ? 1 : 0, outerMask != nil ? 1 : 0, 0, 0))
         if let preview {
             p.b.z = preview.coordinates == nil ? 1 : 2
             p.projection = preview.projection(layer, width: width, height: height)
@@ -159,9 +161,9 @@ final class Compositor {
                 compose(node.children, channel: channel, into: groupTex, depth: depth + 1, commands, preview: preview, strokes: strokes)
                 enc = beginPass(target, clear: false, commands)
                 draw(enc, layer: groupTex, mask: node.resolvedMask?.gpuTexture(), outerMask: outerMask, opacity: opacity,
-                     blend: cb.mode, premultiplied: true, isColor: channel.isColor)
+                     blend: cb.mode, premultiplied: true, channel: channel)
             } else if let adj = node.adjustment {
-                guard node.enabledChannels.contains(channel), let e = enc else { continue }
+                guard node.enabledChannels.contains(channel), channel != .normal, let e = enc else { continue }
                 struct AdjustParams { var a: SIMD4<Float>; var b: SIMD4<Float>; var c: SIMD4<Float> }
                 var p = AdjustParams(
                     a: SIMD4(node.opacity * opacityMul, Float(adj.kind.rawValue), node.resolvedMask != nil ? 1 : 0, 0),
@@ -185,7 +187,7 @@ final class Compositor {
                 let input = live == nil ? image : (node.sources[channel] ?? node.mappingSource?[channel] ?? image)
                 guard let texture = stroke?.channels[channel] ?? input?.gpuTexture() else { continue }
                 draw(enc, layer: texture, mask: stroke?.mask ?? node.resolvedMask?.gpuTexture(), outerMask: outerMask,
-                     opacity: opacity, blend: mode, premultiplied: false, isColor: channel.isColor, adjustsStack: node.adjustsStack, preview: live,
+                     opacity: opacity, blend: mode, premultiplied: false, channel: channel, adjustsStack: node.adjustsStack, preview: live,
                      width: target.width, height: target.height)
             }
         }
@@ -263,7 +265,7 @@ final class Compositor {
             let cb = node.blend(for: channel)
             let m = maskValue(node, x, y)
             if let adj = node.adjustment {
-                guard node.enabledChannels.contains(channel), dst.w > 0 else { continue }
+                guard node.enabledChannels.contains(channel), channel != .normal, dst.w > 0 else { continue }
                 let c = SIMD3<Float>(dst.x, dst.y, dst.z) / dst.w
                 let r = adj.apply(c)
                 let k: Float = node.opacity * m * opacityMul
@@ -282,19 +284,20 @@ final class Compositor {
                 var inner = SIMD4<Float>(repeating: 0)
                 cpuComposite(node.children, channel, x, y, into: &inner, opacityMul: 1, depth: depth + 1)
                 dst = blendPixel(dst: dst, src: inner, srcPremultiplied: true, opacity: opacity, mode: cb.mode,
-                                 isColor: channel.isColor)
+                                 isColor: channel.isColor, normals: channel == .normal)
             } else if node.enabledChannels.contains(channel), let image = node.displayImage(channel), image.contains(x, y) {
                 let c = image.get(x, y)
                 let src = SIMD4<Float>(Float(c.x), Float(c.y), Float(c.z), Float(c.w)) / 255
                 let mode: BlendMode = cb.mode == .passthrough ? .normal : cb.mode
                 dst = blendPixel(dst: dst, src: src, srcPremultiplied: false, opacity: opacity, mode: mode,
-                                 isColor: channel.isColor, adjustsStack: node.adjustsStack)
+                                 isColor: channel.isColor, adjustsStack: node.adjustsStack, normals: channel == .normal)
             }
         }
     }
 
     static func blendPixel(dst: SIMD4<Float>, src: SIMD4<Float>, srcPremultiplied: Bool,
-                           opacity k: Float, mode: BlendMode, isColor: Bool, adjustsStack: Bool = false) -> SIMD4<Float> {
+                           opacity k: Float, mode: BlendMode, isColor: Bool, adjustsStack: Bool = false,
+                           normals: Bool = false) -> SIMD4<Float> {
         let sa = src.w
         var cs = SIMD3<Float>(src.x, src.y, src.z)
         if srcPremultiplied { cs = sa > 0 ? cs / sa : .zero }
@@ -306,6 +309,9 @@ final class Compositor {
         let a = sa * k
         let ab = dst.w
         let dr = SIMD3<Float>(dst.x, dst.y, dst.z)
+        if normals {
+            return adjustsStack ? SIMD4<Float>(dr + (cs * ab - dr) * a, ab) : NormalMath.layered(dst, cs, a)
+        }
         let cb = ab > 0 ? dr / ab : SIMD3<Float>.zero
         let b = BlendMath.blend(cb, cs, mode, isColor: isColor)
         if adjustsStack {

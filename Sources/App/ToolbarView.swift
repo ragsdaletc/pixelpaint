@@ -470,6 +470,13 @@ struct ToolbarView: View {
                     Label("Texture size for models without textures", icon: "dither")
                 }
                 .pickerStyle(.menu)
+                Picker(selection: $doc.normalsGreenUp) {
+                    Text("Green up (OpenGL)").tag(true)
+                    Text("Green down (DirectX)").tag(false)
+                } label: {
+                    Label("Normal maps you bring in", icon: "normals")
+                }
+                .pickerStyle(.menu)
             }
             Section {
                 Button("Open project…", icon: "folder") { open(.project) }

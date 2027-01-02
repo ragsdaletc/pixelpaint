@@ -125,7 +125,9 @@ struct NodeSpec {
 }
 
 enum NodeCatalog {
-    static let outputChannels = ["Color", "Roughness", "Metal", "Opacity", "Height", "Emissive", "AO", "Mask"]
+    static let outputChannels = ["Color", "Roughness", "Metal", "Opacity", "Height", "Emissive", "AO", "Normal", "Mask"]
+    /// Channels that hold more than one number.
+    static let colorChannels: Set<String> = ["Color", "Emissive", "Normal"]
     static let mathOps = ["add", "subtract", "multiply", "divide", "min", "max", "power",
                           "abs", "floor", "modulo", "step", "smoothstep",
                           "sin", "cos", "fraction", "lerp", "sign", "negate", "clamp"]
@@ -201,7 +203,8 @@ enum NodeCatalog {
     private static func seed() -> ParamSpec { p("seed", "Seed", .int(0), range: 0...999).upTo(0...1_000_000) }
 
     private static let layerChannels: [SocketSpec] = [
-        col("Color"), v("Roughness"), v("Metal"), v("Opacity"), v("Height"), col("Emissive"), v("AO"), v("Coverage")
+        col("Color"), v("Roughness"), v("Metal"), v("Opacity"), v("Height"), col("Emissive"), v("AO"), col("Normal"),
+        v("Coverage")
     ]
 
     static func make(_ kind: NodeKind) -> NodeSpec {
@@ -223,7 +226,7 @@ enum NodeCatalog {
                       p("emissive", "Emissive", .color(SIMD4<Float>(0, 0, 0, 1))), f("ao", "AO", 1, 0...1)])
         case .paint:
             return NodeSpec(kind: kind, label: "Paint", category: .inputs, inputs: [],
-                            outputs: outputChannels.dropLast().map { $0 == "Color" || $0 == "Emissive" ? col($0) : v($0) },
+                            outputs: outputChannels.dropLast().map { colorChannels.contains($0) ? col($0) : v($0) },
                             params: [], listed: false)
         case .paintMask:
             return NodeSpec(kind: kind, label: "Paint mask", category: .inputs, inputs: [SocketSpec("Base", .value, editable: false)],
@@ -282,7 +285,8 @@ enum NodeCatalog {
                       pv("sharpness", "Sharpness", .float(4), 1...16, when: "projection", ["Triplanar"]).upTo(1...64),
                       pv("position", "Position", .vector(.zero), nil, when: "projection", placedProjections),
                       pv("turn", "Angle", .vector(.zero), nil, when: "projection", placedProjections),
-                      pv("size", "Size", .vector(SIMD3<Float>(repeating: 1)), nil, when: "projection", placedProjections)])
+                      pv("size", "Size", .vector(SIMD3<Float>(repeating: 1)), nil, when: "projection", placedProjections),
+                      p("normals", "Normal map", .option("No"), options: ["No", "Green up", "Green down"])])
         case .noise:
             let fractal = ["perlin", "simplex", "value", "ridged", "billow"]
             let notWhite = noiseTypes.filter { $0 != "white" }
@@ -491,7 +495,7 @@ enum NodeCatalog {
                         options: ditherOptions)])
         case .output:
             // Unwired Output channels mean "don't write this channel": no typed-in values.
-            let ins = outputChannels.map { SocketSpec($0, ($0 == "Color" || $0 == "Emissive") ? .color : .value, editable: false) }
+            let ins = outputChannels.map { SocketSpec($0, colorChannels.contains($0) ? .color : .value, editable: false) }
             return s("Output", .output, ins, [], [p("preserveAlpha", "Adjust existing pixels", .bool(false))])
         case .frame:
             return s("Frame", .group, [], [], [p("color", "Color", .color(NodeFrame.color))])

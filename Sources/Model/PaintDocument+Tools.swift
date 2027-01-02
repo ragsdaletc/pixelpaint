@@ -391,44 +391,6 @@ extension PaintDocument {
         requestRedraw()
         flash(n == 0 ? "Nothing on this layer to outline." : "Outline added.")
     }
-
-    /// Bakes ambient occlusion from the model's shape into a new multiply layer
-    /// (AO channel plus a base-color shade), in a few hard steps.
-    func bakeQuickAO(levels: Int = 5) {
-        guard !materials.isEmpty, !isLoading else { return }
-        let mi = activeMaterial
-        let m = activeMaterialObject
-        let pm = positionMap(for: mi)
-        let meshCopy = paintMesh
-        isLoading = true
-        flash("Baking AO…")
-        DispatchQueue.global(qos: .userInitiated).async {
-            let values = AOBaker.bake(mesh: meshCopy, positionMap: pm, levels: levels)
-            DispatchQueue.main.async {
-                self.isLoading = false
-                guard m === self.materials[safe: mi], m.width == pm.width, m.height == pm.height else { return }
-                let ao = PixelImage(width: pm.width, height: pm.height)
-                let shade = PixelImage(width: pm.width, height: pm.height)
-                for i in 0..<(pm.width * pm.height) where pm.covered[i] {
-                    let v = values[i]
-                    let px = SIMD4<UInt8>(v, v, v, 255)
-                    ao.set(i % pm.width, i / pm.width, px)
-                    shade.set(i % pm.width, i / pm.width, px)
-                }
-                ao.markDirtyRect(0, 0, pm.width - 1, pm.height - 1)
-                shade.markDirtyRect(0, 0, pm.width - 1, pm.height - 1)
-                self.editLayers { mat in
-                    var node = LayerNode.paint(name: "Quick AO", width: mat.width, height: mat.height)
-                    node.images = [.ao: ao, .baseColor: shade]
-                    node.channelBlend = [.ao: ChannelBlend(mode: .multiply), .baseColor: ChannelBlend(mode: .multiply)]
-                    mat.insertAboveActive(node)
-                    mat.activeLayerID = node.id
-                    mat.editingMask = false
-                }
-                self.flash("AO layer added (multiply). Turn off its base color channel to keep only AO.")
-            }
-        }
-    }
 }
 
 extension Array where Element == LayerNode {

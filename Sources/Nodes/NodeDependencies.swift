@@ -219,7 +219,8 @@ extension LayerNode {
     /// Output sockets, in the Output node's order, that map to a material channel.
     static let socketChannels: [(String, Channel)] = [
         ("Color", .baseColor), ("Roughness", .roughness), ("Metal", .metallic),
-        ("Opacity", .opacity), ("Height", .height), ("Emissive", .emissive), ("AO", .ao)
+        ("Opacity", .opacity), ("Height", .height), ("Emissive", .emissive), ("AO", .ao),
+        ("Normal", .normal)
     ]
 
     /// A node layer: empty images for all channels, enabled for the channels wired to Output.

@@ -201,13 +201,17 @@ final class SurfaceProgram {
         _ = try emit(.inspect,[r],V(display,0,0,0))
     }
 
+    /// Where Mask is among the Output node's inputs.
+    private static let mask = NodeCatalog.outputChannels.count-1
+
     func compose(_ material:PaintMaterial,_ graphs:[UUID:SurfaceGraph])throws {
         for (i,ch) in Channel.allCases.enumerated() {
             guard graphs.contains(where:{ id,s in
                 guard let layer = material.layers.find(id), layer.visible, layer.enabledChannels.contains(ch) else { return false }
-                return s.drives(i) || (s.drives(7) && (s.output(i) != nil || layer.displayImage(ch) != nil))
+                return s.drives(i) || (s.drives(Self.mask) && (s.output(i) != nil || layer.displayImage(ch) != nil))
             }) else { continue }
             if ch == .height { throw Failure.unsupported("Height to normal") }
+            if ch == .normal { throw Failure.unsupported("A normal map") }
             if let r = try stack(material.layers,material,graphs,i,ch) {
                 _ = try emit(.store,[r],V(Float(i),0,0,0))
             }
@@ -234,13 +238,13 @@ final class SurfaceProgram {
                 guard let group = try stack(layer.children,m,graphs,i,ch) else { continue }
                 src = group
             } else if layer.adjustment != nil { throw Failure.unsupported("Adjustment layer") }
-            else if let s, let link = s.output(i), s.drives(i) || s.drives(7) {
+            else if let s, let link = s.output(i), s.drives(i) || s.drives(Self.mask) {
                 src = try input(s,id,link,ch.isColor ? .color : .value)
             } else if let t = live?.channels[ch] ?? layer.displayImage(ch)?.gpuTexture() {
                 src = try sample(t)
             } else { continue }
             var mask:Int
-            if let s,let link = s.output(7), s.drives(7) || (!layer.hasPaintSource && s.drives(i)) {
+            if let s,let link = s.output(Self.mask), s.drives(Self.mask) || (!layer.hasPaintSource && s.drives(i)) {
                 mask = try input(s,id,link,.value)
             } else if let t = live?.mask ?? layer.resolvedMask?.gpuTexture() { mask = try sample(t) }
             else { mask = try constant(V(repeating:1)) }
