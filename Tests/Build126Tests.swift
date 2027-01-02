@@ -493,11 +493,18 @@ final class Build126Tests: XCTestCase {
         var low = MeshData.sampleCube()
         low.ensureScene("Cube")
         low.computeTangents()
+        // A dense model that leans a little, so its height is another one at each pixel.
+        var dense = low
+        for i in dense.vertices.indices { dense.vertices[i].position.z += 0.05 * dense.vertices[i].position.x }
         var settings = BakeSettings()
+        settings.source = .file("Dense")
+        settings.reach = 20
         settings.maps = [.normal, .height, .ao]
         settings.rays = 4
         settings.detail = 1
         var job = MapBaker.Job(mesh: low, material: 0, width: 32, height: 32, settings: settings)
+        job.dense = dense
+        job.denseObjects = Set(dense.objects.indices)
         let small = try XCTUnwrap(MapBaker(job).run())
         job.deep = true
         let wide = try XCTUnwrap(MapBaker(job).run())
@@ -510,14 +517,16 @@ final class Build126Tests: XCTestCase {
             let first = PixelImage(width: 32, height: 32), second = PixelImage(width: 32, height: 32, deep: true)
             first.replacePixels(a)
             second.replacePixels(b)
-            var off = 0
+            var off = 0, finer = 0
             for y in 0..<32 {
                 for x in 0..<32 {
                     let p = first.get(x, y), q = second.get(x, y)
                     for i in 0..<4 { off = max(off, abs(Int(p[i]) - Int(q[i]))) }
+                    if second.getDeep(x, y) != deepened(q) { finer += 1 }
                 }
             }
             XCTAssertLessThanOrEqual(off, 1, "\(map)")
+            XCTAssertGreaterThan(finer, 20, "\(map) has steps between those of 8 bits")
         }
     }
 
