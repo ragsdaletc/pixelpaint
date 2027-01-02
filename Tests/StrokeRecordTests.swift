@@ -79,6 +79,11 @@ final class StrokeRecordTests: XCTestCase {
         return String(h, radix: 16)
     }
 
+    private func hash(_ numbers: [Float]) -> String {
+        let h: UInt64 = numbers.withUnsafeBytes { hash(Array($0)) }
+        return String(h, radix: 16)
+    }
+
     private func check(_ name: String, _ value: String) {
         print("RECORD \"\(name)\": \"\(value)\",")
         if let known = Self.recorded[name] { XCTAssertEqual(value, known, name) }
@@ -137,6 +142,27 @@ final class StrokeRecordTests: XCTestCase {
         return BrushTip(rgba: rgba, width: 32, height: 32)
     }
 
+    private var ramp: [SIMD4<UInt8>] {
+        var out: [SIMD4<UInt8>] = []
+        for k in 0..<8 {
+            let v = UInt8(k * 10)
+            out.append(SIMD4<UInt8>(v * 3, v * 2, v, 255))
+        }
+        return out
+    }
+
+    private func choose(_ colors: [SIMD4<UInt8>], in doc: PaintDocument) {
+        let palette = Palette(name: "Test", colors: colors.map { RGB8($0) })
+        doc.userPalettes = [palette]
+        doc.activePaletteID = palette.id
+    }
+
+    private var corner: PixelArea? {
+        var on = [Bool](repeating: false, count: 64 * 64)
+        for y in 19..<64 { for x in 0..<30 { on[y * 64 + x] = true } }
+        return PixelArea(width: 64, height: 64, on)
+    }
+
     func testStrokesOnTheTexture() {
         for smooth in [false, true] {
             let style = smooth ? "smooth" : "pixel"
@@ -173,15 +199,12 @@ final class StrokeRecordTests: XCTestCase {
                 $0.pressureMode = .opacity
             }
             run("palette") {
-                $0.userPalettes = [Palette(name: "Two", colors: [RGB8(SIMD4(255, 0, 0, 255)), RGB8(SIMD4(20, 40, 200, 255))])]
-                $0.activePaletteID = $0.userPalettes[0].id
+                self.choose([SIMD4(255, 0, 0, 255), SIMD4(20, 40, 200, 255)], in: $0)
                 $0.restrictToPalette = true
                 $0.pressureMode = .opacity
             }
             run("shade") {
-                let grays = (0..<8).map { k in RGB8(SIMD4(UInt8(k * 30), UInt8(k * 20), UInt8(k * 10), 255)) }
-                $0.userPalettes = [Palette(name: "Ramp", colors: grays)]
-                $0.activePaletteID = $0.userPalettes[0].id
+                self.choose(self.ramp, in: $0)
                 $0.tool = .shade
             }
             run("smudge") { $0.tool = .smudge }
@@ -201,9 +224,8 @@ final class StrokeRecordTests: XCTestCase {
                 $0.dynamics.tip = self.tip
             }
             run("selection") {
-                let area = PixelArea(width: 64, height: 64, (0..<64 * 64).map { ($0 % 64) < 30 && $0 / 64 > 18 })
                 $0.selectionSoftness = smooth ? 4 : 0
-                if let area { $0.selectPixels(area, on: 0) }
+                if let area = self.corner { $0.selectPixels(area, on: 0) }
             }
             run("larger than the texture") { $0.brushSize = 200 }
             run("mask") {
@@ -340,10 +362,12 @@ final class StrokeRecordTests: XCTestCase {
                 }
             }
             for s in map.shared { numbers += [s.position.x, s.position.y, s.position.z, Float(s.texel), Float(s.owner)] }
-            check("map, \(name)", String(hash(numbers.flatMap { v in withUnsafeBytes(of: v.bitPattern) { Array($0) } }), radix: 16))
+            check("map, \(name)", hash(numbers))
             let data = ModelMapData.build(mesh: doc.paintMesh, positionMap: map)
-            let baked = (data.curvature + data.ao + data.island).map { ($0 * 10000).rounded() / 10000 }
-            check("bakes, \(name)", String(hash(baked.flatMap { v in withUnsafeBytes(of: v.bitPattern) { Array($0) } }), radix: 16))
+            var baked: [Float] = data.curvature
+            baked += data.ao
+            baked += data.island
+            check("bakes, \(name)", hash(baked.map { ($0 * 10000).rounded() / 10000 }))
         }
     }
 }
