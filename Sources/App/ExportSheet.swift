@@ -163,6 +163,7 @@ struct ExportSheet: View {
                 Section("Evaluated geometry") {
                     LabeledContent("Triangles",value:String(info.triangles))
                     LabeledContent("Materials in use",value:String(info.materials))
+                    LabeledContent("Outdated bakes",value:String(doc.outdatedBakes.count))
                     LabeledContent("Degenerate triangles",value:String(info.degenerate))
                     LabeledContent("Triangles missing normals",value:String(info.missingNormals))
                     if includeGLB && !preserveParts { Text("Combined export drops part pivots.").foregroundStyle(Theme.warning) }

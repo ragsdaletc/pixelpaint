@@ -91,6 +91,17 @@ struct GLTFNode: Decodable {
         var uvNames:[String]?
         var sharedMaps:[Bool]?
         var collisionBox:[String:[Float]]?
+
+        // Other exporters may store any JSON in extras. Ignore unrelated payloads.
+        enum Key:String,CodingKey { case attachment,sharedUV,uvNames,sharedMaps,collisionBox }
+        init(from decoder:Decoder) throws {
+            guard let c = try? decoder.container(keyedBy:Key.self) else { return }
+            attachment = try? c.decode(String.self,forKey:.attachment)
+            sharedUV = try? c.decode(Bool.self,forKey:.sharedUV)
+            uvNames = try? c.decode([String].self,forKey:.uvNames)
+            sharedMaps = try? c.decode([Bool].self,forKey:.sharedMaps)
+            collisionBox = try? c.decode([String:[Float]].self,forKey:.collisionBox)
+        }
     }
     var extras:Metadata?
     var name: String?
