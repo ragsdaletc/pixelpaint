@@ -7,10 +7,43 @@ import simd
 final class Compositor {
     static let shared = Compositor()
 
-    private let blendPipeline: MTLRenderPipelineState
+    /// What draws into one kind of target.
+    private struct Stages {
+        let blend, adjust, clear: MTLRenderPipelineState
+    }
+
+    /// A texture to mix layers into, and the same one for reading it.
+    struct Target {
+        let render: MTLTexture
+        let read: MTLTexture
+        var isGray: Bool { render.pixelFormat == .rg16Float }
+
+        init(_ texture: MTLTexture, read: MTLTexture? = nil) {
+            render = texture
+            self.read = read ?? texture
+        }
+
+        /// A gray one only holds one value and its alpha, and reads as if it had all four.
+        static func make(width: Int, height: Int, gray: Bool) -> Target {
+            if gray {
+                let two = Compositor.makeTarget(width: width, height: height, format: .rg16Float)
+                let swizzle = MTLTextureSwizzleChannels(red: .red, green: .red, blue: .red, alpha: .green)
+                if let all = two.makeTextureView(pixelFormat: .rg16Float, textureType: .type2D, levels: 0..<1, slices: 0..<1,
+                                                 swizzle: swizzle) {
+                    return Target(two, read: all)
+                }
+            }
+            return Target(Compositor.makeTarget(width: width, height: height))
+        }
+    }
+
+    private let color: Stages
+    private let gray: Stages
     private let normalPipeline: MTLRenderPipelineState
-    private let adjustPipeline: MTLRenderPipelineState
-    private var temps: [Int: MTLTexture] = [:]
+    private var copyPipeline: MTLComputePipelineState?
+    private var temps: [Int: Target] = [:]
+    /// Bound where a shader has no image to read.
+    private let nothing: MTLBuffer
 
     /// 1x1 helpers: white (no mask), transparent (channel unused), flat normal.
     let white: MTLTexture
@@ -18,10 +51,16 @@ final class Compositor {
     let flatNormal: MTLTexture
 
     private init() {
-        blendPipeline = GPU.shared.makePipeline(vertex: "fullscreen_vertex", fragment: "layer_blend_fragment",
-                                                colorFormats: [.rgba16Float])
-        adjustPipeline = GPU.shared.makePipeline(vertex: "fullscreen_vertex", fragment: "layer_adjust_fragment",
-                                                 colorFormats: [.rgba16Float])
+        func stages(_ name: String, _ format: MTLPixelFormat) -> Stages {
+            func stage(_ what: String) -> MTLRenderPipelineState {
+                GPU.shared.makePipeline(vertex: "fullscreen_vertex", fragment: "layer_\(what)\(name)_fragment", colorFormats: [format])
+            }
+            return Stages(blend: stage("blend"), adjust: stage("adjust"), clear: stage("clear"))
+        }
+        color = stages("", .rgba16Float)
+        gray = stages("_gray", .rg16Float)
+        guard let nothing = GPU.shared.device.makeBuffer(length: 256, options: .storageModeShared) else { fatalError("Out of memory") }
+        self.nothing = nothing
         normalPipeline = GPU.shared.makePipeline(vertex: "fullscreen_vertex", fragment: "height_to_normal_fragment",
                                                  colorFormats: [.rgba8Unorm])
         white = GPU.solid([255, 255, 255, 255])
@@ -39,42 +78,63 @@ final class Compositor {
 
     /// Re-composites the material's dirty channels (and the normal map if height or the painted normals changed).
     /// `surface`: where a smooth material is on the model.
-    func encode(_ material: PaintMaterial, _ commands: MTLCommandBuffer, surface: FinishedMaps.Surface? = nil) {
-        let dirty = material.dirtyChannels
-        for channel in Channel.allCases where dirty.contains(channel) {
+    /// `painting`: a stroke is under way, so what a smooth material needs beside it can wait.
+    func encode(_ material: PaintMaterial, _ commands: MTLCommandBuffer, surface: FinishedMaps.Surface? = nil, painting: Bool = false) {
+        var dirty = material.dirtyChannels
+        // Where only a part changed, only that is mixed again.
+        var areas = material.paintedAreas.filter { !dirty.contains($0.key) }
+        if material.mappingPreview != nil || !material.livePaint.isEmpty {
+            dirty.formUnion(areas.keys)
+            areas = [:]
+        }
+        for channel in Channel.allCases where dirty.contains(channel) || areas[channel] != nil {
             if material.layers.usesChannel(channel) || material.livePaint.values.contains(where: { $0.channels[channel] != nil }) {
-                let target = material.compositeTexture(for: channel)
-                compose(material.layers, channel: channel, into: target, depth: 0, commands, preview: material.mappingPreview, strokes: material.livePaint)
+                if material.existingComposite(channel) == nil {
+                    dirty.insert(channel)
+                    areas[channel] = nil
+                }
+                let target = material.compositeTarget(for: channel)
+                compose(material.layers, channel: channel, into: target, box: areas[channel], depth: 0, commands,
+                        preview: material.mappingPreview, strokes: material.livePaint)
             } else {
                 material.dropComposite(channel)
+                dirty.insert(channel)
+                areas[channel] = nil
             }
         }
         if material.smooth {
-            material.finished.encode(material.composites, changed: dirty, surface: surface, width: material.width, height: material.height,
+            material.finished.encode(material.composites, changed: dirty, areas: areas, painting: painting, surface: surface,
+                                     width: material.width, height: material.height,
                                      heightFill: material.fillValue(.height).x, strength: material.normalStrength, commands)
             material.normalTexture = material.finished.normal
         } else if dirty.contains(.height) || dirty.contains(.normal) {
             encodeNormals(material, commands)
+        } else if let box = areas[.height]?.union(areas[.normal]) ?? areas[.normal] {
+            encodeNormals(material, commands, box: box.grown(1, material.width, material.height))
         }
         material.dirtyChannels = []
+        material.paintedAreas = [:]
     }
 
-    func encodeNormals(_ material: PaintMaterial, _ commands: MTLCommandBuffer) {
+    func encodeNormals(_ material: PaintMaterial, _ commands: MTLCommandBuffer, box: PixelBox? = nil) {
         let height = material.existingComposite(.height), painted = material.existingComposite(.normal)
         guard height != nil || painted != nil else {
             material.normalTexture = nil
             return
         }
+        var box = box
         if material.normalTexture == nil || material.normalTexture?.width != material.width
             || material.normalTexture?.height != material.height {
+            box = nil
             material.normalTexture = Self.makeTarget(width: material.width, height: material.height, format: .rgba8Unorm)
         }
         guard let target = material.normalTexture else { return }
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = target
-        pass.colorAttachments[0].loadAction = .dontCare
+        pass.colorAttachments[0].loadAction = box == nil ? .dontCare : .load
         pass.colorAttachments[0].storeAction = .store
         guard let enc = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
+        if let box { enc.setScissorRect(box.scissor) }
         var params = SIMD4<Float>(material.fillValue(.height).x, material.normalStrength, 0, 0)
         enc.setRenderPipelineState(normalPipeline)
         enc.setFragmentTexture(height ?? transparent, index: 0)
@@ -84,22 +144,78 @@ final class Compositor {
         enc.endEncoding()
     }
 
-    private func temp(depth: Int, width: Int, height: Int) -> MTLTexture {
-        if let t = temps[depth], t.width == width, t.height == height { return t }
-        let t = Self.makeTarget(width: width, height: height)
-        temps[depth] = t
+    private func temp(depth: Int, like target: Target) -> Target {
+        let key = depth * 2 + (target.isGray ? 1 : 0), width = target.render.width, height = target.render.height
+        if let t = temps[key], t.render.width == width, t.render.height == height { return t }
+        let t = Target.make(width: width, height: height, gray: target.isGray)
+        temps[key] = t
         return t
     }
 
-    private func beginPass(_ target: MTLTexture, clear: Bool, _ commands: MTLCommandBuffer) -> MTLRenderCommandEncoder? {
-        let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = target
-        pass.colorAttachments[0].loadAction = clear ? .clear : .load
+    /// `box`: the only part that's drawn to. What's beside it stays.
+    private func beginPass(_ target: Target, clear: Bool, box: PixelBox?, _ commands: MTLCommandBuffer) -> MTLRenderCommandEncoder? {
+        let pass = MTLRenderPassDescriptor(), stages = target.isGray ? gray : color
+        pass.colorAttachments[0].texture = target.render
+        pass.colorAttachments[0].loadAction = clear && box == nil ? .clear : .load
         pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         pass.colorAttachments[0].storeAction = .store
-        let enc = commands.makeRenderCommandEncoder(descriptor: pass)
-        enc?.setRenderPipelineState(blendPipeline)
+        guard let enc = commands.makeRenderCommandEncoder(descriptor: pass) else { return nil }
+        if let box {
+            enc.setScissorRect(box.scissor)
+            if clear {
+                enc.setRenderPipelineState(stages.clear)
+                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            }
+        }
+        enc.setRenderPipelineState(stages.blend)
         return enc
+    }
+
+    /// Something to draw: an image as it's painted on, or a texture that was made from several.
+    private enum Source {
+        case image(PixelImage)
+        case texture(MTLTexture)
+
+        /// How the shader tells them apart.
+        var kind: Float { if case .image = self { return 2 } else { return 1 } }
+    }
+
+    /// `slot`: 0 for the layer, 1 for its mask and 2 for the mask of the group around it.
+    private func bind(_ enc: MTLRenderCommandEncoder, _ source: Source?, slot: Int, _ info: inout [BlockStore.Layout]) {
+        if case .image(let image)? = source {
+            let store = image.store
+            info[slot] = image.layout
+            enc.setFragmentTexture(white, index: slot)
+            enc.setFragmentBuffer(store.buffer, offset: 0, index: 2 + slot * 2)
+            // An image with no blocks at all only has a table.
+            enc.setFragmentBuffer(store.buffer, offset: store.filled == 0 ? 0 : store.tableBytes, index: 3 + slot * 2)
+            return
+        }
+        if case .texture(let texture)? = source { enc.setFragmentTexture(texture, index: slot) }
+        else { enc.setFragmentTexture(white, index: slot) }
+        enc.setFragmentBuffer(nothing, offset: 0, index: 2 + slot * 2)
+        enc.setFragmentBuffer(nothing, offset: 0, index: 3 + slot * 2)
+    }
+
+    /// A copy with all four values, for what can't read a target that only has two.
+    func plain(_ texture: MTLTexture, _ commands: MTLCommandBuffer) -> MTLTexture? {
+        if copyPipeline == nil {
+            copyPipeline = GPU.shared.library.makeFunction(name: "plain_copy")
+                .flatMap { try? GPU.shared.device.makeComputePipelineState(function: $0) }
+        }
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: texture.width, height: texture.height,
+                                                            mipmapped: false)
+        desc.usage = [.shaderRead, .shaderWrite]
+        desc.storageMode = .private
+        guard let pipe = copyPipeline, let out = GPU.shared.device.makeTexture(descriptor: desc),
+              let enc = commands.makeComputeCommandEncoder() else { return nil }
+        enc.setComputePipelineState(pipe)
+        enc.setTexture(texture, index: 0)
+        enc.setTexture(out, index: 1)
+        enc.dispatchThreadgroups(MTLSize(width: (out.width + 7) / 8, height: (out.height + 7) / 8, depth: 1),
+                                 threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+        enc.endEncoding()
+        return out
     }
 
     private struct BlendParams {
@@ -109,31 +225,33 @@ final class Compositor {
         var projection = ImageProjection(TextureMapping())
     }
 
-    private func draw(_ enc: MTLRenderCommandEncoder?, layer: MTLTexture, mask: MTLTexture?, outerMask: MTLTexture?,
+    private func draw(_ enc: MTLRenderCommandEncoder?, layer: Source, mask: Source?, outerMask: Source?,
                       opacity: Float, blend: BlendMode, premultiplied: Bool, channel: Channel, adjustsStack: Bool = false, preview: MappingPreview? = nil,
                       width: Int = 1, height: Int = 1) {
         guard let enc = enc else { return }
-        var p = BlendParams(a: SIMD4(opacity, Float(blend.rawValue), premultiplied ? 1 : 0, mask != nil ? 1 : 0),
-                            b: SIMD4(channel == .normal ? 2 : channel.isColor ? 1 : 0, outerMask != nil ? 1 : 0, 0, 0))
-        if let preview {
+        var p = BlendParams(a: SIMD4(opacity, Float(blend.rawValue), premultiplied ? 1 : 0, mask?.kind ?? 0),
+                            b: SIMD4(channel == .normal ? 2 : channel.isColor ? 1 : 0, outerMask?.kind ?? 0, 0, layer.kind))
+        if let preview, case .texture(let texture) = layer {
             p.b.z = preview.coordinates == nil ? 1 : 2
-            p.projection = preview.projection(layer, width: width, height: height)
+            p.projection = preview.projection(texture, width: width, height: height)
         }
         p.rotation.w = adjustsStack ? 1 : 0
         enc.setFragmentTexture(preview?.normals ?? white, index: 4)
         enc.setFragmentTexture(preview?.coordinates ?? white, index: 3)
-        enc.setFragmentTexture(layer, index: 0)
-        enc.setFragmentTexture(mask ?? white, index: 1)
-        enc.setFragmentTexture(outerMask ?? white, index: 2)
+        var info = [BlockStore.Layout](repeating: .none, count: 3)
+        bind(enc, layer, slot: 0, &info)
+        bind(enc, mask, slot: 1, &info)
+        bind(enc, outerMask, slot: 2, &info)
+        enc.setFragmentBytes(&info, length: MemoryLayout<BlockStore.Layout>.stride * 3, index: 1)
         enc.setFragmentBytes(&p, length: MemoryLayout<BlendParams>.stride, index: 0)
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
     }
 
-    private func compose(_ nodes: [LayerNode], channel: Channel, into target: MTLTexture,
+    private func compose(_ nodes: [LayerNode], channel: Channel, into target: Target, box: PixelBox? = nil,
                          depth: Int, _ commands: MTLCommandBuffer, preview: MappingPreview? = nil, strokes: [UUID: LivePaint] = [:]) {
-        var enc = beginPass(target, clear: true, commands)
+        var enc = beginPass(target, clear: true, box: box, commands)
         if depth < 16 {
-            composeInto(&enc, nodes, channel: channel, target: target, depth: depth, commands,
+            composeInto(&enc, nodes, channel: channel, target: target, box: box, depth: depth, commands,
                         opacityMul: 1, outerMask: nil, preview: preview, strokes: strokes)
         }
         enc?.endEncoding()
@@ -142,8 +260,8 @@ final class Compositor {
     /// Draws `nodes` into the open pass on `target`. Passthrough groups recurse here with their
     /// opacity and mask applied to each child; other groups are composited separately first.
     private func composeInto(_ enc: inout MTLRenderCommandEncoder?, _ nodes: [LayerNode], channel: Channel,
-                             target: MTLTexture, depth: Int, _ commands: MTLCommandBuffer,
-                             opacityMul: Float, outerMask: MTLTexture?, preview: MappingPreview? = nil, strokes: [UUID: LivePaint]) {
+                             target: Target, box: PixelBox?, depth: Int, _ commands: MTLCommandBuffer,
+                             opacityMul: Float, outerMask: Source?, preview: MappingPreview? = nil, strokes: [UUID: LivePaint]) {
         for node in nodes.reversed() where node.visible && node.opacity > 0 {
             let cb = node.blend(for: channel)
             let opacity = node.opacity * cb.opacity * opacityMul
@@ -152,29 +270,32 @@ final class Compositor {
                 guard node.enabledChannels.contains(channel), (node.children.usesChannel(channel) || !strokes.isEmpty), depth < 15 else { continue }
                 if cb.mode == .passthrough {
                     // Innermost mask wins on the GPU when passthrough groups nest.
-                    composeInto(&enc, node.children, channel: channel, target: target, depth: depth + 1, commands,
-                                opacityMul: opacity, outerMask: node.resolvedMask?.gpuTexture() ?? outerMask, preview: preview, strokes: strokes)
+                    composeInto(&enc, node.children, channel: channel, target: target, box: box, depth: depth + 1, commands,
+                                opacityMul: opacity, outerMask: node.resolvedMask.map { .image($0) } ?? outerMask, preview: preview, strokes: strokes)
                     continue
                 }
                 enc?.endEncoding()
-                let groupTex = temp(depth: depth + 1, width: target.width, height: target.height)
-                compose(node.children, channel: channel, into: groupTex, depth: depth + 1, commands, preview: preview, strokes: strokes)
-                enc = beginPass(target, clear: false, commands)
-                draw(enc, layer: groupTex, mask: node.resolvedMask?.gpuTexture(), outerMask: outerMask, opacity: opacity,
+                let group = temp(depth: depth + 1, like: target)
+                compose(node.children, channel: channel, into: group, box: box, depth: depth + 1, commands, preview: preview, strokes: strokes)
+                enc = beginPass(target, clear: false, box: box, commands)
+                draw(enc, layer: .texture(group.read), mask: node.resolvedMask.map { .image($0) }, outerMask: outerMask, opacity: opacity,
                      blend: cb.mode, premultiplied: true, channel: channel)
             } else if let adj = node.adjustment {
                 guard node.enabledChannels.contains(channel), channel != .normal, let e = enc else { continue }
                 struct AdjustParams { var a: SIMD4<Float>; var b: SIMD4<Float>; var c: SIMD4<Float> }
                 var p = AdjustParams(
-                    a: SIMD4(node.opacity * opacityMul, Float(adj.kind.rawValue), node.resolvedMask != nil ? 1 : 0, 0),
+                    a: SIMD4(node.opacity * opacityMul, Float(adj.kind.rawValue), node.resolvedMask != nil ? 2 : 0, 0),
                     b: adj.kind == .hueSaturation ? SIMD4(adj.hue, adj.saturation, adj.lightness, 0)
                                                   : SIMD4(adj.inBlack, adj.inWhite, adj.gamma, 0),
                     c: SIMD4(adj.outBlack, adj.outWhite, 0, 0))
-                e.setRenderPipelineState(adjustPipeline)
-                e.setFragmentTexture(node.resolvedMask?.gpuTexture() ?? white, index: 1)
+                let stages = target.isGray ? gray : color
+                e.setRenderPipelineState(stages.adjust)
+                var info = [BlockStore.Layout](repeating: .none, count: 3)
+                bind(e, node.resolvedMask.map { .image($0) }, slot: 1, &info)
+                e.setFragmentBytes(&info[1], length: MemoryLayout<BlockStore.Layout>.stride, index: 1)
                 e.setFragmentBytes(&p, length: MemoryLayout<AdjustParams>.stride, index: 0)
                 e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-                e.setRenderPipelineState(blendPipeline)
+                e.setRenderPipelineState(stages.blend)
             } else if node.enabledChannels.contains(channel) {
                 let stroke = strokes[node.id]
                 let image = node.displayImage(channel)
@@ -185,10 +306,14 @@ final class Compositor {
                 let own = image != nil && image === node.images[channel] && stroke?.channels[channel] == nil
                 let live = preview?.layer == node.id && applies && textured && own ? preview : nil
                 let input = live == nil ? image : (node.sources[channel] ?? node.mappingSource?[channel] ?? image)
-                guard let texture = stroke?.channels[channel] ?? input?.gpuTexture() else { continue }
-                draw(enc, layer: texture, mask: stroke?.mask ?? node.resolvedMask?.gpuTexture(), outerMask: outerMask,
+                let source: Source
+                if let texture = stroke?.channels[channel] { source = .texture(texture) }
+                else if let input { source = live == nil ? .image(input) : .texture(input.gpuTexture()) }
+                else { continue }
+                let mask: Source? = stroke?.mask.map { .texture($0) } ?? node.resolvedMask.map { .image($0) }
+                draw(enc, layer: source, mask: mask, outerMask: outerMask,
                      opacity: opacity, blend: mode, premultiplied: false, channel: channel, adjustsStack: node.adjustsStack, preview: live,
-                     width: target.width, height: target.height)
+                     width: target.render.width, height: target.render.height)
             }
         }
     }
@@ -226,7 +351,7 @@ final class Compositor {
                       commands: MTLCommandBuffer) -> MTLTexture {
         let target = inputTarget(InputKey(layer: group.id, channel: channel, below: false),
                                  width: width, height: height)
-        compose(group.children, channel: channel, into: target, depth: 0, commands)
+        compose(group.children, channel: channel, into: Target(target), depth: 0, commands)
         return target
     }
 
@@ -240,7 +365,7 @@ final class Compositor {
         if let loc = material.layers.location(of: layerID) {
             below = Array(material.layers.siblings(parent: loc.parent).dropFirst(loc.index + 1))
         }
-        compose(below, channel: channel, into: target, depth: 0, commands)
+        compose(below, channel: channel, into: Target(target), depth: 0, commands)
         return target
     }
 

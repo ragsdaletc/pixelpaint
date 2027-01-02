@@ -24,7 +24,7 @@ struct LivePaint {
         guard images.count == sources.count else { return nil }
         var rect = CGRect.null
         for (channel, image) in images {
-            guard let prior = sources[channel], prior.id == ObjectIdentifier(image) else { return nil }
+            guard let prior = sources[channel], prior.id == image.id else { return nil }
             if prior.revision == image.revision { continue }
             guard let bounds = image.pendingBounds(since: prior.revision) else { return nil }
             rect = rect.union(bounds)
@@ -78,24 +78,34 @@ final class PaintMaterial {
 
     /// Premultiplied composite per channel. Missing = no layer uses that channel.
     private(set) var composites: [Channel: MTLTexture] = [:]
+    private var targets: [Channel: Compositor.Target] = [:]
     /// What a smooth material shows on the model, made from `composites`.
     let finished = FinishedMaps()
     /// Tangent-space normal map: the normals from Height, with the painted ones laid over them.
     var normalTexture: MTLTexture?
     var dirtyChannels: Set<Channel> = Set(Channel.allCases)
+    /// Channels where something was painted, and where. `dirtyChannels` are the ones that changed altogether.
+    var paintedAreas: [Channel: PixelBox] = [:]
     /// The layers panel's Base row is selected (base values, not a layer).
     var baseSelected = false
 
     var compositeDirty: Bool {
-        get { !dirtyChannels.isEmpty }
-        set { dirtyChannels = newValue ? Set(Channel.allCases) : [] }
+        get { !dirtyChannels.isEmpty || !paintedAreas.isEmpty }
+        set {
+            dirtyChannels = newValue ? Set(Channel.allCases) : []
+            paintedAreas = [:]
+        }
+    }
+
+    /// Something was painted there. Without a channel it was a mask, which affects all of them.
+    func painted(_ channel: Channel?, _ box: PixelBox) {
+        for ch in channel.map({ [$0] }) ?? Channel.allCases { paintedAreas[ch] = box.union(paintedAreas[ch]) }
     }
 
     var positionMap: PositionMap? { didSet { visibleMap = nil } }
     /// The same map without hidden objects and faces, for brushes.
     var visibleMap: PositionMap?
-    /// Cached model maps for node inputs, plus bake bookkeeping (main thread only).
-    var modelMaps: ModelMapData?
+    /// Bookkeeping for the model maps of node inputs (main thread only).
     var modelMapWaiters: [(ModelMapData) -> Void] = []
     var modelMapBaking = false
     var modelMapGeneration = 0
@@ -136,7 +146,7 @@ final class PaintMaterial {
     func ensureImage(layerID: UUID, channel: Channel) -> PixelImage? {
         guard let layer = layers.find(layerID), !layer.isGroup else { return nil }
         if let existing = layer.images[channel] { return existing }
-        let image = PixelImage(width: width, height: height)
+        let image = PixelImage(width: width, height: height, gray: channel.isGray)
         layers.update(layerID) { n in n.images[channel] = image }
         return image
     }
@@ -162,15 +172,17 @@ final class PaintMaterial {
 
     // MARK: Composites
 
-    func compositeTexture(for channel: Channel) -> MTLTexture {
-        if let t = composites[channel], t.width == width, t.height == height { return t }
-        let t = Compositor.makeTarget(width: width, height: height)
-        composites[channel] = t
+    func compositeTarget(for channel: Channel) -> Compositor.Target {
+        if let t = targets[channel], t.render.width == width, t.render.height == height { return t }
+        let t = Compositor.Target.make(width: width, height: height, gray: channel.isGray)
+        targets[channel] = t
+        composites[channel] = t.read
         return t
     }
 
     func dropComposite(_ channel: Channel) {
         composites[channel] = nil
+        targets[channel] = nil
     }
 
     func existingComposite(_ channel: Channel) -> MTLTexture? {
@@ -190,6 +202,7 @@ final class PaintMaterial {
         width = newW
         height = newH
         composites.removeAll()
+        targets.removeAll()
         finished.clear()
         normalTexture = nil
         compositeDirty = true
@@ -198,7 +211,6 @@ final class PaintMaterial {
     }
 
     func invalidateModelMaps() {
-        modelMaps = nil
         modelMapGeneration += 1
     }
 }

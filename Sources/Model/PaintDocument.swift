@@ -740,8 +740,10 @@ final class PaintDocument {
         if evaluateNodes { nodes.tick(self, commands: commands) }
         for (i, m) in materials.enumerated() {
             let surface = m.smooth ? finishedSurface(i) : nil
-            guard m.compositeDirty || m.smooth && m.finished.isOutdated(surface, width: m.width, height: m.height) else { continue }
-            Compositor.shared.encode(m, commands, surface: surface)
+            let late = m.smooth && (m.finished.isOutdated(surface, width: m.width, height: m.height)
+                || m.finished.isRough && !strokeInProgress)
+            guard m.compositeDirty || late else { continue }
+            Compositor.shared.encode(m, commands, surface: surface, painting: strokeInProgress)
             m.compositeDirty = false
             mixes += 1
         }

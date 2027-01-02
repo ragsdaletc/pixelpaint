@@ -46,15 +46,20 @@ enum Exporter {
         var buffers: [Channel: MTLBuffer] = [:]
         var inHalves: Set<Channel> = []
         var normalBuffer: MTLBuffer?
+        var pictures: [Channel: MTLTexture] = [:]
+        for ch in Channel.allCases {
+            guard let painted = m.existingComposite(ch) else { continue }
+            // A smooth material's colors go on past the edges of its UV islands.
+            let tex = m.smooth ? m.finished[ch] ?? painted : painted
+            pictures[ch] = ch.isGray ? Compositor.shared.plain(tex, commands) : tex
+        }
         guard let blit = commands.makeBlitCommandEncoder() else { return nil }
         for ch in Channel.allCases {
-            guard let painted = m.existingComposite(ch),
+            guard let tex = pictures[ch],
                   let buf = GPU.shared.device.makeBuffer(length: w * h * 8, options: .storageModeShared) else {
                 if m.layers.usesChannel(ch) { blit.endEncoding(); return nil }
                 continue
             }
-            // A smooth material's colors go on past the edges of its UV islands.
-            let tex = m.smooth ? m.finished[ch] ?? painted : painted
             let halves = tex.pixelFormat == .rgba16Float
             blit.copy(from: tex, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
                       sourceSize: MTLSize(width: w, height: h, depth: 1), to: buf, destinationOffset: 0,

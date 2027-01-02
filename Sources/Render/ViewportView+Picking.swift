@@ -7,20 +7,20 @@ extension ViewportView {
     // MARK: Stencil projection
 
     /// World position to view point (points), or nil if behind the camera.
-    func screenPoint(_ p: SIMD3<Float>, _ vp: simd_float4x4) -> CGPoint? {
+    func screenPoint(_ p: SIMD3<Float>, _ vp: simd_float4x4) -> CGPoint? { Self.screenPoint(p, vp, bounds.size) }
+
+    /// The same away from the main thread.
+    static func screenPoint(_ p: SIMD3<Float>, _ vp: simd_float4x4, _ size: CGSize) -> CGPoint? {
         let c = vp * SIMD4<Float>(p, 1)
         guard c.w > 1e-6 else { return nil }
         let nx = c.x / c.w, ny = c.y / c.w
-        return CGPoint(x: CGFloat(nx * 0.5 + 0.5) * bounds.width, y: CGFloat(0.5 - ny * 0.5) * bounds.height)
+        return CGPoint(x: CGFloat(nx * 0.5 + 0.5) * size.width, y: CGFloat(0.5 - ny * 0.5) * size.height)
     }
 
     func makeStencilProjector() -> ((SIMD3<Float>, Bool) -> SIMD4<UInt8>?)? {
         guard doc.stencilVisible, let s = doc.stencil else { return nil }
-        let vp = viewProjection()
-        return { [weak self] p, smooth in
-            guard let self = self, let q = self.screenPoint(p, vp) else { return nil }
-            return s.sample(at: q, smooth: smooth)
-        }
+        let vp = viewProjection(), size = bounds.size
+        return { p, smooth in Self.screenPoint(p, vp, size).flatMap { s.sample(at: $0, smooth: smooth) } }
     }
 
     func setStencilProjector() {
@@ -37,25 +37,30 @@ extension ViewportView {
         guard pickValid, let posTex = pickPos else { return }
         let vp = viewProjection()
         let e = eye
-        let scale = contentScaleFactor
+        let scale = contentScaleFactor, size = bounds.size
+        let w = posTex.width, h = posTex.height
+        let seen = [SIMD4<Float>](unsafeUninitializedCapacity: w * h) { buffer, count in
+            posTex.getBytes(buffer.baseAddress!, bytesPerRow: w * 16, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+            count = w * h
+        }
         doc.painter.beginStroke()
         setStencilProjector()
         var count = 0
         for mi in doc.materials.indices {
             let pm = doc.paintMap(for: mi)
             let tolerance = pm.texelWorldSize * 3
-            pm.forEachPlace { idx, p, n, _ in
+            let texels: [(index: Int32, place: SIMD3<Float>)] = pm.collect { idx, p, n, _, out in
                 if simd_length_squared(n) > 0 && simd_dot(n, e - p) <= 0 { return }
-                guard let q = screenPoint(p, vp), s.contains(q) else { return }
+                guard let q = Self.screenPoint(p, vp, size), s.contains(q) else { return }
                 // Hidden behind other geometry? Compare with what the pick buffer saw there.
                 let x = Int(q.x * scale), y = Int(q.y * scale)
-                guard x >= 0, y >= 0, x < posTex.width, y < posTex.height else { return }
-                var wp = SIMD4<Float>(repeating: 0)
-                posTex.getBytes(&wp, bytesPerRow: 16, from: MTLRegionMake2D(x, y, 1, 1), mipmapLevel: 0)
+                guard x >= 0, y >= 0, x < w, y < h else { return }
+                let wp = seen[y * w + x]
                 guard wp.w > 0.5, simd_length(SIMD3(wp.x, wp.y, wp.z) - p) <= tolerance else { return }
-                doc.painter.projectTexel(material: mi, x: idx % pm.width, y: idx / pm.width, at: p)
-                count += 1
+                out.append((Int32(idx), p))
             }
+            doc.painter.project(material: mi, texels)
+            count += texels.count
         }
         doc.painter.endStroke()
         doc.requestRedraw()

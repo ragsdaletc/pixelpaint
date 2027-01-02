@@ -5,7 +5,122 @@ import XCTest
 /// Strokes have to come out to the last bit as they did in build 124, before the painting code was made faster.
 /// A line without a recorded value only prints what it got.
 final class StrokeRecordTests: XCTestCase {
-    private static let recorded: [String: String] = [:]
+    private static let recorded: [String: String] = [
+        "bakes, cube": "2b4acd3d731ab350",
+        "bakes, sphere": "aec342b2f8b0a569",
+        "bakes, stacked": "cf94090fdde644a1",
+        "map, cube": "abd7d27d7744f273",
+        "map, sphere": "4d09e8b80fe5a43e",
+        "map, stacked": "ae168f55b1747576",
+        "pixel model, blur": "b37bc56beab839f8",
+        "pixel model, clone": "7243d81003df6552",
+        "pixel model, erase": "bd747aa0585c9f16",
+        "pixel model, mirrored": "e576405c47a40e69",
+        "pixel model, one texel": "1087f5e17b1a74f8",
+        "pixel model, opacity": "cd3f1e66c0eb1b91",
+        "pixel model, round": "3e64dfe33fd96378",
+        "pixel model, round, slanted": "8f4c1c5505b1f06c",
+        "pixel model, smudge": "43d9e15f57860cce",
+        "pixel model, sphere": "95afa5721d037e4d",
+        "pixel model, square, slanted": "e7a2cf4d4ebbe9a",
+        "pixel model, stacked faces": "f64a03f7d02689f2",
+        "pixel model, stencil colors": "6d01bb479f8b215d",
+        "pixel model, stencil mask": "243b0b91ef5f170b",
+        "pixel model, stencil normals": "551a348d9ada6b1b",
+        "pixel model, tip": "5a3233f061b3d3cc",
+        "pixel, blur": "dfe75d2f65b056d0",
+        "pixel, clone": "2118a81028a37414",
+        "pixel, dither by pressure": "348bf5b3e66da496",
+        "pixel, dither": "4a7b47b90ef3caff",
+        "pixel, ellipse filled": "993409c0dcf19830",
+        "pixel, ellipse": "6f6c7bd026e4f9e6",
+        "pixel, erase a mask": "6b44e6b56d0b63cc",
+        "pixel, erase lightly": "fef1e30b04e6d452",
+        "pixel, erase": "18e2cab88a3a41c0",
+        "pixel, fill an island": "1014a77a21ffb3cd",
+        "pixel, fill": "71a739e5205bb479",
+        "pixel, flow": "7cd751cfaa4e09a5",
+        "pixel, gradient": "98bd370470d89275",
+        "pixel, larger than the texture": "c8a2e310c5bd6325",
+        "pixel, line filled": "570a3285d020b644",
+        "pixel, line": "570a3285d020b644",
+        "pixel, locked transparency": "c12194376cc35fab",
+        "pixel, mask": "c3d579e3ba03dc6",
+        "pixel, mirrored lightly": "5df9a34471dd427d",
+        "pixel, mirrored tip": "d772cfc512345931",
+        "pixel, mirrored": "1c7bcd0987889aef",
+        "pixel, one texel": "c02a4e599e4c6c23",
+        "pixel, opacity from pressure": "62290e9e823284fb",
+        "pixel, palette": "53b946285328b9f2",
+        "pixel, rect filled": "37d2225f59d05ff5",
+        "pixel, rect": "b3b34c9283de47e6",
+        "pixel, round": "228a34750f4ddcd0",
+        "pixel, selection": "61e3a06ac4602af5",
+        "pixel, shade": "66764cbeb57b3e7d",
+        "pixel, size from pressure": "7e3e880814f6cae6",
+        "pixel, smudge": "adde6a405e1da9ec",
+        "pixel, soft edge": "228a34750f4ddcd0",
+        "pixel, spacing": "535f74fc1fec7a9b",
+        "pixel, square": "f284888528260ddb",
+        "pixel, tip": "f46e5ea830de1995",
+        "pixel, triangle filled": "4c0aeb298aa588f4",
+        "pixel, triangle": "f3ca17c1f1bade9a",
+        "pixel, turned square": "71a24547152f7e81",
+        "smooth model, blur": "34c7d1339b435d2b",
+        "smooth model, clone": "e649f9c2d3b57ce8",
+        "smooth model, erase": "1cdf7ff47dd9b132",
+        "smooth model, mirrored": "e3ab3e1be93bb00f",
+        "smooth model, one texel": "baff54bbdfb00618",
+        "smooth model, opacity": "dee8ace28287cdb",
+        "smooth model, round": "18f4510d42f23c60",
+        "smooth model, round, slanted": "63b5af41145ec7a7",
+        "smooth model, smudge": "4815b8f08342c785",
+        "smooth model, sphere": "a64982de534788a0",
+        "smooth model, square, slanted": "7663b7bb9af7e9ca",
+        "smooth model, stacked faces": "de7e187991089db",
+        "smooth model, stencil colors": "dde97c2b1512e904",
+        "smooth model, stencil mask": "7976b68d2c78a110",
+        "smooth model, stencil normals": "32215dc8ecf83eb",
+        "smooth model, tip": "4c932fb26bf192",
+        "smooth, blur": "2146c39255692806",
+        "smooth, clone": "2d3059f13fd4613a",
+        "smooth, dither by pressure": "348bf5b3e66da496",
+        "smooth, dither": "4a7b47b90ef3caff",
+        "smooth, ellipse filled": "56455e42fbb0f090",
+        "smooth, ellipse": "881586ca021f7ae5",
+        "smooth, erase a mask": "3ae052912af991fc",
+        "smooth, erase lightly": "252c9a91c2262aae",
+        "smooth, erase": "8f33341dfbe6b6cb",
+        "smooth, fill an island": "1014a77a21ffb3cd",
+        "smooth, fill": "48e467e9556c87ac",
+        "smooth, flow": "6f90251effb6b1e9",
+        "smooth, gradient": "98bd370470d89275",
+        "smooth, larger than the texture": "c8a2e310c5bd6325",
+        "smooth, line filled": "71d0729bb00eaef5",
+        "smooth, line": "71d0729bb00eaef5",
+        "smooth, locked transparency": "4219e53777a14b2e",
+        "smooth, mask": "c1dc84525b5678f2",
+        "smooth, mirrored lightly": "4b399920529649f0",
+        "smooth, mirrored tip": "50bdeb815cbc9471",
+        "smooth, mirrored": "7a1a78d8401cc432",
+        "smooth, one texel": "86bdd10cec302984",
+        "smooth, opacity from pressure": "bfd9aaa6ac89d3fe",
+        "smooth, palette": "53b946285328b9f2",
+        "smooth, rect filled": "37d2225f59d05ff5",
+        "smooth, rect": "7e1162e40cefc77",
+        "smooth, round": "25c09a368a94ae5c",
+        "smooth, selection": "b2bd0b61e1445ff3",
+        "smooth, shade": "66764cbeb57b3e7d",
+        "smooth, size from pressure": "6d97950bd723e1c2",
+        "smooth, smudge": "2f77b51f17419ad",
+        "smooth, soft edge": "e4443858a57b5ce4",
+        "smooth, spacing": "d146b5e1f50c6c72",
+        "smooth, square": "b87deecfe3cc6d58",
+        "smooth, tip": "4caa26c9623cf32d",
+        "smooth, triangle filled": "ac1263071a25f38c",
+        "smooth, triangle": "9d7dbbb3efe23c8b",
+        "smooth, turned square": "53fd2d849822370d",
+    ]
 
     private let front = CameraBasis(eye: [0, 0, 4], right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, -1])
     /// Looks at the cube's corner, so three faces show.
@@ -284,7 +399,11 @@ final class StrokeRecordTests: XCTestCase {
             for use in StencilUse.allCases {
                 let doc = document(smooth: smooth)
                 doc.stencilUse = use
-                if use == .normals { doc.brush.channels.insert(.normal) }
+                if use == .normals {
+                    doc.brush.channels.insert(.normal)
+                    let m = doc.activeMaterialObject
+                    if let id = m.activeLayerID { _ = m.ensureImage(layerID: id, channel: .normal) }
+                }
                 record("\(style) model, stencil \(use)", doc) { doc in
                     let painter = doc.painter
                     painter.beginStroke()
@@ -337,8 +456,8 @@ final class StrokeRecordTests: XCTestCase {
                 doc.painter.updateGradient(from: SIMD2(3, 5), to: SIMD2(50, 50))
                 doc.painter.endGradient(keep: true)
             }
-            doc.brushSize = 3
-            record("\(style), outline", doc) { doc in
+            let spots = document(smooth: smooth)
+            record("\(style), outline", spots) { doc in
                 doc.painter.beginStroke()
                 _ = doc.painter.outlineActiveLayer(material: 0)
                 doc.painter.endStroke()

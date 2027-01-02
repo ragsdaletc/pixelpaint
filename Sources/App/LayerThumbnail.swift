@@ -8,17 +8,24 @@ enum LayerThumbnail {
 
     /// Nearest-neighbor resample of RGBA8 pixels to s × s (works both down and up).
     static func downsample(_ px: [UInt8], w: Int, h: Int, to s: Int) -> [UInt8] {
+        downsample(w: w, h: h, to: s) { x, y in
+            let i = (y * w + x) * 4
+            return SIMD4(px[i], px[i + 1], px[i + 2], px[i + 3])
+        }
+    }
+
+    private static func downsample(w: Int, h: Int, to s: Int, _ pixel: (Int, Int) -> SIMD4<UInt8>) -> [UInt8] {
         guard w > 0, h > 0, s > 0 else { return [] }
         var out = [UInt8](repeating: 0, count: s * s * 4)
         for oy in 0..<s {
             let sy = min(h - 1, oy * h / s)
             for ox in 0..<s {
                 let sx = min(w - 1, ox * w / s)
-                let si = (sy * w + sx) * 4, di = (oy * s + ox) * 4
-                out[di] = px[si]
-                out[di + 1] = px[si + 1]
-                out[di + 2] = px[si + 2]
-                out[di + 3] = px[si + 3]
+                let c = pixel(sx, sy), di = (oy * s + ox) * 4
+                out[di] = c.x
+                out[di + 1] = c.y
+                out[di + 2] = c.z
+                out[di + 3] = c.w
             }
         }
         return out
@@ -31,9 +38,9 @@ enum LayerThumbnail {
     }
 
     static func image(_ img: PixelImage, keyPrefix: String) -> UIImage? {
-        let key = "\(keyPrefix)-\(ObjectIdentifier(img).hashValue)-\(img.revision)"
+        let key = "\(keyPrefix)-\(img.id)-\(img.revision)"
         if let c = cache[key] { return c }
-        let small = downsample(img.pixels, w: img.width, h: img.height, to: size)
+        let small = downsample(w: img.width, h: img.height, to: size, img.get)
         let ui = uiImage(small, size: size)
         if cache.count > 400 { cache.removeAll() }
         cache[key] = ui

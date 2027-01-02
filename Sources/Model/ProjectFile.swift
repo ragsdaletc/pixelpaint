@@ -5,12 +5,12 @@ import UniformTypeIdentifiers
 
 /// The .pxpaint project format:
 ///   "PXPT" | UInt32 version | UInt32 JSON length | JSON manifest | blobs...
-/// Each blob (vertex data, index data, layer pixels) is zlib-compressed; the manifest
+/// Vertex and index data are zlib-compressed, pictures as in BlockCoding; the manifest
 /// lists their offsets. Everything needed to keep painting is stored: the mesh, every
 /// material's layer tree and fill values, and the brush settings.
 enum ProjectFile {
     static let magic: [UInt8] = Array("PXPT".utf8)
-    static let version: UInt32 = 8
+    static let version: UInt32 = 9
 
     enum LoadError: LocalizedError {
         case notAProject, newerVersion, damaged(String)
@@ -28,7 +28,15 @@ enum ProjectFile {
     struct BlobInfo: Codable {
         var offset: Int
         var length: Int
+        /// Or one of the marks below.
         var rawLength: Int
+
+        /// Stored as it is, when compressing wouldn't make it smaller.
+        static let plain = -1
+        /// A picture in blocks. Before version 9 they were compressed as a whole.
+        static let blocks = -2
+        /// A picture whose blocks are in the autosave's other file.
+        static let elsewhere = -3
     }
 
     struct SourceRec: Codable {
@@ -133,6 +141,8 @@ enum ProjectFile {
         var postProcess: ShaderGraph?
         /// Only in the autosave: which project file the session belongs to.
         var session: SessionRec?
+        /// Only in the autosave: the file with the blocks of its pictures.
+        var blockFile: String?
     }
 
     struct SessionRec: Codable, Equatable {
@@ -145,21 +155,44 @@ enum ProjectFile {
 
     struct Snapshot {
         var manifest: Manifest
-        var rawBlobs: [Data]
+        var blobs: [Blob]
+    }
+
+    /// Nothing here is a copy: what's changed later is copied then.
+    enum Blob {
+        case data(Data)
+        case vertices([Vertex])
+        case indices([UInt32])
+        case picture(Picture)
+    }
+
+    struct Picture {
+        let id: UInt64
+        let width: Int
+        let height: Int
+        let store: BlockStore
+
+        init(_ image: PixelImage) {
+            id = image.id
+            width = image.width
+            height = image.height
+            store = image.store
+        }
     }
 
     static func snapshot(_ doc: PaintDocument, preset: LayerNode? = nil, presetSize: Int? = nil) -> Snapshot {
-        var blobs: [Data] = []
-        func add(_ d: Data) -> Int {
+        var blobs: [Blob] = []
+        func add(_ d: Blob) -> Int {
             blobs.append(d)
             return blobs.count - 1
         }
-        var imageIDs: [ObjectIdentifier: Int] = [:]
+        // Copies that are still the same are written once.
+        var stores: [ObjectIdentifier: Int] = [:]
         func addImage(_ img: PixelImage) -> Int {
-            let key = ObjectIdentifier(img)
-            if let i = imageIDs[key] { return i }
-            let i = add(img.pixels.withUnsafeBytes { Data($0) })
-            imageIDs[key] = i
+            let key = ObjectIdentifier(img.store)
+            if let i = stores[key] { return i }
+            let i = add(.picture(Picture(img)))
+            stores[key] = i
             return i
         }
         func rec(_ n: LayerNode) -> LayerRec {
@@ -192,13 +225,8 @@ enum ProjectFile {
                 mesh.objects[i].components = doc.session.memory[id]
             }
         }
-        var floats: [Float] = []
-        floats.reserveCapacity(mesh.vertices.count * 8)
-        for v in mesh.vertices {
-            floats += [v.position.x, v.position.y, v.position.z, v.normal.x, v.normal.y, v.normal.z, v.uv.x, v.uv.y]
-        }
-        let vb = add(floats.withUnsafeBytes { Data($0) })
-        let ib = add(mesh.indices.withUnsafeBytes { Data($0) })
+        let vb = add(.vertices(mesh.vertices))
+        let ib = add(.indices(mesh.indices))
 
         let mats = (preset == nil ? doc.materials : [doc.activeMaterialObject]).map { m in
             MaterialRec(name: m.name, width: presetSize ?? m.width, height: presetSize ?? m.height,
@@ -213,7 +241,7 @@ enum ProjectFile {
                                 viewMode: doc.viewMode.rawValue, dynamics: preset == nil ? doc.dynamics : nil,
                                 unit: preset == nil ? doc.unit.rawValue : nil)
         let picture = preset == nil ? doc.reference.map {
-            ReferencePicture.Record(blob: add($0.data), place: $0.place, shown: doc.referenceShown)
+            ReferencePicture.Record(blob: add(.data($0.data)), place: $0.place, shown: doc.referenceShown)
         } : nil
         let closed = preset == nil ? mesh.objects.map(\.id).filter(doc.collapsedObjects.contains) : []
         let manifest = Manifest(modelName: preset?.name ?? doc.modelName, vertexCount: mesh.vertices.count, vertexBlob: vb,
@@ -223,22 +251,60 @@ enum ProjectFile {
                                 settings: settings, blobs: [],
                                 lightDir: [doc.lightDirection.x, doc.lightDirection.y, doc.lightDirection.z], reference: picture,
                                 collapsed: closed.isEmpty ? nil : closed, postProcess: preset == nil ? doc.postProcess : nil)
-        return Snapshot(manifest: manifest, rawBlobs: blobs)
+        return Snapshot(manifest: manifest, blobs: blobs)
     }
 
     // MARK: Encode / decode
 
-    static func encode(_ snap: Snapshot) throws -> Data {
+    /// `log`: the autosave's file for the blocks of pictures.
+    static func encode(_ snap: Snapshot, log: BlockLog? = nil) throws -> Data {
         var manifest = snap.manifest
         var body = Data()
-        for raw in snap.rawBlobs {
-            // rawLength -1 marks a blob stored as is (when compressing wouldn't make it smaller).
-            if let packed = try? (raw as NSData).compressed(using: .zlib) as Data, packed.count < raw.count {
-                manifest.blobs.append(BlobInfo(offset: body.count, length: packed.count, rawLength: raw.count))
-                body.append(packed)
-            } else {
-                manifest.blobs.append(BlobInfo(offset: body.count, length: raw.count, rawLength: -1))
-                body.append(raw)
+        func put(_ data: Data, _ kind: Int) {
+            manifest.blobs.append(BlobInfo(offset: body.count, length: data.count, rawLength: kind))
+            body.append(data)
+        }
+        func pack(_ raw: Data) {
+            if let packed = try? (raw as NSData).compressed(using: .zlib) as Data, packed.count < raw.count { put(packed, raw.count) }
+            else { put(raw, BlobInfo.plain) }
+        }
+        var places: [[BlockLog.Place]] = []
+        if let log {
+            places = try log.write(snap.blobs.compactMap { if case .picture(let p) = $0 { return p } else { return nil } })
+            manifest.blockFile = log.name
+        }
+        var pictures = 0
+        for blob in snap.blobs {
+            switch blob {
+            case .data(let data): pack(data)
+            case .vertices(let vertices):
+                var floats: [Float] = []
+                floats.reserveCapacity(vertices.count * 8)
+                for v in vertices {
+                    floats.append(v.position.x)
+                    floats.append(v.position.y)
+                    floats.append(v.position.z)
+                    floats.append(v.normal.x)
+                    floats.append(v.normal.y)
+                    floats.append(v.normal.z)
+                    floats.append(v.uv.x)
+                    floats.append(v.uv.y)
+                }
+                pack(floats.withUnsafeBytes { Data($0) })
+            case .indices(let indices): pack(indices.withUnsafeBytes { Data($0) })
+            case .picture(let p):
+                guard log != nil else {
+                    put(BlockCoding.encode(width: p.width, height: p.height, p.store), BlobInfo.blocks)
+                    continue
+                }
+                var data = BlockCoding.head(width: p.width, height: p.height, p.store)
+                for place in places[pictures] { BlockCoding.append(&data, place.length) }
+                for place in places[pictures] {
+                    BlockCoding.append(&data, UInt32(truncatingIfNeeded: place.offset))
+                    BlockCoding.append(&data, UInt32(place.offset >> 32))
+                }
+                put(data, BlobInfo.elsewhere)
+                pictures += 1
             }
         }
         let json = try JSONEncoder().encode(manifest)
@@ -279,8 +345,10 @@ enum ProjectFile {
         var session: SessionRec?
     }
 
-    static func decode(_ data: Data) throws -> Decoded {
-        let bytes = [UInt8](data)
+    /// `folder`: where the autosave's other file is.
+    static func decode(_ whole: Data, folder: URL? = nil) throws -> Decoded {
+        // Counted from 0, also if it's part of something else. Nothing is copied.
+        let bytes = whole.startIndex == 0 ? whole : Data(whole)
         guard bytes.count >= 12, Array(bytes[0..<4]) == magic else { throw LoadError.notAProject }
         let ver = readU32(bytes, 4)
         guard ver <= version else { throw LoadError.newerVersion }
@@ -288,11 +356,20 @@ enum ProjectFile {
         guard 12 + jsonLen <= bytes.count else { throw LoadError.damaged("header") }
         let manifest: Manifest
         do {
-            manifest = try JSONDecoder().decode(Manifest.self, from: Data(bytes[12..<(12 + jsonLen)]))
+            manifest = try JSONDecoder().decode(Manifest.self, from: bytes.subdata(in: 12..<(12 + jsonLen)))
         } catch {
             throw LoadError.damaged("manifest")
         }
         let bodyStart = 12 + jsonLen
+
+        var others: Data?
+        if let name = manifest.blockFile {
+            guard let folder, name == (name as NSString).lastPathComponent,
+                  let file = try? Data(contentsOf: folder.appendingPathComponent(name), options: .alwaysMapped) else {
+                throw LoadError.damaged("missing data")
+            }
+            others = file
+        }
 
         func blob(_ i: Int) throws -> Data {
             guard i >= 0, i < manifest.blobs.count else { throw LoadError.damaged("missing data") }
@@ -300,12 +377,26 @@ enum ProjectFile {
             guard b.offset >= 0, b.offset <= bytes.count - bodyStart, b.length >= 0,
                   b.length <= bytes.count - bodyStart - b.offset else { throw LoadError.damaged("truncated") }
             let s = bodyStart + b.offset
-            let stored = Data(bytes[s..<(s + b.length)])
-            if b.rawLength < 0 { return stored } // stored uncompressed
+            let stored = bytes[s..<(s + b.length)]
+            // A small piece isn't worth keeping the whole file for.
+            if b.rawLength < 0 { return b.rawLength == BlobInfo.plain ? Data(stored) : stored }
             guard let raw = try? (stored as NSData).decompressed(using: .zlib) as Data, raw.count == b.rawLength else {
                 throw LoadError.damaged("pixel data")
             }
             return raw
+        }
+
+        func picture(_ i: Int, _ width: Int, _ height: Int, gray: Bool) throws -> PixelImage {
+            let d = try blob(i), kind = manifest.blobs[i].rawLength
+            if kind == BlobInfo.blocks { return try BlockCoding.decode(d, width: width, height: height) }
+            if kind == BlobInfo.elsewhere {
+                guard let others else { throw LoadError.damaged("missing data") }
+                return try BlockCoding.decode(d, elsewhere: others, width: width, height: height)
+            }
+            guard d.count == width * height * 4 else { throw LoadError.damaged("layer pixels") }
+            let image = PixelImage(width: width, height: height, gray: gray)
+            image.pixels = [UInt8](d)
+            return image
         }
 
         // Mesh
@@ -314,16 +405,17 @@ enum ProjectFile {
         var vertices: [Vertex] = []
         vertices.reserveCapacity(manifest.vertexCount)
         vdata.withUnsafeBytes { raw in
-            let f = raw.bindMemory(to: Float.self)
+            func f(_ k: Int) -> Float { raw.loadUnaligned(fromByteOffset: k * 4, as: Float.self) }
             for i in 0..<manifest.vertexCount {
                 let o = i * 8
-                vertices.append(Vertex(position: SIMD3(f[o], f[o + 1], f[o + 2]),
-                                       normal: SIMD3(f[o + 3], f[o + 4], f[o + 5]),
-                                       uv: SIMD2(f[o + 6], f[o + 7])))
+                let position = SIMD3(f(o), f(o + 1), f(o + 2)), normal = SIMD3(f(o + 3), f(o + 4), f(o + 5))
+                vertices.append(Vertex(position: position, normal: normal, uv: SIMD2(f(o + 6), f(o + 7))))
             }
         }
         let idata = try blob(manifest.indexBlob)
-        let indices: [UInt32] = idata.withUnsafeBytes { Array($0.bindMemory(to: UInt32.self)) }
+        let indices: [UInt32] = idata.withUnsafeBytes { raw in
+            (0..<raw.count / 4).map { raw.loadUnaligned(fromByteOffset: $0 * 4, as: UInt32.self) }
+        }
         guard indices.allSatisfy({ Int($0) < vertices.count }) else { throw LoadError.damaged("indices") }
         var mesh = MeshData()
         mesh.vertices = vertices
@@ -348,22 +440,20 @@ enum ProjectFile {
                 throw LoadError.damaged("texture size")
             }
             var cache: [Int: PixelImage] = [:]
-            func image(_ i: Int) throws -> PixelImage {
-                if let c = cache[i] { return c }
-                let d = try blob(i)
-                guard d.count == mr.width * mr.height * 4 else { throw LoadError.damaged("layer pixels") }
-                let img = PixelImage(width: mr.width, height: mr.height)
-                img.pixels = [UInt8](d)
+            // What was written once can be several images, which change on their own.
+            func image(_ i: Int, gray: Bool = true) throws -> PixelImage {
+                if let c = cache[i] { return c.copy() }
+                let img = try picture(i, mr.width, mr.height, gray: gray)
                 cache[i] = img
                 return img
             }
             func node(_ r: LayerRec) throws -> LayerNode {
                 var imgs: [Channel: PixelImage] = [:]
                 for (k, v) in r.images {
-                    if let ch = Channel(rawValue: k) { imgs[ch] = try image(v) }
+                    if let ch = Channel(rawValue: k) { imgs[ch] = try image(v, gray: ch.isGray) }
                 }
                 var n = LayerNode(id: r.id, name: r.name, isGroup: r.isGroup, children: try r.children.map(node),
-                                  images: imgs, mask: try r.mask.map(image), visible: r.visible,
+                                  images: imgs, mask: try r.mask.map { try image($0) }, visible: r.visible,
                                   opacity: r.opacity, channelBlend: resolveBlend(r, fileVersion: ver),
                                   lockAlpha: r.lockAlpha, locked: r.locked ?? false,
                                   enabledChannels: Set(r.enabledChannels.compactMap(Channel.init(rawValue:))),
@@ -376,9 +466,9 @@ enum ProjectFile {
                 if ver < 8 { n.addNormalChannel() }
                 if n.hasPaintSource {
                     for (key, index) in r.processed ?? [:] {
-                        if let ch = Channel(rawValue: key) { n.processed[ch] = try image(index) }
+                        if let ch = Channel(rawValue: key) { n.processed[ch] = try image(index, gray: ch.isGray) }
                     }
-                    n.processedMask = try r.processedMask.map(image)
+                    n.processedMask = try r.processedMask.map { try image($0) }
                 }
                 if let index = r.generatedMask {
                     guard let corrections = r.maskCorrections, n.mask != nil, n.nodeGraph != nil, !n.isGroup else {
@@ -392,11 +482,7 @@ enum ProjectFile {
                           (1...8192).contains(record.width), (1...8192).contains(record.height) else {
                         throw LoadError.damaged("texture source")
                     }
-                    let data = try blob(record.blob)
-                    guard data.count == record.width * record.height * 4 else { throw LoadError.damaged("source pixels") }
-                    let original = PixelImage(width: record.width, height: record.height)
-                    original.pixels = Array(data)
-                    n.sources[ch] = original
+                    n.sources[ch] = try picture(record.blob, record.width, record.height, gray: ch.isGray)
                     n.overrides[ch] = record.mapping
                     n.mapping = r.mapping ?? TextureMapping()
                 }
@@ -404,7 +490,7 @@ enum ProjectFile {
                     var originals: [Channel: PixelImage] = [:]
                     for ch in imgs.keys {
                         guard let index = source[ch.rawValue] else { throw LoadError.damaged("mapping source") }
-                        originals[ch] = try image(index)
+                        originals[ch] = try image(index, gray: ch.isGray)
                     }
                     n.mappingSource = originals
                     n.mapping = mapping
@@ -440,7 +526,7 @@ enum ProjectFile {
         withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) }
     }
 
-    private static func readU32(_ b: [UInt8], _ o: Int) -> UInt32 {
+    private static func readU32(_ b: Data, _ o: Int) -> UInt32 {
         UInt32(b[o]) | UInt32(b[o + 1]) << 8 | UInt32(b[o + 2]) << 16 | UInt32(b[o + 3]) << 24
     }
 }
@@ -454,13 +540,17 @@ final class AutosaveStore {
     private let queue = DispatchQueue(label: "autosave", qos: .utility)
     private var writing = false
     private var pending: ProjectFile.Snapshot?
+    let folder: URL
+    private let log: BlockLog
 
-    var url: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Autosave", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("autosave.pxpaint")
+    init(folder: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Autosave", isDirectory: true)) {
+        self.folder = folder
+        log = BlockLog(folder: folder)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
+
+    var url: URL { folder.appendingPathComponent("autosave.pxpaint") }
 
     /// Queues a write. If one is running, only the newest snapshot is written after it.
     func save(_ snap: ProjectFile.Snapshot) {
@@ -472,17 +562,27 @@ final class AutosaveStore {
                 self.pending = nil
                 let started = CACurrentMediaTime()
                 defer { Timing.add("Autosave, in the background", CACurrentMediaTime() - started) }
-                if let data = try? ProjectFile.encode(next) {
-                    try? data.write(to: self.url, options: .atomic)
-                }
+                self.write(next)
             }
             self.writing = false
         }
     }
 
+    /// The blocks are in their file before what says where they are replaces the one from last time.
+    private func write(_ snap: ProjectFile.Snapshot) {
+        guard let data = try? ProjectFile.encode(snap, log: log), (try? data.write(to: url, options: .atomic)) != nil else { return }
+        if cleared { log.settled() } else { log.sweep() }
+        cleared = true
+    }
+
+    private var cleared = false
+
+    /// Waits for what `save` was given last.
+    func finish() { queue.sync {} }
+
     func load() -> ProjectFile.Decoded? {
         guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? ProjectFile.decode(data)
+        return try? ProjectFile.decode(data, folder: folder)
     }
 }
 

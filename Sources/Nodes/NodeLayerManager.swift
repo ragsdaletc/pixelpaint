@@ -230,11 +230,11 @@ struct NodeSchedule {
     // MARK: Change detection
 
     struct ImageStamp: Equatable {
-        let id: ObjectIdentifier
+        let id: UInt64
         let revision: Int
 
         init(_ image: PixelImage) {
-            id = ObjectIdentifier(image)
+            id = image.id
             revision = image.revision
         }
     }
@@ -1140,16 +1140,17 @@ final class NodeLayerManager {
         guard channels.values.allSatisfy({ $0.count == count * 4 }) else { return }
         var result: [Channel: PixelImage] = [:]
         for (channel, bytes) in channels {
-            if let prior = layer.processed[channel], prior.pixels == bytes { result[channel] = prior; continue }
-            let image = PixelImage(width: m.width, height: m.height)
-            image.replacePixels(bytes)
-            result[channel] = image
+            // Replaced rather than changed: earlier undo steps own the previous result. What's the same is shared.
+            let prior = layer.processed[channel], image = prior?.copy() ?? PixelImage(width: m.width, height: m.height, gray: channel.isGray)
+            let changed = bytes.withUnsafeBytes { raw in
+                let from = raw.baseAddress!, w = m.width
+                return image.update { x, y in from.load(fromByteOffset: (y * w + x) * 4, as: SIMD4<UInt8>.self) }
+            }
+            result[channel] = changed == nil ? prior ?? image : image
         }
         var mask: PixelImage?
         if graph.processingGraph.hasMaskOutput, coverage.count == count {
-            let image = PixelImage(width: m.width, height: m.height)
-            for (i, v) in coverage.enumerated() { image.set(i % m.width, i / m.width, SIMD4(v,v,v,255)) }
-            mask = layer.processedMask?.pixels == image.pixels ? layer.processedMask : image
+            mask = Self.maskImage(coverage, over: layer.processedMask, m)
         }
         m.layers.update(id) { n in n.processed = result; n.processedMask = mask }
         // What a mapping drag left up while this was worked out.
@@ -1165,18 +1166,27 @@ final class NodeLayerManager {
 
     func applyMask(_ coverage: [UInt8], layer id: UUID, material m: PaintMaterial, doc: PaintDocument) {
         guard let old = m.layers.find(id)?.procedural?.generated, coverage.count == m.width * m.height else { return }
-        guard coverage.indices.contains(where: { old.pixels[$0 * 4] != coverage[$0] }) else { return }
-        // Replace rather than mutate: earlier undo snapshots own the previous result.
-        let image = PixelImage(width: m.width, height: m.height)
-        for (i, v) in coverage.enumerated() {
-            image.set(i % m.width, i / m.width, SIMD4(v, v, v, 255))
-        }
+        let image = Self.maskImage(coverage, over: old, m)
+        if image === old { return }
         m.layers.update(id) { $0.procedural?.generated = image }
         m.compositeDirty = true
         doc.markEdited()
         if doc.strokeInProgress { changedDuringStroke = true }
         else { doc.noteChange() }
         doc.requestRedraw()
+    }
+
+    /// The mask a graph gave, or the one before if nothing about it is different.
+    private static func maskImage(_ coverage: [UInt8], over prior: PixelImage?, _ m: PaintMaterial) -> PixelImage {
+        let w = m.width
+        let image = prior?.copy() ?? PixelImage(width: w, height: m.height, fill: SIMD4(repeating: 255), gray: true)
+        let changed = coverage.withUnsafeBufferPointer { from in
+            image.update { x, y in
+                let v = from[y * w + x]
+                return SIMD4(v, v, v, 255)
+            }
+        }
+        return changed == nil ? prior ?? image : image
     }
 
     private static func paletteColors(_ colors: [RGB8]) -> [SIMD4<Float>] {
@@ -1205,19 +1215,18 @@ final class NodeLayerManager {
         for ch in Channel.allCases {
             if let bytes = channels[ch] {
                 if let img = layer.images[ch], img.width == m.width, img.height == m.height {
-                    if img.pixels != bytes {
-                        img.replacePixels(bytes)
-                        touched.insert(ch)
+                    let changed = bytes.withUnsafeBytes { raw in
+                        let from = raw.baseAddress!, w = m.width
+                        return img.update { x, y in from.load(fromByteOffset: (y * w + x) * 4, as: SIMD4<UInt8>.self) }
                     }
+                    if changed != nil { touched.insert(ch) }
                 } else {
-                    let img = PixelImage(width: m.width, height: m.height)
+                    let img = PixelImage(width: m.width, height: m.height, gray: ch.isGray)
                     img.replacePixels(bytes)
                     added[ch] = img
                     touched.insert(ch)
                 }
-            } else if let img = layer.images[ch], previous?.contains(ch) ?? true,
-                      img.pixels.contains(where: { $0 != 0 }) {
-                img.replacePixels([UInt8](repeating: 0, count: img.pixels.count))
+            } else if let img = layer.images[ch], previous?.contains(ch) ?? true, img.update({ _, _ in .zero }) != nil {
                 touched.insert(ch)
             }
         }

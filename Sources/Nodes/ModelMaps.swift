@@ -28,21 +28,22 @@ struct ModelMapData {
         let inv: Float = tws > 0 ? 1 / tws : 1
         var pos = [SIMD3<Float>](repeating: .zero, count: n)
         var isl = [Float](repeating: 0, count: n)
-        let positions = pm.positions
-        let islands = pm.islands
-        for i in 0..<n where pm.covered[i] {
-            pos[i] = positions[i] * inv
-            isl[i] = islandValue(islands[i])
+        var nor = [SIMD3<Float>](repeating: .zero, count: n)
+        for i in 0..<n {
+            guard let here = pm.spot(i) else { continue }
+            pos[i] = here.position * inv
+            nor[i] = here.normal
+            isl[i] = islandValue(pm.island(i))
         }
         let curvature = CurvatureBaker.bake(pm)
         let bytes = AOBaker.bake(mesh: mesh, positionMap: pm, levels: aoLevels)
         var ao = [Float](repeating: 1, count: n)
-        for i in 0..<n where pm.covered[i] {
+        for i in 0..<n where pm.isCovered(i) {
             ao[i] = Float(bytes[i]) / 255
         }
         return ModelMapData(width: pm.width, height: pm.height, positionTexels: pos,
-                            normals: pm.normals, curvature: curvature, ao: ao,
-                            island: isl, covered: pm.covered, unit:tws, owners: pm.owners,
+                            normals: nor, curvature: curvature, ao: ao,
+                            island: isl, covered: Array(pm.covered), unit:tws, owners: Array(pm.owners),
                             frames: mesh.objects.flatMap { SurfaceFrame(mesh,$0,unit:tws).rows })
     }
 

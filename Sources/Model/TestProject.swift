@@ -33,7 +33,7 @@ enum TestProject {
     }
 
     private static func picture(size: Int, layer: Int, channel: Channel) -> PixelImage {
-        let image = PixelImage(width: size, height: size)
+        let image = PixelImage(width: size, height: size, gray: channel.isGray)
         let seed = layer * 3 + (channel == .baseColor ? 0 : channel == .roughness ? 1 : 2)
         let scale = 16 / Float(size), shift = Float(layer) * 1.7
         for y in 0..<size {

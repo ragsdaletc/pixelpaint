@@ -17,20 +17,30 @@ enum AOBaker {
             let bias = max(view.pixel * 1.5, pm.texelWorldSize * 1.5)
             let d = view.d
             // Visibility of each texel from this direction.
-            for i in 0..<n where pm.covered[i] {
-                let nrm = pm.normals[i]
-                let w = simd_dot(nrm, d)
-                if w <= 0 { continue }
-                total[i] += w
-                let q = view.project(pm.positions[i] + nrm * bias)
-                let px = min(res - 1, max(0, Int(q.x))), py = min(res - 1, max(0, Int(q.y)))
-                let occ = depth[py * res + px]
-                if q.z >= occ - bias { visible[i] += w }
+            let width = pm.width
+            total.withUnsafeMutableBufferPointer { total in
+                visible.withUnsafeMutableBufferPointer { visible in
+                    depth.withUnsafeBufferPointer { depth in
+                        let all = total.baseAddress!, seen = visible.baseAddress!
+                        DispatchQueue.concurrentPerform(iterations: pm.height) { y in
+                            for i in y * width..<(y + 1) * width {
+                                guard let (place, nrm) = pm.spot(i) else { continue }
+                                let w = simd_dot(nrm, d)
+                                if w <= 0 { continue }
+                                all[i] += w
+                                let q = view.project(place + nrm * bias)
+                                let px = min(res - 1, max(0, Int(q.x))), py = min(res - 1, max(0, Int(q.y)))
+                                let occ = depth[py * res + px]
+                                if q.z >= occ - bias { seen[i] += w }
+                            }
+                        }
+                    }
+                }
             }
         }
 
         let steps = Float(max(2, levels) - 1)
-        for i in 0..<n where pm.covered[i] {
+        for i in 0..<n where pm.isCovered(i) {
             let ao = total[i] > 0 ? visible[i] / total[i] : 1
             // Lift slightly so open surfaces read as fully white despite depth-map error.
             let v = min(1, max(0, ao * 1.15))

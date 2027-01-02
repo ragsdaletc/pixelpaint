@@ -199,7 +199,7 @@ extension PaintDocument {
             guard let id = m.activeLayerID else { return }
             let inverted = m.layers.find(id)?.procedural?.inverted ?? false
             let v: UInt8 = show != inverted ? 255 : 0
-            let mask = PixelImage(width: m.width, height: m.height, fill: SIMD4(v, v, v, 255))
+            let mask = PixelImage(width: m.width, height: m.height, fill: SIMD4(v, v, v, 255), gray: true)
             m.layers.update(id) { n in
                 if n.procedural != nil { n.procedural?.corrections = mask }
                 else { n.mask = mask }

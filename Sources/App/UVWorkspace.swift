@@ -298,8 +298,9 @@ final class UVSheetView: UIView, UIGestureRecognizerDelegate {
         snapshot = wanted
         doc.prepareFrame(commands,evaluateNodes:false)
         let m = doc.activeMaterialObject
-        let texture = wanted.mode == .normal ? m.normalTexture : m.existingComposite(wanted.mode.channel)
-        commands.addCompletedHandler { [ci,weak self] _ in
+        var texture = wanted.mode == .normal ? m.normalTexture : m.existingComposite(wanted.mode.channel)
+        if wanted.mode != .normal, wanted.mode.channel.isGray { texture = texture.flatMap { Compositor.shared.plain($0, commands) } }
+        commands.addCompletedHandler { [ci,texture,weak self] _ in
             var picture: UIImage?
             if let texture, let source = CIImage(mtlTexture:texture,options:[.colorSpace:NSNull()]) {
                 let flipped = source.oriented(.downMirrored)

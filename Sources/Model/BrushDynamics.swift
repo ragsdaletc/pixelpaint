@@ -40,7 +40,7 @@ struct BrushTip: Codable, Equatable {
         }
         let n = side <= 64 ? 64 : side <= 128 ? 128 : 256
         let fitted = square.resizedSmooth(width: n, height: n)
-        return Data((0..<n * n).map { fitted.pixels[$0 * 4] })
+        return Data((0..<n * n).map { fitted.get($0 % n, $0 / n).x })
     }
 
     /// Coordinates are centered and normalized to the brush radius.

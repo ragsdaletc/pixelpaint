@@ -1,3 +1,4 @@
+import Foundation
 import simd
 
 /// Curvature from the position map's normals: where neighboring surface points lean away
@@ -9,27 +10,28 @@ enum CurvatureBaker {
         var out = [Float](repeating: 0.5, count: n)
         let radius = 2.5 * pm.texelWorldSize
         guard radius > 0 else { return out }
-        let positions = pm.positions
-        let normals = pm.normals
-        let covered = pm.covered
-
-        for i in 0..<n where covered[i] {
-            let pi = positions[i]
-            let ni = normals[i]
-            var sum: Float = 0
-            var count = 0
-            pm.forEachCandidate(near: pi, radius: radius) { j in
-                if j == i || !covered[j] { return }
-                let d = positions[j] - pi
-                let len = simd_length(d)
-                if len < 1e-9 || len > radius { return }
-                let dir = d / len
-                sum += simd_dot(normals[j] - ni, dir)
-                count += 1
-            }
-            if count > 0 {
-                let avg = sum / Float(count)
-                out[i] = min(max(0.5 + avg, 0), 1)
+        let width = pm.width
+        out.withUnsafeMutableBufferPointer { out in
+            let to = out.baseAddress!
+            DispatchQueue.concurrentPerform(iterations: pm.height) { y in
+                for i in y * width..<(y + 1) * width {
+                    guard let here = pm.spot(i) else { continue }
+                    var sum: Float = 0
+                    var count = 0
+                    pm.forEachCandidate(near: here.position, radius: radius) { j in
+                        guard j != i, let there = pm.spot(j) else { return }
+                        let d = there.position - here.position
+                        let len = simd_length(d)
+                        if len < 1e-9 || len > radius { return }
+                        let dir = d / len
+                        sum += simd_dot(there.normal - here.normal, dir)
+                        count += 1
+                    }
+                    if count > 0 {
+                        let avg = sum / Float(count)
+                        to[i] = min(max(0.5 + avg, 0), 1)
+                    }
+                }
             }
         }
         return out

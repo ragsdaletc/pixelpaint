@@ -167,14 +167,14 @@ struct LayerNode: Identifiable {
         var n = LayerNode(id: UUID(), name: name, isGroup: false)
         n.fillMaterial = material
         n.images = fillImages(material, width: width, height: height)
-        n.mask = PixelImage(width: width, height: height, fill: SIMD4(0, 0, 0, 255))
+        n.mask = PixelImage(width: width, height: height, fill: SIMD4(0, 0, 0, 255), gray: true)
         return n
     }
 
     static func fillImages(_ material: BrushMaterial, width: Int, height: Int) -> [Channel: PixelImage] {
         var out: [Channel: PixelImage] = [:]
         for ch in material.channels {
-            out[ch] = PixelImage(width: width, height: height, fill: material.sourceColor(ch))
+            out[ch] = PixelImage(width: width, height: height, fill: material.sourceColor(ch), gray: ch.isGray)
         }
         return out
     }
@@ -184,7 +184,7 @@ struct LayerNode: Identifiable {
         var n = LayerNode(id: UUID(), name: name, isGroup: false)
         n.adjustment = adj
         n.enabledChannels = [.baseColor]
-        n.mask = PixelImage(width: width, height: height, fill: SIMD4(255, 255, 255, 255))
+        n.mask = PixelImage(width: width, height: height, fill: SIMD4(255, 255, 255, 255), gray: true)
         return n
     }
 
