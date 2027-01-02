@@ -788,12 +788,12 @@ final class NodeLayerManager {
     }
 
     /// The layer's evaluator, made (or remade) at the material's size.
-    func evaluator(for layer: UUID, material: Int, width: Int, height: Int) -> NodeEvaluator {
+    func evaluator(for layer: UUID, material: Int, width: Int, height: Int, deep: Bool = false) -> NodeEvaluator {
         if let e = evaluators[layer], e.material == material,
-           e.evaluator.width == width, e.evaluator.height == height {
+           e.evaluator.width == width, e.evaluator.height == height, e.evaluator.deep == deep {
             return e.evaluator
         }
-        let ev = NodeEvaluator(width: width, height: height)
+        let ev = NodeEvaluator(width: width, height: height, deep: deep)
         evaluators[layer] = (material, ev)
         lastUsed[layer] = ProcessInfo.processInfo.systemUptime
         return ev
@@ -1004,7 +1004,7 @@ final class NodeLayerManager {
         guard let layer = m.layers.find(id), let graph = layer.nodeGraph else { return }
         if openLayer != id && !evaluates(id, graph) { return }
         let existing = evaluators[id]?.evaluator
-        let ev = evaluator(for: id, material: i, width: m.width, height: m.height)
+        let ev = evaluator(for: id, material: i, width: m.width, height: m.height, deep: m.deep)
         let open = openLayer == id
         let anchors = (anchorsRead[id] ?? []).compactMap { graph.anchor($0) }
         ev.anchors = Set(anchors.map { $0.output })
@@ -1157,16 +1157,14 @@ final class NodeLayerManager {
                     material m: PaintMaterial, doc: PaintDocument) {
         guard let layer = m.layers.find(id), layer.hasPaintSource, let graph = layer.nodeGraph else { return }
         let count = m.width * m.height
-        guard channels.values.allSatisfy({ $0.count == count * 4 }) else { return }
+        guard channels.values.allSatisfy({ $0.count == count * 4 || $0.count == count * 8 }) else { return }
         var result: [Channel: PixelImage] = [:]
         for (channel, bytes) in channels {
             // Replaced rather than changed: earlier undo steps own the previous result. What's the same is shared.
-            let prior = layer.processed[channel], image = prior?.copy() ?? PixelImage(width: m.width, height: m.height, gray: channel.isGray)
-            let changed = bytes.withUnsafeBytes { raw in
-                let from = raw.baseAddress!, w = m.width
-                return image.update { x, y in from.load(fromByteOffset: (y * w + x) * 4, as: SIMD4<UInt8>.self) }
-            }
-            result[channel] = changed == nil ? prior ?? image : image
+            let deep = m.isDeep(channel)
+            let prior = layer.processed[channel].flatMap { $0.deep == deep ? $0 : nil }
+            let image = prior?.copy() ?? PixelImage(width: m.width, height: m.height, gray: channel.isGray, deep: deep)
+            result[channel] = image.update(rows: bytes) == nil ? prior ?? image : image
         }
         var mask: PixelImage?
         if graph.processingGraph.hasMaskOutput, coverage.count == count {
@@ -1225,23 +1223,19 @@ final class NodeLayerManager {
     func apply(_ channels: [Channel: [UInt8]], layer id: UUID, material m: PaintMaterial,
                doc: PaintDocument) {
         guard let layer = m.layers.find(id), layer.isNodeLayer else { return }
-        let count = m.width * m.height * 4
+        let count = m.width * m.height
         // Resized meanwhile: sizeChanged has queued it again.
-        for bytes in channels.values where bytes.count != count { return }
+        for bytes in channels.values where bytes.count != count * 4 && bytes.count != count * 8 { return }
         let connected = Set(channels.keys)
         let previous = lastConnected[id]
         var touched = Set<Channel>()
         var added: [Channel: PixelImage] = [:]
         for ch in Channel.allCases {
             if let bytes = channels[ch] {
-                if let img = layer.images[ch], img.width == m.width, img.height == m.height {
-                    let changed = bytes.withUnsafeBytes { raw in
-                        let from = raw.baseAddress!, w = m.width
-                        return img.update { x, y in from.load(fromByteOffset: (y * w + x) * 4, as: SIMD4<UInt8>.self) }
-                    }
-                    if changed != nil { touched.insert(ch) }
+                if let img = layer.images[ch], img.width == m.width, img.height == m.height, img.deep == m.isDeep(ch) {
+                    if img.update(rows: bytes) != nil { touched.insert(ch) }
                 } else {
-                    let img = PixelImage(width: m.width, height: m.height, gray: ch.isGray)
+                    let img = PixelImage(width: m.width, height: m.height, gray: ch.isGray, deep: m.isDeep(ch))
                     img.replacePixels(bytes)
                     added[ch] = img
                     touched.insert(ch)

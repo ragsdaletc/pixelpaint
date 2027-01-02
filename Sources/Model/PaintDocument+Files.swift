@@ -79,13 +79,13 @@ extension PaintDocument {
     /// Adds an image file as a new layer on one channel of the active material.
     /// Scalar channels use the image's brightness.
     func importImageLayer(data: Data, name: String, channel: Channel) {
-        guard !materials.isEmpty, let src = PixelImage.decodeRGBA(data) else {
+        guard !materials.isEmpty, let src = PixelImage.decode(data, for: channel) else {
             errorMessage = "That image couldn't be read."
             return
         }
         let m = activeMaterialObject
         let original = Self.sourceImage(src, channel: channel, greenUp: normalsGreenUp)
-        let img = original.resized(width: m.width, height: m.height, smooth: m.smooth)
+        let img = (m.isDeep(channel) ? original.with(deep: true) : original).resized(width: m.width, height: m.height, smooth: m.smooth)
         editLayers { mat in
             var node = LayerNode.paint(name: name, width: mat.width, height: mat.height)
             node.images = [channel: img]

@@ -287,6 +287,56 @@ final class Stencil {
 }
 
 extension PixelImage {
+    /// The bytes of a picture for a channel: 16 bits for each number if both have them, and 8 otherwise.
+    static func decode(_ data: Data, for channel: Channel) -> (width: Int, height: Int, bytes: [UInt8])? {
+        (channel.canBeDeep ? decodeDeep(data) : nil) ?? decodeRGBA(data)
+    }
+
+    /// A picture with 16 bits for each number, as they are in the file. Nil if it has fewer.
+    static func decodeDeep(_ data: Data) -> (width: Int, height: Int, bytes: [UInt8])? {
+        guard let cg = UIImage(data: data)?.cgImage, cg.bitsPerComponent == 16, cg.bitsPerPixel % 16 == 0,
+              !cg.bitmapInfo.contains(.floatComponents), let stored = cg.dataProvider?.data as Data? else { return nil }
+        let w = cg.width, h = cg.height, each = cg.bitsPerPixel / 16, row = cg.bytesPerRow
+        let gray = cg.colorSpace?.model == .monochrome, colors = gray ? 1 : 3
+        guard w > 0, h > 0, w <= 8192, h <= 8192, gray || cg.colorSpace?.model == .rgb, stored.count >= (h - 1) * row + w * each * 2 else { return nil }
+        // Where alpha is, and whether the colors are multiplied by it.
+        var alpha: Int?, multiplied = false, first = 0
+        switch cg.alphaInfo {
+        case .none, .noneSkipLast: break
+        case .last: alpha = colors
+        case .premultipliedLast: alpha = colors; multiplied = true
+        case .noneSkipFirst: first = 1
+        case .first: alpha = 0; first = 1
+        case .premultipliedFirst: alpha = 0; first = 1; multiplied = true
+        default: return nil
+        }
+        guard each >= max(first + colors, (alpha ?? 0) + 1) else { return nil }
+        let little = cg.byteOrderInfo == .order16Little
+        var out = [UInt8](repeating: 0, count: w * h * 8)
+        stored.withUnsafeBytes { from in
+            out.withUnsafeMutableBytes { to in
+                for y in 0..<h {
+                    for x in 0..<w {
+                        let place = y * row + x * each * 2
+                        func value(_ k: Int) -> UInt16 {
+                            let v = from.loadUnaligned(fromByteOffset: place + k * 2, as: UInt16.self)
+                            return little ? UInt16(littleEndian: v) : UInt16(bigEndian: v)
+                        }
+                        var c = SIMD4<UInt16>(repeating: value(first))
+                        if !gray { c.y = value(first + 1); c.z = value(first + 2) }
+                        c.w = alpha.map { value($0) } ?? 65535
+                        if multiplied, c.w > 0, c.w < 65535 {
+                            let f = 65535 / Float(c.w)
+                            c = SIMD4(UInt16.near(Float(c.x) * f), UInt16.near(Float(c.y) * f), UInt16.near(Float(c.z) * f), c.w)
+                        }
+                        to.storeBytes(of: c, toByteOffset: (y * w + x) * 8, as: SIMD4<UInt16>.self)
+                    }
+                }
+            }
+        }
+        return (w, h, out)
+    }
+
     /// Decodes PNG/JPEG/etc. into straight-alpha RGBA8 bytes.
     static func decodeRGBA(_ data: Data) -> (width: Int, height: Int, bytes: [UInt8])? {
         guard let ui = UIImage(data: data), let cg = ui.cgImage else { return nil }

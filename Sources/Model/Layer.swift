@@ -22,6 +22,8 @@ enum Channel: String, CaseIterable, Identifiable, Hashable, Codable {
     }
 
     var isColor: Bool { self == .baseColor || self == .emissive }
+    /// The ones that can have 16 bits: light shows every step of them.
+    var canBeDeep: Bool { self == .height || self == .normal }
     /// One number for each pixel.
     var isGray: Bool { !isColor && self != .normal }
 
@@ -163,20 +165,52 @@ struct LayerNode: Identifiable {
 
     /// A fill layer: solid images for the material's channels and a black mask
     /// (nothing shows until you paint the mask).
-    static func fill(name: String, material: BrushMaterial, width: Int, height: Int) -> LayerNode {
+    static func fill(name: String, material: BrushMaterial, width: Int, height: Int, deep: Bool = false) -> LayerNode {
         var n = LayerNode(id: UUID(), name: name, isGroup: false)
         n.fillMaterial = material
-        n.images = fillImages(material, width: width, height: height)
+        n.images = fillImages(material, width: width, height: height, deep: deep)
         n.mask = PixelImage(width: width, height: height, fill: SIMD4(0, 0, 0, 255), gray: true)
         return n
     }
 
-    static func fillImages(_ material: BrushMaterial, width: Int, height: Int) -> [Channel: PixelImage] {
+    static func fillImages(_ material: BrushMaterial, width: Int, height: Int, deep: Bool = false) -> [Channel: PixelImage] {
         var out: [Channel: PixelImage] = [:]
         for ch in material.channels {
-            out[ch] = PixelImage(width: width, height: height, fill: material.sourceColor(ch), gray: ch.isGray)
+            out[ch] = fillImage(ch, material, width: width, height: height, deep: deep)
         }
         return out
+    }
+
+    static func fillImage(_ ch: Channel, _ material: BrushMaterial, width: Int, height: Int, deep: Bool) -> PixelImage {
+        let deep = deep && ch.canBeDeep
+        return PixelImage(width: width, height: height, deepFill: deep ? material.deepColor(ch) : deepened(material.sourceColor(ch)),
+                          gray: ch.isGray, deep: deep)
+    }
+
+    /// Whether its Height and Normal, and those of the layers in it, have 16 bits, or 8.
+    func fits(deep: Bool) -> Bool {
+        for channel in [Channel.height, .normal] {
+            if (images[channel].map { $0.deep != deep } ?? false) || (processed[channel].map { $0.deep != deep } ?? false)
+                || (mappingSource?[channel].map { $0.deep != deep } ?? false) { return false }
+        }
+        return children.allSatisfy { $0.fits(deep: deep) }
+    }
+
+    /// The layer with its Height and Normal in 16 bits, or in 8. Pictures it's mapped from stay as they came.
+    func with(deep: Bool) -> LayerNode {
+        func fitted(_ images: [Channel: PixelImage]) -> [Channel: PixelImage] {
+            Dictionary(uniqueKeysWithValues: images.map { ($0.key, $0.key.canBeDeep ? $0.value.with(deep: deep) : $0.value) })
+        }
+        var c = self
+        c.children = children.map { $0.with(deep: deep) }
+        c.images = fitted(images)
+        c.processed = fitted(processed)
+        c.mappingSource = mappingSource.map(fitted)
+        // A fill's height is known better than its picture was.
+        if let fill = fillMaterial, sources[.height] == nil, let old = images[.height], old.deep != deep {
+            c.images[.height] = Self.fillImage(.height, fill, width: old.width, height: old.height, deep: deep)
+        }
+        return c
     }
 
     /// An adjustment layer with a white mask (applies everywhere until you paint it out).

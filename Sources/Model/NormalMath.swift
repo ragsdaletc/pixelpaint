@@ -48,12 +48,15 @@ enum NormalMath {
 
     /// The same normal with green pointing the other way. Flat stays flat.
     static func flippedGreen(_ g: UInt8) -> UInt8 { UInt8(min(255, 256 - Int(g))) }
+    static func flippedGreen(_ g: UInt16) -> UInt16 { UInt16(min(65535, 65792 - Int(g))) }
+    /// A 16-bit file's red or green. Flat is in the middle there, and a little above it here.
+    static func fromFile(_ v: UInt16) -> UInt16 { UInt16(min(65535, Int(v) + 128)) }
 
     /// A pixel of a picture that is turned on the texture by an angle with this cosine and sine.
-    static func turned(_ p: SIMD4<UInt8>, _ c: Float, _ s: Float) -> SIMD4<UInt8> {
+    static func turned<N: PixelNumber>(_ p: SIMD4<N>, _ c: Float, _ s: Float) -> SIMD4<N> {
         if p.w == 0 || (c == 1 && s == 0) { return p }
-        let n = vector(p)
-        return pixel(SIMD3(c * n.x - s * n.y, s * n.x + c * n.y, n.z), alpha: p.w)
+        let n = N.vector(p)
+        return N.normal(SIMD3(c * n.x - s * n.y, s * n.x + c * n.y, n.z), alpha: p.w)
     }
 }
 

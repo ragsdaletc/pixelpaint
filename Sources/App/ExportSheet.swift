@@ -33,7 +33,7 @@ struct ExportSheet: View {
                 } header: {
                     Text("Maps")
                 } footer: {
-                    Text(presetHelp)
+                    Text(presetHelp + (doc.materials.contains { $0.deep } ? " Height and Normal are 16-bit for the materials set to that." : ""))
                 }
 
                 if preset == .unreal, !shaders.isEmpty { shaderSection }

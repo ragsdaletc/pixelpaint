@@ -91,7 +91,7 @@ extension MappingPreview {
         for (ch, image) in node.images {
             guard channel.map({ $0 == ch }) ?? (node.overrides[ch] == nil), node.sources.isEmpty || node.sources[ch] != nil,
                   let source = texture(node.sources[ch] ?? node.mappingSource?[ch] ?? image),
-                  let target = gpu.makeTexture(width: width, height: height, format: .rgba8Unorm),
+                  let target = gpu.makeTexture(width: width, height: height, format: image.deep ? .rgba16Unorm : .rgba8Unorm),
                   let pipe = gpu.pipeline(named: "map_picture"), let empty = gpu.constant(.zero),
                   let enc = commands.makeComputeCommandEncoder() else { continue }
             var u = projection(source, width: width, height: height)

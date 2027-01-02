@@ -178,9 +178,13 @@ final class NodeEvaluator {
 
     private static var loggedMissing: Set<NodeKind> = []
 
-    init(width: Int, height: Int) {
+    /// Height and Normal come out with 16 bits.
+    let deep: Bool
+
+    init(width: Int, height: Int, deep: Bool = false) {
         self.width = max(1, width)
         self.height = max(1, height)
+        self.deep = deep
         gpu = NodeGPU.shared
     }
 
@@ -796,13 +800,15 @@ final class NodeEvaluator {
         var written: [Channel] = []
         guard let blit = commands.makeBlitCommandEncoder() else { return }
         for (c, channel) in Channel.allCases.enumerated() where mask & (1 << UInt32(c)) != 0 {
-            copy(channelTextures[c], to: channelBuffers[c], bytesPerPixel: 4, blit: blit)
+            copy(channelTextures[c], to: channelBuffers[c], bytesPerPixel: size(channel), blit: blit)
             written.append(channel)
         }
         copy(coverage, to: coverageBuffer, bytesPerPixel: 1, blit: blit)
         blit.endEncoding()
         packedChannels = written
     }
+
+    private func size(_ channel: Channel) -> Int { deep && channel.canBeDeep ? 8 : 4 }
 
     private func copy(_ tex: MTLTexture, to buf: MTLBuffer, bytesPerPixel: Int, blit: MTLBlitCommandEncoder) {
         blit.copy(from: tex, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
@@ -820,8 +826,9 @@ final class NodeEvaluator {
         var bufs: [MTLBuffer] = []
         for channel in Channel.allCases {
             let active = needed.contains(channel)
-            guard let t = gpu.makeTexture(width: active ? width : 1, height: active ? height : 1, format: .rgba8Unorm),
-                  let b = gpu.device.makeBuffer(length: active ? n * 4 : 4, options: .storageModeShared) else { return false }
+            guard let t = gpu.makeTexture(width: active ? width : 1, height: active ? height : 1,
+                                          format: size(channel) == 8 ? .rgba16Unorm : .rgba8Unorm),
+                  let b = gpu.device.makeBuffer(length: active ? n * size(channel) : 8, options: .storageModeShared) else { return false }
             texs.append(t)
             bufs.append(b)
         }
@@ -848,7 +855,8 @@ final class NodeEvaluator {
     }
 
     /// Bytes of the last pack, on the main queue once the GPU work has finished:
-    /// straight-alpha rgba8 per connected Output channel (unconnected channels are absent),
+    /// straight-alpha rgba8 per connected Output channel (unconnected channels are absent; two bytes
+    /// for each number in Height and Normal if they have 16 bits),
     /// and coverage (one byte per texel: Mask x covered).
     func outputBytes(completion: @escaping ([Channel: [UInt8]], [UInt8]) -> Void) {
         if pending > 0 {
@@ -868,7 +876,7 @@ final class NodeEvaluator {
         var out: [Channel: [UInt8]] = [:]
         for channel in written {
             guard let c = Channel.allCases.firstIndex(of: channel), c < channelBuffers.count else { continue }
-            out[channel] = bytes(channelBuffers[c], count: n * 4)
+            out[channel] = bytes(channelBuffers[c], count: n * size(channel))
         }
         return (out, bytes(coverageBuffer, count: n))
     }

@@ -33,6 +33,13 @@ struct BrushMaterial: Codable, Equatable, Identifiable {
         }
     }
 
+    /// The same with 16 bits. Only Height has more to say there.
+    func deepColor(_ channel: Channel) -> SIMD4<UInt16> {
+        guard channel == .height else { return deepened(sourceColor(channel)) }
+        let v = UInt16.near(height * 65535)
+        return SIMD4(v, v, v, 65535)
+    }
+
     /// Sets a channel's value from a straight (0...1) RGBA sample.
     mutating func setValue(_ channel: Channel, _ v: SIMD4<Float>) {
         func byte(_ f: Float) -> UInt8 { UInt8(max(0, min(255, (f * 255).rounded()))) }

@@ -28,6 +28,10 @@ struct BaseSettings: View {
                 Text("Texture style")
                 TextureStyle(doc: doc)
             }
+            HStack(spacing: 10) {
+                Text(TextureDepth.title)
+                TextureDepth(doc: doc)
+            }
             ValueSlider(label: "Normal strength", value: Binding(
                 get: { Double(m.normalStrength) },
                 set: { m.normalStrength = Float($0); doc.materialChanged() }), range: 0...10)

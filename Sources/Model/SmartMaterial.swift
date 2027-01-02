@@ -69,7 +69,7 @@ extension PaintDocument {
                 let bounds = mesh.bounds()
                 let size = bounds.max - bounds.min
                 layer.images = layer.mapping.render(originals, width: m.width, height: m.height,
-                    map: map, center: (bounds.min + bounds.max) / 2, extent: max(size.x, size.y, size.z), smooth: m.smooth)
+                    map: map, center: (bounds.min + bounds.max) / 2, extent: max(size.x, size.y, size.z), smooth: m.smooth, deep: m.deep)
             }
             for i in layer.children.indices { try prepare(&layer.children[i]) }
         }

@@ -11,6 +11,8 @@ import UniformTypeIdentifiers
 enum ProjectFile {
     static let magic: [UInt8] = Array("PXPT".utf8)
     static let version: UInt32 = 9
+    /// For projects with 16-bit images. Apps that only know version 9 say so instead of calling the file damaged.
+    static let deepVersion: UInt32 = 10
 
     enum LoadError: LocalizedError {
         case notAProject, newerVersion, damaged(String)
@@ -97,6 +99,8 @@ enum ProjectFile {
         var shader: ShaderGraph? = nil
         /// Only for the Smooth texture style.
         var smooth: Bool? = nil
+        /// Only for Height and Normal with 16 bits.
+        var deep: Bool? = nil
     }
 
     struct SubmeshRec: Codable {
@@ -234,7 +238,8 @@ enum ProjectFile {
                         normalStrength: m.normalStrength, emissiveStrength: m.emissiveStrength,
                         layers: preset.map { [rec($0)] } ?? m.layers.map(rec), activeLayerID: preset?.id ?? m.activeLayerID, editingMask: m.editingMask,
                         layerCounter: m.layerCounter, groupCounter: m.groupCounter,
-                        shader: preset == nil ? m.shader : nil, smooth: m.smooth ? true : nil)
+                        shader: preset == nil ? m.shader : nil, smooth: m.smooth ? true : nil,
+                        deep: m.deep ? true : nil)
         }
         let settings = Settings(brush: preset == nil ? doc.brush : BrushMaterial(name: "Custom"), brushSize: doc.paintSize, eraserSize: doc.eraserSize, roundBrush: doc.brushShape == .round,
                                 pressureMode: doc.pressureMode.rawValue, activeMaterial: preset == nil ? doc.activeMaterial : 0,
@@ -309,7 +314,8 @@ enum ProjectFile {
         }
         let json = try JSONEncoder().encode(manifest)
         var out = Data(magic)
-        appendU32(&out, version)
+        let deep = snap.blobs.contains { if case .picture(let p) = $0 { return p.store.kind.isDeep } else { return false } }
+        appendU32(&out, deep ? deepVersion : version)
         appendU32(&out, UInt32(json.count))
         out.append(json)
         out.append(body)
@@ -351,7 +357,7 @@ enum ProjectFile {
         let bytes = whole.startIndex == 0 ? whole : Data(whole)
         guard bytes.count >= 12, Array(bytes[0..<4]) == magic else { throw LoadError.notAProject }
         let ver = readU32(bytes, 4)
-        guard ver <= version else { throw LoadError.newerVersion }
+        guard ver <= deepVersion else { throw LoadError.newerVersion }
         let jsonLen = Int(readU32(bytes, 8))
         guard 12 + jsonLen <= bytes.count else { throw LoadError.damaged("header") }
         let manifest: Manifest
@@ -507,6 +513,7 @@ enum ProjectFile {
             m.emissiveStrength = mr.emissiveStrength
             m.shader = mr.shader
             m.smooth = mr.smooth == true
+            m.deep = mr.deep == true
             for (k, v) in mr.fill where v.count == 4 {
                 if let ch = Channel(rawValue: k) { m.fill[ch] = SIMD4(v[0], v[1], v[2], v[3]) }
             }

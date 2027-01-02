@@ -2,13 +2,13 @@ import Compression
 import Foundation
 import simd
 
-/// How images are written to files: four numbers (width, height, bytes per pixel, blank color), then for each block how
-/// long it is, and then the blocks. Blocks of the blank color have no length, and aren't written.
+/// How images are written to files: four numbers (width, height, kind of pixel, blank color; five with 16 bits, whose blank
+/// color takes two), then for each block how long it is, and then the blocks. Blocks of the blank color have no length, and aren't written.
 /// The autosave keeps its blocks in a file of their own, and has for each where in it instead.
 enum BlockCoding {
     /// Marks the length of a block that compressing didn't make smaller.
     static let asIs: UInt32 = 1 << 31
-    static let header = 16
+    static func header(_ kind: PixelKind) -> Int { kind.isDeep ? 20 : 16 }
 
     /// Blocks made smaller, on several cores. Nil for blank ones and those `skip` names.
     static func pack(_ store: BlockStore, skip: (Int) -> Bool = { _ in false }) -> [Data?] {
@@ -37,15 +37,16 @@ enum BlockCoding {
 
     static func head(width: Int, height: Int, _ store: BlockStore) -> Data {
         var out = Data()
-        for v in [UInt32(width), UInt32(height), UInt32(store.depth)] { append(&out, v) }
-        withUnsafeBytes(of: store.blank) { out.append(contentsOf: $0) }
+        for v in [UInt32(width), UInt32(height), store.kind.code] { append(&out, v) }
+        if store.kind.isDeep { withUnsafeBytes(of: store.deepBlank) { out.append(contentsOf: $0) } }
+        else { withUnsafeBytes(of: store.blank) { out.append(contentsOf: $0) } }
         return out
     }
 
     static func encode(width: Int, height: Int, _ store: BlockStore) -> Data {
         let blocks = pack(store)
         var out = head(width: width, height: height, store)
-        out.reserveCapacity(header + blocks.count * 4 + blocks.reduce(0) { $0 + ($1?.count ?? 0) })
+        out.reserveCapacity(header(store.kind) + blocks.count * 4 + blocks.reduce(0) { $0 + ($1?.count ?? 0) })
         for block in blocks { append(&out, block.map { length($0, store) } ?? 0) }
         for case let block? in blocks { out.append(block) }
         return out
@@ -53,11 +54,16 @@ enum BlockCoding {
 
     /// Reads an image that has to be of this size. `elsewhere`: the file the blocks are in, if not in `data`.
     static func decode(_ data: Data, elsewhere: Data? = nil, width: Int, height: Int) throws -> PixelImage {
-        let depth = try value(data, 2)
-        guard try value(data, 0) == width, try value(data, 1) == height, depth == 2 || depth == 4 else {
+        let code = try value(data, 2)
+        guard try value(data, 0) == width, try value(data, 1) == height, let kind = PixelKind.all.first(where: { Int($0.code) == code }) else {
             throw ProjectFile.LoadError.damaged("texture layout")
         }
-        let blank = data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 12, as: SIMD4<UInt8>.self) }
+        let header = Self.header(kind), words = header / 4
+        guard data.count >= header else { throw ProjectFile.LoadError.damaged("texture layout") }
+        let blank = data.withUnsafeBytes { raw -> SIMD4<UInt16> in
+            if kind.isDeep { return raw.loadUnaligned(fromByteOffset: 12, as: SIMD4<UInt16>.self) }
+            return deepened(raw.loadUnaligned(fromByteOffset: 12, as: SIMD4<UInt8>.self))
+        }
         let across = (width + BlockStore.side - 1) / BlockStore.side
         let count = across * ((height + BlockStore.side - 1) / BlockStore.side)
         var places: [(block: Int, offset: Int, length: Int, asIs: Bool)] = []
@@ -66,18 +72,18 @@ enum BlockCoding {
         var next = start
         let source = elsewhere ?? data
         for b in 0..<count {
-            let word = UInt32(try value(data, 4 + b)), n = Int(word & ~asIs)
+            let word = UInt32(try value(data, words + b)), n = Int(word & ~asIs)
             guard n > 0 else { continue }
             var at = next
             if elsewhere != nil {
-                let low = try value(data, 4 + count + b * 2), high = try value(data, 5 + count + b * 2)
+                let low = try value(data, words + count + b * 2), high = try value(data, words + 1 + count + b * 2)
                 at = low | high << 32
             }
             guard at >= 0, n <= source.count, at <= source.count - n else { throw ProjectFile.LoadError.damaged("texture blocks") }
             places.append((b, at, n, word & asIs != 0))
             next += n
         }
-        let store = BlockStore(width: width, height: height, depth: depth, blank: blank, room: places.count)
+        let store = BlockStore(width: width, height: height, kind: kind, blank: blank, room: places.count)
         var bad = [Bool](repeating: false, count: places.count)
         source.withUnsafeBytes { raw in
             guard let from = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
@@ -96,7 +102,7 @@ enum BlockCoding {
             }
         }
         if bad.contains(true) { throw ProjectFile.LoadError.damaged("texture blocks") }
-        return PixelImage(width: width, height: height, gray: depth == 2, store: store)
+        return PixelImage(width: width, height: height, gray: kind.isGray, store: store)
     }
 
     static func append(_ data: inout Data, _ v: UInt32) { withUnsafeBytes(of: v.littleEndian) { data.append(contentsOf: $0) } }

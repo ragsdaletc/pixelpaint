@@ -64,6 +64,7 @@ extension PaintDocument {
         let m = activeMaterialObject
         guard let settings = m.layers.find(id)?.bake?.settings else { throw BakeError.gone }
         var job = MapBaker.Job(mesh: paintMesh, material: activeMaterial, width: m.width, height: m.height, settings: settings)
+        job.deep = m.deep
         job.preview = preview
         switch settings.source {
         case .itself: break
@@ -154,7 +155,8 @@ extension PaintDocument {
                 group.children.removeAll { child in child.bakedMap.map { result.maps[$0] == nil } ?? false }
                 for map in BakedMap.allCases {
                     guard let bytes = result.maps[map] else { continue }
-                    let picture = PixelImage(width: result.width, height: result.height, gray: map.channel.isGray)
+                    let picture = PixelImage(width: result.width, height: result.height, gray: map.channel.isGray,
+                                             deep: bytes.count == result.width * result.height * 8)
                     picture.replacePixels(bytes)
                     if let k = group.children.firstIndex(where: { $0.bakedMap == map }) {
                         group.children[k].images[map.channel] = picture

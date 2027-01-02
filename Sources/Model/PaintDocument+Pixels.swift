@@ -181,15 +181,15 @@ extension PaintDocument {
         if let reason = pixelBlockReason() { flash(reason); return }
         let m = activeMaterialObject
         guard let layer = m.activeLayer else { return }
-        var targets = [PaintTarget](), pixels = [[SIMD4<UInt8>]]()
+        var targets = [PaintTarget](), pixels = [[SIMD4<UInt16>]]()
         if let mask = pixelTargets().first, mask.isMask {
             // Colors become the gray a mask can hold.
             guard let piece = clip.pieces.first(where: { $0.channel == nil || $0.channel == .baseColor }) ?? clip.pieces.first else { return }
             let flip = piece.inverted != mask.inverted
             targets = [mask]
             pixels = [piece.pixels.map { c in
-                let g = Painter.maskGray(c), v = flip ? 255 - g : g
-                return SIMD4(v, v, v, c.w)
+                let c = flattened(c), g = Painter.maskGray(c), v = flip ? 255 - g : g
+                return deepened(SIMD4(v, v, v, c.w))
             }]
         } else {
             for piece in clip.pieces {
